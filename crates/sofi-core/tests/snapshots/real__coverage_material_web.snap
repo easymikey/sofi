@@ -2,6 +2,22 @@
 source: crates/sofi-core/tests/real.rs
 expression: report
 ---
-attributes: 0
-mapped: 0
+attributes: 337
+mapped: 337
 unknown: 0
+
+
+properties: 48
+mapped: 23
+host: 9
+unknown: 16
+
+events: 67
+detail: 2
+host: 65
+none: 0
+
+slots: 0
+parts: 0
+css properties: 0
+states: 0

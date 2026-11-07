@@ -2,14 +2,21 @@
 
 #[path = "generated/button.rs"] pub mod button;
 
-use button::{SlButton, SlButtonType, SlButtonVariant};
+use button::{
+    SlButton,
+    SlButtonSize,
+    SlButtonStep,
+    SlButtonTarget,
+    SlButtonType,
+    SlButtonVariant,
+};
 
 const FIXTURE: &str = include_str!("fixtures/button.json");
 const SOURCE: &str = "tests/fixtures/button.json";
 
 /// The generated source, or the error text so a failure shows in the diff.
 fn generated() -> String {
-    sofi_core::generate(FIXTURE, SOURCE).unwrap_or_else(|error| error.to_string())
+    sofi_core::generate(FIXTURE, SOURCE, None).unwrap_or_else(|error| error.to_string())
 }
 
 #[test]
@@ -32,20 +39,27 @@ fn renders_html() {
         href: None,
         form: Some("f1".to_owned()),
         r#type: SlButtonType::Submit,
+        target: Some(SlButtonTarget::String("a\"b".to_owned())),
+        size: SlButtonSize::V2_5,
+        step: SlButtonStep::Number(0.5),
         children: "<b>Go</b>".to_owned(),
         prefix: Some("<i slot=\"prefix\"></i>".to_owned()),
     };
     assert_eq!(
         button.to_string(),
         "<sl-button label=\"Say &quot;hi&quot; &amp; &lt;go&gt;\" tab-index=\"2\" \
-         disabled variant=\"danger\" form=\"f1\" type=\"submit\"><b>Go</b><i \
+         disabled variant=\"danger\" form=\"f1\" type=\"submit\" target=\"a&quot;b\" size=\"2.5\" \
+         step=\"0.5\"><b>Go</b><i \
          slot=\"prefix\"></i></sl-button>"
     );
     let default = SlButton::default().to_string();
     assert_eq!(
         default,
         "<sl-button label=\"\" tab-index=\"0\" variant=\"primary\" \
-         type=\"button\"></sl-button>"
+         type=\"button\" size=\"1\" step=\"0\"></sl-button>"
     );
     assert_eq!(SlButtonVariant::V2x.as_str(), "2x");
+    assert_eq!(SlButtonTarget::Top.to_string(), "&quot;top&quot;");
+    assert_eq!(SlButtonStep::Any.to_string(), "any");
+    assert_eq!(SlButtonStep::Number(3.0).to_string(), "3");
 }

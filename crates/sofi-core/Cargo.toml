@@ -13,6 +13,11 @@ description = "Rust types from a Custom Elements Manifest"
 
 [dependencies]
 heck.workspace = true
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_parser.workspace = true
+oxc_resolver.workspace = true
+oxc_span.workspace = true
 prettyplease.workspace = true
 proc-macro2.workspace = true
 quote.workspace = true

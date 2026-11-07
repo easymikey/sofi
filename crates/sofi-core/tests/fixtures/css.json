@@ -1,0 +1,16 @@
+{"modules": [
+  {"path": "components/base.js", "declarations": [
+    {"name": "Base",
+     "slots": [{"name": "prefix", "description": "Base prefix, shadowed."}, {"name": "suffix", "description": "Inherited suffix."}],
+     "cssParts": [{"name": "base-wrapper", "description": "Inherited wrapper.\nSecond line."}, {"name": "base", "description": "Base part, shadowed."}],
+     "cssProperties": [{"name": "--sl-input-height-small", "syntax": "<length>", "default": "1.875rem", "description": "Inherited height."}],
+     "cssStates": [{"name": "loading", "description": ""}]}
+  ]},
+  {"path": "components/x.js", "declarations": [
+    {"name": "X", "customElement": true, "tagName": "x-css", "attributes": [{"name": "label", "type": {"text": "string"}}], "superclass": {"name": "Base", "module": "components/base.js"},
+     "slots": [{"name": "", "description": "Content."}, {"name": "prefix", "description": "Own prefix."}],
+     "cssParts": [{"name": "base", "description": "Own base."}, {"name": "label", "description": ""}],
+     "cssProperties": [{"name": "--border-radius", "description": "Corner radius."}],
+     "cssStates": [{"name": "checked", "description": "When checked."}]}
+  ]}
+]}

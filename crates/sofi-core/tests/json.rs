@@ -1,0 +1,57 @@
+//! JSON-valued attributes: freshness and rendering.
+
+#[path = "generated/json.rs"] pub mod json;
+
+use json::{XData, XDataItems, XDataItemsTags, XDataPoint, XDataValue};
+
+const FIXTURE: &str = include_str!("fixtures/json.json");
+
+#[test]
+fn checked_in_file_is_current() {
+    let fresh = sofi_core::generate(FIXTURE, "tests/fixtures/json.json", None)
+        .unwrap_or_else(|error| error.to_string());
+    assert_eq!(fresh, include_str!("generated/json.rs"));
+}
+
+#[test]
+fn renders_json_attributes() {
+    let data = XData {
+        tags: vec!["a\"b".to_owned(), "<&>\\".to_owned()],
+        pair: ("x".to_owned(), 2.0),
+        point: Some(XDataPoint {
+            x: f64::NAN,
+            label: None,
+        }),
+        value: XDataValue::Many(vec!["m".to_owned()]),
+        items: vec![
+            XDataItems {
+                id: "1".to_owned(),
+                tags: Some(vec![XDataItemsTags::A, XDataItemsTags::B]),
+            },
+            XDataItems {
+                id: "2".to_owned(),
+                tags: None,
+            },
+        ],
+        nodes: String::new(),
+    };
+    assert_eq!(
+        data.to_string(),
+        "<x-data tags=\"[&quot;a\\&quot;b&quot;,&quot;&lt;&amp;&gt;\\\\&quot;]\" \
+         pair=\"[&quot;x&quot;,2]\" point=\"{&quot;x&quot;:null}\" \
+         value=\"[&quot;m&quot;]\" \
+         items=\"[{&quot;id&quot;:&quot;1&quot;,&quot;tags&quot;:[&quot;a&quot;,&quot;b&quot;]},{&quot;id&quot;:&quot;2&quot;}]\" \
+         nodes=\"\"></x-data>"
+    );
+    let one = XData {
+        point: Some(XDataPoint {
+            x: 1.5,
+            label: Some("l".to_owned()),
+        }),
+        value: XDataValue::One("o".to_owned()),
+        ..XData::default()
+    };
+    assert!(one.to_string().contains(
+        "point=\"{&quot;x&quot;:1.5,&quot;label&quot;:&quot;l&quot;}\" value=\"&quot;o&quot;\""
+    ));
+}

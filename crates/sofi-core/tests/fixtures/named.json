@@ -1,0 +1,18 @@
+{"modules": [
+  {"path": "components/a.js", "declarations": [
+    {"name": "A", "customElement": true, "tagName": "x-a", "attributes": [
+      {"name": "size", "type": {"text": "Size"}},
+      {"name": "tone", "type": {"text": "Size | 'huge'"}},
+      {"name": "shade", "type": {"text": "Shade | undefined"}},
+      {"name": "align", "type": {"text": "Align"}},
+      {"name": "level", "type": {"text": "Level"}},
+      {"name": "loop", "type": {"text": "Loop"}},
+      {"name": "missing", "type": {"text": "Missing"}}
+    ]}
+  ]},
+  {"path": "components/b.js", "declarations": [
+    {"name": "B", "customElement": true, "tagName": "x-b", "attributes": [
+      {"name": "size", "type": {"text": "Size"}}
+    ]}
+  ]}
+]}

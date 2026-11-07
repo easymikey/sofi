@@ -1,0 +1,39 @@
+{"modules": [
+  {"path": "c/a.js", "declarations": [
+    {"name": "A", "customElement": true, "tagName": "x-a", "attributes": [
+      {"name": "size", "type": {"text": "Size"}},
+      {"name": "b", "type": {"text": "'on' | 'off'"}},
+      {"name": "word", "type": {"text": "String"}},
+      {"name": "level", "type": {"text": "Level"}},
+      {"name": "fooBar", "type": {"text": "string"}},
+      {"name": "foo-bar", "type": {"text": "number"}},
+      {"name": "type", "type": {"text": "string"}},
+      {"name": "self", "type": {"text": "string"}},
+      {"name": "Self", "type": {"text": "string"}},
+      {"name": "crate", "type": {"text": "string"}},
+      {"name": "super", "type": {"text": "string"}},
+      {"name": "async", "type": {"text": "string"}},
+      {"name": "gen", "type": {"text": "string"}},
+      {"name": "1st", "type": {"text": "string"}},
+      {"name": "", "type": {"text": "string"}},
+      {"name": "naïve", "type": {"text": "string"}},
+      {"name": "children", "type": {"text": "string"}},
+      {"name": "mode", "type": {"text": "'a-b' | 'a_b' | '' | ' ' | '+' | '1x' | 'Self' | 'self' | 1.2 | 1"}},
+      {"name": "data", "type": {"text": "{ fooBar: string; foo_bar: number; type: boolean }"}}
+    ], "slots": [{"name": ""}, {"name": "type"}, {"name": "children"}]}
+  ]},
+  {"path": "c/b.js", "declarations": [
+    {"name": "AB", "customElement": true, "tagName": "x-a-b", "attributes": [
+      {"name": "size", "type": {"text": "Size"}}
+    ]},
+    {"name": "One", "customElement": true, "tagName": "x-1", "attributes": []},
+    {"name": "OneAgain", "customElement": true, "tagName": "x-1", "attributes": []},
+    {"name": "Accent", "customElement": true, "tagName": "my-élément", "attributes": []},
+    {"name": "Dashes", "customElement": true, "tagName": "a--b", "attributes": []}
+  ]},
+  {"path": "c/d.js", "declarations": [
+    {"name": "D", "customElement": true, "tagName": "x-d", "attributes": [
+      {"name": "size", "type": {"text": "Size"}}
+    ]}
+  ]}
+]}

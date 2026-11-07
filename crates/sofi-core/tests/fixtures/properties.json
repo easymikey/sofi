@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "path": "base.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "Base",
+          "members": [
+            { "kind": "field", "name": "inherited", "type": { "text": "number" } },
+            { "kind": "field", "name": "form", "readonly": true, "type": { "text": "HTMLFormElement | null" } }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "x-props.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "XProps",
+          "customElement": true,
+          "tagName": "x-props",
+          "superclass": { "name": "Base", "module": "base.js" },
+          "attributes": [
+            { "name": "anchor", "type": { "text": "Element | string" } },
+            { "name": "target", "type": { "text": "HTMLElement" } }
+          ],
+          "members": [
+            { "kind": "field", "name": "label", "attribute": "label", "type": { "text": "string" } },
+            { "kind": "field", "name": "value", "type": { "text": "string" } },
+            { "kind": "field", "name": "validity", "readonly": true, "type": { "text": "ValidityState" } },
+            { "kind": "field", "name": "formatter", "type": { "text": "(value: number) => string" } },
+            { "kind": "field", "name": "dates", "type": { "text": "Date[]" } },
+            { "kind": "field", "name": "secret", "privacy": "private", "type": { "text": "string" } },
+            { "kind": "field", "name": "guarded", "privacy": "protected", "type": { "text": "string" } },
+            { "kind": "field", "name": "styles", "static": true, "type": { "text": "string" } },
+            { "kind": "method", "name": "focus" }
+          ]
+        }
+      ]
+    }
+  ]
+}

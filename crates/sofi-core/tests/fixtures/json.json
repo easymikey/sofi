@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "src/data.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "XData",
+          "customElement": true,
+          "tagName": "x-data",
+          "attributes": [
+            { "name": "tags", "type": { "text": "string[]" } },
+            { "name": "pair", "type": { "text": "[string, number]" } },
+            { "name": "point", "type": { "text": "{ x: number; label?: string } | undefined" } },
+            { "name": "value", "type": { "text": "string | string[]" } },
+            { "name": "items", "type": { "text": "Array<{ id: string; tags?: ('a' | 'b')[] }>" } },
+            { "name": "nodes", "type": { "text": "Element[]" } }
+          ]
+        }
+      ]
+    }
+  ]
+}

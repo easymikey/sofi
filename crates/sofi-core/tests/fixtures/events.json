@@ -1,0 +1,18 @@
+{"modules": [
+  {"path": "components/base.js", "declarations": [
+    {"name": "Base", "events": [
+      {"name": "sl-after-show", "type": {"text": "CustomEvent<Record<PropertyKey, never>>"}, "description": "Inherited.\nSecond line."},
+      {"name": "sl-blur", "type": {"text": "Event"}, "description": "Base blur, shadowed."}
+    ]}
+  ]},
+  {"path": "components/x.js", "declarations": [
+    {"name": "X", "customElement": true, "tagName": "x-events", "attributes": [{"name": "label", "type": {"text": "string"}}], "superclass": {"name": "Base", "module": "components/base.js"}, "events": [
+      {"name": "sl-blur", "type": {"text": "FocusEvent"}, "description": "Own blur."},
+      {"name": "sl-input", "type": {"text": "CustomEvent<{ value: string; checked?: boolean }>"}},
+      {"name": "change:value", "type": {"text": "CustomEvent<ChangeDetail>", "references": [{"name": "ChangeDetail", "module": "components/x.js"}]}},
+      {"name": "sl-click", "type": {"text": "MouseEvent"}},
+      {"name": "sl-ready"},
+      {"name": "sl-size", "type": {"text": "CustomEvent<'small' | 'large'>"}}
+    ]}
+  ]}
+]}

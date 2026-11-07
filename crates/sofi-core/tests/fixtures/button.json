@@ -18,7 +18,10 @@
             { "name": "variant", "description": "Visual style.", "type": { "text": "'primary' | 'danger' | '2x'" } },
             { "name": "href", "type": { "text": "string | undefined" } },
             { "name": "form", "type": { "text": "HTMLFormElement | null" } },
-            { "name": "type", "type": { "text": "'button' | 'submit'" } }
+            { "name": "type", "type": { "text": "'button' | 'submit'" } },
+            { "name": "target", "type": { "text": "'_self' | '\\\"top\\\"' | string | undefined" } },
+            { "name": "size", "type": { "text": "1 | 2.5 | -3" } },
+            { "name": "step", "type": { "text": "number | 'any'" } }
           ],
           "slots": [
             { "name": "", "description": "Button content." },

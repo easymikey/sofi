@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "src/divider.ts",
+      "declarations": [
+        { "kind": "class", "name": "XDivider", "customElement": true, "tagName": "x-divider", "description": "A divider." }
+      ]
+    }
+  ]
+}

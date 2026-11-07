@@ -18,6 +18,8 @@ path = "src/main.rs"
 [dependencies]
 sofi-core.workspace = true
 clap.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true
