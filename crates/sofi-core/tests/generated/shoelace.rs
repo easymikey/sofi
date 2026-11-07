@@ -107,7 +107,7 @@ pub enum SlDialogSlRequestCloseDetailSource {
     Overlay,
 }
 impl SlDialogSlRequestCloseDetailSource {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -129,7 +129,7 @@ pub enum SlDrawerSlRequestCloseDetailSource {
     Overlay,
 }
 impl SlDrawerSlRequestCloseDetailSource {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -155,7 +155,7 @@ pub enum SlRatingSlHoverDetailPhase {
     End,
 }
 impl SlRatingSlHoverDetailPhase {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -170,6 +170,14 @@ pub struct SlRatingSlHoverDetail {
     pub phase: SlRatingSlHoverDetailPhase,
     pub value: f64,
 }
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SlTabGroupSlTabShowDetail {
+    pub name: String,
+}
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SlTabGroupSlTabHideDetail {
+    pub name: String,
+}
 /// The alert's theme variant.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SlAlertVariant {
@@ -181,7 +189,7 @@ pub enum SlAlertVariant {
     Danger,
 }
 impl SlAlertVariant {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -202,7 +210,7 @@ pub enum SlAlertCountdown {
     Ltr,
 }
 impl SlAlertCountdown {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -244,7 +252,7 @@ impl core::fmt::Display for SlAlert {
         {
             let value = &self.variant;
             f.write_str(" variant=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -255,7 +263,7 @@ impl core::fmt::Display for SlAlert {
         }
         if let Some(value) = &self.countdown {
             f.write_str(" countdown=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -515,7 +523,7 @@ impl core::fmt::Display for SlAnimation {
         {
             let value = &self.delay;
             f.write_str(" delay=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -527,7 +535,7 @@ impl core::fmt::Display for SlAnimation {
         {
             let value = &self.duration;
             f.write_str(" duration=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -539,7 +547,7 @@ impl core::fmt::Display for SlAnimation {
         {
             let value = &self.end_delay;
             f.write_str(" end-delay=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -557,13 +565,13 @@ impl core::fmt::Display for SlAnimation {
         {
             let value = &self.iteration_start;
             f.write_str(" iteration-start=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.playback_rate;
             f.write_str(" playback-rate=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -608,7 +616,7 @@ pub enum SlAvatarLoading {
     Lazy,
 }
 impl SlAvatarLoading {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -626,7 +634,7 @@ pub enum SlAvatarShape {
     Rounded,
 }
 impl SlAvatarShape {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -676,13 +684,13 @@ impl core::fmt::Display for SlAvatar {
         {
             let value = &self.loading;
             f.write_str(" loading=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.shape;
             f.write_str(" shape=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -774,7 +782,7 @@ pub enum SlBadgeVariant {
     Danger,
 }
 impl SlBadgeVariant {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -802,7 +810,7 @@ impl core::fmt::Display for SlBadge {
         {
             let value = &self.variant;
             f.write_str(" variant=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.pill {
@@ -935,7 +943,7 @@ pub enum SlButtonVariant {
     Text,
 }
 impl SlButtonVariant {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -958,7 +966,7 @@ pub enum SlButtonSize {
     Large,
 }
 impl SlButtonSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -978,7 +986,7 @@ pub enum SlButtonType {
     Reset,
 }
 impl SlButtonType {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -998,7 +1006,7 @@ pub enum SlButtonTarget {
     Top,
 }
 impl SlButtonTarget {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -1018,7 +1026,7 @@ pub enum SlButtonFormenctype {
     TextPlain,
 }
 impl SlButtonFormenctype {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -1036,7 +1044,7 @@ pub enum SlButtonFormmethod {
     Get,
 }
 impl SlButtonFormmethod {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -1055,7 +1063,7 @@ pub enum SlButtonFormtarget {
     Top,
     String(String),
 }
-/// Writes the attribute value, HTML-attribute-escaped.
+/// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for SlButtonFormtarget {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -1063,7 +1071,7 @@ impl core::fmt::Display for SlButtonFormtarget {
             Self::Blank => f.write_str("_blank"),
             Self::Parent => f.write_str("_parent"),
             Self::Top => f.write_str("_top"),
-            Self::String(value) => write_escaped(f, value),
+            Self::String(value) => f.write_str(value),
         }
     }
 }
@@ -1140,13 +1148,13 @@ impl core::fmt::Display for SlButton {
         {
             let value = &self.variant;
             f.write_str(" variant=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.caret {
@@ -1170,7 +1178,7 @@ impl core::fmt::Display for SlButton {
         {
             let value = &self.r#type;
             f.write_str(" type=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -1194,7 +1202,7 @@ impl core::fmt::Display for SlButton {
         {
             let value = &self.target;
             f.write_str(" target=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -1223,13 +1231,13 @@ impl core::fmt::Display for SlButton {
         {
             let value = &self.formenctype;
             f.write_str(" formenctype=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.formmethod;
             f.write_str(" formmethod=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.formnovalidate {
@@ -1238,7 +1246,7 @@ impl core::fmt::Display for SlButton {
         {
             let value = &self.formtarget;
             f.write_str(" formtarget=\"")?;
-            write!(f, "{value}")?;
+            write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -1355,7 +1363,7 @@ pub enum SlBreadcrumbItemTarget {
     Top,
 }
 impl SlBreadcrumbItemTarget {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -1396,7 +1404,7 @@ impl core::fmt::Display for SlBreadcrumbItem {
         }
         if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -1712,7 +1720,7 @@ pub enum SlCarouselOrientation {
     Vertical,
 }
 impl SlCarouselOrientation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -1768,25 +1776,25 @@ impl core::fmt::Display for SlCarousel {
         {
             let value = &self.autoplay_interval;
             f.write_str(" autoplay-interval=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.slides_per_page;
             f.write_str(" slides-per-page=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.slides_per_move;
             f.write_str(" slides-per-move=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.orientation;
             f.write_str(" orientation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.mouse_dragging {
@@ -2011,7 +2019,7 @@ pub enum SlCheckboxSize {
     Large,
 }
 impl SlCheckboxSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2074,7 +2082,7 @@ impl core::fmt::Display for SlCheckbox {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -2221,7 +2229,7 @@ pub enum SlColorPickerFormat {
     Hsv,
 }
 impl SlColorPickerFormat {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2241,7 +2249,7 @@ pub enum SlColorPickerSize {
     Large,
 }
 impl SlColorPickerSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2312,7 +2320,7 @@ impl core::fmt::Display for SlColorPicker {
         {
             let value = &self.format;
             f.write_str(" format=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.inline {
@@ -2321,7 +2329,7 @@ impl core::fmt::Display for SlColorPicker {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.no_format_toggle {
@@ -2667,7 +2675,7 @@ pub enum SlCopyButtonTooltipPlacement {
     Left,
 }
 impl SlCopyButtonTooltipPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2752,13 +2760,13 @@ impl core::fmt::Display for SlCopyButton {
         {
             let value = &self.feedback_duration;
             f.write_str(" feedback-duration=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.tooltip_placement;
             f.write_str(" tooltip-placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.hoist {
@@ -3353,7 +3361,7 @@ pub enum SlDrawerPlacement {
     Start,
 }
 impl SlDrawerPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3406,7 +3414,7 @@ impl core::fmt::Display for SlDrawer {
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.contained {
@@ -3616,7 +3624,7 @@ pub enum SlDropdownPlacement {
     LeftEnd,
 }
 impl SlDropdownPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3644,7 +3652,7 @@ pub enum SlDropdownSync {
     Both,
 }
 impl SlDropdownSync {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3690,7 +3698,7 @@ impl core::fmt::Display for SlDropdown {
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -3702,13 +3710,13 @@ impl core::fmt::Display for SlDropdown {
         {
             let value = &self.distance;
             f.write_str(" distance=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.skidding;
             f.write_str(" skidding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.hoist {
@@ -3716,7 +3724,7 @@ impl core::fmt::Display for SlDropdown {
         }
         if let Some(value) = &self.sync {
             f.write_str(" sync=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -3812,7 +3820,7 @@ pub enum SlFormatBytesUnit {
     Bit,
 }
 impl SlFormatBytesUnit {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3830,7 +3838,7 @@ pub enum SlFormatBytesDisplay {
     Narrow,
 }
 impl SlFormatBytesDisplay {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3855,19 +3863,19 @@ impl core::fmt::Display for SlFormatBytes {
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.unit;
             f.write_str(" unit=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.display;
             f.write_str(" display=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -3883,7 +3891,7 @@ pub enum SlFormatDateWeekday {
     Long,
 }
 impl SlFormatDateWeekday {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3902,7 +3910,7 @@ pub enum SlFormatDateEra {
     Long,
 }
 impl SlFormatDateEra {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3920,7 +3928,7 @@ pub enum SlFormatDateYear {
     V2Digit,
 }
 impl SlFormatDateYear {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3940,7 +3948,7 @@ pub enum SlFormatDateMonth {
     Long,
 }
 impl SlFormatDateMonth {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3960,7 +3968,7 @@ pub enum SlFormatDateDay {
     V2Digit,
 }
 impl SlFormatDateDay {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3977,7 +3985,7 @@ pub enum SlFormatDateHour {
     V2Digit,
 }
 impl SlFormatDateHour {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3994,7 +4002,7 @@ pub enum SlFormatDateMinute {
     V2Digit,
 }
 impl SlFormatDateMinute {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4011,7 +4019,7 @@ pub enum SlFormatDateSecond {
     V2Digit,
 }
 impl SlFormatDateSecond {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4028,7 +4036,7 @@ pub enum SlFormatDateTimeZoneName {
     Long,
 }
 impl SlFormatDateTimeZoneName {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4046,7 +4054,7 @@ pub enum SlFormatDateHourFormat {
     V24,
 }
 impl SlFormatDateHourFormat {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4098,55 +4106,55 @@ impl core::fmt::Display for SlFormatDate {
         {
             let value = &self.weekday;
             f.write_str(" weekday=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.era;
             f.write_str(" era=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.year;
             f.write_str(" year=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.month;
             f.write_str(" month=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.day;
             f.write_str(" day=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.hour;
             f.write_str(" hour=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.minute;
             f.write_str(" minute=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.second;
             f.write_str(" second=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.time_zone_name;
             f.write_str(" time-zone-name=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -4158,7 +4166,7 @@ impl core::fmt::Display for SlFormatDate {
         {
             let value = &self.hour_format;
             f.write_str(" hour-format=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -4174,7 +4182,7 @@ pub enum SlFormatNumberType {
     Percent,
 }
 impl SlFormatNumberType {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4194,7 +4202,7 @@ pub enum SlFormatNumberCurrencyDisplay {
     Name,
 }
 impl SlFormatNumberCurrencyDisplay {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4234,13 +4242,13 @@ impl core::fmt::Display for SlFormatNumber {
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.r#type;
             f.write_str(" type=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.no_grouping {
@@ -4255,37 +4263,37 @@ impl core::fmt::Display for SlFormatNumber {
         {
             let value = &self.currency_display;
             f.write_str(" currency-display=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.minimum_integer_digits;
             f.write_str(" minimum-integer-digits=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.minimum_fraction_digits;
             f.write_str(" minimum-fraction-digits=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.maximum_fraction_digits;
             f.write_str(" maximum-fraction-digits=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.minimum_significant_digits;
             f.write_str(" minimum-significant-digits=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.maximum_significant_digits;
             f.write_str(" maximum-significant-digits=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -4372,7 +4380,7 @@ pub enum SlIncludeMode {
     SameOrigin,
 }
 impl SlIncludeMode {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4405,7 +4413,7 @@ impl core::fmt::Display for SlInclude {
         {
             let value = &self.mode;
             f.write_str(" mode=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.allow_scripts {
@@ -4425,7 +4433,7 @@ pub enum SlIconButtonTarget {
     Top,
 }
 impl SlIconButtonTarget {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4482,7 +4490,7 @@ impl core::fmt::Display for SlIconButton {
         }
         if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.download {
@@ -4556,7 +4564,7 @@ impl core::fmt::Display for SlImageComparer {
         {
             let value = &self.position;
             f.write_str(" position=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -4697,7 +4705,7 @@ pub enum SlInputType {
     Url,
 }
 impl SlInputType {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4723,7 +4731,7 @@ pub enum SlInputSize {
     Large,
 }
 impl SlInputSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4744,12 +4752,12 @@ impl Default for SlInputMin {
         Self::Number(0.0)
     }
 }
-/// Writes the attribute value, HTML-attribute-escaped.
+/// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for SlInputMin {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Number(value) => write!(f, "{value}"),
-            Self::String(value) => write_escaped(f, value),
+            Self::Number(value) => f.write_str(&js_number(*value)),
+            Self::String(value) => f.write_str(value),
         }
     }
 }
@@ -4764,12 +4772,12 @@ impl Default for SlInputMax {
         Self::Number(0.0)
     }
 }
-/// Writes the attribute value, HTML-attribute-escaped.
+/// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for SlInputMax {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Number(value) => write!(f, "{value}"),
-            Self::String(value) => write_escaped(f, value),
+            Self::Number(value) => f.write_str(&js_number(*value)),
+            Self::String(value) => f.write_str(value),
         }
     }
 }
@@ -4785,11 +4793,11 @@ impl Default for SlInputStep {
         Self::Number(0.0)
     }
 }
-/// Writes the attribute value, HTML-attribute-escaped.
+/// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for SlInputStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Number(value) => write!(f, "{value}"),
+            Self::Number(value) => f.write_str(&js_number(*value)),
             Self::Any => f.write_str("any"),
         }
     }
@@ -4806,7 +4814,7 @@ pub enum SlInputAutocapitalize {
     Characters,
 }
 impl SlInputAutocapitalize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4827,7 +4835,7 @@ pub enum SlInputAutocorrect {
     On,
 }
 impl SlInputAutocorrect {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4849,7 +4857,7 @@ pub enum SlInputEnterkeyhint {
     Send,
 }
 impl SlInputEnterkeyhint {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4878,7 +4886,7 @@ pub enum SlInputInputmode {
     Url,
 }
 impl SlInputInputmode {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4996,7 +5004,7 @@ impl core::fmt::Display for SlInput {
         {
             let value = &self.r#type;
             f.write_str(" type=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -5014,7 +5022,7 @@ impl core::fmt::Display for SlInput {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.filled {
@@ -5077,43 +5085,43 @@ impl core::fmt::Display for SlInput {
         {
             let value = &self.minlength;
             f.write_str(" minlength=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.maxlength;
             f.write_str(" maxlength=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.min;
             f.write_str(" min=\"")?;
-            write!(f, "{value}")?;
+            write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.step;
             f.write_str(" step=\"")?;
-            write!(f, "{value}")?;
+            write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.autocapitalize;
             f.write_str(" autocapitalize=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.autocorrect;
             f.write_str(" autocorrect=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -5128,7 +5136,7 @@ impl core::fmt::Display for SlInput {
         {
             let value = &self.enterkeyhint;
             f.write_str(" enterkeyhint=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.spellcheck {
@@ -5137,7 +5145,7 @@ impl core::fmt::Display for SlInput {
         {
             let value = &self.inputmode;
             f.write_str(" inputmode=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -5444,7 +5452,7 @@ pub enum SlMenuItemType {
     Checkbox,
 }
 impl SlMenuItemType {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5482,7 +5490,7 @@ impl core::fmt::Display for SlMenuItem {
         {
             let value = &self.r#type;
             f.write_str(" type=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.checked {
@@ -5781,7 +5789,7 @@ pub enum SlPopupPlacement {
     LeftEnd,
 }
 impl SlPopupPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5809,7 +5817,7 @@ pub enum SlPopupStrategy {
     Fixed,
 }
 impl SlPopupStrategy {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5830,7 +5838,7 @@ pub enum SlPopupArrowPlacement {
     Anchor,
 }
 impl SlPopupArrowPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5851,7 +5859,7 @@ pub enum SlPopupFlipFallbackStrategy {
     Initial,
 }
 impl SlPopupFlipFallbackStrategy {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5869,7 +5877,7 @@ pub enum SlPopupAutoSize {
     Both,
 }
 impl SlPopupAutoSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5888,7 +5896,7 @@ pub enum SlPopupSync {
     Both,
 }
 impl SlPopupSync {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5992,25 +6000,25 @@ impl core::fmt::Display for SlPopup {
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.strategy;
             f.write_str(" strategy=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.distance;
             f.write_str(" distance=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.skidding;
             f.write_str(" skidding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.arrow {
@@ -6019,13 +6027,13 @@ impl core::fmt::Display for SlPopup {
         {
             let value = &self.arrow_placement;
             f.write_str(" arrow-placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.arrow_padding;
             f.write_str(" arrow-padding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.flip {
@@ -6040,7 +6048,7 @@ impl core::fmt::Display for SlPopup {
         {
             let value = &self.flip_fallback_strategy;
             f.write_str(" flip-fallback-strategy=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -6052,7 +6060,7 @@ impl core::fmt::Display for SlPopup {
         {
             let value = &self.flip_padding;
             f.write_str(" flip-padding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.shift {
@@ -6067,19 +6075,19 @@ impl core::fmt::Display for SlPopup {
         {
             let value = &self.shift_padding;
             f.write_str(" shift-padding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.auto_size;
             f.write_str(" auto-size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.sync;
             f.write_str(" sync=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -6091,7 +6099,7 @@ impl core::fmt::Display for SlPopup {
         {
             let value = &self.auto_size_padding;
             f.write_str(" auto-size-padding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.hover_bridge {
@@ -6224,7 +6232,7 @@ impl core::fmt::Display for SlProgressBar {
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.indeterminate {
@@ -6344,7 +6352,7 @@ impl core::fmt::Display for SlProgressRing {
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -6482,7 +6490,7 @@ pub enum SlRadioSize {
     Large,
 }
 impl SlRadioSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -6515,7 +6523,7 @@ impl core::fmt::Display for SlRadio {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -6600,7 +6608,7 @@ pub enum SlQrCodeErrorCorrection {
     H,
 }
 impl SlQrCodeErrorCorrection {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -6646,7 +6654,7 @@ impl core::fmt::Display for SlQrCode {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -6664,13 +6672,13 @@ impl core::fmt::Display for SlQrCode {
         {
             let value = &self.radius;
             f.write_str(" radius=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.error_correction;
             f.write_str(" error-correction=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -6720,7 +6728,7 @@ pub enum SlRadioButtonSize {
     Large,
 }
 impl SlRadioButtonSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -6764,7 +6772,7 @@ impl core::fmt::Display for SlRadioButton {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.pill {
@@ -6873,7 +6881,7 @@ pub enum SlRadioGroupSize {
     Large,
 }
 impl SlRadioGroupSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -6940,7 +6948,7 @@ impl core::fmt::Display for SlRadioGroup {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -7070,7 +7078,7 @@ pub enum SlRangeTooltip {
     None,
 }
 impl SlRangeTooltip {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -7130,7 +7138,7 @@ impl core::fmt::Display for SlRange {
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -7151,25 +7159,25 @@ impl core::fmt::Display for SlRange {
         {
             let value = &self.min;
             f.write_str(" min=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.step;
             f.write_str(" step=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.tooltip;
             f.write_str(" tooltip=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -7389,19 +7397,19 @@ impl core::fmt::Display for SlRating {
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.precision;
             f.write_str(" precision=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.readonly {
@@ -7509,7 +7517,7 @@ pub enum SlRelativeTimeFormat {
     Narrow,
 }
 impl SlRelativeTimeFormat {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -7528,7 +7536,7 @@ pub enum SlRelativeTimeNumeric {
     Auto,
 }
 impl SlRelativeTimeNumeric {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -7564,13 +7572,13 @@ impl core::fmt::Display for SlRelativeTime {
         {
             let value = &self.format;
             f.write_str(" format=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.numeric;
             f.write_str(" numeric=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.sync {
@@ -7615,7 +7623,7 @@ pub enum SlSkeletonEffect {
     None,
 }
 impl SlSkeletonEffect {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -7636,7 +7644,7 @@ impl core::fmt::Display for SlSkeleton {
         {
             let value = &self.effect;
             f.write_str(" effect=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -7720,7 +7728,7 @@ pub enum SlSelectSize {
     Large,
 }
 impl SlSelectSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -7739,7 +7747,7 @@ pub enum SlSelectPlacement {
     Bottom,
 }
 impl SlSelectPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -7835,7 +7843,7 @@ impl core::fmt::Display for SlSelect {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -7850,7 +7858,7 @@ impl core::fmt::Display for SlSelect {
         {
             let value = &self.max_options_visible;
             f.write_str(" max-options-visible=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -7880,7 +7888,7 @@ impl core::fmt::Display for SlSelect {
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -8225,7 +8233,7 @@ pub enum SlSwitchSize {
     Large,
 }
 impl SlSwitchSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -8285,7 +8293,7 @@ impl core::fmt::Display for SlSwitch {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -8449,7 +8457,7 @@ pub enum SlSplitPanelPrimary {
     End,
 }
 impl SlSplitPanelPrimary {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -8495,13 +8503,13 @@ impl core::fmt::Display for SlSplitPanel {
         {
             let value = &self.position;
             f.write_str(" position=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.position_in_pixels;
             f.write_str(" position-in-pixels=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.vertical {
@@ -8512,7 +8520,7 @@ impl core::fmt::Display for SlSplitPanel {
         }
         if let Some(value) = &self.primary {
             f.write_str(" primary=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -8524,7 +8532,7 @@ impl core::fmt::Display for SlSplitPanel {
         {
             let value = &self.snap_threshold;
             f.write_str(" snap-threshold=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -8663,7 +8671,7 @@ pub enum SlTabGroupPlacement {
     End,
 }
 impl SlTabGroupPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -8683,7 +8691,7 @@ pub enum SlTabGroupActivation {
     Manual,
 }
 impl SlTabGroupActivation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -8714,13 +8722,13 @@ impl core::fmt::Display for SlTabGroup {
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.activation;
             f.write_str(" activation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.no_scroll_controls {
@@ -9057,7 +9065,7 @@ pub enum SlTextareaSize {
     Large,
 }
 impl SlTextareaSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9076,7 +9084,7 @@ pub enum SlTextareaResize {
     Auto,
 }
 impl SlTextareaResize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9098,7 +9106,7 @@ pub enum SlTextareaAutocapitalize {
     Characters,
 }
 impl SlTextareaAutocapitalize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9124,7 +9132,7 @@ pub enum SlTextareaEnterkeyhint {
     Send,
 }
 impl SlTextareaEnterkeyhint {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9153,7 +9161,7 @@ pub enum SlTextareaInputmode {
     Url,
 }
 impl SlTextareaInputmode {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9250,7 +9258,7 @@ impl core::fmt::Display for SlTextarea {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.filled {
@@ -9277,13 +9285,13 @@ impl core::fmt::Display for SlTextarea {
         {
             let value = &self.rows;
             f.write_str(" rows=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.resize;
             f.write_str(" resize=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -9304,19 +9312,19 @@ impl core::fmt::Display for SlTextarea {
         {
             let value = &self.minlength;
             f.write_str(" minlength=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.maxlength;
             f.write_str(" maxlength=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.autocapitalize;
             f.write_str(" autocapitalize=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -9337,7 +9345,7 @@ impl core::fmt::Display for SlTextarea {
         {
             let value = &self.enterkeyhint;
             f.write_str(" enterkeyhint=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.spellcheck {
@@ -9346,7 +9354,7 @@ impl core::fmt::Display for SlTextarea {
         {
             let value = &self.inputmode;
             f.write_str(" inputmode=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -9465,7 +9473,7 @@ pub enum SlTagVariant {
     Text,
 }
 impl SlTagVariant {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9487,7 +9495,7 @@ pub enum SlTagSize {
     Large,
 }
 impl SlTagSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9515,13 +9523,13 @@ impl core::fmt::Display for SlTag {
         {
             let value = &self.variant;
             f.write_str(" variant=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.pill {
@@ -9602,7 +9610,7 @@ pub enum SlTooltipPlacement {
     LeftEnd,
 }
 impl SlTooltipPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9661,7 +9669,7 @@ impl core::fmt::Display for SlTooltip {
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -9670,7 +9678,7 @@ impl core::fmt::Display for SlTooltip {
         {
             let value = &self.distance;
             f.write_str(" distance=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.open {
@@ -9679,7 +9687,7 @@ impl core::fmt::Display for SlTooltip {
         {
             let value = &self.skidding;
             f.write_str(" skidding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -9820,7 +9828,7 @@ pub enum SlTreeSelection {
     Leaf,
 }
 impl SlTreeSelection {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9849,7 +9857,7 @@ impl core::fmt::Display for SlTree {
         {
             let value = &self.selection;
             f.write_str(" selection=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -10666,6 +10674,7 @@ pub enum SlDialogEvent {
     SlHide,
     SlAfterHide,
     SlInitialFocus,
+    /// Detail: [`SlDialogSlRequestCloseDetail`].
     SlRequestClose,
 }
 impl SlDialogEvent {
@@ -10725,6 +10734,7 @@ pub enum SlDrawerEvent {
     SlHide,
     SlAfterHide,
     SlInitialFocus,
+    /// Detail: [`SlDrawerSlRequestCloseDetail`].
     SlRequestClose,
 }
 impl SlDrawerEvent {
@@ -10836,6 +10846,7 @@ impl SlInclude {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlIncludeEvent {
     SlLoad,
+    /// Detail: [`SlIncludeSlErrorDetail`].
     SlError,
 }
 impl SlIncludeEvent {
@@ -11205,6 +11216,7 @@ impl SlRating {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRatingEvent {
     SlChange,
+    /// Detail: [`SlRatingSlHoverDetail`].
     SlHover,
 }
 impl SlRatingEvent {
@@ -11422,7 +11434,9 @@ impl SlTabGroup {
 /// Events of [`SlTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabGroupEvent {
+    /// Detail: [`SlTabGroupSlTabShowDetail`].
     SlTabShow,
+    /// Detail: [`SlTabGroupSlTabHideDetail`].
     SlTabHide,
 }
 impl SlTabGroupEvent {
@@ -11695,4 +11709,16 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
         }
     }
     Ok(())
+}
+fn js_number(value: f64) -> String {
+    let magnitude = value.abs();
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else if value.is_infinite() {
+        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+    } else if magnitude > 0.0 && !(1e-6..1e21).contains(&magnitude) {
+        format!("{value:e}")
+    } else {
+        value.to_string()
+    }
 }

@@ -1,4 +1,32 @@
 //! Rust types from a Custom Elements Manifest.
+//!
+//! [`generate_with`] reads a `custom-elements.json` and returns a Rust module
+//! with a struct per element whose `Display` writes the element's HTML.
+//!
+//! ```
+//! let manifest = r#"{
+//!   "schemaVersion": "1.0.0",
+//!   "modules": [{
+//!     "kind": "javascript-module",
+//!     "path": "greet.js",
+//!     "declarations": [{
+//!       "kind": "class",
+//!       "name": "XGreet",
+//!       "tagName": "x-greet",
+//!       "customElement": true,
+//!       "attributes": [{ "name": "name", "type": { "text": "string" } }]
+//!     }]
+//!   }]
+//! }"#;
+//! let generated = sofi_core::generate_with(
+//!     manifest,
+//!     "greet.json",
+//!     &sofi_core::Options::default(),
+//! )?;
+//! assert!(generated.code.contains("pub struct XGreet"));
+//! assert!(generated.diagnostics.is_empty());
+//! # Ok::<(), sofi_core::Error>(())
+//! ```
 
 mod emit;
 mod ir;
@@ -13,13 +41,17 @@ pub enum Error {
     /// The manifest file could not be read.
     #[error("cannot read {}: {source}", path.display())]
     Read {
+        /// The manifest path.
         path: PathBuf,
+        /// Why reading failed.
         source: std::io::Error,
     },
     /// The output file could not be written.
     #[error("cannot write {}: {source}", path.display())]
     Write {
+        /// The output path.
         path: PathBuf,
+        /// Why writing failed.
         source: std::io::Error,
     },
     /// The manifest is not valid JSON of the expected shape.
@@ -61,15 +93,56 @@ pub struct Options<'a> {
     pub tags: &'a [String],
     /// Drop elements whose tag matches one of these `*` globs.
     pub exclude_tags: &'a [String],
+    /// What the generated module plugs into.
+    pub backend: Backend,
 }
 
-/// A later declaration of a tag that was already declared; it is skipped.
-#[derive(Debug)]
-pub struct Duplicate {
-    /// The tag name.
-    pub tag: String,
-    /// Module path of the skipped declaration.
-    pub module: String,
+/// What the generated module plugs into besides `Display`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Backend {
+    /// `Display` only; no dependencies.
+    #[default]
+    Core,
+    /// Also `maud::Render` for each element; needs the `maud` crate.
+    Maud,
+    /// Also a Dioxus component for each element; needs the `dioxus` crate.
+    Dioxus,
+    /// Also a `components` module of leptos components for client-side
+    /// rendering; needs `leptos`, `wasm-bindgen`, `js-sys` and `web-sys`.
+    Leptos,
+}
+
+/// Something the person running sofi should hear about; the code is still
+/// generated.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Diagnostic {
+    /// A later declaration of `tag` in `module`; it is skipped.
+    DuplicateTag {
+        /// The repeated tag.
+        tag: String,
+        /// The module path of the skipped declaration.
+        module: String,
+    },
+    /// An attribute, property or event of `tag` whose name cannot appear in
+    /// leptos `view!`; the component has no prop for it.
+    SkippedName {
+        /// The element's tag.
+        tag: String,
+        /// The skipped attribute, property or event name.
+        name: String,
+    },
+    /// A tag that is not a token sequence, so `backend` markup omits it.
+    InvalidTag {
+        /// The invalid tag.
+        tag: String,
+        /// The backend whose markup omits it.
+        backend: Backend,
+    },
+    /// Attributes and properties of the kept elements typed `Unknown`.
+    Unresolved {
+        /// How many there are.
+        count: usize,
+    },
 }
 
 /// The generated module and what the person running sofi should hear about.
@@ -77,10 +150,8 @@ pub struct Duplicate {
 pub struct Generated {
     /// The Rust module.
     pub code: String,
-    /// Skipped duplicate tags.
-    pub duplicates: Vec<Duplicate>,
-    /// Attributes and properties of the kept elements typed `Unknown`.
-    pub unknown: usize,
+    /// What went wrong without stopping generation.
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 /// [`generate`] with tag filters, returning diagnostics as data.
@@ -95,15 +166,15 @@ pub fn generate_with(
 ) -> Result<Generated, Error> {
     let manifest: manifest::Manifest = serde_json::from_str(manifest_json)?;
     let package = options.package.map(named::Package::new);
-    let mut duplicates = Vec::new();
-    let mut elements = ir::elements(&manifest, package.as_ref(), &mut duplicates);
+    let mut diagnostics = Vec::new();
+    let mut elements = ir::elements(&manifest, package.as_ref(), &mut diagnostics);
     elements.retain(|element| {
         let matches =
             |globs: &[String]| globs.iter().any(|glob| glob_match(glob, &element.tag));
         (options.tags.is_empty() || matches(options.tags))
             && !matches(options.exclude_tags)
     });
-    let unknown = elements
+    let count = elements
         .iter()
         .map(|element| {
             element
@@ -118,12 +189,12 @@ pub fn generate_with(
                     .count()
         })
         .sum();
-    let code = emit::file(&elements, source)?;
-    Ok(Generated {
-        code,
-        duplicates,
-        unknown,
-    })
+    if count > 0 {
+        diagnostics.push(Diagnostic::Unresolved { count });
+    }
+    emit::diagnostics(&elements, options.backend, &mut diagnostics);
+    let code = emit::file(&elements, source, options.backend)?;
+    Ok(Generated { code, diagnostics })
 }
 
 /// Whether `text` matches `glob`, where `*` stands for any run of characters.

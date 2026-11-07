@@ -139,12 +139,22 @@ pub(crate) enum Shape {
         members: Vec<Member>,
     },
     Array(Box<Shape>),
-    Tuple(Vec<Shape>),
+    /// Elements; optional ones only after the required ones.
+    Tuple(Vec<(Shape, Presence)>),
+    /// `[A, ...B[]]`, written spread out.
+    Rest {
+        first: Box<Shape>,
+        rest: Box<Shape>,
+    },
     /// Object type; `name` when declared as a named type.
     Object {
         name: Option<String>,
         fields: Vec<Field>,
+        /// Function members left out: they only exist in JS.
+        dropped: Vec<String>,
     },
+    /// `Record<K, V>` and index signatures, keys rendered as strings.
+    Map(Box<Shape>),
     /// `T | T[]`.
     OneOrMany(Box<Shape>),
 }
@@ -160,7 +170,11 @@ pub(crate) struct Field {
 /// One member of a [`Kind::Union`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Member {
-    StringLiteral(String),
+    /// String literal, and the TS enum member name when it has one.
+    StringLiteral {
+        value: String,
+        label: Option<String>,
+    },
     /// Number literal: its text, integers without `.0`, and the TS enum
     /// member name when it has one.
     NumberLiteral {
@@ -185,11 +199,11 @@ pub(crate) enum Slot {
 /// `attributes`, then attribute-reflecting `members`), then inherited ones
 /// from the superclass and mixins declared in the same manifest, parent-first;
 /// the first attribute of each name wins. Later declarations of a tag go to
-/// `duplicates`.
+/// `diagnostics`.
 pub(crate) fn elements(
     manifest: &Manifest,
     package: Option<&named::Package>,
-    duplicates: &mut Vec<crate::Duplicate>,
+    diagnostics: &mut Vec<crate::Diagnostic>,
 ) -> Vec<Element> {
     let index = Index::new(manifest, package);
     let mut tags = std::collections::HashSet::new();
@@ -206,7 +220,7 @@ pub(crate) fn elements(
         .filter_map(|(path, declaration)| {
             let tag = declaration.tag_name.clone()?;
             if !tags.insert(tag.clone()) {
-                duplicates.push(crate::Duplicate {
+                diagnostics.push(crate::Diagnostic::DuplicateTag {
                     tag,
                     module: path.to_owned(),
                 });
@@ -383,19 +397,17 @@ impl<'m> Index<'m> {
             None => Detail::None,
             Some(_) if text.is_empty() => Detail::None,
             // Shoelace and Web Awesome write the detail type alone.
-            Some(ty) => text
-                .strip_prefix("CustomEvent<")
-                .and_then(|rest| rest.strip_suffix('>'))
+            Some(ty) => custom_event_detail(text)
                 .or_else(|| {
                     let dom = text.ends_with("Event")
                         && text.chars().all(|c| c.is_ascii_alphanumeric());
-                    (!dom).then_some(text)
+                    (!dom).then(|| text.to_owned())
                 })
                 .and_then(|inner| {
                     let scope = self.package.map(|package| {
                         Scope::new(package, &package.entry(path), &ty.references)
                     });
-                    match parse_in(inner, scope.as_ref()).kind {
+                    match parse_in(&inner, scope.as_ref()).kind {
                         Kind::String => Some(Shape::String),
                         Kind::Number => Some(Shape::Number),
                         Kind::Boolean => Some(Shape::Boolean),
@@ -431,7 +443,7 @@ impl<'m> Index<'m> {
                 });
                 let kind = parse_in(&ty.text, scope.as_ref()).kind;
                 if let Kind::Unknown(unmodelled) = &kind
-                    && split_host(unmodelled).is_some()
+                    && split_host(unmodelled, scope.as_ref()).is_some()
                 {
                     Kind::Host(unmodelled.clone())
                 } else {
@@ -477,7 +489,7 @@ impl<'m> Index<'m> {
         let mut parsed = parse_in(&ty.text, scope.as_ref());
         let mut dropped = None;
         if matches!(parsed.kind, Kind::Unknown(_))
-            && let Some((Some(renderable), host)) = split_host(&ty.text)
+            && let Some((Some(renderable), host)) = split_host(&ty.text, scope.as_ref())
         {
             let kept = parse_in(&renderable, scope.as_ref());
             if !matches!(kept.kind, Kind::Unknown(_)) {
@@ -520,15 +532,62 @@ impl<'p> Scope<'p> {
         }
     }
 
-    fn lookup(&self, name: &str) -> Option<named::Resolved> {
-        let file = self
-            .references
+    /// The file to look `name` up in: its manifest reference, else this one.
+    fn file(&self, name: &str) -> PathBuf {
+        self.references
             .iter()
             .find(|reference| reference.name == name && reference.package.is_none())
             .and_then(|reference| reference.module.as_deref())
-            .map_or_else(|| self.file.clone(), |module| self.package.entry(module));
-        self.package.lookup(&file, name)
+            .map_or_else(|| self.file.clone(), |module| self.package.entry(module))
     }
+
+    fn lookup(&self, name: &str, arguments: &[String]) -> Option<named::Resolved> {
+        self.package.lookup(&self.file(name), name, arguments)
+    }
+
+    fn declares(&self, name: &str) -> bool {
+        self.package.declares(&self.file(name), name)
+    }
+}
+
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "any other type is not a `CustomEvent`"
+)]
+/// The detail type text of `CustomEvent<A>`, or `A | B` of
+/// `CustomEvent<A> | CustomEvent<B>`; `None` for anything else.
+fn custom_event_detail(text: &str) -> Option<String> {
+    use oxc_ast::ast::{TSType, TSTypeName};
+    with_type(text, |ty, source| {
+        let ty = unparen(ty);
+        let members: Vec<&TSType<'_>> = if let TSType::TSUnionType(union) = ty {
+            union.types.iter().collect()
+        } else {
+            vec![ty]
+        };
+        members
+            .iter()
+            .map(|member| match unparen(member) {
+                TSType::TSTypeReference(reference) => match (
+                    &reference.type_name,
+                    reference
+                        .type_arguments
+                        .as_ref()
+                        .map(|a| a.params.as_slice()),
+                ) {
+                    (TSTypeName::IdentifierReference(name), Some([detail]))
+                        if name.name == "CustomEvent" =>
+                    {
+                        Some(text_of(detail, source))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(|details| details.join(" | "))
+    })
+    .flatten()
 }
 
 fn first_line(description: Option<&str>) -> String {
@@ -617,7 +676,10 @@ fn with_type<R>(
 /// Splits a union with host-type members into the rest (`None` when nothing
 /// is left; `null` and `undefined` stay with the rest) and the host part,
 /// each as TS text; `None` when no member is a host type.
-fn split_host(text: &str) -> Option<(Option<String>, String)> {
+fn split_host(
+    text: &str,
+    scope: Option<&Scope<'_>>,
+) -> Option<(Option<String>, String)> {
     with_type(text, |ty, source| {
         let ty = unparen(ty);
         let members: Vec<&oxc_ast::ast::TSType<'_>> =
@@ -626,8 +688,9 @@ fn split_host(text: &str) -> Option<(Option<String>, String)> {
             } else {
                 vec![ty]
             };
-        let (host, rest): (Vec<_>, Vec<_>) =
-            members.into_iter().partition(|member| is_host(member));
+        let (host, rest): (Vec<_>, Vec<_>) = members
+            .into_iter()
+            .partition(|member| is_host(member, scope));
         let join = |types: &[&oxc_ast::ast::TSType<'_>]| {
             types
                 .iter()
@@ -645,16 +708,17 @@ fn split_host(text: &str) -> Option<(Option<String>, String)> {
 }
 
 /// Whether `ty` only exists in JS: DOM and built-in objects, promises,
-/// functions, and arrays of them.
+/// functions, and arrays of them. A name the package declares itself is not
+/// a host type.
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "every other type node is not a host type"
 )]
-fn is_host(ty: &oxc_ast::ast::TSType<'_>) -> bool {
+fn is_host(ty: &oxc_ast::ast::TSType<'_>, scope: Option<&Scope<'_>>) -> bool {
     use oxc_ast::ast::{TSType, TSTypeName};
     match unparen(ty) {
         TSType::TSFunctionType(_) | TSType::TSConstructorType(_) => true,
-        TSType::TSArrayType(array) => is_host(&array.element_type),
+        TSType::TSArrayType(array) => is_host(&array.element_type, scope),
         TSType::TSTypeReference(reference) => {
             let TSTypeName::IdentifierReference(name) = &reference.type_name else {
                 return false;
@@ -665,8 +729,11 @@ fn is_host(ty: &oxc_ast::ast::TSType<'_>) -> bool {
                 .flat_map(|arguments| &arguments.params)
                 .collect();
             let name = name.name.as_str();
+            if scope.is_some_and(|scope| scope.declares(name)) {
+                return false;
+            }
             match (name, arguments.as_slice()) {
-                ("Array" | "ReadonlyArray", [element]) => is_host(element),
+                ("Array" | "ReadonlyArray", [element]) => is_host(element, scope),
                 _ => {
                     matches!(
                         name,
@@ -707,8 +774,10 @@ fn lower(
         .filter(|member| !matches!(tree(member, source), Type::Null | Type::Undefined))
         .collect();
     let trees: Vec<Type> = rest.iter().map(|member| tree(member, source)).collect();
-    let resolved: Vec<Option<named::Resolved>> =
-        trees.iter().map(|member| resolve(member, scope)).collect();
+    let resolved: Vec<Option<named::Resolved>> = rest
+        .iter()
+        .map(|member| resolve(member, source, scope))
+        .collect();
     let presence = if rest.len() == members.len()
         && resolved
             .iter()
@@ -736,7 +805,7 @@ fn lower(
         ([Type::String], _) => Kind::String,
         ([Type::Number], _) => Kind::Number,
         ([Type::Boolean], _) => Kind::Boolean,
-        _ if !rest.is_empty() && rest.iter().all(|member| is_host(member)) => {
+        _ if !rest.is_empty() && rest.iter().all(|member| is_host(member, scope)) => {
             Kind::Host(
                 rest.iter()
                     .map(|member| text_of(*member, source))
@@ -764,13 +833,27 @@ fn lower(
     AttrType { kind, presence }
 }
 
-fn resolve(tree: &Type, scope: Option<&Scope<'_>>) -> Option<named::Resolved> {
-    match (tree, scope) {
-        (Type::Reference { name, arguments }, Some(scope)) if arguments.is_empty() => {
-            scope.lookup(name)
-        }
-        _ => None,
-    }
+/// The named type `ty` refers to, instantiated with its type arguments.
+fn resolve(
+    ty: &oxc_ast::ast::TSType<'_>,
+    source: &str,
+    scope: Option<&Scope<'_>>,
+) -> Option<named::Resolved> {
+    let (
+        Type::Reference { name, .. },
+        Some(scope),
+        oxc_ast::ast::TSType::TSTypeReference(reference),
+    ) = (tree(ty, source), scope, unparen(ty))
+    else {
+        return None;
+    };
+    let arguments: Vec<String> = reference
+        .type_arguments
+        .iter()
+        .flat_map(|arguments| &arguments.params)
+        .map(|argument| text_of(argument, source).to_owned())
+        .collect();
+    scope.lookup(&name, &arguments)
 }
 
 /// The JSON shape of union members `types`, null and undefined already
@@ -801,8 +884,10 @@ fn literal_union(
     scope: Option<&Scope<'_>>,
 ) -> Option<Shape> {
     let trees: Vec<Type> = types.iter().map(|member| tree(member, source)).collect();
-    let resolved: Vec<Option<named::Resolved>> =
-        trees.iter().map(|member| resolve(member, scope)).collect();
+    let resolved: Vec<Option<named::Resolved>> = types
+        .iter()
+        .map(|member| resolve(member, source, scope))
+        .collect();
     union(&trees, &resolved).map(|members| Shape::Union {
         name: None,
         members,
@@ -839,6 +924,7 @@ fn present<'b, 'a>(
     clippy::wildcard_enum_match_arm,
     reason = "type nodes without a JSON shape are not modelled"
 )]
+#[expect(clippy::too_many_lines, reason = "one arm per type node")]
 fn single_shape(
     ty: &oxc_ast::ast::TSType<'_>,
     source: &str,
@@ -860,18 +946,39 @@ fn single_shape(
             source,
             scope,
         )?))),
-        TSType::TSTupleType(tuple) => tuple
-            .element_types
-            .iter()
-            .map(|element| match element {
-                TSTupleElement::TSOptionalType(_) | TSTupleElement::TSRestType(_) => {
-                    None
-                }
-                other => single_shape(other.to_ts_type(), source, scope),
-            })
-            .collect::<Option<Vec<_>>>()
-            .filter(|elements| !elements.is_empty())
-            .map(Shape::Tuple),
+        TSType::TSTupleType(tuple) => match tuple.element_types.as_slice() {
+            [
+                TSTupleElement::TSOptionalType(_) | TSTupleElement::TSRestType(_),
+                TSTupleElement::TSRestType(_),
+            ] => None,
+            [first, TSTupleElement::TSRestType(rest)] => {
+                let Shape::Array(rest) =
+                    single_shape(&rest.type_annotation, source, scope)?
+                else {
+                    return None;
+                };
+                Some(Shape::Rest {
+                    first: Box::new(single_shape(first.to_ts_type(), source, scope)?),
+                    rest,
+                })
+            }
+            elements => elements
+                .iter()
+                .map(|element| match element {
+                    TSTupleElement::TSOptionalType(optional) => Some((
+                        single_shape(&optional.type_annotation, source, scope)?,
+                        Presence::Optional,
+                    )),
+                    TSTupleElement::TSRestType(_) => None,
+                    other => Some((
+                        single_shape(other.to_ts_type(), source, scope)?,
+                        Presence::Required,
+                    )),
+                })
+                .collect::<Option<Vec<_>>>()
+                .filter(|elements| !elements.is_empty())
+                .map(Shape::Tuple),
+        },
         TSType::TSTypeLiteral(literal) => object(&literal.members, source, scope),
         TSType::TSTypeReference(reference) => {
             let arguments: Vec<&TSType<'_>> = reference
@@ -887,8 +994,28 @@ fn single_shape(
                         element, source, scope,
                     )?)))
                 }
-                (_, []) => {
-                    let (alias, found) = resolve(&tree(ty, source), scope)?;
+                (TSTypeName::IdentifierReference(name), [key, value])
+                    if name.name == "Record" && is_key(key, source, scope) =>
+                {
+                    Some(Shape::Map(Box::new(single_shape(value, source, scope)?)))
+                }
+                (TSTypeName::IdentifierReference(name), [])
+                    if name.name == "String" =>
+                {
+                    Some(Shape::String)
+                }
+                (TSTypeName::IdentifierReference(name), [])
+                    if name.name == "Number" =>
+                {
+                    Some(Shape::Number)
+                }
+                (TSTypeName::IdentifierReference(name), [])
+                    if name.name == "Boolean" =>
+                {
+                    Some(Shape::Boolean)
+                }
+                _ => {
+                    let (alias, found) = resolve(ty, source, scope)?;
                     if found.presence == Presence::Optional {
                         return None;
                     }
@@ -908,8 +1035,32 @@ fn single_shape(
                         Kind::Host(_) | Kind::Unknown(_) => None,
                     }
                 }
-                _ => None,
             }
+        }
+        _ => None,
+    }
+}
+
+/// The key of a method or function-typed property, which cannot be
+/// serialized.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "other members are not functions"
+)]
+fn function_key<'b, 'a>(
+    member: &'b oxc_ast::ast::TSSignature<'a>,
+) -> Option<&'b oxc_ast::ast::PropertyKey<'a>> {
+    match member {
+        oxc_ast::ast::TSSignature::TSMethodSignature(method) => Some(&method.key),
+        oxc_ast::ast::TSSignature::TSPropertySignature(property)
+            if property.type_annotation.as_ref().is_some_and(|annotation| {
+                matches!(
+                    unparen(&annotation.type_annotation),
+                    oxc_ast::ast::TSType::TSFunctionType(_)
+                )
+            }) =>
+        {
+            Some(&property.key)
         }
         _ => None,
     }
@@ -925,8 +1076,29 @@ fn object(
     scope: Option<&Scope<'_>>,
 ) -> Option<Shape> {
     use oxc_ast::ast::{PropertyKey, TSSignature};
+    if let [TSSignature::TSIndexSignature(index)] = members {
+        if !is_key(
+            &index.parameter.type_annotation.type_annotation,
+            source,
+            scope,
+        ) {
+            return None;
+        }
+        return Some(Shape::Map(Box::new(single_shape(
+            &index.type_annotation.type_annotation,
+            source,
+            scope,
+        )?)));
+    }
+    // Functions cannot be serialized; the data members still can.
+    let dropped: Vec<String> = members
+        .iter()
+        .filter_map(function_key)
+        .map(|key| text_of(key, source).to_owned())
+        .collect();
     let fields = members
         .iter()
+        .filter(|member| function_key(member).is_none())
         .map(|member| {
             let TSSignature::TSPropertySignature(property) = member else {
                 return None;
@@ -952,7 +1124,26 @@ fn object(
             })
         })
         .collect::<Option<Vec<_>>>()?;
-    (!fields.is_empty()).then_some(Shape::Object { name: None, fields })
+    (!fields.is_empty()).then_some(Shape::Object {
+        name: None,
+        fields,
+        dropped,
+    })
+}
+
+/// Whether `ty` can key a JSON object: strings, numbers and their literals.
+fn is_key(
+    ty: &oxc_ast::ast::TSType<'_>,
+    source: &str,
+    scope: Option<&Scope<'_>>,
+) -> bool {
+    match single_shape(ty, source, scope) {
+        Some(Shape::String | Shape::Number) => true,
+        Some(Shape::Union { members, .. }) => !members
+            .iter()
+            .any(|member| matches!(member, Member::Boolean)),
+        _ => false,
+    }
 }
 
 /// Union members, with resolved names spliced in; `None` when any member is
@@ -969,7 +1160,10 @@ fn union(trees: &[Type], resolved: &[Option<named::Resolved>]) -> Option<Vec<Mem
                 Kind::Json(_) | Kind::Host(_) | Kind::Unknown(_) => return None,
             },
             (Type::StringLiteral(value), None) => {
-                vec![Member::StringLiteral(value.clone())]
+                vec![Member::StringLiteral {
+                    value: value.clone(),
+                    label: None,
+                }]
             }
             (Type::NumberLiteral(value), None) => {
                 vec![Member::NumberLiteral {
@@ -1003,11 +1197,20 @@ fn union(trees: &[Type], resolved: &[Option<named::Resolved>]) -> Option<Vec<Mem
     (!out.is_empty()).then_some(out)
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "other type nodes are their own unwrapped form"
+)]
 fn unparen<'b, 'a>(ty: &'b oxc_ast::ast::TSType<'a>) -> &'b oxc_ast::ast::TSType<'a> {
-    if let oxc_ast::ast::TSType::TSParenthesizedType(inner) = ty {
-        unparen(&inner.type_annotation)
-    } else {
-        ty
+    use oxc_ast::ast::{TSType, TSTypeOperatorOperator};
+    match ty {
+        TSType::TSParenthesizedType(inner) => unparen(&inner.type_annotation),
+        TSType::TSTypeOperatorType(operator)
+            if operator.operator == TSTypeOperatorOperator::Readonly =>
+        {
+            unparen(&operator.type_annotation)
+        }
+        _ => ty,
     }
 }
 
@@ -1052,7 +1255,11 @@ fn tree(ty: &oxc_ast::ast::TSType<'_>, source: &str) -> Type {
                 .map(|member| tree(member, source))
                 .collect(),
         ),
-        TSType::TSParenthesizedType(inner) => tree(&inner.type_annotation, source),
+        TSType::TSParenthesizedType(_) | TSType::TSTypeOperatorType(_)
+            if !std::ptr::eq(unparen(ty), ty) =>
+        {
+            tree(unparen(ty), source)
+        }
         TSType::TSArrayType(array) => {
             Type::Array(Box::new(tree(&array.element_type, source)))
         }
@@ -1080,11 +1287,26 @@ fn tree(ty: &oxc_ast::ast::TSType<'_>, source: &str) -> Type {
                 .collect();
             match (&reference.type_name, arguments.as_slice()) {
                 (TSTypeName::IdentifierReference(name), [_])
-                    if name.name == "Array" =>
+                    if name.name == "Array" || name.name == "ReadonlyArray" =>
                 {
                     Type::Array(Box::new(
                         arguments.into_iter().next().unwrap_or(Type::Undefined),
                     ))
+                }
+                (TSTypeName::IdentifierReference(name), [])
+                    if name.name == "String" =>
+                {
+                    Type::String
+                }
+                (TSTypeName::IdentifierReference(name), [])
+                    if name.name == "Number" =>
+                {
+                    Type::Number
+                }
+                (TSTypeName::IdentifierReference(name), [])
+                    if name.name == "Boolean" =>
+                {
+                    Type::Boolean
                 }
                 (name, _) => Type::Reference {
                     name: text_of(name, source).to_owned(),
@@ -1223,7 +1445,10 @@ mod tests {
             Kind::Union(
                 values
                     .iter()
-                    .map(|v| Member::StringLiteral((*v).to_owned()))
+                    .map(|v| Member::StringLiteral {
+                        value: (*v).to_owned(),
+                        label: None,
+                    })
                     .collect(),
             )
         };
@@ -1231,7 +1456,10 @@ mod tests {
             text: text.to_owned(),
             label: None,
         };
-        let s = |text: &str| Member::StringLiteral(text.to_owned());
+        let s = |text: &str| Member::StringLiteral {
+            value: text.to_owned(),
+            label: None,
+        };
         let unknown = |text: &str| Kind::Unknown(text.to_owned());
         let cases = [
             ("string", Kind::String, Presence::Required),
@@ -1284,6 +1512,9 @@ mod tests {
             ),
             ("'a' | Date", unknown("'a' | Date"), Presence::Required),
             ("undefined", unknown(""), Presence::Optional),
+            ("String", Kind::String, Presence::Required),
+            ("Number | undefined", Kind::Number, Presence::Optional),
+            ("Boolean", Kind::Boolean, Presence::Required),
             (
                 "string[] | undefined",
                 Kind::Json(Shape::Array(Box::new(Shape::String))),
@@ -1296,6 +1527,7 @@ mod tests {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one case per shape")]
     #[test]
     fn lowers_json_shapes() {
         let json = |shape: Shape| Kind::Json(shape);
@@ -1308,8 +1540,14 @@ mod tests {
         let literals = Shape::Union {
             name: None,
             members: vec![
-                Member::StringLiteral("a".to_owned()),
-                Member::StringLiteral("b".to_owned()),
+                Member::StringLiteral {
+                    value: "a".to_owned(),
+                    label: None,
+                },
+                Member::StringLiteral {
+                    value: "b".to_owned(),
+                    label: None,
+                },
             ],
         };
         let cases = [
@@ -1319,7 +1557,24 @@ mod tests {
             ("('a' | 'b')[]", json(array(literals.clone()))),
             (
                 "[string, number]",
-                json(Shape::Tuple(vec![Shape::String, Shape::Number])),
+                json(Shape::Tuple(vec![
+                    (Shape::String, Presence::Required),
+                    (Shape::Number, Presence::Required),
+                ])),
+            ),
+            (
+                "[string, number?]",
+                json(Shape::Tuple(vec![
+                    (Shape::String, Presence::Required),
+                    (Shape::Number, Presence::Optional),
+                ])),
+            ),
+            (
+                "[string, ...number[]]",
+                json(Shape::Rest {
+                    first: Box::new(Shape::String),
+                    rest: Box::new(Shape::Number),
+                }),
             ),
             (
                 "{ a: string; 'b-c'?: number; d: boolean | null }",
@@ -1330,6 +1585,7 @@ mod tests {
                         field("b-c", Shape::Number, Presence::Optional),
                         field("d", Shape::Boolean, Presence::Optional),
                     ],
+                    dropped: Vec::new(),
                 }),
             ),
             (
@@ -1340,6 +1596,7 @@ mod tests {
                         field("id", Shape::String, Presence::Required),
                         field("tags", array(literals), Presence::Optional),
                     ],
+                    dropped: Vec::new(),
                 })),
             ),
             (
@@ -1350,6 +1607,32 @@ mod tests {
                 "number[] | number",
                 json(Shape::OneOrMany(Box::new(Shape::Number))),
             ),
+            (
+                "Record<string, number>",
+                json(Shape::Map(Box::new(Shape::Number))),
+            ),
+            (
+                "Record<'a' | 'b', string>",
+                json(Shape::Map(Box::new(Shape::String))),
+            ),
+            (
+                "{ [key: string]: boolean }",
+                json(Shape::Map(Box::new(Shape::Boolean))),
+            ),
+            (
+                "{ [key: number]: string }",
+                json(Shape::Map(Box::new(Shape::String))),
+            ),
+            ("Boolean[]", json(array(Shape::Boolean))),
+            ("readonly string[]", json(array(Shape::String))),
+            (
+                "{ a: readonly number[] }",
+                json(Shape::Object {
+                    name: None,
+                    fields: vec![field("a", array(Shape::Number), Presence::Required)],
+                    dropped: Vec::new(),
+                }),
+            ),
             ("Element[]", Kind::Host("Element[]".to_owned())),
             ("() => void", Kind::Host("() => void".to_owned())),
             (
@@ -1358,7 +1641,18 @@ mod tests {
             ),
             ("Array<Date>", Kind::Host("Array<Date>".to_owned())),
             ("{ f(): void }", Kind::Unknown("{ f(): void }".to_owned())),
-            ("[string?]", Kind::Unknown("[string?]".to_owned())),
+            (
+                "{ a: string; f(): void; g?: () => void }",
+                json(Shape::Object {
+                    name: None,
+                    fields: vec![field("a", Shape::String, Presence::Required)],
+                    dropped: vec!["f".to_owned(), "g".to_owned()],
+                }),
+            ),
+            (
+                "[...string[], number]",
+                Kind::Unknown("[...string[], number]".to_owned()),
+            ),
             (
                 "string | number[]",
                 Kind::Unknown("string | number[]".to_owned()),

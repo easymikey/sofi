@@ -17,7 +17,7 @@ impl XDataPoint {
             out.push_str("\"x\":");
             let number: f64 = *value;
             if number.is_finite() {
-                out.push_str(&number.to_string());
+                out.push_str(&js_number(number));
             } else {
                 out.push_str("null");
             }
@@ -68,7 +68,7 @@ pub enum XDataItemsTags {
     B,
 }
 impl XDataItemsTags {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -120,6 +120,50 @@ impl XDataItems {
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
+pub struct XDataList {
+    pub first: String,
+    pub rest: Vec<f64>,
+}
+impl XDataList {
+    fn write_json(&self, out: &mut String) {
+        out.push('[');
+        {
+            let value = &self.first;
+            write_json_str(out, value);
+        }
+        for value in &self.rest {
+            out.push(',');
+            let number: f64 = *value;
+            if number.is_finite() {
+                out.push_str(&js_number(number));
+            } else {
+                out.push_str("null");
+            }
+        }
+        out.push(']');
+    }
+}
+/// Leaves out the function members `run`, `done`: they only exist in JS.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct XDataJob {
+    pub id: String,
+}
+impl XDataJob {
+    fn write_json(&self, out: &mut String) {
+        out.push('{');
+        let start = out.len();
+        {
+            let value = &self.id;
+            if out.len() > start {
+                out.push(',');
+            }
+            out.push_str("\"id\":");
+            write_json_str(out, value);
+        }
+        out.push('}');
+    }
+}
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct XData {
     pub tags: Vec<String>,
     pub pair: (String, f64),
@@ -128,6 +172,9 @@ pub struct XData {
     pub items: Vec<XDataItems>,
     /// Manifest type: `Element[]`.
     pub nodes: String,
+    pub range: (f64, Option<f64>, Option<String>),
+    pub list: XDataList,
+    pub job: XDataJob,
 }
 impl core::fmt::Display for XData {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -161,7 +208,7 @@ impl core::fmt::Display for XData {
                 let value_1 = &value.1;
                 let number: f64 = *value_1;
                 if number.is_finite() {
-                    out.push_str(&number.to_string());
+                    out.push_str(&js_number(number));
                 } else {
                     out.push_str("null");
                 }
@@ -206,6 +253,61 @@ impl core::fmt::Display for XData {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        {
+            let value = &self.range;
+            f.write_str(" range=\"")?;
+            let out = &mut String::new();
+            out.push('[');
+            {
+                let value_0 = &value.0;
+                let number: f64 = *value_0;
+                if number.is_finite() {
+                    out.push_str(&js_number(number));
+                } else {
+                    out.push_str("null");
+                }
+            }
+            let mut end = out.len();
+            out.push(',');
+            if let Some(value_1) = &value.1 {
+                let number: f64 = *value_1;
+                if number.is_finite() {
+                    out.push_str(&js_number(number));
+                } else {
+                    out.push_str("null");
+                }
+                end = out.len();
+            } else {
+                out.push_str("null");
+            }
+            out.push(',');
+            if let Some(value_2) = &value.2 {
+                write_json_str(out, value_2);
+                end = out.len();
+            } else {
+                out.push_str("null");
+            }
+            out.truncate(end);
+            out.push(']');
+            write_escaped(f, out)?;
+            f.write_str("\"")?;
+        }
+        {
+            let value = &self.list;
+            f.write_str(" list=\"")?;
+            let out = &mut String::new();
+            value.write_json(out);
+            write_escaped(f, out)?;
+            f.write_str("\"")?;
+        }
+        {
+            let value = &self.job;
+            f.write_str(" job=\"")?;
+            let out = &mut String::new();
+            value.write_json(out);
+            write_escaped(f, out)?;
+            f.write_str("\"")?;
+        }
         f.write_str(">")?;
         f.write_str("</x-data>")
     }
@@ -242,4 +344,16 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
         }
     }
     Ok(())
+}
+fn js_number(value: f64) -> String {
+    let magnitude = value.abs();
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else if value.is_infinite() {
+        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+    } else if magnitude > 0.0 && !(1e-6..1e21).contains(&magnitude) {
+        format!("{value:e}")
+    } else {
+        value.to_string()
+    }
 }

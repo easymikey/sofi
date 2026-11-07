@@ -10,6 +10,7 @@ authors.workspace = true
 keywords = ["custom-elements", "web-components", "codegen"]
 categories = ["development-tools"]
 description = "Rust types from a Custom Elements Manifest"
+include = ["src/**/*.rs", "Cargo.toml"]
 
 [dependencies]
 heck.workspace = true
@@ -28,6 +29,10 @@ thiserror.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+maud = "=0.27.0"
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints]
 workspace = true

@@ -16,7 +16,10 @@
             { "name": "point", "type": { "text": "{ x: number; label?: string } | undefined" } },
             { "name": "value", "type": { "text": "string | string[]" } },
             { "name": "items", "type": { "text": "Array<{ id: string; tags?: ('a' | 'b')[] }>" } },
-            { "name": "nodes", "type": { "text": "Element[]" } }
+            { "name": "nodes", "type": { "text": "Element[]" } },
+            { "name": "range", "type": { "text": "[number, number?, string?]" } },
+            { "name": "list", "type": { "text": "[string, ...number[]]" } },
+            { "name": "job", "type": { "text": "{ id: string; run(): void; done: () => void }" } }
           ]
         }
       ]

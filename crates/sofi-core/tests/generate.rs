@@ -1,3 +1,7 @@
+#![expect(
+    missing_docs,
+    reason = "the included generated modules carry only upstream docs"
+)]
 //! Generated source for the button fixture: snapshot, freshness and rendering.
 
 #[path = "generated/button.rs"] pub mod button;
@@ -59,7 +63,16 @@ fn renders_html() {
          type=\"button\" size=\"1\" step=\"0\"></sl-button>"
     );
     assert_eq!(SlButtonVariant::V2x.as_str(), "2x");
-    assert_eq!(SlButtonTarget::Top.to_string(), "&quot;top&quot;");
+    assert_eq!(SlButtonTarget::Top.to_string(), "\"top\"");
     assert_eq!(SlButtonStep::Any.to_string(), "any");
     assert_eq!(SlButtonStep::Number(3.0).to_string(), "3");
+    assert_eq!(SlButtonStep::Number(1e21).to_string(), "1e21");
+    assert_eq!(SlButtonStep::Number(1e-7).to_string(), "1e-7");
+    assert_eq!(SlButtonStep::Number(0.1).to_string(), "0.1");
+    assert_eq!(SlButtonStep::Number(f64::NAN).to_string(), "NaN");
+    assert_eq!(SlButtonStep::Number(f64::INFINITY).to_string(), "Infinity");
+    assert_eq!(
+        SlButtonStep::Number(f64::NEG_INFINITY).to_string(),
+        "-Infinity"
+    );
 }

@@ -1,5 +1,6 @@
 ---
 source: crates/sofi-core/tests/real.rs
+assertion_line: 101
 expression: report
 ---
 attributes: 357
@@ -20,8 +21,8 @@ host: 72
 unknown: 35
 
 events: 113
-detail: 4
-host: 7
+detail: 6
+host: 5
 none: 102
 
 slots: 107

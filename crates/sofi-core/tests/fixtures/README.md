@@ -10,3 +10,5 @@
 - `webawesome/`: `.d.ts` files from `dist/` of `@awesome.me/webawesome` 3.14.0 (MIT), same tarball as `webawesome-3.14.0.json`. Pass `--package tests/fixtures/webawesome`.
 - `names.json` and `names/`: hand-written sample for awkward names. Pass `--package tests/fixtures/names`.
 - `css.json`: hand-written sample for slots, CSS parts, custom properties and states.
+
+Run `just regen` from the repo root to regenerate every checked-in file in `tests/generated/` (`scripts/regen.sh` lists each fixture with its flags).

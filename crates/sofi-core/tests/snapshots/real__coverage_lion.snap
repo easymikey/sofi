@@ -3,22 +3,18 @@ source: crates/sofi-core/tests/real.rs
 expression: report
 ---
 attributes: 182
-mapped: 160
-unknown: 22
+mapped: 168
+unknown: 14
 
-   4  RegionCode[]
    2  AwesomePhoneNumber
    2  CurrencyCode[]
    2  InputFile[]
-   2  PhoneNumberFormat
    2  array
-   1  Boolean
    1  LionOption
    1  LionSelectRich
    1  LitHTMLRenderable
    1  ScopedElementsMap
    1  UploadResponse[]
-   1  {[key: number]: string}
    1  {[key: string]: any}
 
 properties: 135

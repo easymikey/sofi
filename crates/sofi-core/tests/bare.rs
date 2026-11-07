@@ -1,3 +1,7 @@
+#![expect(
+    missing_docs,
+    reason = "the included generated modules carry only upstream docs"
+)]
 //! A manifest without attributes: the generated file still compiles.
 
 #[path = "generated/bare.rs"] pub mod bare;

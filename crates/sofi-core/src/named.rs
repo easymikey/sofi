@@ -30,20 +30,34 @@ impl std::fmt::Debug for Package {
 #[derive(Debug, Default)]
 struct Module {
     names: HashMap<String, Definition>,
+    /// Every type, interface, enum and class name the file declares, modelled
+    /// or not.
+    declared: HashSet<String>,
     /// Specifiers of `export * from`.
     stars: Vec<String>,
 }
 
 #[derive(Debug)]
 enum Definition {
-    /// Non-generic alias; holds the aliased type text.
-    Alias(String),
+    /// Alias or interface body: its type parameters and the aliased type
+    /// text.
+    Alias {
+        params: Vec<Param>,
+        text: String,
+    },
     Enum(Vec<Member>),
     /// `import { name } from`, `export { name } from`, `import('from').name`.
     Import {
         from: String,
         name: String,
     },
+}
+
+/// A type parameter and the text of its default, if any.
+#[derive(Debug)]
+struct Param {
+    name: String,
+    default: Option<String>,
 }
 
 /// A named type found in the package: its declared name and lowered type.
@@ -72,28 +86,49 @@ impl Package {
         self.root.join(module).with_extension("d.ts")
     }
 
-    /// Looks `name` up in `file`, following imports and re-exports.
-    pub(crate) fn lookup(&self, file: &Path, name: &str) -> Option<Resolved> {
+    /// Looks `name` instantiated with `arguments` (TS type text) up in
+    /// `file`, following imports and re-exports.
+    pub(crate) fn lookup(
+        &self,
+        file: &Path,
+        name: &str,
+        arguments: &[String],
+    ) -> Option<Resolved> {
         let key = (file.to_path_buf(), name.to_owned());
-        if !self.active.borrow_mut().insert(key.clone()) {
+        if self.too_deep(file) || !self.active.borrow_mut().insert(key.clone()) {
             return None;
         }
-        let found = self.find(file, name);
+        let found = self.find(file, name, arguments);
         self.active.borrow_mut().remove(&key);
         found
     }
 
-    fn find(&self, file: &Path, name: &str) -> Option<Resolved> {
+    fn find(&self, file: &Path, name: &str, arguments: &[String]) -> Option<Resolved> {
         let module = self.module(file);
         match module.names.get(name) {
-            Some(Definition::Alias(text)) => {
-                let mut ty = ir::parse_in(text, Some(&ir::Scope::new(self, file, &[])));
-                if let Kind::Json(Shape::Object { name: object, .. }) = &mut ty.kind {
-                    object.get_or_insert_with(|| name.to_owned());
+            Some(Definition::Alias { params, text }) => {
+                let filled = params
+                    .iter()
+                    .enumerate()
+                    .map(|(index, param)| {
+                        arguments.get(index).or(param.default.as_ref()).cloned()
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                if arguments.len() > params.len() {
+                    return None;
                 }
-                (!matches!(ty.kind, Kind::Unknown(_))).then(|| (name.to_owned(), ty))
+                let names: Vec<String> =
+                    params.iter().map(|param| param.name.clone()).collect();
+                let text = substitute(text, &names, &filled);
+                let name = instance_name(name, arguments);
+                let mut ty =
+                    ir::parse_in(&text, Some(&ir::Scope::new(self, file, &[])));
+                if let Kind::Json(Shape::Object { name: object, .. }) = &mut ty.kind {
+                    object.get_or_insert_with(|| name.clone());
+                }
+                (!matches!(ty.kind, Kind::Unknown(_))).then_some((name, ty))
             }
-            Some(Definition::Enum(members)) => Some((
+            Some(Definition::Enum(members)) if arguments.is_empty() => Some((
                 name.to_owned(),
                 AttrType {
                     kind: Kind::Union(members.clone()),
@@ -103,14 +138,56 @@ impl Package {
             Some(Definition::Import {
                 from,
                 name: imported,
-            }) => self.lookup(&self.resolve(file, from)?, imported),
+            }) => self.lookup(&self.resolve(file, from)?, imported, arguments),
+            Some(Definition::Enum(_)) => None,
             None => module.stars.iter().find_map(|from| {
                 self.resolve(file, from)
-                    .and_then(|target| self.lookup(&target, name))
+                    .and_then(|target| self.lookup(&target, name, arguments))
             }),
         }
     }
 
+    /// Whether `name` is declared in `file` or what it imports and re-exports.
+    pub(crate) fn declares(&self, file: &Path, name: &str) -> bool {
+        let key = (file.to_path_buf(), name.to_owned());
+        if !self.active.borrow_mut().insert(key.clone()) {
+            return false;
+        }
+        let module = self.module(file);
+        let found = module.declared.contains(name)
+            || match module.names.get(name) {
+                Some(Definition::Import {
+                    from,
+                    name: imported,
+                }) => self
+                    .resolve(file, from)
+                    .is_some_and(|target| self.declares(&target, imported)),
+                Some(Definition::Alias { .. } | Definition::Enum(_)) => true,
+                None => module.stars.iter().any(|from| {
+                    self.resolve(file, from)
+                        .is_some_and(|target| self.declares(&target, name))
+                }),
+            };
+        self.active.borrow_mut().remove(&key);
+        found
+    }
+
+    /// Whether looking into `file` would enter a dependency package beyond
+    /// [`MAX_PACKAGE_DEPTH`] packages on the current lookup chain.
+    fn too_deep(&self, file: &Path) -> bool {
+        let Some(package) = dependency_root(file) else {
+            return false;
+        };
+        let active = self.active.borrow();
+        let packages: HashSet<&Path> = active
+            .iter()
+            .filter_map(|(entry, _)| dependency_root(entry))
+            .collect();
+        !packages.contains(package) && packages.len() >= MAX_PACKAGE_DEPTH
+    }
+
+    /// Resolves `specifier` from `file`, following dependency packages and
+    /// their own dependencies.
     fn resolve(&self, file: &Path, specifier: &str) -> Option<PathBuf> {
         self.resolver
             .resolve(file.parent()?, specifier)
@@ -134,6 +211,28 @@ impl Package {
     }
 }
 
+/// How many dependency packages one lookup chain may pass through.
+const MAX_PACKAGE_DEPTH: usize = 8;
+
+/// The `node_modules/<name>` (or `node_modules/@scope/name`) directory
+/// `file` lies in, if any.
+fn dependency_root(file: &Path) -> Option<&Path> {
+    let parts: Vec<_> = file.components().collect();
+    let at = parts
+        .iter()
+        .rposition(|part| part.as_os_str() == "node_modules")?;
+    let scoped = parts
+        .get(at + 1)?
+        .as_os_str()
+        .to_str()
+        .is_some_and(|name| name.starts_with('@'));
+    let mut root = file;
+    for _ in (at + usize::from(scoped) + 2)..parts.len() {
+        root = root.parent()?;
+    }
+    Some(root)
+}
+
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "statements and types that declare no named type are skipped"
@@ -146,6 +245,9 @@ fn parse(source: &str) -> Module {
             .parse();
     let mut module = Module::default();
     for statement in &parsed.program.body {
+        if let Some(name) = declared_name(statement) {
+            module.declared.insert(name);
+        }
         let found = match statement {
             Statement::TSTypeAliasDeclaration(alias) => alias_definition(alias, source),
             Statement::TSEnumDeclaration(declaration) => enum_definition(declaration),
@@ -205,6 +307,33 @@ fn parse(source: &str) -> Module {
     module
 }
 
+/// The type name `statement` declares, exported or not.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "statements that declare no type name are skipped"
+)]
+fn declared_name(statement: &oxc_ast::ast::Statement<'_>) -> Option<String> {
+    use oxc_ast::ast::{Declaration, Statement};
+    let declaration = match statement {
+        Statement::ExportDeclaration(export) => &export.declaration,
+        Statement::ExportDefaultDeclaration(_) => return None,
+        other => other.as_declaration()?,
+    };
+    match declaration {
+        Declaration::TSTypeAliasDeclaration(alias) => Some(alias.id.name.to_string()),
+        Declaration::TSInterfaceDeclaration(interface) => {
+            Some(interface.id.name.to_string())
+        }
+        Declaration::TSEnumDeclaration(declaration) => {
+            Some(declaration.id.name.to_string())
+        }
+        Declaration::ClassDeclaration(class) => {
+            class.id.as_ref().map(|id| id.name.to_string())
+        }
+        _ => None,
+    }
+}
+
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "statements and types that declare no named type are skipped"
@@ -214,16 +343,14 @@ fn alias_definition(
     source: &str,
 ) -> Option<(String, Definition)> {
     use oxc_ast::ast::{TSImportTypeQualifier, TSType};
-    if alias.type_parameters.is_some() {
-        return None;
-    }
+    let params = params(alias.type_parameters.as_deref(), source);
     let definition = match &alias.type_annotation {
         TSType::TSImportType(import) => {
             let Some(TSImportTypeQualifier::Identifier(name)) = &import.qualifier
             else {
                 return None;
             };
-            if import.type_arguments.is_some() {
+            if import.type_arguments.is_some() || !params.is_empty() {
                 return None;
             }
             Definition::Import {
@@ -231,33 +358,102 @@ fn alias_definition(
                 name: name.name.to_string(),
             }
         }
-        other => Definition::Alias(
-            oxc_span::GetSpan::span(other)
+        other => Definition::Alias {
+            params,
+            text: oxc_span::GetSpan::span(other)
                 .source_text(source)
                 .to_owned(),
-        ),
+        },
     };
     Some((alias.id.name.to_string(), definition))
 }
 
-/// An interface without type parameters or `extends`, as the text of its
-/// body, which reads as an object type.
+/// An interface without `extends`, as the text of its body, which reads as
+/// an object type.
 fn interface_definition(
     declaration: &oxc_ast::ast::TSInterfaceDeclaration<'_>,
     source: &str,
 ) -> Option<(String, Definition)> {
-    (declaration.type_parameters.is_none() && declaration.extends.is_empty()).then(
-        || {
-            (
-                declaration.id.name.to_string(),
-                Definition::Alias(
-                    oxc_span::GetSpan::span(&*declaration.body)
-                        .source_text(source)
-                        .to_owned(),
-                ),
-            )
-        },
-    )
+    declaration.extends.is_empty().then(|| {
+        (
+            declaration.id.name.to_string(),
+            Definition::Alias {
+                params: params(declaration.type_parameters.as_deref(), source),
+                text: oxc_span::GetSpan::span(&*declaration.body)
+                    .source_text(source)
+                    .to_owned(),
+            },
+        )
+    })
+}
+
+fn params(
+    declaration: Option<&oxc_ast::ast::TSTypeParameterDeclaration<'_>>,
+    source: &str,
+) -> Vec<Param> {
+    declaration
+        .iter()
+        .flat_map(|declaration| &declaration.params)
+        .map(|param| Param {
+            name: param.name.name.to_string(),
+            default: param.default.as_ref().map(|default| {
+                oxc_span::GetSpan::span(default)
+                    .source_text(source)
+                    .to_owned()
+            }),
+        })
+        .collect()
+}
+
+/// `text` with each type parameter name in `params` replaced by its
+/// argument. Member names (before `:` or `?:`) and qualified parts (after
+/// `.`) are left alone.
+fn substitute(text: &str, params: &[String], arguments: &[String]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) =
+        rest.find(|c: char| c.is_alphabetic() || c == '_' || c == '$')
+    {
+        let (before, word) = rest.split_at(start);
+        out.push_str(before);
+        let end = word
+            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+            .unwrap_or(word.len());
+        let (word, after) = word.split_at(end);
+        let next = after.trim_start();
+        let member = next.starts_with(':') || next.starts_with("?:");
+        let qualified = out.trim_end().ends_with('.');
+        match params
+            .iter()
+            .position(|param| param == word)
+            .and_then(|index| arguments.get(index))
+        {
+            Some(argument) if !member && !qualified => {
+                out.push('(');
+                out.push_str(argument);
+                out.push(')');
+            }
+            _ => out.push_str(word),
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `Box` with `number` → `BoxNumber`: the name of one instantiation.
+fn instance_name(name: &str, arguments: &[String]) -> String {
+    let mut out = name.to_owned();
+    for argument in arguments {
+        for word in argument.split(|c: char| !c.is_alphanumeric()) {
+            let mut chars = word.chars();
+            if let Some(first) = chars.next() {
+                out.extend(first.to_uppercase());
+                out.push_str(chars.as_str());
+            }
+        }
+    }
+    out
 }
 
 /// Members of a TS `enum` with literal or no initialisers, rendering the
@@ -272,7 +468,10 @@ fn enum_definition(
         let label = Some(member.id.static_name().display().to_string());
         match &member.initializer {
             Some(Expression::StringLiteral(value)) => {
-                members.push(Member::StringLiteral(value.value.display().to_string()));
+                members.push(Member::StringLiteral {
+                    value: value.value.display().to_string(),
+                    label,
+                });
             }
             Some(Expression::NumericLiteral(value)) => {
                 members.push(Member::NumberLiteral {
@@ -292,4 +491,59 @@ fn enum_definition(
         }
     }
     Some((declaration.id.name.to_string(), Definition::Enum(members)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A dependency's own types and its dependencies' types resolve.
+    #[test]
+    fn follows_dependency_packages_recursively() {
+        let package = Package::new(Path::new("tests/fixtures/lion/dist-types"));
+        let tel = package.entry("components/input-tel/src/LionInputTel.js");
+        assert!(package.lookup(&tel, "RegionCode", &[]).is_some());
+        let dependency = Path::new(
+            "tests/fixtures/lion/node_modules/awesome-phonenumber/index.d.ts",
+        );
+        assert!(package.lookup(dependency, "RegionCode", &[]).is_some());
+        assert!(package.lookup(dependency, "Deeper", &[]).is_some());
+    }
+
+    /// Two packages re-exporting each other end the lookup.
+    #[test]
+    fn package_cycle_terminates() {
+        let package = Package::new(Path::new("tests/fixtures/lion/dist-types"));
+        let cycle = Path::new("tests/fixtures/lion/node_modules/cycle-a/index.d.ts");
+        assert!(package.lookup(cycle, "Missing", &[]).is_none());
+        assert!(package.lookup(cycle, "Found", &[]).is_some());
+    }
+
+    /// `Defaulted` for `Defaulted<T = …>` takes the default.
+    #[test]
+    fn generic_defaults_fill_missing_arguments() {
+        let package = Package::new(Path::new("tests/fixtures/named"));
+        let file = Path::new("tests/fixtures/named/components/a.d.ts");
+        let found = package.lookup(file, "Defaulted", &[]);
+        assert!(
+            found.as_ref().is_some_and(|(name, ty)| name == "Defaulted"
+                && matches!(&ty.kind, Kind::Union(members) if members.len() == 2)),
+            "{found:?}"
+        );
+        assert!(package.lookup(file, "Choice", &[]).is_none());
+    }
+
+    #[test]
+    fn dependency_root_of_plain_and_scoped_packages() {
+        let root = |path: &str| dependency_root(Path::new(path)).map(Path::to_path_buf);
+        assert_eq!(
+            root("a/node_modules/b/c/d.d.ts"),
+            Some("a/node_modules/b".into())
+        );
+        assert_eq!(
+            root("a/node_modules/@s/b/d.d.ts"),
+            Some("a/node_modules/@s/b".into())
+        );
+        assert_eq!(root("a/b.d.ts"), None);
+    }
 }

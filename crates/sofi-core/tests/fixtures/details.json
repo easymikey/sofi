@@ -1,0 +1,16 @@
+{"modules": [
+  {"path": "details.js", "declarations": [
+    {"name": "Details", "customElement": true, "tagName": "x-details", "attributes": [{"name": "label", "type": {"text": "string"}}], "events": [
+      {"name": "x-nested", "type": {"text": "CustomEvent<{ item: { id: string; size?: number }; tags: string[]; done?: boolean }>"}},
+      {"name": "x-mode", "type": {"text": "CustomEvent<{ mode: 'on' | 'off'; level: 1 | 2.5 }>"}},
+      {"name": "x-record", "type": {"text": "CustomEvent<{ counts: Record<string, number> }>"}},
+      {"name": "x-text", "type": {"text": "CustomEvent<string>"}},
+      {"name": "x-number", "type": {"text": "CustomEvent<number>"}},
+      {"name": "x-list", "type": {"text": "CustomEvent<{ id: string }[]>"}},
+      {"name": "x-pair", "type": {"text": "CustomEvent<[string, number?]>"}},
+      {"name": "x-pick", "type": {"text": "CustomEvent<string | string[]>"}},
+      {"name": "x-choice", "type": {"text": "CustomEvent<'a' | 'b' | number>"}},
+      {"name": "x-map", "type": {"text": "CustomEvent<Record<string, { on: boolean }>>"}}
+    ]}
+  ]}
+]}

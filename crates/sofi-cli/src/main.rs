@@ -7,7 +7,7 @@ use std::{
 };
 
 use clap::{Parser, Subcommand};
-use sofi_core::Error;
+use sofi_core::{Diagnostic, Error};
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
@@ -44,10 +44,15 @@ struct Gen {
     /// Skip elements whose tag matches one of these `*` globs.
     #[arg(long, value_delimiter = ',')]
     exclude_tags: Vec<String>,
-    /// Write nothing; exit 1 listing outputs that differ from the generated
-    /// code.
+    /// Write nothing; exit 1 with a diff for outputs that differ from the
+    /// generated code.
     #[arg(long)]
     check: bool,
+    /// What the generated code plugs into: `maud` adds `maud::Render`,
+    /// `dioxus` a component per element, `leptos` a module of leptos
+    /// components.
+    #[arg(long, value_enum, default_value_t = Backend::Core)]
+    backend: Backend,
     /// Print no diagnostics.
     #[arg(short, long)]
     quiet: bool,
@@ -59,9 +64,9 @@ fn main() -> ExitCode {
     // dropped.
     match run(&Cli::parse(), &mut stderr) {
         Ok(Outcome::Clean) => ExitCode::SUCCESS,
-        Ok(Outcome::Drift(paths)) => {
-            for path in paths {
-                if writeln!(stderr, "{}", path.display()).is_err() {
+        Ok(Outcome::Drift(drifts)) => {
+            for drift in drifts {
+                if write_diff(&mut stderr, &drift).is_err() {
                     break;
                 }
             }
@@ -76,12 +81,43 @@ fn main() -> ExitCode {
     }
 }
 
+/// `sofi_core::Backend` as a command line value.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum Backend {
+    Core,
+    Maud,
+    Dioxus,
+    Leptos,
+}
+
 /// How a run ended without an error.
 #[derive(Debug)]
 enum Outcome {
     Clean,
     /// `--check` found these outputs out of date.
-    Drift(Vec<PathBuf>),
+    Drift(Vec<Drift>),
+}
+
+/// An output whose file differs from the freshly generated code.
+#[derive(Debug)]
+struct Drift {
+    path: PathBuf,
+    /// The file as it is, empty when missing.
+    old: String,
+    new: String,
+}
+
+/// The first 40 lines of the unified diff from the file to the fresh code.
+fn write_diff(out: &mut impl std::io::Write, drift: &Drift) -> std::io::Result<()> {
+    let path = drift.path.display().to_string();
+    let diff = similar::TextDiff::from_lines(&drift.old, &drift.new)
+        .unified_diff()
+        .header(&path, "generated")
+        .to_string();
+    for line in diff.lines().take(40) {
+        writeln!(out, "{line}")?;
+    }
+    Ok(())
 }
 
 /// An error of the run itself, before core is reached.
@@ -120,12 +156,28 @@ fn run(cli: &Cli, stderr: &mut impl std::io::Write) -> Result<Outcome, CliError>
             package: Some(&package),
             tags: &args.tags,
             exclude_tags: &args.exclude_tags,
+            backend: match args.backend {
+                Backend::Core => sofi_core::Backend::Core,
+                Backend::Maud => sofi_core::Backend::Maud,
+                Backend::Dioxus => sofi_core::Backend::Dioxus,
+                Backend::Leptos => sofi_core::Backend::Leptos,
+            },
         };
         let generated =
             sofi_core::generate_with(&json, &manifest.display().to_string(), &options)?;
         if !args.quiet {
             // A closed stderr only loses the notes, not the run.
             drop(report(stderr, manifest, &generated));
+            if let Some(problem) = package_json
+                .as_deref()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(text).err())
+            {
+                drop(writeln!(
+                    stderr,
+                    "sofi: warning: {}: {problem}",
+                    sibling_package_json(manifest).display()
+                ));
+            }
         }
         let output = if to_file {
             args.output.clone()
@@ -146,10 +198,14 @@ fn run(cli: &Cli, stderr: &mut impl std::io::Write) -> Result<Outcome, CliError>
     if args.check {
         let drift = outputs
             .into_iter()
-            .filter(|(_, path, code)| {
-                std::fs::read_to_string(path).ok().as_ref() != Some(code)
+            .filter_map(|(_, path, new)| {
+                let old = std::fs::read_to_string(&path).ok();
+                (old.as_ref() != Some(&new)).then(|| Drift {
+                    path,
+                    old: old.unwrap_or_default(),
+                    new,
+                })
             })
-            .map(|(_, path, _)| path)
             .collect::<Vec<_>>();
         return Ok(if drift.is_empty() {
             Outcome::Clean
@@ -182,22 +238,26 @@ fn report(
     manifest: &Path,
     generated: &sofi_core::Generated,
 ) -> std::io::Result<()> {
-    for duplicate in &generated.duplicates {
-        writeln!(
-            stderr,
-            "sofi: {}: duplicate tag <{}> in {}, keeping the first",
-            manifest.display(),
-            duplicate.tag,
-            duplicate.module
-        )?;
-    }
-    if generated.unknown > 0 {
-        writeln!(
-            stderr,
-            "sofi: {}: {} attributes and properties typed Unknown",
-            manifest.display(),
-            generated.unknown
-        )?;
+    let manifest = manifest.display();
+    for diagnostic in &generated.diagnostics {
+        match diagnostic {
+            Diagnostic::DuplicateTag { tag, module } => writeln!(
+                stderr,
+                "sofi: warning: {manifest}: duplicate tag <{tag}> in {module}, keeping the first"
+            ),
+            Diagnostic::SkippedName { tag, name } => writeln!(
+                stderr,
+                "sofi: warning: {manifest}: <{tag}> {name} is not a leptos markup name, no prop"
+            ),
+            Diagnostic::InvalidTag { tag, backend } => writeln!(
+                stderr,
+                "sofi: warning: {manifest}: <{tag}> is not a valid {backend:?} tag, no component markup"
+            ),
+            Diagnostic::Unresolved { count } => writeln!(
+                stderr,
+                "sofi: warning: {manifest}: {count} attributes and properties typed Unknown"
+            ),
+        }?;
     }
     Ok(())
 }

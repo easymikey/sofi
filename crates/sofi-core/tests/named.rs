@@ -25,6 +25,38 @@ fn cycles_and_unknown_names_stay_unknown() {
         .map_err(|error| error.to_string());
     assert_eq!(
         unknown,
-        Ok(vec![("Loop".to_owned(), 1), ("Missing".to_owned(), 1)])
+        Ok(vec![
+            ("Event | string".to_owned(), 1),
+            ("Loop".to_owned(), 1),
+            ("Missing".to_owned(), 1)
+        ])
+    );
+}
+
+/// `b.d.ts` declares its own `Event`, so `Event | string` is not narrowed to
+/// `string` by dropping a host part; it stays unmodelled.
+#[test]
+fn package_type_named_like_a_host_type_is_not_host() {
+    let unknown = sofi_core::type_coverage(FIXTURE, Some(PACKAGE.as_ref()))
+        .map(|coverage| coverage.unknown)
+        .map_err(|error| error.to_string());
+    assert!(
+        unknown
+            .as_ref()
+            .is_ok_and(|names| names.contains(&("Event | string".to_owned(), 1))),
+        "{unknown:?}"
+    );
+}
+
+#[test]
+fn generic_instances_are_lowered() {
+    let unknown = sofi_core::type_coverage(FIXTURE, Some(PACKAGE.as_ref()))
+        .map(|coverage| coverage.unknown)
+        .map_err(|error| error.to_string());
+    assert!(
+        unknown.as_ref().is_ok_and(|names| !names
+            .iter()
+            .any(|(name, _)| name.starts_with("Box") || name.starts_with("Choice"))),
+        "{unknown:?}"
     );
 }

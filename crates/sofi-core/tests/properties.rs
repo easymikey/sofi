@@ -1,3 +1,7 @@
+#![expect(
+    missing_docs,
+    reason = "the included generated modules carry only upstream docs"
+)]
 //! Properties without an attribute and host-typed attributes.
 
 #[path = "generated/properties.rs"] pub mod properties;

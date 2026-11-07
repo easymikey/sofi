@@ -26,12 +26,28 @@ pub enum XEventsSlSizeDetail {
     Large,
 }
 impl XEventsSlSizeDetail {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Small => "small",
             Self::Large => "large",
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum XEventsSlPickDetail {
+    #[default]
+    One,
+    Two,
+}
+impl XEventsSlPickDetail {
+    /// The raw attribute value; HTML output escapes it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::One => "one",
+            Self::Two => "two",
         }
     }
 }
@@ -86,6 +102,11 @@ impl XEvents {
             description: "",
         },
         Event {
+            name: "sl-pick",
+            ty: "CustomEvent<'one'> | CustomEvent<'two'>",
+            description: "",
+        },
+        Event {
             name: "sl-after-show",
             ty: "CustomEvent<Record<PropertyKey, never>>",
             description: "Inherited.",
@@ -96,11 +117,16 @@ impl XEvents {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XEventsEvent {
     SlBlur,
+    /// Detail: [`XEventsSlInputDetail`].
     SlInput,
+    /// Detail: [`ChangeDetail`].
     ChangeValue,
     SlClick,
     SlReady,
+    /// Detail: [`XEventsSlSizeDetail`].
     SlSize,
+    /// Detail: [`XEventsSlPickDetail`].
+    SlPick,
     SlAfterShow,
 }
 impl XEventsEvent {
@@ -114,6 +140,7 @@ impl XEventsEvent {
             Self::SlClick => "sl-click",
             Self::SlReady => "sl-ready",
             Self::SlSize => "sl-size",
+            Self::SlPick => "sl-pick",
             Self::SlAfterShow => "sl-after-show",
         }
     }

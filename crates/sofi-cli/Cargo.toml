@@ -10,6 +10,7 @@ authors.workspace = true
 keywords = ["custom-elements", "web-components", "codegen", "cli"]
 categories = ["command-line-utilities"]
 description = "Command line for sofi: Rust types from a Custom Elements Manifest"
+include = ["src/**/*.rs", "Cargo.toml"]
 
 [[bin]]
 name = "sofi"
@@ -19,6 +20,7 @@ path = "src/main.rs"
 sofi-core.workspace = true
 clap.workspace = true
 serde_json.workspace = true
+similar.workspace = true
 thiserror.workspace = true
 
 [lints]

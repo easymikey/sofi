@@ -894,13 +894,13 @@ impl core::fmt::Display for MdFilledField {
         {
             let value = &self.count;
             f.write_str(" count=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.has_start {
@@ -976,13 +976,13 @@ impl core::fmt::Display for MdOutlinedField {
         {
             let value = &self.count;
             f.write_str(" count=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.has_start {
@@ -1377,7 +1377,7 @@ impl core::fmt::Display for MdNavigationBar {
         {
             let value = &self.active_index;
             f.write_str(" active-index=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.hide_inactive_labels {
@@ -1751,13 +1751,13 @@ impl core::fmt::Display for MdMenu {
         {
             let value = &self.x_offset;
             f.write_str(" x-offset=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.y_offset;
             f.write_str(" y-offset=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.no_horizontal_flip {
@@ -1769,7 +1769,7 @@ impl core::fmt::Display for MdMenu {
         {
             let value = &self.typeahead_delay;
             f.write_str(" typeahead-delay=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -1869,13 +1869,13 @@ impl core::fmt::Display for MdSubMenu {
         {
             let value = &self.hover_open_delay;
             f.write_str(" hover-open-delay=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.hover_close_delay;
             f.write_str(" hover-close-delay=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.md_sub_menu {
@@ -1916,13 +1916,13 @@ impl core::fmt::Display for MdCircularProgress {
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.indeterminate {
@@ -1952,19 +1952,19 @@ impl core::fmt::Display for MdLinearProgress {
         {
             let value = &self.buffer;
             f.write_str(" buffer=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.indeterminate {
@@ -2111,7 +2111,7 @@ impl core::fmt::Display for MdFilledSelect {
         {
             let value = &self.typeahead_delay;
             f.write_str(" typeahead-delay=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.has_leading_icon {
@@ -2138,7 +2138,7 @@ impl core::fmt::Display for MdFilledSelect {
         {
             let value = &self.selected_index;
             f.write_str(" selected-index=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -2227,7 +2227,7 @@ impl core::fmt::Display for MdOutlinedSelect {
         {
             let value = &self.typeahead_delay;
             f.write_str(" typeahead-delay=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.has_leading_icon {
@@ -2254,7 +2254,7 @@ impl core::fmt::Display for MdOutlinedSelect {
         {
             let value = &self.selected_index;
             f.write_str(" selected-index=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -2365,31 +2365,31 @@ impl core::fmt::Display for MdSlider {
         {
             let value = &self.min;
             f.write_str(" min=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.value_start;
             f.write_str(" value-start=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.value_end;
             f.write_str(" value-end=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -2437,7 +2437,7 @@ impl core::fmt::Display for MdSlider {
         {
             let value = &self.step;
             f.write_str(" step=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.ticks {
@@ -2578,7 +2578,7 @@ impl core::fmt::Display for MdTabs {
         {
             let value = &self.active_tab_index;
             f.write_str(" active-tab-index=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.auto_activate {
@@ -2697,13 +2697,13 @@ impl core::fmt::Display for MdFilledTextField {
         {
             let value = &self.rows;
             f.write_str(" rows=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.cols;
             f.write_str(" cols=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -2721,7 +2721,7 @@ impl core::fmt::Display for MdFilledTextField {
         {
             let value = &self.maxlength;
             f.write_str(" maxlength=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -2733,7 +2733,7 @@ impl core::fmt::Display for MdFilledTextField {
         {
             let value = &self.minlength;
             f.write_str(" minlength=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.no_spinner {
@@ -2913,13 +2913,13 @@ impl core::fmt::Display for MdOutlinedTextField {
         {
             let value = &self.rows;
             f.write_str(" rows=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.cols;
             f.write_str(" cols=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -2937,7 +2937,7 @@ impl core::fmt::Display for MdOutlinedTextField {
         {
             let value = &self.maxlength;
             f.write_str(" maxlength=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -2949,7 +2949,7 @@ impl core::fmt::Display for MdOutlinedTextField {
         {
             let value = &self.minlength;
             f.write_str(" minlength=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.no_spinner {
@@ -3413,6 +3413,7 @@ impl MdNavigationDrawerModal {
 /// Events of [`MdNavigationDrawerModal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdNavigationDrawerModalEvent {
+    /// Detail: [`MdNavigationDrawerModalNavigationDrawerChangedDetail`].
     NavigationDrawerChanged,
 }
 impl MdNavigationDrawerModalEvent {
@@ -3437,6 +3438,7 @@ impl MdNavigationDrawer {
 /// Events of [`MdNavigationDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdNavigationDrawerEvent {
+    /// Detail: [`MdNavigationDrawerNavigationDrawerChangedDetail`].
     NavigationDrawerChanged,
 }
 impl MdNavigationDrawerEvent {
@@ -4025,4 +4027,16 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
         }
     }
     Ok(())
+}
+fn js_number(value: f64) -> String {
+    let magnitude = value.abs();
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else if value.is_infinite() {
+        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+    } else if magnitude > 0.0 && !(1e-6..1e21).contains(&magnitude) {
+        format!("{value:e}")
+    } else {
+        value.to_string()
+    }
 }

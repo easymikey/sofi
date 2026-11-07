@@ -1,3 +1,7 @@
+#![expect(
+    missing_docs,
+    reason = "the included generated modules carry only upstream docs"
+)]
 //! Own and inherited events with typed details.
 
 #[path = "generated/events.rs"] pub mod events;
@@ -8,6 +12,7 @@ use events::{
     XEvents,
     XEventsEvent,
     XEventsSlInputDetail,
+    XEventsSlPickDetail,
     XEventsSlSizeDetail,
 };
 
@@ -45,6 +50,7 @@ fn lists_events_and_detail_types() {
             event("sl-click", "MouseEvent", ""),
             event("sl-ready", "", ""),
             event("sl-size", "CustomEvent<'small' | 'large'>", ""),
+            event("sl-pick", "CustomEvent<'one'> | CustomEvent<'two'>", ""),
             event(
                 "sl-after-show",
                 "CustomEvent<Record<PropertyKey, never>>",
@@ -71,4 +77,5 @@ fn lists_events_and_detail_types() {
     };
     assert_eq!((input.checked, change.count), (Some(true), 1.0));
     assert_eq!(XEventsSlSizeDetail::Large.as_str(), "large");
+    assert_eq!(XEventsSlPickDetail::Two.as_str(), "two");
 }

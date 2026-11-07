@@ -1,8 +1,22 @@
+#![expect(
+    missing_docs,
+    reason = "the included generated modules carry only upstream docs"
+)]
 //! JSON-valued attributes: freshness and rendering.
 
-#[path = "generated/json.rs"] pub mod json;
+#[expect(clippy::too_many_lines, reason = "one attribute per JSON shape")]
+#[path = "generated/json.rs"]
+pub mod json;
 
-use json::{XData, XDataItems, XDataItemsTags, XDataPoint, XDataValue};
+use json::{
+    XData,
+    XDataItems,
+    XDataItemsTags,
+    XDataJob,
+    XDataList,
+    XDataPoint,
+    XDataValue,
+};
 
 const FIXTURE: &str = include_str!("fixtures/json.json");
 
@@ -34,6 +48,12 @@ fn renders_json_attributes() {
             },
         ],
         nodes: String::new(),
+        range: (1.0, None, Some("z".to_owned())),
+        list: XDataList {
+            first: "a".to_owned(),
+            rest: vec![1.0, 2.0],
+        },
+        job: XDataJob::default(),
     };
     assert_eq!(
         data.to_string(),
@@ -41,7 +61,9 @@ fn renders_json_attributes() {
          pair=\"[&quot;x&quot;,2]\" point=\"{&quot;x&quot;:null}\" \
          value=\"[&quot;m&quot;]\" \
          items=\"[{&quot;id&quot;:&quot;1&quot;,&quot;tags&quot;:[&quot;a&quot;,&quot;b&quot;]},{&quot;id&quot;:&quot;2&quot;}]\" \
-         nodes=\"\"></x-data>"
+         nodes=\"\" range=\"[1,null,&quot;z&quot;]\" \
+         list=\"[&quot;a&quot;,1,2]\" \
+         job=\"{&quot;id&quot;:&quot;&quot;}\"></x-data>"
     );
     let one = XData {
         point: Some(XDataPoint {
@@ -51,7 +73,18 @@ fn renders_json_attributes() {
         value: XDataValue::One("o".to_owned()),
         ..XData::default()
     };
+    assert!(
+        one.to_string()
+            .contains("range=\"[0]\" list=\"[&quot;&quot;]\"")
+    );
     assert!(one.to_string().contains(
         "point=\"{&quot;x&quot;:1.5,&quot;label&quot;:&quot;l&quot;}\" value=\"&quot;o&quot;\""
+    ));
+}
+
+#[test]
+fn names_dropped_function_members() {
+    assert!(include_str!("generated/json.rs").contains(
+        "/// Leaves out the function members `run`, `done`: they only exist in JS."
     ));
 }

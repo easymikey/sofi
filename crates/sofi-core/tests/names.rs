@@ -1,3 +1,7 @@
+#![expect(
+    missing_docs,
+    reason = "the included generated modules carry only upstream docs"
+)]
 //! Awkward names: the `names` fixture compiles, and no file repeats a type
 //! name.
 

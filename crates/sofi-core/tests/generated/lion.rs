@@ -25,6 +25,61 @@ pub struct Slot {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PhoneNumberFormat {
+    #[default]
+    National,
+    International,
+    E164,
+    Rfc3966,
+    Significant,
+}
+impl PhoneNumberFormat {
+    /// The raw attribute value; HTML output escapes it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::National => "national",
+            Self::International => "international",
+            Self::E164 => "e164",
+            Self::Rfc3966 => "rfc3966",
+            Self::Significant => "significant",
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RegionCode {
+    #[default]
+    De,
+    Fr,
+    Gb,
+    Nl,
+    Us,
+}
+impl RegionCode {
+    /// The raw attribute value; HTML output escapes it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::De => "DE",
+            Self::Fr => "FR",
+            Self::Gb => "GB",
+            Self::Nl => "NL",
+            Self::Us => "US",
+        }
+    }
+}
+impl RegionCode {
+    fn write_json(self, out: &mut String) {
+        match self {
+            Self::De => out.push_str("\"DE\""),
+            Self::Fr => out.push_str("\"FR\""),
+            Self::Gb => out.push_str("\"GB\""),
+            Self::Nl => out.push_str("\"NL\""),
+            Self::Us => out.push_str("\"US\""),
+        }
+    }
+}
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionAccordion {
     /// index number of the focused accordion
@@ -50,7 +105,7 @@ impl core::fmt::Display for LionAccordion {
         {
             let value = &self.focused_index;
             f.write_str(" focusedIndex=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -422,7 +477,7 @@ pub enum LionComboboxAutocomplete {
     Both,
 }
 impl LionComboboxAutocomplete {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -445,7 +500,7 @@ pub enum LionComboboxMatchMode {
     All,
 }
 impl LionComboboxMatchMode {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -491,13 +546,13 @@ impl core::fmt::Display for LionCombobox {
         {
             let value = &self.autocomplete;
             f.write_str(" autocomplete=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.match_mode;
             f.write_str(" match-mode=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.show_all_on_empty {
@@ -947,7 +1002,7 @@ impl core::fmt::Display for SbActionLogger {
         {
             let value = &self.log_counter;
             f.write_str(" __logCounter=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -1722,7 +1777,7 @@ impl core::fmt::Display for LionInputFile {
         {
             let value = &self.max_file_size;
             f.write_str(" max-file-size=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.enable_drop_zone {
@@ -1897,13 +1952,13 @@ impl core::fmt::Display for LionInputRange {
         {
             let value = &self.min;
             f.write_str(" min=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -1915,7 +1970,7 @@ impl core::fmt::Display for LionInputRange {
         {
             let value = &self.step;
             f.write_str(" step=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.no_min_max_labels {
@@ -1978,8 +2033,7 @@ pub struct LionInputStepper {
     pub min: f64,
     pub max: f64,
     /// The aria-valuetext attribute defines the human-readable text alternative of aria-valuenow.
-    /// Manifest type: `{[key: number]: string}`.
-    pub value_text_mapping: String,
+    pub value_text_mapping: std::collections::BTreeMap<String, String>,
     pub step: f64,
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
     /// the value of the input. The difference between disabled and readonly is that read-only
@@ -1997,25 +2051,36 @@ impl core::fmt::Display for LionInputStepper {
         {
             let value = &self.min;
             f.write_str(" min=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.value_text_mapping;
             f.write_str(" valueTextMapping=\"")?;
-            write_escaped(f, value)?;
+            let out = &mut String::new();
+            out.push('{');
+            for (index, (key, value_item)) in value.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_json_str(out, key);
+                out.push(':');
+                write_json_str(out, value_item);
+            }
+            out.push('}');
+            write_escaped(f, out)?;
             f.write_str("\"")?;
         }
         {
             let value = &self.step;
             f.write_str(" step=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.readonly {
@@ -2082,13 +2147,11 @@ impl LionInputStepper {
 pub struct LionInputTelDropdown {
     /// The regions that should be considered when international phone numbers are detected.
     /// (when not configured, all regions worldwide will be considered)
-    /// Manifest type: `RegionCode[]`.
-    pub allowed_regions: String,
+    pub allowed_regions: Vec<RegionCode>,
     /// Determines what the formatter output should look like.
     /// Formatting strategies as provided by google-libphonenumber
     /// See: https://www.npmjs.com/package/google-libphonenumber
-    /// Manifest type: `PhoneNumberFormat`.
-    pub format_strategy: String,
+    pub format_strategy: PhoneNumberFormat,
     /// Extra styling of the format strategy
     /// default | parentheses
     pub format_country_code_style: String,
@@ -2098,8 +2161,7 @@ pub struct LionInputTelDropdown {
     /// 3. locale: try to get the region from locale (`html[lang]` attribute)
     pub active_region: String,
     /// Regions that will be shown on top of the dropdown
-    /// Manifest type: `RegionCode[]`.
-    pub preferred_regions: String,
+    pub preferred_regions: Vec<RegionCode>,
     /// Manifest type: `AwesomePhoneNumber`.
     pub phone_util: Option<String>,
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
@@ -2118,13 +2180,22 @@ impl core::fmt::Display for LionInputTelDropdown {
         {
             let value = &self.allowed_regions;
             f.write_str(" allowedRegions=\"")?;
-            write_escaped(f, value)?;
+            let out = &mut String::new();
+            out.push('[');
+            for (index, value_item) in value.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                value_item.write_json(out);
+            }
+            out.push(']');
+            write_escaped(f, out)?;
             f.write_str("\"")?;
         }
         {
             let value = &self.format_strategy;
             f.write_str(" format-strategy=\"")?;
-            write_escaped(f, value)?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -2142,7 +2213,16 @@ impl core::fmt::Display for LionInputTelDropdown {
         {
             let value = &self.preferred_regions;
             f.write_str(" preferredRegions=\"")?;
-            write_escaped(f, value)?;
+            let out = &mut String::new();
+            out.push('[');
+            for (index, value_item) in value.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                value_item.write_json(out);
+            }
+            out.push(']');
+            write_escaped(f, out)?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.phone_util {
@@ -2203,13 +2283,11 @@ impl LionInputTelDropdown {
 pub struct LionInputTel {
     /// The regions that should be considered when international phone numbers are detected.
     /// (when not configured, all regions worldwide will be considered)
-    /// Manifest type: `RegionCode[]`.
-    pub allowed_regions: String,
+    pub allowed_regions: Vec<RegionCode>,
     /// Determines what the formatter output should look like.
     /// Formatting strategies as provided by google-libphonenumber
     /// See: https://www.npmjs.com/package/google-libphonenumber
-    /// Manifest type: `PhoneNumberFormat`.
-    pub format_strategy: String,
+    pub format_strategy: PhoneNumberFormat,
     /// Extra styling of the format strategy
     /// default | parentheses
     pub format_country_code_style: String,
@@ -2219,8 +2297,7 @@ pub struct LionInputTel {
     /// 3. locale: try to get the region from locale (`html[lang]` attribute)
     pub active_region: String,
     /// Regions that will be shown on top of the dropdown
-    /// Manifest type: `RegionCode[]`.
-    pub preferred_regions: String,
+    pub preferred_regions: Vec<RegionCode>,
     /// Manifest type: `AwesomePhoneNumber`.
     pub phone_util: Option<String>,
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
@@ -2239,13 +2316,22 @@ impl core::fmt::Display for LionInputTel {
         {
             let value = &self.allowed_regions;
             f.write_str(" allowedRegions=\"")?;
-            write_escaped(f, value)?;
+            let out = &mut String::new();
+            out.push('[');
+            for (index, value_item) in value.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                value_item.write_json(out);
+            }
+            out.push(']');
+            write_escaped(f, out)?;
             f.write_str("\"")?;
         }
         {
             let value = &self.format_strategy;
             f.write_str(" format-strategy=\"")?;
-            write_escaped(f, value)?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -2263,7 +2349,16 @@ impl core::fmt::Display for LionInputTel {
         {
             let value = &self.preferred_regions;
             f.write_str(" preferredRegions=\"")?;
-            write_escaped(f, value)?;
+            let out = &mut String::new();
+            out.push('[');
+            for (index, value_item) in value.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                value_item.write_json(out);
+            }
+            out.push(']');
+            write_escaped(f, out)?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.phone_util {
@@ -2411,7 +2506,7 @@ impl core::fmt::Display for LionOptions {
         {
             let value = &self.tabindex;
             f.write_str(" tabindex=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -2426,7 +2521,7 @@ pub enum LionMenuOpenableMode {
     Overlay,
 }
 impl LionMenuOpenableMode {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2453,7 +2548,7 @@ impl core::fmt::Display for LionMenu {
         {
             let value = &self.openable_mode;
             f.write_str(" openable-mode=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.bar {
@@ -2491,7 +2586,7 @@ pub enum LionItemType {
     Empty,
 }
 impl LionItemType {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2529,7 +2624,7 @@ impl core::fmt::Display for LionItem {
         {
             let value = &self.r#type;
             f.write_str(" type=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -2549,7 +2644,7 @@ pub enum LionMenuitemType {
     Empty,
 }
 impl LionMenuitemType {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2574,7 +2669,7 @@ impl core::fmt::Display for LionMenuitem {
         {
             let value = &self.r#type;
             f.write_str(" type=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -2593,13 +2688,13 @@ impl core::fmt::Display for LionPagination {
         {
             let value = &self.current;
             f.write_str(" current=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.count;
             f.write_str(" count=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -2620,19 +2715,19 @@ impl core::fmt::Display for LionProgressIndicator {
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.min;
             f.write_str(" min=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -2740,7 +2835,7 @@ pub enum LionFieldWithSelectInteractionMode {
     Auto,
 }
 impl LionFieldWithSelectInteractionMode {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2755,8 +2850,7 @@ impl LionFieldWithSelectInteractionMode {
 pub struct LionFieldWithSelect {
     /// When invoker has focus, up and down arrow keys changes active state of listbox,
     /// without opening overlay.
-    /// Manifest type: `Boolean`.
-    pub navigate_within_invoker: String,
+    pub navigate_within_invoker: bool,
     /// Aligns behavior for 'selectionFollowFocus' and 'navigateWithinInvoker' with
     /// platform. When 'auto' (default), platform is automatically detected
     pub interaction_mode: LionFieldWithSelectInteractionMode,
@@ -2768,16 +2862,13 @@ pub struct LionFieldWithSelect {
 impl core::fmt::Display for LionFieldWithSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-field-with-select")?;
-        {
-            let value = &self.navigate_within_invoker;
-            f.write_str(" navigate-within-invoker=\"")?;
-            write_escaped(f, value)?;
-            f.write_str("\"")?;
+        if self.navigate_within_invoker {
+            f.write_str(" navigate-within-invoker")?;
         }
         {
             let value = &self.interaction_mode;
             f.write_str(" interaction-mode=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.single_option {
@@ -2957,7 +3048,7 @@ impl core::fmt::Display for LionSteps {
         {
             let value = &self.current;
             f.write_str(" current=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -3092,7 +3183,7 @@ impl core::fmt::Display for LionTabs {
         {
             let value = &self.selected_index;
             f.write_str(" selected-index=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -3147,13 +3238,13 @@ impl core::fmt::Display for LionTextarea {
         {
             let value = &self.max_rows;
             f.write_str(" max-rows=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.rows;
             f.write_str(" rows=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.readonly {
@@ -3193,7 +3284,7 @@ pub enum LionTooltipInvokerRelation {
     Description,
 }
 impl LionTooltipInvokerRelation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3217,7 +3308,7 @@ impl core::fmt::Display for LionTooltip {
         {
             let value = &self.invoker_relation;
             f.write_str(" invoker-relation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.opened {
@@ -4297,6 +4388,27 @@ impl LionTooltipEvent {
         }
     }
 }
+fn write_json_str(out: &mut String, value: &str) {
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c < ' ' => {
+                out.push_str("\\u00");
+                let code = u32::from(c);
+                for digit in [code >> 4, code & 15] {
+                    out.push(char::from_digit(digit, 16).unwrap_or('0'));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {
@@ -4308,4 +4420,16 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
         }
     }
     Ok(())
+}
+fn js_number(value: f64) -> String {
+    let magnitude = value.abs();
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else if value.is_infinite() {
+        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+    } else if magnitude > 0.0 && !(1e-6..1e21).contains(&magnitude) {
+        format!("{value:e}")
+    } else {
+        value.to_string()
+    }
 }

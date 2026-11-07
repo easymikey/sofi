@@ -1,3 +1,7 @@
+#![expect(
+    missing_docs,
+    reason = "the included generated modules carry only upstream docs"
+)]
 //! Real component library manifests: generation, compilation and type coverage.
 
 use std::fmt::Write as _;

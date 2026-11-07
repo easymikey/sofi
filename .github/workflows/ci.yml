@@ -1,0 +1,44 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  gate:
+    name: fmt, typos, clippy, nextest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup toolchain install nightly-2026-10-30 --profile minimal --component rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: .bin
+      - run: cargo install cargo-run-bin --locked
+      - run: cargo bin just gate
+  frameworks:
+    name: check-${{ matrix.recipe }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: [leptos, dioxus]
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            crates/sofi-${{ matrix.recipe }}-check -> target
+          cache-directories: .bin
+      - run: cargo install cargo-run-bin --locked
+      - run: cargo bin just check-${{ matrix.recipe }}

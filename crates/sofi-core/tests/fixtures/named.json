@@ -7,12 +7,15 @@
       {"name": "align", "type": {"text": "Align"}},
       {"name": "level", "type": {"text": "Level"}},
       {"name": "loop", "type": {"text": "Loop"}},
-      {"name": "missing", "type": {"text": "Missing"}}
+      {"name": "missing", "type": {"text": "Missing"}},
+      {"name": "boxed", "type": {"text": "Box<number>"}},
+      {"name": "choice", "type": {"text": "Choice<'x'>"}}
     ]}
   ]},
   {"path": "components/b.js", "declarations": [
     {"name": "B", "customElement": true, "tagName": "x-b", "attributes": [
-      {"name": "size", "type": {"text": "Size"}}
+      {"name": "size", "type": {"text": "Size"}},
+      {"name": "pick", "type": {"text": "Event | string"}}
     ]}
   ]}
 ]}

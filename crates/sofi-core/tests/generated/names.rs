@@ -14,28 +14,12 @@ pub enum Size {
     Large,
 }
 impl Size {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Small => "small",
             Self::Large => "large",
-        }
-    }
-}
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum String2 {
-    #[default]
-    X,
-    Y,
-}
-impl String2 {
-    /// The attribute value, already HTML-attribute-escaped.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::X => "x",
-            Self::Y => "y",
         }
     }
 }
@@ -47,7 +31,7 @@ pub enum Level {
     Max,
 }
 impl Level {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -64,7 +48,7 @@ pub enum Size2 {
     Huge,
 }
 impl Size2 {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -99,7 +83,7 @@ impl XAData {
             out.push_str("\"foo_bar\":");
             let number: f64 = *value;
             if number.is_finite() {
-                out.push_str(&number.to_string());
+                out.push_str(&js_number(number));
             } else {
                 out.push_str("null");
             }
@@ -122,7 +106,7 @@ pub enum XAB2 {
     Off,
 }
 impl XAB2 {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -146,7 +130,7 @@ pub enum XAMode {
     V1,
 }
 impl XAMode {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -167,7 +151,7 @@ impl XAMode {
 pub struct XA {
     pub size: Size,
     pub b: XAB2,
-    pub word: String2,
+    pub word: String,
     pub level: Level,
     pub foo_bar: String,
     pub foo_bar_2: f64,
@@ -180,7 +164,7 @@ pub struct XA {
     pub r#gen: String,
     pub v1st: String,
     pub empty: String,
-    pub nave: String,
+    pub naive: String,
     pub children_2: String,
     pub mode: XAMode,
     pub data: XAData,
@@ -196,25 +180,25 @@ impl core::fmt::Display for XA {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.b;
             f.write_str(" b=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.word;
             f.write_str(" word=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value)?;
             f.write_str("\"")?;
         }
         {
             let value = &self.level;
             f.write_str(" level=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -226,7 +210,7 @@ impl core::fmt::Display for XA {
         {
             let value = &self.foo_bar_2;
             f.write_str(" foo-bar=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -284,7 +268,7 @@ impl core::fmt::Display for XA {
             f.write_str("\"")?;
         }
         {
-            let value = &self.nave;
+            let value = &self.naive;
             f.write_str(" naïve=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -298,7 +282,7 @@ impl core::fmt::Display for XA {
         {
             let value = &self.mode;
             f.write_str(" mode=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -344,7 +328,7 @@ impl core::fmt::Display for XAB {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -361,8 +345,8 @@ impl core::fmt::Display for X1 {
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct MyLment;
-impl core::fmt::Display for MyLment {
+pub struct MyElement;
+impl core::fmt::Display for MyElement {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<my-élément")?;
         f.write_str(">")?;
@@ -388,7 +372,7 @@ impl core::fmt::Display for XD {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         f.write_str(">")?;
@@ -427,4 +411,16 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
         }
     }
     Ok(())
+}
+fn js_number(value: f64) -> String {
+    let magnitude = value.abs();
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else if value.is_infinite() {
+        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+    } else if magnitude > 0.0 && !(1e-6..1e21).contains(&magnitude) {
+        format!("{value:e}")
+    } else {
+        value.to_string()
+    }
 }

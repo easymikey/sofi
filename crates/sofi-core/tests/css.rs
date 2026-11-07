@@ -1,3 +1,7 @@
+#![expect(
+    missing_docs,
+    reason = "the included generated modules carry only upstream docs"
+)]
 //! Own and inherited slots, CSS parts, custom properties and states.
 
 #[path = "generated/css.rs"] pub mod css;

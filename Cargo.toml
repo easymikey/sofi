@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Slow to build (dioxus, leptos); checked by `just check-dioxus` and
+# `just check-leptos`, not the gate.
+exclude = ["crates/sofi-dioxus-check", "crates/sofi-leptos-check"]
 
 [workspace.package]
 edition = "2024"
@@ -26,6 +29,7 @@ quote = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 syn = { version = "2", default-features = false, features = ["full", "parsing", "printing"] }
+similar = "2.7"
 thiserror = "2"
 
 [workspace.lints.rust]
@@ -43,6 +47,7 @@ unused_lifetimes = "deny"
 unused_qualifications = "deny"
 unused_unsafe = "deny"
 missing_debug_implementations = "deny"
+missing_docs = "warn"
 rust_2018_idioms = { level = "deny", priority = -1 }
 rust_2024_compatibility = { level = "deny", priority = -1 }
 

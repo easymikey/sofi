@@ -12,7 +12,8 @@
       {"name": "change:value", "type": {"text": "CustomEvent<ChangeDetail>", "references": [{"name": "ChangeDetail", "module": "components/x.js"}]}},
       {"name": "sl-click", "type": {"text": "MouseEvent"}},
       {"name": "sl-ready"},
-      {"name": "sl-size", "type": {"text": "CustomEvent<'small' | 'large'>"}}
+      {"name": "sl-size", "type": {"text": "CustomEvent<'small' | 'large'>"}},
+      {"name": "sl-pick", "type": {"text": "CustomEvent<'one'> | CustomEvent<'two'>"}}
     ]}
   ]}
 ]}

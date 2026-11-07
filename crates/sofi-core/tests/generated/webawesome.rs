@@ -57,7 +57,7 @@ pub enum IconCanvas {
     Roomy,
 }
 impl IconCanvas {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -91,7 +91,7 @@ pub enum IconAnimation {
     Jello,
 }
 impl IconAnimation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -124,7 +124,7 @@ pub enum WaKnownDateAppearance {
     FilledOutlined,
 }
 impl WaKnownDateAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -142,7 +142,7 @@ pub enum WaTimeInputHourFormat {
     V24,
 }
 impl WaTimeInputHourFormat {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -163,7 +163,7 @@ pub enum WaTimeInputPlacement {
     BottomEnd,
 }
 impl WaTimeInputPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -188,7 +188,7 @@ pub enum WaRatingWaHoverDetailPhase {
     End,
 }
 impl WaRatingWaHoverDetailPhase {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -203,6 +203,14 @@ pub struct WaRatingWaHoverDetail {
     pub phase: WaRatingWaHoverDetailPhase,
     pub value: f64,
 }
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WaTabGroupWaTabShowDetail {
+    pub name: String,
+}
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WaTabGroupWaTabHideDetail {
+    pub name: String,
+}
 /// Sets the flip direction of the icon along the 'x' (horizontal), 'y' (vertical), or 'both' axes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WaIconFlip {
@@ -212,7 +220,7 @@ pub enum WaIconFlip {
     Both,
 }
 impl WaIconFlip {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -283,7 +291,7 @@ impl core::fmt::Display for WaIcon {
         }
         if let Some(value) = &self.canvas {
             f.write_str(" canvas=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.auto_width {
@@ -312,17 +320,17 @@ impl core::fmt::Display for WaIcon {
         {
             let value = &self.rotate;
             f.write_str(" rotate=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.flip {
             f.write_str(" flip=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.animation {
             f.write_str(" animation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -1087,7 +1095,7 @@ pub enum WaStepVariant {
     Danger,
 }
 impl WaStepVariant {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -1108,7 +1116,7 @@ pub enum WaStepAttention {
     Bounce,
 }
 impl WaStepAttention {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -1174,13 +1182,13 @@ impl core::fmt::Display for WaStep {
         {
             let value = &self.variant;
             f.write_str(" variant=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.attention;
             f.write_str(" attention=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.with_description {
@@ -1413,7 +1421,7 @@ pub enum WaCheckboxSize {
     Large,
 }
 impl WaCheckboxSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -1474,7 +1482,7 @@ impl core::fmt::Display for WaCheckbox {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -1796,7 +1804,7 @@ impl core::fmt::Display for WaTreeItem {
         {
             let value = &self.tabindex;
             f.write_str(" tabindex=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -2188,7 +2196,7 @@ pub enum WaAccordionMode {
     Multiple,
 }
 impl WaAccordionMode {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2206,7 +2214,7 @@ pub enum WaAccordionIconPlacement {
     End,
 }
 impl WaAccordionIconPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2225,7 +2233,7 @@ pub enum WaAccordionAppearance {
     Plain,
 }
 impl WaAccordionAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2260,13 +2268,13 @@ impl core::fmt::Display for WaAccordion {
         {
             let value = &self.mode;
             f.write_str(" mode=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.icon_placement;
             f.write_str(" icon-placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -2278,7 +2286,7 @@ impl core::fmt::Display for WaAccordion {
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -2538,7 +2546,7 @@ impl core::fmt::Display for WaAnimation {
         {
             let value = &self.delay;
             f.write_str(" delay=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -2550,7 +2558,7 @@ impl core::fmt::Display for WaAnimation {
         {
             let value = &self.duration;
             f.write_str(" duration=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -2562,7 +2570,7 @@ impl core::fmt::Display for WaAnimation {
         {
             let value = &self.end_delay;
             f.write_str(" end-delay=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -2574,19 +2582,19 @@ impl core::fmt::Display for WaAnimation {
         {
             let value = &self.iterations;
             f.write_str(" iterations=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.iteration_start;
             f.write_str(" iteration-start=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.playback_rate;
             f.write_str(" playback-rate=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -2659,7 +2667,7 @@ pub enum WaAvatarLoading {
     Lazy,
 }
 impl WaAvatarLoading {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2677,7 +2685,7 @@ pub enum WaAvatarShape {
     Rounded,
 }
 impl WaAvatarShape {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2730,13 +2738,13 @@ impl core::fmt::Display for WaAvatar {
         {
             let value = &self.loading;
             f.write_str(" loading=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.shape;
             f.write_str(" shape=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -2855,7 +2863,7 @@ pub enum WaBadgeVariant {
     Danger,
 }
 impl WaBadgeVariant {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2877,7 +2885,7 @@ pub enum WaBadgeAppearance {
     FilledOutlined,
 }
 impl WaBadgeAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2897,7 +2905,7 @@ pub enum WaBadgeAttention {
     Bounce,
 }
 impl WaBadgeAttention {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2934,13 +2942,13 @@ impl core::fmt::Display for WaBadge {
         {
             let value = &self.variant;
             f.write_str(" variant=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.pill {
@@ -2949,7 +2957,7 @@ impl core::fmt::Display for WaBadge {
         {
             let value = &self.attention;
             f.write_str(" attention=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -3085,7 +3093,7 @@ pub enum WaBreadcrumbItemTarget {
     Top,
 }
 impl WaBreadcrumbItemTarget {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3129,7 +3137,7 @@ impl core::fmt::Display for WaBreadcrumbItem {
         }
         if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -3374,7 +3382,7 @@ pub enum WaButtonVariant {
     Danger,
 }
 impl WaButtonVariant {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3397,7 +3405,7 @@ pub enum WaButtonAppearance {
     Plain,
 }
 impl WaButtonAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3423,7 +3431,7 @@ pub enum WaButtonSize {
     Large,
 }
 impl WaButtonSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3448,7 +3456,7 @@ pub enum WaButtonType {
     Reset,
 }
 impl WaButtonType {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3468,7 +3476,7 @@ pub enum WaButtonTarget {
     Top,
 }
 impl WaButtonTarget {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3488,7 +3496,7 @@ pub enum WaButtonFormenctype {
     TextPlain,
 }
 impl WaButtonFormenctype {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3506,7 +3514,7 @@ pub enum WaButtonFormmethod {
     Get,
 }
 impl WaButtonFormmethod {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -3525,7 +3533,7 @@ pub enum WaButtonFormtarget {
     Top,
     String(String),
 }
-/// Writes the attribute value, HTML-attribute-escaped.
+/// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for WaButtonFormtarget {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -3533,7 +3541,7 @@ impl core::fmt::Display for WaButtonFormtarget {
             Self::Blank => f.write_str("_blank"),
             Self::Parent => f.write_str("_parent"),
             Self::Top => f.write_str("_top"),
-            Self::String(value) => write_escaped(f, value),
+            Self::String(value) => f.write_str(value),
         }
     }
 }
@@ -3611,19 +3619,19 @@ impl core::fmt::Display for WaButton {
         {
             let value = &self.variant;
             f.write_str(" variant=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.with_caret {
@@ -3647,7 +3655,7 @@ impl core::fmt::Display for WaButton {
         {
             let value = &self.r#type;
             f.write_str(" type=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.name {
@@ -3670,7 +3678,7 @@ impl core::fmt::Display for WaButton {
         {
             let value = &self.target;
             f.write_str(" target=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.rel {
@@ -3692,13 +3700,13 @@ impl core::fmt::Display for WaButton {
         {
             let value = &self.formenctype;
             f.write_str(" formenctype=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.formmethod;
             f.write_str(" formmethod=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.formnovalidate {
@@ -3707,7 +3715,7 @@ impl core::fmt::Display for WaButton {
         {
             let value = &self.formtarget;
             f.write_str(" formtarget=\"")?;
-            write!(f, "{value}")?;
+            write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.custom_error {
@@ -3970,7 +3978,7 @@ pub enum WaButtonGroupOrientation {
     Vertical,
 }
 impl WaButtonGroupOrientation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4003,7 +4011,7 @@ impl core::fmt::Display for WaButtonGroup {
         {
             let value = &self.orientation;
             f.write_str(" orientation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -4100,7 +4108,7 @@ pub enum WaCalloutVariant {
     Danger,
 }
 impl WaCalloutVariant {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4123,7 +4131,7 @@ pub enum WaCalloutAppearance {
     FilledOutlined,
 }
 impl WaCalloutAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4149,7 +4157,7 @@ pub enum WaCalloutSize {
     Large,
 }
 impl WaCalloutSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4186,19 +4194,19 @@ impl core::fmt::Display for WaCallout {
         {
             let value = &self.variant;
             f.write_str(" variant=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -4293,7 +4301,7 @@ pub enum WaCardAppearance {
     Plain,
 }
 impl WaCardAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4313,7 +4321,7 @@ pub enum WaCardOrientation {
     Vertical,
 }
 impl WaCardOrientation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4372,7 +4380,7 @@ impl core::fmt::Display for WaCard {
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.with_header {
@@ -4393,7 +4401,7 @@ impl core::fmt::Display for WaCard {
         {
             let value = &self.orientation;
             f.write_str(" orientation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -4561,7 +4569,7 @@ pub enum WaCarouselOrientation {
     Vertical,
 }
 impl WaCarouselOrientation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4613,13 +4621,13 @@ impl core::fmt::Display for WaCarousel {
         {
             let value = &self.slides;
             f.write_str(" slides=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.current_slide;
             f.write_str(" currentSlide=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.navigation {
@@ -4634,25 +4642,25 @@ impl core::fmt::Display for WaCarousel {
         {
             let value = &self.autoplay_interval;
             f.write_str(" autoplay-interval=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.slides_per_page;
             f.write_str(" slides-per-page=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.slides_per_move;
             f.write_str(" slides-per-move=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.orientation;
             f.write_str(" orientation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.mouse_dragging {
@@ -4871,7 +4879,7 @@ pub enum WaCheckboxGroupOrientation {
     Vertical,
 }
 impl WaCheckboxGroupOrientation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4894,7 +4902,7 @@ pub enum WaCheckboxGroupSize {
     Large,
 }
 impl WaCheckboxGroupSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -4959,13 +4967,13 @@ impl core::fmt::Display for WaCheckboxGroup {
         {
             let value = &self.orientation;
             f.write_str(" orientation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.required {
@@ -5117,7 +5125,7 @@ pub enum WaInputType {
     Url,
 }
 impl WaInputType {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5148,7 +5156,7 @@ pub enum WaInputSize {
     Large,
 }
 impl WaInputSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5172,7 +5180,7 @@ pub enum WaInputAppearance {
     FilledOutlined,
 }
 impl WaInputAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5193,12 +5201,12 @@ impl Default for WaInputMin {
         Self::Number(0.0)
     }
 }
-/// Writes the attribute value, HTML-attribute-escaped.
+/// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for WaInputMin {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Number(value) => write!(f, "{value}"),
-            Self::String(value) => write_escaped(f, value),
+            Self::Number(value) => f.write_str(&js_number(*value)),
+            Self::String(value) => f.write_str(value),
         }
     }
 }
@@ -5213,12 +5221,12 @@ impl Default for WaInputMax {
         Self::Number(0.0)
     }
 }
-/// Writes the attribute value, HTML-attribute-escaped.
+/// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for WaInputMax {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Number(value) => write!(f, "{value}"),
-            Self::String(value) => write_escaped(f, value),
+            Self::Number(value) => f.write_str(&js_number(*value)),
+            Self::String(value) => f.write_str(value),
         }
     }
 }
@@ -5234,11 +5242,11 @@ impl Default for WaInputStep {
         Self::Number(0.0)
     }
 }
-/// Writes the attribute value, HTML-attribute-escaped.
+/// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for WaInputStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Number(value) => write!(f, "{value}"),
+            Self::Number(value) => f.write_str(&js_number(*value)),
             Self::Any => f.write_str("any"),
         }
     }
@@ -5255,7 +5263,7 @@ pub enum WaInputAutocapitalize {
     Characters,
 }
 impl WaInputAutocapitalize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5281,7 +5289,7 @@ pub enum WaInputEnterkeyhint {
     Send,
 }
 impl WaInputEnterkeyhint {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5310,7 +5318,7 @@ pub enum WaInputInputmode {
     Url,
 }
 impl WaInputInputmode {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5435,7 +5443,7 @@ impl core::fmt::Display for WaInput {
         {
             let value = &self.r#type;
             f.write_str(" type=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.value {
@@ -5446,13 +5454,13 @@ impl core::fmt::Display for WaInput {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.pill {
@@ -5503,37 +5511,37 @@ impl core::fmt::Display for WaInput {
         {
             let value = &self.minlength;
             f.write_str(" minlength=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.maxlength;
             f.write_str(" maxlength=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.min;
             f.write_str(" min=\"")?;
-            write!(f, "{value}")?;
+            write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.step;
             f.write_str(" step=\"")?;
-            write!(f, "{value}")?;
+            write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.autocapitalize;
             f.write_str(" autocapitalize=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.autocorrect {
@@ -5551,7 +5559,7 @@ impl core::fmt::Display for WaInput {
         {
             let value = &self.enterkeyhint;
             f.write_str(" enterkeyhint=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.spellcheck {
@@ -5560,7 +5568,7 @@ impl core::fmt::Display for WaInput {
         {
             let value = &self.inputmode;
             f.write_str(" inputmode=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.with_label {
@@ -5858,7 +5866,7 @@ pub enum WaPopupPlacement {
     LeftEnd,
 }
 impl WaPopupPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5885,7 +5893,7 @@ pub enum WaPopupBoundary {
     Scroll,
 }
 impl WaPopupBoundary {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5906,7 +5914,7 @@ pub enum WaPopupArrowPlacement {
     Anchor,
 }
 impl WaPopupArrowPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5927,7 +5935,7 @@ pub enum WaPopupFlipFallbackStrategy {
     Initial,
 }
 impl WaPopupFlipFallbackStrategy {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5945,7 +5953,7 @@ pub enum WaPopupAutoSize {
     Both,
 }
 impl WaPopupAutoSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -5964,7 +5972,7 @@ pub enum WaPopupSync {
     Both,
 }
 impl WaPopupSync {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -6070,25 +6078,25 @@ impl core::fmt::Display for WaPopup {
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.boundary;
             f.write_str(" boundary=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.distance;
             f.write_str(" distance=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.skidding;
             f.write_str(" skidding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.arrow {
@@ -6097,13 +6105,13 @@ impl core::fmt::Display for WaPopup {
         {
             let value = &self.arrow_placement;
             f.write_str(" arrow-placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.arrow_padding;
             f.write_str(" arrow-padding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.flip {
@@ -6118,7 +6126,7 @@ impl core::fmt::Display for WaPopup {
         {
             let value = &self.flip_fallback_strategy;
             f.write_str(" flip-fallback-strategy=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -6130,7 +6138,7 @@ impl core::fmt::Display for WaPopup {
         {
             let value = &self.flip_padding;
             f.write_str(" flip-padding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.shift {
@@ -6145,19 +6153,19 @@ impl core::fmt::Display for WaPopup {
         {
             let value = &self.shift_padding;
             f.write_str(" shift-padding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.auto_size;
             f.write_str(" auto-size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.sync;
             f.write_str(" sync=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -6169,7 +6177,7 @@ impl core::fmt::Display for WaPopup {
         {
             let value = &self.auto_size_padding;
             f.write_str(" auto-size-padding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.hover_bridge {
@@ -6349,7 +6357,7 @@ pub enum WaColorPickerFormat {
     Hsv,
 }
 impl WaColorPickerFormat {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -6374,7 +6382,7 @@ pub enum WaColorPickerSize {
     Large,
 }
 impl WaColorPickerSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -6408,7 +6416,7 @@ pub enum WaColorPickerPlacement {
     LeftEnd,
 }
 impl WaColorPickerPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -6512,19 +6520,19 @@ impl core::fmt::Display for WaColorPicker {
         {
             let value = &self.format;
             f.write_str(" format=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.without_format_toggle {
@@ -7002,7 +7010,7 @@ impl core::fmt::Display for WaComparison {
         {
             let value = &self.position;
             f.write_str(" position=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -7195,7 +7203,7 @@ pub enum WaTooltipPlacement {
     LeftEnd,
 }
 impl WaTooltipPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -7249,7 +7257,7 @@ impl core::fmt::Display for WaTooltip {
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -7258,7 +7266,7 @@ impl core::fmt::Display for WaTooltip {
         {
             let value = &self.distance;
             f.write_str(" distance=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.open {
@@ -7267,19 +7275,19 @@ impl core::fmt::Display for WaTooltip {
         {
             let value = &self.skidding;
             f.write_str(" skidding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.show_delay;
             f.write_str(" show-delay=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.hide_delay;
             f.write_str(" hide-delay=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -7441,7 +7449,7 @@ pub enum WaCopyButtonTooltipPlacement {
     Left,
 }
 impl WaCopyButtonTooltipPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -7463,7 +7471,7 @@ pub enum WaCopyButtonTooltip {
     None,
 }
 impl WaCopyButtonTooltip {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -7551,19 +7559,19 @@ impl core::fmt::Display for WaCopyButton {
         {
             let value = &self.feedback_duration;
             f.write_str(" feedback-duration=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.tooltip_placement;
             f.write_str(" tooltip-placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.tooltip;
             f.write_str(" tooltip=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -7756,7 +7764,7 @@ pub enum WaDetailsAppearance {
     Plain,
 }
 impl WaDetailsAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -7775,7 +7783,7 @@ pub enum WaDetailsIconPlacement {
     End,
 }
 impl WaDetailsIconPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -7837,13 +7845,13 @@ impl core::fmt::Display for WaDetails {
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.icon_placement;
             f.write_str(" icon-placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -8305,7 +8313,7 @@ pub enum WaDividerOrientation {
     Vertical,
 }
 impl WaDividerOrientation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -8323,7 +8331,7 @@ pub enum WaDividerLabelPlacement {
     End,
 }
 impl WaDividerLabelPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -8353,7 +8361,7 @@ impl core::fmt::Display for WaDivider {
         {
             let value = &self.orientation;
             f.write_str(" orientation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.with_label {
@@ -8362,7 +8370,7 @@ impl core::fmt::Display for WaDivider {
         {
             let value = &self.label_placement;
             f.write_str(" label-placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -8498,7 +8506,7 @@ pub enum WaDrawerPlacement {
     Start,
 }
 impl WaDrawerPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -8558,7 +8566,7 @@ impl core::fmt::Display for WaDrawer {
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.without_header {
@@ -8777,7 +8785,7 @@ pub enum WaDropdownItemVariant {
     Default,
 }
 impl WaDropdownItemVariant {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -8794,7 +8802,7 @@ pub enum WaDropdownItemType {
     Checkbox,
 }
 impl WaDropdownItemType {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -8813,7 +8821,7 @@ pub enum WaDropdownItemTarget {
     Top,
 }
 impl WaDropdownItemTarget {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -8868,7 +8876,7 @@ impl core::fmt::Display for WaDropdownItem {
         {
             let value = &self.variant;
             f.write_str(" variant=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -8880,7 +8888,7 @@ impl core::fmt::Display for WaDropdownItem {
         {
             let value = &self.r#type;
             f.write_str(" type=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.checked {
@@ -8901,7 +8909,7 @@ impl core::fmt::Display for WaDropdownItem {
         {
             let value = &self.target;
             f.write_str(" target=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -9105,7 +9113,7 @@ pub enum WaDropdownSize {
     Large,
 }
 impl WaDropdownSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9139,7 +9147,7 @@ pub enum WaDropdownPlacement {
     LeftEnd,
 }
 impl WaDropdownPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9188,25 +9196,25 @@ impl core::fmt::Display for WaDropdown {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.distance;
             f.write_str(" distance=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.skidding;
             f.write_str(" skidding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -9334,7 +9342,7 @@ pub enum WaFormatBytesUnit {
     Bit,
 }
 impl WaFormatBytesUnit {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9352,7 +9360,7 @@ pub enum WaFormatBytesDisplay {
     Narrow,
 }
 impl WaFormatBytesDisplay {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9380,19 +9388,19 @@ impl core::fmt::Display for WaFormatBytes {
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.unit;
             f.write_str(" unit=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.display;
             f.write_str(" display=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -9441,7 +9449,7 @@ pub enum WaFormatDateWeekday {
     Long,
 }
 impl WaFormatDateWeekday {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9460,7 +9468,7 @@ pub enum WaFormatDateEra {
     Long,
 }
 impl WaFormatDateEra {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9478,7 +9486,7 @@ pub enum WaFormatDateYear {
     V2Digit,
 }
 impl WaFormatDateYear {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9498,7 +9506,7 @@ pub enum WaFormatDateMonth {
     Long,
 }
 impl WaFormatDateMonth {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9518,7 +9526,7 @@ pub enum WaFormatDateDay {
     V2Digit,
 }
 impl WaFormatDateDay {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9535,7 +9543,7 @@ pub enum WaFormatDateHour {
     V2Digit,
 }
 impl WaFormatDateHour {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9552,7 +9560,7 @@ pub enum WaFormatDateMinute {
     V2Digit,
 }
 impl WaFormatDateMinute {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9569,7 +9577,7 @@ pub enum WaFormatDateSecond {
     V2Digit,
 }
 impl WaFormatDateSecond {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9586,7 +9594,7 @@ pub enum WaFormatDateTimeZoneName {
     Long,
 }
 impl WaFormatDateTimeZoneName {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9604,7 +9612,7 @@ pub enum WaFormatDateHourFormat {
     V24,
 }
 impl WaFormatDateHourFormat {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9659,55 +9667,55 @@ impl core::fmt::Display for WaFormatDate {
         {
             let value = &self.weekday;
             f.write_str(" weekday=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.era;
             f.write_str(" era=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.year;
             f.write_str(" year=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.month;
             f.write_str(" month=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.day;
             f.write_str(" day=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.hour;
             f.write_str(" hour=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.minute;
             f.write_str(" minute=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.second;
             f.write_str(" second=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.time_zone_name;
             f.write_str(" time-zone-name=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -9719,7 +9727,7 @@ impl core::fmt::Display for WaFormatDate {
         {
             let value = &self.hour_format;
             f.write_str(" hour-format=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -9768,7 +9776,7 @@ pub enum WaFormatNumberType {
     Percent,
 }
 impl WaFormatNumberType {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9788,7 +9796,7 @@ pub enum WaFormatNumberCurrencyDisplay {
     Name,
 }
 impl WaFormatNumberCurrencyDisplay {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9831,13 +9839,13 @@ impl core::fmt::Display for WaFormatNumber {
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.r#type;
             f.write_str(" type=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.without_grouping {
@@ -9852,37 +9860,37 @@ impl core::fmt::Display for WaFormatNumber {
         {
             let value = &self.currency_display;
             f.write_str(" currency-display=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.minimum_integer_digits;
             f.write_str(" minimum-integer-digits=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.minimum_fraction_digits;
             f.write_str(" minimum-fraction-digits=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.maximum_fraction_digits;
             f.write_str(" maximum-fraction-digits=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.minimum_significant_digits;
             f.write_str(" minimum-significant-digits=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.maximum_significant_digits;
             f.write_str(" maximum-significant-digits=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -9931,7 +9939,7 @@ pub enum WaIncludeMode {
     SameOrigin,
 }
 impl WaIncludeMode {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -9970,7 +9978,7 @@ impl core::fmt::Display for WaInclude {
         {
             let value = &self.mode;
             f.write_str(" mode=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.allow_scripts {
@@ -10126,7 +10134,7 @@ pub enum WaKnownDateSize {
     Large,
 }
 impl WaKnownDateSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -10214,13 +10222,13 @@ impl core::fmt::Display for WaKnownDate {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.pill {
@@ -10571,7 +10579,7 @@ impl core::fmt::Display for WaMarkdown {
         {
             let value = &self.tab_size;
             f.write_str(" tab-size=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -10721,7 +10729,7 @@ pub enum WaNumberInputSize {
     Large,
 }
 impl WaNumberInputSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -10745,7 +10753,7 @@ pub enum WaNumberInputAppearance {
     FilledOutlined,
 }
 impl WaNumberInputAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -10767,11 +10775,11 @@ impl Default for WaNumberInputStep {
         Self::Number(0.0)
     }
 }
-/// Writes the attribute value, HTML-attribute-escaped.
+/// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for WaNumberInputStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Number(value) => write!(f, "{value}"),
+            Self::Number(value) => f.write_str(&js_number(*value)),
             Self::Any => f.write_str("any"),
         }
     }
@@ -10789,7 +10797,7 @@ pub enum WaNumberInputEnterkeyhint {
     Send,
 }
 impl WaNumberInputEnterkeyhint {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -10812,7 +10820,7 @@ pub enum WaNumberInputInputmode {
     Decimal,
 }
 impl WaNumberInputInputmode {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -10911,13 +10919,13 @@ impl core::fmt::Display for WaNumberInput {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.pill {
@@ -10950,19 +10958,19 @@ impl core::fmt::Display for WaNumberInput {
         {
             let value = &self.min;
             f.write_str(" min=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.step;
             f.write_str(" step=\"")?;
-            write!(f, "{value}")?;
+            write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
         if self.without_steppers {
@@ -10980,13 +10988,13 @@ impl core::fmt::Display for WaNumberInput {
         {
             let value = &self.enterkeyhint;
             f.write_str(" enterkeyhint=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.inputmode;
             f.write_str(" inputmode=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.with_label {
@@ -11281,7 +11289,7 @@ pub enum WaTagVariant {
     Danger,
 }
 impl WaTagVariant {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -11303,7 +11311,7 @@ pub enum WaTagAppearance {
     FilledOutlined,
 }
 impl WaTagAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -11328,7 +11336,7 @@ pub enum WaTagSize {
     Large,
 }
 impl WaTagSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -11366,19 +11374,19 @@ impl core::fmt::Display for WaTag {
         {
             let value = &self.variant;
             f.write_str(" variant=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.pill {
@@ -11487,7 +11495,7 @@ pub enum WaSelectSize {
     Large,
 }
 impl WaSelectSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -11511,7 +11519,7 @@ pub enum WaSelectAppearance {
     FilledOutlined,
 }
 impl WaSelectAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -11530,7 +11538,7 @@ pub enum WaSelectPlacement {
     Bottom,
 }
 impl WaSelectPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -11621,7 +11629,7 @@ impl core::fmt::Display for WaSelect {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -11636,7 +11644,7 @@ impl core::fmt::Display for WaSelect {
         {
             let value = &self.max_options_visible;
             f.write_str(" max-options-visible=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -11651,7 +11659,7 @@ impl core::fmt::Display for WaSelect {
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.pill {
@@ -11666,7 +11674,7 @@ impl core::fmt::Display for WaSelect {
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -12307,7 +12315,7 @@ pub enum WaOtpInputAppearance {
     Contained,
 }
 impl WaOtpInputAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -12327,7 +12335,7 @@ pub enum WaOtpInputType {
     Alphanumeric,
 }
 impl WaOtpInputType {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -12346,7 +12354,7 @@ pub enum WaOtpInputCase {
     Lower,
 }
 impl WaOtpInputCase {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -12370,7 +12378,7 @@ pub enum WaOtpInputSize {
     Large,
 }
 impl WaOtpInputSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -12447,19 +12455,19 @@ impl core::fmt::Display for WaOtpInput {
         {
             let value = &self.length;
             f.write_str(" length=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.r#type;
             f.write_str(" type=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.mask {
@@ -12468,13 +12476,13 @@ impl core::fmt::Display for WaOtpInput {
         {
             let value = &self.case;
             f.write_str(" case=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -12808,7 +12816,7 @@ pub enum WaPageView {
     Desktop,
 }
 impl WaPageView {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -12825,7 +12833,7 @@ pub enum WaPageNavigationPlacement {
     End,
 }
 impl WaPageNavigationPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -12909,7 +12917,7 @@ impl core::fmt::Display for WaPage {
         {
             let value = &self.view;
             f.write_str(" view=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.nonce {
@@ -12929,7 +12937,7 @@ impl core::fmt::Display for WaPage {
         {
             let value = &self.navigation_placement;
             f.write_str(" navigation-placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.disable_navigation_toggle {
@@ -13344,7 +13352,7 @@ pub enum WaPaginationFormat {
     Compact,
 }
 impl WaPaginationFormat {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -13362,7 +13370,7 @@ pub enum WaPaginationAppearance {
     Plain,
 }
 impl WaPaginationAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -13431,31 +13439,31 @@ impl core::fmt::Display for WaPagination {
         {
             let value = &self.total;
             f.write_str(" total=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.page_size;
             f.write_str(" page-size=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.page;
             f.write_str(" page=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.sibling_count;
             f.write_str(" sibling-count=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.boundary_count;
             f.write_str(" boundary-count=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.without_nav {
@@ -13470,7 +13478,7 @@ impl core::fmt::Display for WaPagination {
         {
             let value = &self.format;
             f.write_str(" format=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -13491,7 +13499,7 @@ impl core::fmt::Display for WaPagination {
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -13705,7 +13713,7 @@ pub enum WaPopoverPlacement {
     LeftEnd,
 }
 impl WaPopoverPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -13750,7 +13758,7 @@ impl core::fmt::Display for WaPopover {
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.open {
@@ -13759,13 +13767,13 @@ impl core::fmt::Display for WaPopover {
         {
             let value = &self.distance;
             f.write_str(" distance=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.skidding;
             f.write_str(" skidding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.r#for {
@@ -13975,7 +13983,7 @@ impl core::fmt::Display for WaProgressBar {
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.indeterminate {
@@ -14129,7 +14137,7 @@ impl core::fmt::Display for WaProgressRing {
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -14313,7 +14321,7 @@ pub enum WaQrCodeErrorCorrection {
     H,
 }
 impl WaQrCodeErrorCorrection {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -14366,7 +14374,7 @@ impl core::fmt::Display for WaQrCode {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -14384,13 +14392,13 @@ impl core::fmt::Display for WaQrCode {
         {
             let value = &self.radius;
             f.write_str(" radius=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.error_correction;
             f.write_str(" error-correction=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.image {
@@ -14405,12 +14413,12 @@ impl core::fmt::Display for WaQrCode {
         }
         if let Some(value) = &self.image_coverage {
             f.write_str(" image-coverage=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.image_padding {
             f.write_str(" image-padding=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -14492,7 +14500,7 @@ pub enum WaRadioAppearance {
     Button,
 }
 impl WaRadioAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -14516,7 +14524,7 @@ pub enum WaRadioSize {
     Large,
 }
 impl WaRadioSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -14562,13 +14570,13 @@ impl core::fmt::Display for WaRadio {
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -14805,7 +14813,7 @@ pub enum WaRadioGroupOrientation {
     Vertical,
 }
 impl WaRadioGroupOrientation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -14828,7 +14836,7 @@ pub enum WaRadioGroupSize {
     Large,
 }
 impl WaRadioGroupSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -14906,7 +14914,7 @@ impl core::fmt::Display for WaRadioGroup {
         {
             let value = &self.orientation;
             f.write_str(" orientation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.value {
@@ -14917,7 +14925,7 @@ impl core::fmt::Display for WaRadioGroup {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.required {
@@ -15118,7 +15126,7 @@ pub enum WaRandomContentMode {
     Sequence,
 }
 impl WaRandomContentMode {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -15140,7 +15148,7 @@ pub enum WaRandomContentAnimation {
     FadeRight,
 }
 impl WaRandomContentAnimation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -15176,13 +15184,13 @@ impl core::fmt::Display for WaRandomContent {
         {
             let value = &self.items;
             f.write_str(" items=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.mode;
             f.write_str(" mode=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.autoplay {
@@ -15191,13 +15199,13 @@ impl core::fmt::Display for WaRandomContent {
         {
             let value = &self.autoplay_interval;
             f.write_str(" autoplay-interval=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.animation;
             f.write_str(" animation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -15300,7 +15308,7 @@ pub enum WaRatingSize {
     Large,
 }
 impl WaRatingSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -15372,25 +15380,25 @@ impl core::fmt::Display for WaRating {
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.default_value;
             f.write_str(" default-value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.precision;
             f.write_str(" precision=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.readonly {
@@ -15411,7 +15419,7 @@ impl core::fmt::Display for WaRating {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.custom_error {
@@ -15598,7 +15606,7 @@ pub enum WaRelativeTimeFormat {
     Narrow,
 }
 impl WaRelativeTimeFormat {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -15617,7 +15625,7 @@ pub enum WaRelativeTimeNumeric {
     Auto,
 }
 impl WaRelativeTimeNumeric {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -15656,13 +15664,13 @@ impl core::fmt::Display for WaRelativeTime {
         {
             let value = &self.format;
             f.write_str(" format=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.numeric;
             f.write_str(" numeric=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.sync {
@@ -15775,7 +15783,7 @@ pub enum WaScrollerOrientation {
     Vertical,
 }
 impl WaScrollerOrientation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -15803,7 +15811,7 @@ impl core::fmt::Display for WaScroller {
         {
             let value = &self.orientation;
             f.write_str(" orientation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.without_scrollbar {
@@ -15942,7 +15950,7 @@ pub enum WaSkeletonEffect {
     None,
 }
 impl WaSkeletonEffect {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -15966,7 +15974,7 @@ impl core::fmt::Display for WaSkeleton {
         {
             let value = &self.effect;
             f.write_str(" effect=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -16068,7 +16076,7 @@ pub enum WaSliderOrientation {
     Vertical,
 }
 impl WaSliderOrientation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -16091,7 +16099,7 @@ pub enum WaSliderSize {
     Large,
 }
 impl WaSliderSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -16116,7 +16124,7 @@ pub enum WaSliderTooltipPlacement {
     Left,
 }
 impl WaSliderTooltipPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -16213,19 +16221,19 @@ impl core::fmt::Display for WaSlider {
         {
             let value = &self.min_value;
             f.write_str(" min-value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max_value;
             f.write_str(" max-value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.value;
             f.write_str(" value=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.range {
@@ -16240,37 +16248,37 @@ impl core::fmt::Display for WaSlider {
         {
             let value = &self.orientation;
             f.write_str(" orientation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.indicator_offset;
             f.write_str(" indicator-offset=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.min;
             f.write_str(" min=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.max;
             f.write_str(" max=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.step;
             f.write_str(" step=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.autofocus {
@@ -16279,13 +16287,13 @@ impl core::fmt::Display for WaSlider {
         {
             let value = &self.tooltip_distance;
             f.write_str(" tooltip-distance=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.tooltip_placement;
             f.write_str(" tooltip-placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.with_markers {
@@ -16696,7 +16704,7 @@ pub enum WaSplitPanelOrientation {
     Vertical,
 }
 impl WaSplitPanelOrientation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -16715,7 +16723,7 @@ pub enum WaSplitPanelPrimary {
     End,
 }
 impl WaSplitPanelPrimary {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -16763,19 +16771,19 @@ impl core::fmt::Display for WaSplitPanel {
         {
             let value = &self.position;
             f.write_str(" position=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.position_in_pixels;
             f.write_str(" position-in-pixels=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.orientation;
             f.write_str(" orientation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -16783,7 +16791,7 @@ impl core::fmt::Display for WaSplitPanel {
         }
         if let Some(value) = &self.primary {
             f.write_str(" primary=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.snap {
@@ -16794,7 +16802,7 @@ impl core::fmt::Display for WaSplitPanel {
         {
             let value = &self.snap_threshold;
             f.write_str(" snap-threshold=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -16963,7 +16971,7 @@ pub enum WaStepperOrientation {
     Auto,
 }
 impl WaStepperOrientation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -17009,7 +17017,7 @@ impl core::fmt::Display for WaStepper {
         {
             let value = &self.orientation;
             f.write_str(" orientation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.linear {
@@ -17224,7 +17232,7 @@ pub enum WaSwitchSize {
     Large,
 }
 impl WaSwitchSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -17290,7 +17298,7 @@ impl core::fmt::Display for WaSwitch {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -17775,7 +17783,7 @@ pub enum WaTabGroupPlacement {
     End,
 }
 impl WaTabGroupPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -17795,7 +17803,7 @@ pub enum WaTabGroupActivation {
     Manual,
 }
 impl WaTabGroupActivation {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -17835,13 +17843,13 @@ impl core::fmt::Display for WaTabGroup {
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.activation;
             f.write_str(" activation=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.without_scroll_controls {
@@ -18038,7 +18046,7 @@ pub enum WaTagInputSize {
     Large,
 }
 impl WaTagInputSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -18062,7 +18070,7 @@ pub enum WaTagInputAppearance {
     FilledOutlined,
 }
 impl WaTagInputAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -18084,7 +18092,7 @@ pub enum WaTagInputAutocapitalize {
     Characters,
 }
 impl WaTagInputAutocapitalize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -18110,7 +18118,7 @@ pub enum WaTagInputEnterkeyhint {
     Send,
 }
 impl WaTagInputEnterkeyhint {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -18139,7 +18147,7 @@ pub enum WaTagInputInputmode {
     Url,
 }
 impl WaTagInputInputmode {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -18250,13 +18258,13 @@ impl core::fmt::Display for WaTagInput {
         {
             let value = &self.max_tags;
             f.write_str(" max-tags=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.min_tags;
             f.write_str(" min-tags=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.allow_duplicates {
@@ -18292,13 +18300,13 @@ impl core::fmt::Display for WaTagInput {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.pill {
@@ -18313,7 +18321,7 @@ impl core::fmt::Display for WaTagInput {
         {
             let value = &self.autocapitalize;
             f.write_str(" autocapitalize=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.autocorrect {
@@ -18328,7 +18336,7 @@ impl core::fmt::Display for WaTagInput {
         {
             let value = &self.enterkeyhint;
             f.write_str(" enterkeyhint=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.spellcheck {
@@ -18337,7 +18345,7 @@ impl core::fmt::Display for WaTagInput {
         {
             let value = &self.inputmode;
             f.write_str(" inputmode=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.name {
@@ -18633,7 +18641,7 @@ pub enum WaTextareaSize {
     Large,
 }
 impl WaTextareaSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -18657,7 +18665,7 @@ pub enum WaTextareaAppearance {
     FilledOutlined,
 }
 impl WaTextareaAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -18678,7 +18686,7 @@ pub enum WaTextareaResize {
     Auto,
 }
 impl WaTextareaResize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -18702,7 +18710,7 @@ pub enum WaTextareaAutocapitalize {
     Characters,
 }
 impl WaTextareaAutocapitalize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -18728,7 +18736,7 @@ pub enum WaTextareaEnterkeyhint {
     Send,
 }
 impl WaTextareaEnterkeyhint {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -18757,7 +18765,7 @@ pub enum WaTextareaInputmode {
     Url,
 }
 impl WaTextareaInputmode {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -18862,13 +18870,13 @@ impl core::fmt::Display for WaTextarea {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -18892,13 +18900,13 @@ impl core::fmt::Display for WaTextarea {
         {
             let value = &self.rows;
             f.write_str(" rows=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.resize;
             f.write_str(" resize=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -18913,19 +18921,19 @@ impl core::fmt::Display for WaTextarea {
         {
             let value = &self.minlength;
             f.write_str(" minlength=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.maxlength;
             f.write_str(" maxlength=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
             let value = &self.autocapitalize;
             f.write_str(" autocapitalize=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.autocorrect {
@@ -18943,7 +18951,7 @@ impl core::fmt::Display for WaTextarea {
         {
             let value = &self.enterkeyhint;
             f.write_str(" enterkeyhint=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.spellcheck {
@@ -18952,7 +18960,7 @@ impl core::fmt::Display for WaTextarea {
         {
             let value = &self.inputmode;
             f.write_str(" inputmode=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.with_label {
@@ -19203,7 +19211,7 @@ pub enum WaTimeInputSize {
     Large,
 }
 impl WaTimeInputSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -19227,7 +19235,7 @@ pub enum WaTimeInputAppearance {
     FilledOutlined,
 }
 impl WaTimeInputAppearance {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -19249,11 +19257,11 @@ impl Default for WaTimeInputStep {
         Self::Number(0.0)
     }
 }
-/// Writes the attribute value, HTML-attribute-escaped.
+/// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for WaTimeInputStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Number(value) => write!(f, "{value}"),
+            Self::Number(value) => f.write_str(&js_number(*value)),
             Self::Any => f.write_str("any"),
         }
     }
@@ -19358,13 +19366,13 @@ impl core::fmt::Display for WaTimeInput {
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.appearance;
             f.write_str(" appearance=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.pill {
@@ -19415,13 +19423,13 @@ impl core::fmt::Display for WaTimeInput {
         {
             let value = &self.step;
             f.write_str(" step=\"")?;
-            write!(f, "{value}")?;
+            write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.hour_format;
             f.write_str(" hour-format=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         if self.open {
@@ -19430,13 +19438,13 @@ impl core::fmt::Display for WaTimeInput {
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.distance;
             f.write_str(" distance=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.custom_error {
@@ -19863,7 +19871,7 @@ pub enum WaToastItemVariant {
     Neutral,
 }
 impl WaToastItemVariant {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -19889,7 +19897,7 @@ pub enum WaToastItemSize {
     Large,
 }
 impl WaToastItemSize {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -19930,19 +19938,19 @@ impl core::fmt::Display for WaToastItem {
         {
             let value = &self.variant;
             f.write_str(" variant=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.size;
             f.write_str(" size=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.duration;
             f.write_str(" duration=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         if self.with_icon {
@@ -20153,7 +20161,7 @@ pub enum WaToastPlacement {
     BottomEnd,
 }
 impl WaToastPlacement {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -20181,7 +20189,7 @@ impl core::fmt::Display for WaToast {
         {
             let value = &self.placement;
             f.write_str(" placement=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -20321,7 +20329,7 @@ pub enum WaTreeSelection {
     LeafMultiple,
 }
 impl WaTreeSelection {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -20357,13 +20365,13 @@ impl core::fmt::Display for WaTree {
         {
             let value = &self.selection;
             f.write_str(" selection=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
             let value = &self.tabindex;
             f.write_str(" tabindex=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -20538,7 +20546,7 @@ pub enum WaZoomableFrameLoading {
     Lazy,
 }
 impl WaZoomableFrameLoading {
-    /// The attribute value, already HTML-attribute-escaped.
+    /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -20618,7 +20626,7 @@ impl core::fmt::Display for WaZoomableFrame {
         {
             let value = &self.loading;
             f.write_str(" loading=\"")?;
-            f.write_str(value.as_str())?;
+            write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
         {
@@ -20648,7 +20656,7 @@ impl core::fmt::Display for WaZoomableFrame {
         {
             let value = &self.zoom;
             f.write_str(" zoom=\"")?;
-            write!(f, "{value}")?;
+            f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
         {
@@ -21618,6 +21626,7 @@ impl WaInclude {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaIncludeEvent {
     WaLoad,
+    /// Detail: [`WaIncludeWaIncludeErrorDetail`].
     WaIncludeError,
 }
 impl WaIncludeEvent {
@@ -22159,6 +22168,7 @@ impl WaRating {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRatingEvent {
     Change,
+    /// Detail: [`WaRatingWaHoverDetail`].
     WaHover,
     WaInvalid,
 }
@@ -22381,7 +22391,9 @@ impl WaTabGroup {
 /// Events of [`WaTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTabGroupEvent {
+    /// Detail: [`WaTabGroupWaTabShowDetail`].
     WaTabShow,
+    /// Detail: [`WaTabGroupWaTabHideDetail`].
     WaTabHide,
 }
 impl WaTabGroupEvent {
@@ -22710,4 +22722,16 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
         }
     }
     Ok(())
+}
+fn js_number(value: f64) -> String {
+    let magnitude = value.abs();
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else if value.is_infinite() {
+        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+    } else if magnitude > 0.0 && !(1e-6..1e21).contains(&magnitude) {
+        format!("{value:e}")
+    } else {
+        value.to_string()
+    }
 }
