@@ -1,0 +1,30 @@
+---
+source: crates/sofi-core/tests/real.rs
+expression: report
+---
+attributes: 836
+mapped: 805
+unknown: 31
+
+   3   | 'top' | 'top-start' | 'top-end' | 'bottom' | 'bottom-start' | 'bottom-end' | 'right' | 'right-start' | 'right-end' | 'left' | 'left-start' | 'left-end'
+   3  Element | Element[]
+   3  number | 'any'
+   2   | 'top' | 'top-start' | 'top-end' | 'right' | 'right-start' | 'right-end' | 'bottom' | 'bottom-start' | 'bottom-end' | 'left' | 'left-start' | 'left-end'
+   2  Date | string
+   2  number | string
+   1   | 'date' | 'datetime-local' | 'email' | 'number' | 'password' | 'search' | 'tel' | 'text' | 'time' | 'url'
+   1   | 'top-start' | 'top-center' | 'top-end' | 'bottom-start' | 'bottom-center' | 'bottom-end'
+   1  '_self' | '_blank' | '_parent' | '_top' | string
+   1  (value: number, isSelected: boolean) => string
+   1  Element | string | VirtualElement
+   1  FillMode
+   1  IconAnimation
+   1  IconCanvas
+   1  PlaybackDirection
+   1  WaKnownDateAppearance
+   1  WaKnownDateSize | 'small' | 'medium' | 'large'
+   1  WaTimeInputHourFormat
+   1  WaTimeInputPlacement
+   1  WaTimeInputSize | 'small' | 'medium' | 'large'
+   1  string | ((page: number) => string)
+   1  string | string[] | WaColorPickerSwatch[]

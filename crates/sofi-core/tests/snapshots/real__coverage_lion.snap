@@ -1,0 +1,23 @@
+---
+source: crates/sofi-core/tests/real.rs
+expression: report
+---
+attributes: 176
+mapped: 152
+unknown: 24
+
+   4  RegionCode[]
+   2  AwesomePhoneNumber
+   2  CurrencyCode[]
+   2  InputFile[]
+   2  InteractiveListItemRole | ''
+   2  PhoneNumberFormat
+   2  array
+   1  Boolean
+   1  LionOption
+   1  LionSelectRich
+   1  LitHTMLRenderable
+   1  ScopedElementsMap
+   1  UploadResponse[]
+   1  {[key: number]: string}
+   1  {[key: string]: any}

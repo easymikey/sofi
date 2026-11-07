@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "src/button.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "SlButton",
+          "customElement": true,
+          "tagName": "sl-button",
+          "description": "A button.",
+          "attributes": [
+            { "name": "label", "description": "Accessible label.", "type": { "text": "string" } },
+            { "name": "tab-index", "type": { "text": "number" } },
+            { "name": "disabled", "description": "Disables the button.", "type": { "text": "boolean" } },
+            { "name": "variant", "description": "Visual style.", "type": { "text": "'primary' | 'danger' | '2x'" } },
+            { "name": "href", "type": { "text": "string | undefined" } },
+            { "name": "form", "type": { "text": "HTMLFormElement | null" } },
+            { "name": "type", "type": { "text": "'button' | 'submit'" } }
+          ],
+          "slots": [
+            { "name": "", "description": "Button content." },
+            { "name": "prefix", "description": "Icon before the label." }
+          ]
+        },
+        { "kind": "function", "name": "helper" },
+        { "kind": "class", "name": "NotAnElement" }
+      ]
+    }
+  ]
+}

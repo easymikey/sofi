@@ -1,0 +1,23 @@
+---
+source: crates/sofi-core/tests/real.rs
+expression: report
+---
+attributes: 357
+mapped: 336
+unknown: 21
+
+   3  Element | Element[]
+   2   | 'top' | 'top-start' | 'top-end' | 'bottom' | 'bottom-start' | 'bottom-end' | 'right' | 'right-start' | 'right-end' | 'left' | 'left-start' | 'left-end'
+   2  Date | string
+   2  number | string
+   2  string | string[]
+   1   | 'date' | 'datetime-local' | 'email' | 'number' | 'password' | 'search' | 'tel' | 'text' | 'time' | 'url'
+   1   | 'top' | 'top-start' | 'top-end' | 'right' | 'right-start' | 'right-end' | 'bottom' | 'bottom-start' | 'bottom-end' | 'left' | 'left-start' | 'left-end'
+   1  '_self' | '_blank' | '_parent' | '_top' | string
+   1  (option: SlOption, index: number) => TemplateResult | string | HTMLElement
+   1  (value: number) => string
+   1  Element | string | VirtualElement
+   1  FillMode
+   1  PlaybackDirection
+   1  number | 'any'
+   1  string | SnapFunction

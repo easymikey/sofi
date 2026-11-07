@@ -1,0 +1,7 @@
+---
+source: crates/sofi-core/tests/real.rs
+expression: report
+---
+attributes: 0
+mapped: 0
+unknown: 0

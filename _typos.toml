@@ -1,0 +1,5 @@
+[files]
+# Third-party manifests and code generated from them keep upstream spelling.
+extend-exclude = ["crates/sofi-core/tests/fixtures/*-*.json", "crates/sofi-core/tests/generated/*.rs", "!crates/sofi-core/tests/generated/button.rs", "crates/sofi-core/tests/snapshots/real__*.snap"]
+
+[default.extend-words]
