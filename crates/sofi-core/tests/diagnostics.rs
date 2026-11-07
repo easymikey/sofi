@@ -4,7 +4,7 @@
     reason = "a failed setup step should fail the test"
 )]
 
-use sofi_core::{Backend, Diagnostic};
+use sofi_core::{Backend, Diagnostic, HtmlBackend};
 
 const MANIFEST: &str = r#"{
   "schemaVersion": "1.0.0",
@@ -28,7 +28,7 @@ const MANIFEST: &str = r#"{
   }]
 }"#;
 
-fn diagnostics(backend: Backend) -> Vec<Diagnostic> {
+fn diagnostics(backend: &dyn Backend) -> Vec<Diagnostic> {
     let options = sofi_core::Options {
         backend,
         ..sofi_core::Options::default()
@@ -40,7 +40,7 @@ fn diagnostics(backend: Backend) -> Vec<Diagnostic> {
 
 #[test]
 fn duplicate_tag_and_unresolved_for_every_backend() {
-    let found = diagnostics(Backend::Core);
+    let found = diagnostics(&HtmlBackend);
     assert!(found.contains(&Diagnostic::DuplicateTag {
         tag: "x-a".to_owned(),
         module: "x.js".to_owned(),
@@ -50,28 +50,12 @@ fn duplicate_tag_and_unresolved_for_every_backend() {
 }
 
 #[test]
-fn leptos_reports_skipped_names_and_invalid_tags() {
-    let found = diagnostics(Backend::Leptos);
-    assert!(found.contains(&Diagnostic::SkippedName {
-        tag: "x-a".to_owned(),
-        name: "foo.bar".to_owned(),
-    }));
-    assert!(found.contains(&Diagnostic::InvalidTag {
+fn messages_name_the_backend_as_they_did_before_the_trait() {
+    let tag =
+        |name: &str| format!("<x-\"c> is not a valid {name} tag, no component markup");
+    let maud = Diagnostic::InvalidMarkupTag {
+        backend: "maud",
         tag: "x-\"c".to_owned(),
-        backend: Backend::Leptos,
-    }));
-}
-
-#[test]
-fn dioxus_reports_invalid_tags_only() {
-    let found = diagnostics(Backend::Dioxus);
-    assert!(found.contains(&Diagnostic::InvalidTag {
-        tag: "x-\"c".to_owned(),
-        backend: Backend::Dioxus,
-    }));
-    assert!(
-        !found
-            .iter()
-            .any(|diagnostic| matches!(diagnostic, Diagnostic::SkippedName { .. }))
-    );
+    };
+    assert_eq!(maud.to_string(), tag("Maud"));
 }

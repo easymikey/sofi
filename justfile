@@ -2,7 +2,7 @@ nightly := "nightly-2026-10-30"
 
 default: gate
 
-gate: fmt-check spell clippy test
+gate: fmt-check spell clippy style test doc regen-check
 
 fmt:
     cargo +{{ nightly }} fmt --all
@@ -13,22 +13,44 @@ fmt-check:
 spell:
     cargo bin typos
 
+# sofi-dioxus and sofi-leptos test targets build dioxus and leptos;
+# `check-dioxus` and `check-leptos` run them.
 clippy:
-    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+    cargo clippy --workspace --exclude sofi-dioxus --exclude sofi-leptos --all-targets --all-features --locked -- -D warnings
+    cargo clippy -p sofi-dioxus -p sofi-leptos --lib --all-features --locked -- -D warnings
 
 test:
-    cargo bin cargo-nextest run --workspace --all-features --locked
+    cargo bin cargo-nextest run --workspace --exclude sofi-dioxus --exclude sofi-leptos --all-features --locked
 
-# Compiles the checked-in Dioxus-backend files; slow, so not in `gate`.
+# Doctests of the crates `test` covers.
+doc:
+    cargo test --doc --workspace --exclude sofi-dioxus --exclude sofi-leptos --all-features --locked
+
+# Fails when a checked-in generated file differs from what the CLI emits.
+regen-check:
+    sh scripts/regen.sh
+    git diff --exit-code -- 'crates/*/tests/generated/*'
+
+# Lints and tests sofi-dioxus with its test targets, which compile the
+# checked-in dioxus-backend files; slow, so not in `gate`.
 check-dioxus:
-    cargo check --manifest-path crates/sofi-dioxus-check/Cargo.toml --locked
+    cargo clippy -p sofi-dioxus --all-targets --all-features --locked -- -D warnings
+    cargo bin cargo-nextest run -p sofi-dioxus --all-features --locked
+    cargo test --doc -p sofi-dioxus --all-features --locked
 
 hooks:
     git config core.hooksPath .githooks
 
-# Compiles the checked-in leptos-backend files; slow, so not in `gate`.
+# Lints and tests sofi-leptos with its test targets, which compile the
+# checked-in leptos-backend files; slow, so not in `gate`.
 check-leptos:
-    cargo clippy --manifest-path crates/sofi-leptos-check/Cargo.toml --locked -- -D warnings
+    cargo clippy -p sofi-leptos --all-targets --all-features --locked -- -D warnings
+    cargo bin cargo-nextest run -p sofi-leptos --all-features --locked
+    cargo test --doc -p sofi-leptos --all-features --locked
+
 # Regenerates every checked-in generated file.
 regen:
     sh scripts/regen.sh
+
+style:
+    sh scripts/style.sh

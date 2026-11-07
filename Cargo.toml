@@ -1,9 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# Slow to build (dioxus, leptos); checked by `just check-dioxus` and
-# `just check-leptos`, not the gate.
-exclude = ["crates/sofi-dioxus-check", "crates/sofi-leptos-check"]
 
 [workspace.package]
 edition = "2024"
@@ -15,6 +12,9 @@ authors = ["Mikhail Avdeev"]
 
 [workspace.dependencies]
 sofi-core = { path = "crates/sofi-core", version = "0.1.0" }
+sofi-maud = { path = "crates/sofi-maud", version = "0.1.0" }
+sofi-leptos = { path = "crates/sofi-leptos", version = "0.1.0" }
+sofi-dioxus = { path = "crates/sofi-dioxus", version = "0.1.0" }
 clap = { version = "4", features = ["derive"] }
 heck = "0.5"
 insta = "1.49"

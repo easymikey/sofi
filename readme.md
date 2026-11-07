@@ -68,6 +68,7 @@ sofi gen custom-elements.json -o src/shoelace.rs --backend leptos
 use leptos::prelude::*;
 use shoelace::{SlButtonVariant, components::SlButton};
 
+/// A save button that turns red on focus.
 #[component]
 pub fn Save() -> impl IntoView {
     let (variant, set_variant) = signal(SlButtonVariant::Primary);
@@ -94,6 +95,7 @@ sofi gen custom-elements.json -o src/shoelace.rs --backend dioxus
 ```rust
 use dioxus::prelude::*;
 
+/// Counts how often the alert was shown.
 #[component]
 pub fn Alert() -> Element {
     let mut shown = use_signal(|| 0);
@@ -107,6 +109,7 @@ pub fn Alert() -> Element {
 }
 
 /// A typed event detail.
+#[must_use]
 pub fn shown_tab(event: &web_sys::CustomEvent) -> Option<String> {
     shoelace::SlTabGroupSlTabShowDetail::from_event(event).map(|detail| detail.name)
 }
@@ -154,7 +157,7 @@ Options:
       --tags <TAGS>                  Only elements whose tag matches one of these `*` globs
       --exclude-tags <EXCLUDE_TAGS>  Skip elements whose tag matches one of these `*` globs
       --check                        Write nothing; exit 1 with a diff for outputs that differ from the generated code
-      --backend <BACKEND>            What the generated code plugs into: `maud` adds `maud::Render`, `dioxus` a component per element, `leptos` a module of leptos components [default: core] [possible values: core, maud, dioxus, leptos]
+      --backend <BACKEND>            What the generated code plugs into: `maud` adds `maud::Render`, `dioxus` a component per element, `leptos` a module of leptos components [default: html] [possible values: html, maud, dioxus, leptos]
   -q, --quiet                        Print no diagnostics
   -h, --help                         Print help
 

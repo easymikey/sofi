@@ -1,3 +1,4 @@
+// style: legacy
 //! One file per element plus `mod.rs` for what several elements share.
 use std::collections::{HashMap, HashSet};
 

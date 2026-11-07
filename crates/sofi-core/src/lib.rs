@@ -1,3 +1,4 @@
+// style: legacy
 //! Rust types from a Custom Elements Manifest.
 //!
 //! [`generate_with`] reads a `custom-elements.json` and returns a Rust module
@@ -28,9 +29,14 @@
 //! # Ok::<(), sofi_core::Error>(())
 //! ```
 
+mod backend;
 mod builder;
 mod diff;
 mod emit;
+#[expect(
+    missing_docs,
+    reason = "model types for ports, named after the manifest fields"
+)]
 mod ir;
 mod lint;
 mod manifest;
@@ -38,13 +44,24 @@ mod named;
 
 use std::path::{Path, PathBuf};
 
+pub use backend::{
+    Backend,
+    Content,
+    Equality,
+    HtmlBackend,
+    Interop,
+    LayoutSupport,
+    Scripts,
+};
 pub use builder::Builder;
 pub use diff::{Change, Impact};
 pub use emit::GENERATED_HEADER;
 pub use lint::{Finding, FindingKind, Syntax};
+pub mod port;
 
 /// Everything that can stop a `sofi gen` run.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     /// The manifest file could not be read.
     #[error("cannot read {}: {source}", path.display())]
@@ -71,13 +88,26 @@ pub enum Error {
     /// Renaming produced a tag that is not a valid custom element name.
     #[error("renamed tag <{0}> is not a valid custom element name")]
     RenamedTag(String),
-    /// Split output is only for the `Core` and `Maud` backends.
-    #[error("split output is not supported for the {0:?} backend")]
-    SplitBackend(Backend),
+    /// Split output is only for ports whose `layouts()` allows it.
+    #[error(
+        "split output is not supported for the {} backend; write one file (drop --split / Builder::split)",
+        capitalised(.0)
+    )]
+    SplitBackend(&'static str),
     /// A shared item names an element struct, so it cannot stay when the
     /// element's feature is off.
     #[error("cannot put elements behind features: {0} names them")]
     SharedNamesElement(String),
+    /// A port emitted two markup bodies under one placeholder.
+    #[error("two markup bodies for {0}")]
+    DuplicateBody(String),
+    /// A doc, a string or a markup body contains the text of a placeholder.
+    #[error("a doc, a string or a body contains the markup placeholder {0}")]
+    PlaceholderInText(String),
+    /// A markup body's placeholder is not exactly one identifier of the
+    /// code, or a placeholder identifier has no body.
+    #[error("markup placeholder {0} must occur once in the code, with one body")]
+    UnmatchedPlaceholder(String),
 }
 
 /// Generates the Rust module for the manifest JSON; `source` names it in the
@@ -102,7 +132,7 @@ pub fn generate(
 }
 
 /// What [`generate_with`] reads besides the manifest.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Options<'a> {
     /// As `package` in [`generate`].
     pub package: Option<&'a Path>,
@@ -112,7 +142,7 @@ pub struct Options<'a> {
     /// Drop elements whose tag matches one of these `*` globs.
     pub exclude_tags: &'a [String],
     /// What the generated module plugs into.
-    pub backend: Backend,
+    pub backend: &'a dyn Backend,
     /// The package.json text; its `name`, `customElements` and `exports`
     /// turn module paths into import specifiers.
     pub package_json: Option<&'a str>,
@@ -144,19 +174,20 @@ pub enum Split {
     Features,
 }
 
-/// What the generated module plugs into besides `Display`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Backend {
-    /// `Display` only; no dependencies.
-    #[default]
-    Core,
-    /// Also `maud::Render` for each element; needs the `maud` crate.
-    Maud,
-    /// Also a Dioxus component for each element; needs the `dioxus` crate.
-    Dioxus,
-    /// Also a `components` module of leptos components for client-side
-    /// rendering; needs `leptos`, `wasm-bindgen`, `js-sys` and `web-sys`.
-    Leptos,
+impl Default for Options<'_> {
+    fn default() -> Self {
+        Self {
+            package: None,
+            tags: &[],
+            exclude_tags: &[],
+            backend: &HtmlBackend,
+            package_json: None,
+            tag_prefix_from: "",
+            tag_prefix_to: "",
+            tag_suffix: "",
+            split: Split::Off,
+        }
+    }
 }
 
 /// Something the person running sofi should hear about; the code is still
@@ -170,20 +201,22 @@ pub enum Diagnostic {
         /// The module path of the skipped declaration.
         module: String,
     },
-    /// An attribute, property or event of `tag` whose name cannot appear in
-    /// leptos `view!`; the component has no prop for it.
-    SkippedName {
+    /// An attribute, property or event of `tag` whose name `backend` markup
+    /// cannot express; the component has no prop for it.
+    InvalidMarkupName {
+        /// The backend whose markup omits it.
+        backend: &'static str,
         /// The element's tag.
         tag: String,
         /// The skipped attribute, property or event name.
         name: String,
     },
     /// A tag that is not a token sequence, so `backend` markup omits it.
-    InvalidTag {
+    InvalidMarkupTag {
+        /// The lower-case name of the backend whose markup omits it.
+        backend: &'static str,
         /// The invalid tag.
         tag: String,
-        /// The backend whose markup omits it.
-        backend: Backend,
     },
     /// A dependency of `tag` that the manifest does not declare, so
     /// `script_tags` cannot load its module.
@@ -222,13 +255,14 @@ impl std::fmt::Display for Diagnostic {
             Self::DuplicateTag { tag, module } => {
                 write!(f, "duplicate tag <{tag}> in {module}, keeping the first")
             }
-            Self::SkippedName { tag, name } => {
-                write!(f, "<{tag}> {name} is not a leptos markup name, no prop")
+            Self::InvalidMarkupName { backend, tag, name } => {
+                write!(f, "<{tag}> {name} is not a {backend} markup name, no prop")
             }
-            Self::InvalidTag { tag, backend } => {
+            Self::InvalidMarkupTag { backend, tag } => {
                 write!(
                     f,
-                    "<{tag}> is not a valid {backend:?} tag, no component markup"
+                    "<{tag}> is not a valid {} tag, no component markup",
+                    capitalised(backend)
                 )
             }
             Self::UnknownDependency { tag, dependency } => {
@@ -242,6 +276,15 @@ impl std::fmt::Display for Diagnostic {
             }
         }
     }
+}
+
+/// `name` with a capital first letter: how messages name a backend.
+fn capitalised(name: &str) -> String {
+    name.chars()
+        .take(1)
+        .flat_map(char::to_uppercase)
+        .chain(name.chars().skip(1))
+        .collect()
 }
 
 /// The elements of the manifest JSON that `options` keeps.
@@ -360,24 +403,21 @@ pub fn generate_with(
         emit::specifiers(&mut elements, &package_json);
         emit::specifiers(&mut all, &package_json);
     }
-    let (dependencies, unknown) =
-        if matches!(options.backend, Backend::Core | Backend::Maud) {
-            dependency_elements(&elements, &all)
-        } else {
-            (Vec::new(), Vec::new())
-        };
+    let backend = options.backend;
+    let (dependencies, unknown) = match backend.scripts() {
+        Scripts::Included => dependency_elements(&elements, &all),
+        Scripts::Omitted => (Vec::new(), Vec::new()),
+    };
     diagnostics.extend(unknown);
     if count > 0 {
         diagnostics.push(Diagnostic::Unresolved { count });
     }
-    emit::diagnostics(&elements, options.backend, &mut diagnostics);
-    if options.split != Split::Off
-        && matches!(options.backend, Backend::Leptos | Backend::Dioxus)
+    diagnostics.extend(backend.diagnostics(&elements));
+    if options.split != Split::Off && backend.layouts() == LayoutSupport::SingleFileOnly
     {
-        return Err(Error::SplitBackend(options.backend));
+        return Err(Error::SplitBackend(backend.name()));
     }
-    let (mut code, structs) =
-        emit::file(&elements, &dependencies, source, options.backend)?;
+    let (mut code, structs) = emit::file(&elements, &dependencies, source, backend)?;
     let mut files = Vec::new();
     let mut features = Vec::new();
     if options.split == Split::Features {
@@ -492,7 +532,21 @@ fn glob_match(glob: &str, text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::glob_match;
+    use super::{Builder, capitalised, glob_match};
+
+    #[test]
+    fn capitalised_keeps_non_ascii_and_empty_names() {
+        assert_eq!(capitalised("maud"), "Maud");
+        assert_eq!(capitalised("éclair"), "Éclair");
+        assert_eq!(capitalised("ß"), "SS");
+        assert_eq!(capitalised(""), "");
+    }
+
+    #[test]
+    fn builder_is_send() {
+        fn assert_send<T: Send>() {}
+        assert_send::<Builder>();
+    }
 
     #[test]
     fn glob_matches_stars() {

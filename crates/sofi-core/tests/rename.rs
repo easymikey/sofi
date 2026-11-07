@@ -1,10 +1,4 @@
-#![expect(
-    missing_docs,
-    reason = "the included generated module carries only upstream docs"
-)]
 //! Renamed tags: emitted tag text changes, Rust names stay.
-
-#[path = "generated/maud/button_acme.rs"] pub mod button_acme;
 
 const BUTTON: &str = include_str!("fixtures/button.json");
 
@@ -38,10 +32,4 @@ fn invalid_renamed_tag_is_an_error_naming_it() {
             "{error}"
         );
     }
-}
-
-#[test]
-fn maud_renders_the_new_tag() {
-    let markup = maud::html! { (button_acme::SlButton::default()) };
-    assert_eq!(markup.into_string(), "<acme-button></acme-button>");
 }

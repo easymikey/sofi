@@ -4772,13 +4772,13 @@ pub struct SlCopyButton {
     pub hoist: bool,
     /// The icon to show in the default copy state. Works best with `<sl-icon>`.
     /// Markup that already carries slot="copy-icon".
-    pub copy_icon_slot: Option<Html>,
+    pub copy_icon: Option<Html>,
     /// The icon to show when the content is copied. Works best with `<sl-icon>`.
     /// Markup that already carries slot="success-icon".
-    pub success_icon_slot: Option<Html>,
+    pub success_icon: Option<Html>,
     /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
     /// Markup that already carries slot="error-icon".
-    pub error_icon_slot: Option<Html>,
+    pub error_icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4867,13 +4867,13 @@ impl core::fmt::Display for SlCopyButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.copy_icon_slot {
+        if let Some(value) = &self.copy_icon {
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.success_icon_slot {
+        if let Some(value) = &self.success_icon {
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.error_icon_slot {
+        if let Some(value) = &self.error_icon {
             core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-copy-button>")
@@ -6543,7 +6543,7 @@ pub struct SlDropdown {
     pub children: Html,
     /// The dropdown's trigger, usually a `<sl-button>` element.
     /// Markup that already carries slot="trigger".
-    pub trigger_slot: Option<Html>,
+    pub trigger: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6627,7 +6627,7 @@ impl core::fmt::Display for SlDropdown {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.trigger_slot {
+        if let Some(value) = &self.trigger {
             core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-dropdown>")
@@ -7880,7 +7880,7 @@ pub struct SlImageComparer {
     pub after: Option<Html>,
     /// The icon used inside the handle.
     /// Markup that already carries slot="handle".
-    pub handle_slot: Option<Html>,
+    pub handle: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7939,7 +7939,7 @@ impl core::fmt::Display for SlImageComparer {
         if let Some(value) = &self.after {
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.handle_slot {
+        if let Some(value) = &self.handle {
             core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-image-comparer>")
@@ -14676,7 +14676,7 @@ pub struct SlSplitPanel {
     pub end: Option<Html>,
     /// The divider. Useful for slotting in a custom icon that renders as a handle.
     /// Markup that already carries slot="divider".
-    pub divider_slot: Option<Html>,
+    pub divider: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -14761,7 +14761,7 @@ impl core::fmt::Display for SlSplitPanel {
         if let Some(value) = &self.end {
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.divider_slot {
+        if let Some(value) = &self.divider {
             core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-split-panel>")
@@ -15101,7 +15101,7 @@ pub struct SlTabGroup {
     pub children: Html,
     /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
     /// Markup that already carries slot="nav".
-    pub nav_slot: Option<Html>,
+    pub nav: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -15169,7 +15169,7 @@ impl core::fmt::Display for SlTabGroup {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.nav_slot {
+        if let Some(value) = &self.nav {
             core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-tab-group>")

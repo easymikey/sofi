@@ -1,3 +1,4 @@
+// style: legacy
 //! `sofi lint`: checks custom elements in HTML and maud `html!` markup
 //! against a manifest without a browser.
 

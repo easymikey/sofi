@@ -1,3 +1,4 @@
+// style: legacy
 //! CSS helpers: typed custom property builders and part/state selectors.
 
 use proc_macro2::{Ident, TokenStream};

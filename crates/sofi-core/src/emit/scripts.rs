@@ -1,3 +1,4 @@
+// style: legacy
 //! Script registration for server pages: per element the module that defines
 //! its tag, and free functions that list the modules a page needs.
 
@@ -5,7 +6,7 @@ use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 use serde_json::Value;
 
-use crate::{Backend, ir::Element};
+use crate::{backend::Scripts, ir::Element};
 
 /// Turns each element's module path into an import specifier: the package
 /// `name`, the `customElements` directory and the module path, mapped
@@ -57,9 +58,9 @@ pub(crate) fn items(
     elements: &[Element],
     structs: &[Ident],
     outside: &[&Element],
-    backend: Backend,
+    scripts: Scripts,
 ) -> TokenStream {
-    if !matches!(backend, Backend::Core | Backend::Maud) {
+    if scripts == Scripts::Omitted {
         return TokenStream::new();
     }
     let consts = elements.iter().zip(structs).map(|(element, name)| {
@@ -89,15 +90,6 @@ pub(crate) fn items(
         }
     });
     let rows = named.chain(outside.iter().map(|element| literal(element)));
-    let markup = (backend == Backend::Maud).then(|| {
-        quote! {
-            /// [`script_tags`] as maud markup.
-            #[must_use]
-            pub fn script_markup(tags: &[&str], base: &str) -> maud::Markup {
-                maud::PreEscaped(script_tags(tags, base))
-            }
-        }
-    });
     quote! {
         #(#consts)*
 
@@ -150,8 +142,6 @@ pub(crate) fn items(
             }
             html
         }
-
-        #markup
     }
 }
 

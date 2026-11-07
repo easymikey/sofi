@@ -1,3 +1,4 @@
+// style: legacy
 //! `sofi`: Rust types from a Custom Elements Manifest.
 
 use std::{
@@ -65,7 +66,7 @@ struct Diff {
 struct Init {
     /// The backend of every entry.
     #[arg(long, value_enum)]
-    backend: Option<Backend>,
+    backend: Option<BackendChoice>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -110,7 +111,7 @@ struct Gen {
     #[arg(long)]
     check: bool,
     /// `-o` is a directory: `mod.rs` with shared items and a file per
-    /// element (core and maud backends).
+    /// element (html and maud backends).
     #[arg(long)]
     split: bool,
     /// With `--split`, each element module behind the cargo feature named
@@ -123,8 +124,8 @@ struct Gen {
     /// What the generated code plugs into: `maud` adds `maud::Render`,
     /// `dioxus` a component per element, `leptos` a module of leptos
     /// components.
-    #[arg(long, value_enum, default_value_t = Backend::Core)]
-    backend: Backend,
+    #[arg(long, value_enum, default_value_t = BackendChoice::Html)]
+    backend: BackendChoice,
     /// How diagnostics and drift are printed on stderr: `json` is one
     /// object per line.
     #[arg(long, value_enum, default_value_t = Format::Text)]
@@ -272,12 +273,12 @@ enum Format {
     Json,
 }
 
-/// `sofi_core::Backend` as a command line or config value.
+/// A `sofi_core::Backend` as a command line or config value.
 #[derive(Debug, Clone, Copy, Default, clap::ValueEnum, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Backend {
+enum BackendChoice {
     #[default]
-    Core,
+    Html,
     Maud,
     Dioxus,
     Leptos,
@@ -302,7 +303,7 @@ struct Job {
     #[serde(default)]
     tag_suffix: String,
     #[serde(default)]
-    backend: Backend,
+    backend: BackendChoice,
     #[serde(default)]
     split: bool,
     #[serde(default)]
@@ -401,13 +402,14 @@ fn run(
     })
 }
 
-impl From<Backend> for sofi_core::Backend {
-    fn from(backend: Backend) -> Self {
-        match backend {
-            Backend::Core => Self::Core,
-            Backend::Maud => Self::Maud,
-            Backend::Dioxus => Self::Dioxus,
-            Backend::Leptos => Self::Leptos,
+impl BackendChoice {
+    /// The port that generates this choice.
+    const fn backend(self) -> &'static dyn sofi_core::Backend {
+        match self {
+            Self::Html => &sofi_core::HtmlBackend,
+            Self::Maud => &sofi_maud::MaudBackend,
+            Self::Dioxus => &sofi_dioxus::DioxusBackend,
+            Self::Leptos => &sofi_leptos::LeptosBackend,
         }
     }
 }
@@ -485,7 +487,7 @@ fn run_job(
             package: Some(&package),
             tags: &args.tags,
             exclude_tags: &args.exclude_tags,
-            backend: args.backend.into(),
+            backend: args.backend.backend(),
             package_json: package_json.as_deref(),
             tag_prefix_from: &args.tag_prefix_from,
             tag_prefix_to: &args.tag_prefix_to,
@@ -844,14 +846,18 @@ fn diagnostic_json(manifest: &str, diagnostic: &Diagnostic) -> serde_json::Value
         Diagnostic::DuplicateTag { tag, module } => json!({
             "kind": "duplicate_tag", "manifest": manifest, "tag": tag, "module": module,
         }),
-        Diagnostic::SkippedName { tag, name } => json!({
-            "kind": "skipped_name", "manifest": manifest, "tag": tag, "name": name,
-        }),
-        Diagnostic::InvalidTag { tag, backend } => json!({
-            "kind": "invalid_tag",
+        Diagnostic::InvalidMarkupName { backend, tag, name } => json!({
+            "kind": "invalid_markup_name",
             "manifest": manifest,
             "tag": tag,
-            "backend": format!("{backend:?}").to_lowercase(),
+            "name": name,
+            "backend": backend,
+        }),
+        Diagnostic::InvalidMarkupTag { tag, backend } => json!({
+            "kind": "invalid_markup_tag",
+            "manifest": manifest,
+            "tag": tag,
+            "backend": backend,
         }),
         Diagnostic::UnknownDependency { tag, dependency } => json!({
             "kind": "unknown_dependency",
@@ -924,7 +930,23 @@ fn rust_name(name: &str) -> String {
     reason = "a failed setup step should fail the test"
 )]
 mod tests {
-    use super::mtimes;
+    use clap::ValueEnum as _;
+
+    use super::{BackendChoice, mtimes};
+
+    #[test]
+    fn port_names_are_the_backend_values() {
+        let names: Vec<(String, &str)> = BackendChoice::value_variants()
+            .iter()
+            .filter_map(|choice| {
+                choice
+                    .to_possible_value()
+                    .map(|value| (value.get_name().to_owned(), choice.backend().name()))
+            })
+            .collect();
+        assert_eq!(names.len(), 4);
+        assert!(names.iter().all(|(cli, port)| cli == port), "{names:?}");
+    }
 
     #[test]
     fn mtimes_change_when_a_file_is_touched_or_appears() {

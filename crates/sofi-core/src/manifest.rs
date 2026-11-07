@@ -151,8 +151,11 @@ pub(crate) struct CssProperty {
 /// `deprecated` on a manifest entry: a flag or a note.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
-pub(crate) enum Deprecated {
+#[non_exhaustive]
+pub enum Deprecated {
+    /// `deprecated: true`.
     Flag(bool),
+    /// `deprecated: "reason"`.
     Note(String),
 }
 

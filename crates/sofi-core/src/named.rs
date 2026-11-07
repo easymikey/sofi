@@ -1,3 +1,4 @@
+// style: legacy
 //! Named types (`type X = …`, `enum X { … }`) from a package's `.d.ts` files.
 
 use std::{

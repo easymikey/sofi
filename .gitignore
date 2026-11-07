@@ -29,4 +29,3 @@ __pycache__/
 *.profraw
 *.pending-snap
 /dist/
-/crates/sofi-dioxus-check/target/

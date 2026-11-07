@@ -6,7 +6,7 @@
     reason = "docs come from upstream manifests; element shapes come from upstream APIs"
 )]
 #[rustfmt::skip]
-#[path = "../generated/maud/shoelace.rs"]
+#[path = "../generated/shoelace.rs"]
 pub mod shoelace;
 
 use shoelace::{SlButton, SlButtonVariant};

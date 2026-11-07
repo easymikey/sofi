@@ -6,17 +6,16 @@
 //! verbatim in a compiled file.
 
 #[path = "readme/core.rs"] pub mod core_example;
-#[path = "readme/maud.rs"] pub mod maud_example;
 
 const README: &str = include_str!("../../../readme.md");
 
-/// Files the README examples are compiled in: here, and in the leptos and
-/// Dioxus check crates.
+/// Files the README examples are compiled in: here, and in the maud, leptos and
+/// Dioxus crates.
 const SOURCES: [&str; 4] = [
     include_str!("readme/core.rs"),
-    include_str!("readme/maud.rs"),
-    include_str!("../../sofi-leptos-check/src/readme.rs"),
-    include_str!("../../sofi-dioxus-check/src/readme.rs"),
+    include_str!("../../sofi-maud/tests/readme/maud.rs"),
+    include_str!("../../sofi-leptos/tests/compile/readme.rs"),
+    include_str!("../../sofi-dioxus/tests/compile/readme.rs"),
 ];
 
 #[test]

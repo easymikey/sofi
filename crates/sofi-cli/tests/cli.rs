@@ -223,11 +223,11 @@ fn backend_maud_adds_render_impls() {
         std::fs::read_to_string(file).unwrap()
     };
     assert!(gen_with("maud").contains("impl maud::Render for SlButton"));
-    assert!(!gen_with("core").contains("maud"));
+    assert!(!gen_with("html").contains("maud"));
     let dioxus = gen_with("dioxus");
     assert!(dioxus.contains("pub mod components"));
     assert!(dioxus.contains("pub fn SlButton("));
-    assert!(!gen_with("core").contains("pub mod components"));
+    assert!(!gen_with("html").contains("pub mod components"));
     let bad = sofi(&[
         fixture("button.json").as_os_str(),
         "-o".as_ref(),
@@ -311,6 +311,91 @@ fn warnings_one_line_each_unless_quiet() {
     ]);
     assert!(quiet.status.success());
     assert!(quiet.stderr.is_empty(), "{}", stderr(&quiet));
+}
+
+#[test]
+fn json_markup_diagnostics_name_their_backend() {
+    let dir = temp("markup-json");
+    let manifest = dir.join("custom-elements.json");
+    std::fs::write(
+        &manifest,
+        r#"{ "schemaVersion": "1.0.0", "modules": [{ "kind": "javascript-module", "path": "x.js", "declarations": [
+            { "kind": "class", "name": "XA", "customElement": true, "tagName": "x-a", "attributes": [{ "name": "a b" }] },
+            { "kind": "class", "name": "XB", "customElement": true, "tagName": "x-\"" }
+        ] }] }"#,
+    )
+    .unwrap();
+    let kinds = |backend: &str| -> Vec<serde_json::Value> {
+        let output = sofi(&[
+            manifest.as_os_str(),
+            "-o".as_ref(),
+            dir.join(format!("{backend}.rs")).as_os_str(),
+            "--backend".as_ref(),
+            backend.as_ref(),
+            "--format".as_ref(),
+            "json".as_ref(),
+        ]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        stderr(&output)
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+    let leptos = kinds("leptos");
+    assert!(
+        leptos
+            .iter()
+            .any(|object| object["kind"] == "invalid_markup_name"
+                && object["backend"] == "leptos"
+                && object["tag"] == "x-a"
+                && object["name"] == "a b"),
+        "{leptos:?}"
+    );
+    let dioxus = kinds("dioxus");
+    assert!(
+        dioxus
+            .iter()
+            .any(|object| object["kind"] == "invalid_markup_tag"
+                && object["backend"] == "dioxus"
+                && object["tag"] == "x-\""),
+        "{dioxus:?}"
+    );
+}
+
+#[test]
+fn backend_core_is_rejected() {
+    let dir = temp("backend-core");
+    let flag = sofi(&[
+        fixture("button.json").as_os_str(),
+        "-o".as_ref(),
+        dir.join("x.rs").as_os_str(),
+        "--backend".as_ref(),
+        "core".as_ref(),
+    ]);
+    assert!(!flag.status.success());
+    let flag_text = stderr(&flag);
+    assert!(
+        flag_text.contains("invalid value 'core'") && flag_text.contains("html"),
+        "{flag_text}"
+    );
+    let config = dir.join("sofi.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[[gen]]\nmanifests = [{:?}]\noutput = \"x.rs\"\nbackend = \"core\"\n",
+            fixture("button.json")
+        ),
+    )
+    .unwrap();
+    let toml = sofi(&["--config".as_ref(), config.as_os_str()]);
+    assert!(!toml.status.success());
+    let toml_text = stderr(&toml);
+    assert!(
+        toml_text.contains("sofi.toml")
+            && toml_text.contains("unknown variant `core`")
+            && toml_text.contains("`html`"),
+        "{toml_text}"
+    );
 }
 
 #[test]

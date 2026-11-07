@@ -1,3 +1,4 @@
+// style: legacy
 //! `sofi lint`: custom elements in HTML and maud files against a manifest.
 
 use std::{io::Write as _, path::PathBuf, process::ExitCode};

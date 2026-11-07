@@ -1,0 +1,392 @@
+// style: legacy
+//! The leptos port of sofi: [`LeptosBackend`] adds a `components` module with
+//! one `#[component]` per element, wrapping the custom element for client-side
+//! rendering. Named slots are `ViewFn` props, so a closure can be passed.
+//!
+//! Attributes and properties are `Option<Signal<T>>` props: `into` takes a
+//! plain value, a signal or a memo, and `None` leaves the element's own
+//! default. JS-only property types are `!Send`, so their signals use
+//! `LocalStorage`.
+//!
+//! A build script needs only `sofi-leptos` as a build-dependency:
+//!
+//! ```no_run
+//! // build.rs
+//! fn main() -> Result<(), sofi_leptos::Error> {
+//!     sofi_leptos::builder("node_modules/x-kit/custom-elements.json")
+//!         .tags(["x-*"])
+//!         .run()?;
+//!     Ok(())
+//! }
+//! ```
+//!
+//! The generated code needs these `[dependencies]`:
+//!
+//! ```toml
+//! leptos = { version = "0.8", features = ["csr"] }
+//! wasm-bindgen = "0.2"
+//! js-sys = "0.3"
+//! web-sys = { version = "0.3", features = ["CustomEvent", "Element"] }
+//! ```
+//!
+//! The crate includes the file and uses the components in `view!`:
+//!
+//! ```ignore
+//! include!(concat!(env!("OUT_DIR"), "/elements.rs"));
+//! view! { <components::XButton disabled=true>"Go"</components::XButton> }
+//! ```
+
+use std::{collections::BTreeSet, path::PathBuf};
+
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+pub use sofi_core::{self, Builder, Error};
+use sofi_core::{
+    Backend,
+    Content,
+    Interop,
+    LayoutSupport,
+    Scripts,
+    port::{
+        Access,
+        Bodies,
+        Children,
+        Diagnostic,
+        Element,
+        ElementCode,
+        Emitted,
+        Helper,
+        ModuleCode,
+        Names,
+        PropertyStorage,
+        Slot,
+        TypeKind as Kind,
+        UnionMember as Member,
+        doc_attributes as docs,
+        field_base,
+        field_ident,
+        invalid_markup_tag,
+        json_value_expression,
+        leptos_markup,
+        property_type,
+        slot_base,
+    },
+};
+
+/// The crates the generated file needs, for its header.
+const NOTE: &str = " Needs the `leptos` (0.8, `csr`), `wasm-bindgen`, \
+                    `js-sys` and `web-sys` (features `CustomEvent`, \
+                    `Element`) crates. Event details \
+                    read themselves: `SomeDetail::from_event(&event)`.";
+
+/// A [`Builder`] for the `custom-elements.json` at `manifest`,
+/// with [`LeptosBackend`]. The port writes one file: `split(true)` makes `run`
+/// return [`Error::SplitBackend`].
+pub fn builder(manifest: impl Into<PathBuf>) -> Builder {
+    Builder::new(manifest).backend(LeptosBackend)
+}
+
+/// Components for client-side rendering with leptos.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LeptosBackend;
+
+impl Backend for LeptosBackend {
+    fn name(&self) -> &'static str {
+        "leptos"
+    }
+
+    fn header_note(&self) -> &'static str {
+        NOTE
+    }
+
+    fn content(&self) -> Content {
+        Content::Html
+    }
+
+    fn interop(&self) -> Interop {
+        Interop::ClientReaders
+    }
+
+    fn scripts(&self) -> Scripts {
+        Scripts::Omitted
+    }
+
+    fn layouts(&self) -> LayoutSupport {
+        LayoutSupport::SingleFileOnly
+    }
+
+    fn reserved_type_names(&self, struct_base: &str) -> Vec<String> {
+        // `#[component] fn X` defines `XProps` next to the component.
+        vec![format!("{struct_base}Props")]
+    }
+
+    fn diagnostics(&self, elements: &[Element]) -> Vec<Diagnostic> {
+        elements
+            .iter()
+            .flat_map(|element| {
+                invalid_markup_tag(element, self.name()).into_iter().chain(
+                    skipped_names(element).map(|name| Diagnostic::InvalidMarkupName {
+                        backend: self.name(),
+                        tag: element.tag.clone(),
+                        name: name.to_owned(),
+                    }),
+                )
+            })
+            .collect()
+    }
+
+    fn element_items(&self, _element: &ElementCode<'_>) -> Emitted {
+        Emitted::default()
+    }
+
+    fn module_items(&self, module: &ModuleCode<'_>) -> Emitted {
+        components(module)
+    }
+}
+
+/// `pub mod components` with a component per element.
+fn components(module: &ModuleCode<'_>) -> Emitted {
+    let items = module
+        .elements
+        .iter()
+        .map(component)
+        .fold(Emitted::default(), Emitted::merge);
+    let components = &items.tokens;
+    let tokens = quote! {
+        /// Leptos components wrapping the elements, for client-side rendering.
+        pub mod components {
+            #[allow(unused_imports, clippy::wildcard_imports, reason = "generated types are reused as is, when an element has any")]
+            use super::*;
+
+            #components
+        }
+    };
+    Emitted { tokens, ..items }
+}
+
+/// Names of `element` that [`component`] skips because [`markup_name`]
+/// rejects them.
+fn skipped_names(element: &Element) -> impl Iterator<Item = &str> {
+    let attributes = element
+        .attributes
+        .iter()
+        .map(|attribute| attribute.name.as_str())
+        .filter(|name| !markup_name(name, '-'));
+    let properties = element
+        .properties
+        .iter()
+        .filter(|property| property.access == Access::ReadWrite)
+        .map(|property| property.name.as_str())
+        .filter(|name| !markup_name(name, '_'));
+    let events = element
+        .events
+        .iter()
+        .map(|event| event.name.as_str())
+        .filter(|name| !markup_name(name, '-'));
+    attributes.chain(properties).chain(events)
+}
+
+/// Whether `name` can follow `attr:`, `prop:` or `on:` in `view!`.
+fn markup_name(name: &str, extra: char) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == extra)
+}
+
+fn component(code: &ElementCode<'_>) -> Emitted {
+    let (element, name) = (code.element, code.struct_name);
+    let mut taken = Names::default();
+    let has_children = code.children == Children::Default;
+    if has_children {
+        taken.fresh("children");
+    }
+    let parts: Vec<(TokenStream, (String, TokenStream), BTreeSet<Helper>)> = code
+        .fields
+        .iter()
+        .filter(|field| markup_name(&field.attribute.name, '-'))
+        .map(|field| {
+            let (attribute, ty) = (field.attribute, field.ty);
+            let prop = field_ident(&taken.fresh(&field_base(&attribute.name)));
+            let doc = docs(attribute.description.as_deref());
+            let (value, called) = attribute_value(&attribute.ty.kind);
+            (
+                quote! {
+                    #doc
+                    #[prop(optional, into)]
+                    #prop: Option<leptos::prelude::Signal<#ty>>,
+                },
+                (
+                    key("attr", &attribute.name),
+                    quote! { move || #prop.map(|signal| { let value = signal.get(); #value }) },
+                ),
+                called,
+            )
+        })
+        .collect();
+    let helpers: BTreeSet<Helper> = parts
+        .iter()
+        .flat_map(|(_, _, called)| called.iter().copied())
+        .collect();
+    let (mut props, mut markup): (Vec<_>, Vec<_>) = parts
+        .into_iter()
+        .map(|(prop, entry, _)| (prop, entry))
+        .unzip();
+    properties(element, &mut taken, &mut props, &mut markup);
+    let mut slots = Vec::new();
+    if has_children {
+        props.push(quote! {
+            /// The default slot.
+            #[prop(optional)]
+            children: Option<leptos::prelude::Children>,
+        });
+        slots.push("{children.map(|children| children())}".to_owned());
+    }
+    for slot in &element.slots {
+        let Slot::Named {
+            name: slot,
+            description,
+        } = slot
+        else {
+            continue;
+        };
+        let prop = field_ident(&taken.fresh(&slot_base(&taken, slot)));
+        let doc = docs(description.as_deref());
+        let note = format!(" Rendered into slot=\"{slot}\".");
+        props.push(quote! {
+            #doc
+            #[doc = #note]
+            #[prop(optional, into)]
+            #prop: Option<leptos::prelude::ViewFn>,
+        });
+        slots.push(format!(
+            "{{{prop}.map(|content| view! {{\n    <span slot={slot:?} \
+             style=\"display:contents\">{{content.run()}}</span>\n}})}}"
+        ));
+    }
+    events(element, &mut taken, &mut props, &mut markup);
+    let doc = docs(element.description.as_deref());
+    let body = Bodies::placeholder(name, "view");
+    let tokens = quote! {
+        #doc
+        #[leptos::component]
+        pub fn #name(#(#props)*) -> impl leptos::prelude::IntoView {
+            use leptos::prelude::*;
+            view! { #body }
+        }
+    };
+    Emitted {
+        tokens,
+        helpers,
+        bodies: Bodies::default().with(
+            name,
+            "view",
+            leptos_markup(&element.tag, &markup, &slots),
+        ),
+        ..Emitted::default()
+    }
+}
+
+/// Props and markup for the read-write JS properties of `element`.
+fn properties(
+    element: &Element,
+    taken: &mut Names,
+    props: &mut Vec<TokenStream>,
+    markup: &mut Vec<(String, TokenStream)>,
+) {
+    for property in &element.properties {
+        if property.access != Access::ReadWrite || !markup_name(&property.name, '_') {
+            continue;
+        }
+        let prop = field_ident(&taken.fresh(&field_base(&property.name)));
+        let (ty, storage) = property_type(&property.kind);
+        let storage = match storage {
+            PropertyStorage::Send => None,
+            PropertyStorage::JsOnly => Some(quote! { , leptos::prelude::LocalStorage }),
+        };
+        let value = if ty.to_string() == "wasm_bindgen :: JsValue" {
+            quote! { signal.get() }
+        } else {
+            quote! { wasm_bindgen::JsValue::from(signal.get()) }
+        };
+        let note = format!(" Sets the JS property `{}`.", property.name);
+        props.push(quote! {
+            #[doc = #note]
+            #[prop(optional, into)]
+            #prop: Option<leptos::prelude::Signal<#ty #storage>>,
+        });
+        let key = key("prop", &property.name);
+        markup.push((key, quote! { move || #prop.map(|signal| #value) }));
+    }
+}
+
+/// Callback props and listeners for the events of `element`.
+fn events(
+    element: &Element,
+    taken: &mut Names,
+    props: &mut Vec<TokenStream>,
+    markup: &mut Vec<(String, TokenStream)>,
+) {
+    for event in &element.events {
+        if !markup_name(&event.name, '-') {
+            continue;
+        }
+        let prop =
+            field_ident(&taken.fresh(&format!("on_{}", field_base(&event.name))));
+        let note = format!(" Called on `{}`.", event.name);
+        props.push(quote! {
+            #[doc = #note]
+            #[prop(optional, into)]
+            #prop: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        });
+        let key = key("on", &event.name);
+        markup.push((
+            key,
+            quote! {
+                move |event: web_sys::Event| {
+                    if let Some(callback) = #prop {
+                        callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                    }
+                }
+            },
+        ));
+    }
+}
+
+/// The expression turning `value: T` into `Option<String>`, `None` for an
+/// absent boolean attribute, and the helpers it calls.
+fn attribute_value(kind: &Kind) -> (TokenStream, BTreeSet<Helper>) {
+    match kind {
+        Kind::Boolean => (quote! { value.then(String::new) }, BTreeSet::new()),
+        Kind::String | Kind::Host(_) | Kind::Unknown(_) => {
+            (quote! { Some(value) }, BTreeSet::new())
+        }
+        Kind::Number => (quote! { Some(js_number(value)) }, BTreeSet::new()),
+        Kind::Json(shape) => {
+            let Emitted {
+                tokens: write,
+                helpers,
+                ..
+            } = json_value_expression(shape, &format_ident!("value"));
+            (
+                quote! { let value = &value; let out = &mut String::new(); #write Some(out.clone()) },
+                helpers,
+            )
+        }
+        Kind::Union(members) | Kind::Named { members, .. }
+            if members.iter().any(|member| {
+                matches!(member, Member::String | Member::Number | Member::Boolean)
+            }) =>
+        {
+            (quote! { Some(value.to_string()) }, BTreeSet::new())
+        }
+        Kind::Union(_) | Kind::Named { .. } => {
+            (quote! { Some(value.as_str().to_owned()) }, BTreeSet::new())
+        }
+    }
+}
+
+/// `prefix:name` as `view!` reads it; `name` passed [`markup_name`].
+fn key(prefix: &str, name: &str) -> String {
+    format!("{prefix}:{name}")
+}

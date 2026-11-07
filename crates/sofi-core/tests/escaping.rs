@@ -20,7 +20,7 @@ const MANIFEST: &str = r#"{
   }]
 }"#;
 
-fn generate(backend: sofi_core::Backend) -> String {
+fn generate(backend: &dyn sofi_core::Backend) -> String {
     let options = sofi_core::Options {
         backend,
         ..sofi_core::Options::default()
@@ -31,7 +31,7 @@ fn generate(backend: sofi_core::Backend) -> String {
 
 #[test]
 fn literal_enums_keep_raw_values() {
-    let code = generate(sofi_core::Backend::Core);
+    let code = generate(&sofi_core::HtmlBackend);
     assert!(code.contains(r#"Self::AB => "a&<>\"b""#), "{code}");
     assert!(!code.contains("a&amp;"), "{code}");
     assert!(code.contains("write_escaped(f, value.as_str())"), "{code}");
@@ -39,12 +39,4 @@ fn literal_enums_keep_raw_values() {
         code.contains("write_escaped(f, &value.to_string())"),
         "{code}"
     );
-}
-
-#[test]
-fn client_backends_pass_raw_values() {
-    for backend in [sofi_core::Backend::Leptos, sofi_core::Backend::Dioxus] {
-        let code = generate(backend);
-        assert!(!code.contains("a&amp;"), "{code}");
-    }
 }

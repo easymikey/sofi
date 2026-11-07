@@ -1,3 +1,4 @@
+// style: legacy
 //! What changes for Rust users between the elements of two manifests.
 
 use std::collections::BTreeMap;

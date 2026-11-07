@@ -1,19 +1,20 @@
+// style: legacy
 //! [`Builder`]: generation from a build script.
 
 use std::path::{Path, PathBuf};
 
-use crate::{Backend, Error, Options};
+use crate::{Backend, Error, HtmlBackend, Options};
 
 /// Generates a module from a build script into `OUT_DIR` and tells cargo
-/// which files to watch.
+/// which files to watch. It writes the dependency-free HTML port; the other
+/// ports live in their crates (`sofi-maud`, `sofi-leptos`,
+/// `sofi-dioxus`), which offer a preset builder.
 ///
 /// ```no_run
 /// // build.rs
 /// fn main() -> Result<(), sofi_core::Error> {
 ///     sofi_core::Builder::new("node_modules/x-kit/custom-elements.json")
-///         .backend(sofi_core::Backend::Maud)
 ///         .tags(["x-*"])
-///         .out_file("elements.rs")
 ///         .run()?;
 ///     Ok(())
 /// }
@@ -33,7 +34,7 @@ pub struct Builder {
     exclude_tags: Vec<String>,
     tag_prefix: (String, String),
     tag_suffix: String,
-    backend: Backend,
+    backend: Box<dyn Backend>,
     split: bool,
     out_dir: Option<PathBuf>,
     out_file: PathBuf,
@@ -50,7 +51,7 @@ impl Builder {
             exclude_tags: Vec::new(),
             tag_prefix: (String::new(), String::new()),
             tag_suffix: String::new(),
-            backend: Backend::Core,
+            backend: Box::new(HtmlBackend),
             split: false,
             out_dir: None,
             out_file: PathBuf::from("elements.rs"),
@@ -98,8 +99,8 @@ impl Builder {
     }
 
     /// What the generated module plugs into.
-    pub const fn backend(mut self, backend: Backend) -> Self {
-        self.backend = backend;
+    pub fn backend(mut self, backend: impl Backend + 'static) -> Self {
+        self.backend = Box::new(backend);
         self
     }
 
@@ -184,7 +185,7 @@ impl Builder {
             package: Some(&package),
             tags: &self.tags,
             exclude_tags: &self.exclude_tags,
-            backend: self.backend,
+            backend: &*self.backend,
             package_json: package_json.as_deref(),
             tag_prefix_from: &self.tag_prefix.0,
             tag_prefix_to: &self.tag_prefix.1,

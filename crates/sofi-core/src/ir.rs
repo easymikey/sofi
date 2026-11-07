@@ -1,3 +1,4 @@
+// style: legacy
 //! Backend-neutral model of the elements in a manifest.
 
 use std::path::{Path, PathBuf};
@@ -8,69 +9,74 @@ use crate::{
 };
 
 #[derive(Debug)]
-pub(crate) struct Element {
-    pub(crate) tag: String,
+#[non_exhaustive]
+pub struct Element {
+    pub tag: String,
     /// The manifest's tag, which Rust names derive from; `tag` may be
     /// renamed.
-    pub(crate) name: String,
-    pub(crate) summary: Option<String>,
-    pub(crate) description: Option<String>,
-    pub(crate) deprecated: Option<manifest::Deprecated>,
+    pub name: String,
+    pub summary: Option<String>,
+    pub description: Option<String>,
+    pub deprecated: Option<manifest::Deprecated>,
     /// Public instance methods, own and inherited.
-    pub(crate) methods: Vec<Named>,
-    pub(crate) attributes: Vec<Attribute>,
-    pub(crate) properties: Vec<Property>,
-    pub(crate) events: Vec<Event>,
-    pub(crate) slots: Vec<Slot>,
+    pub methods: Vec<Named>,
+    pub attributes: Vec<Attribute>,
+    pub properties: Vec<Property>,
+    pub events: Vec<Event>,
+    pub slots: Vec<Slot>,
     /// Own and inherited: slots (`""` is the default one), CSS parts, CSS
     /// custom properties and custom states.
-    pub(crate) style: Style,
+    pub style: Style,
     /// The module that defines the tag: its `custom-element-definition`
     /// export, else the declaring module; a specifier after
     /// `scripts::specifiers`.
-    pub(crate) module: String,
+    pub module: String,
     /// Tags the element renders internally, best effort.
-    pub(crate) dependencies: Vec<String>,
+    pub dependencies: Vec<String>,
 }
 
 /// Names an element exposes to markup and CSS, own and inherited.
 #[derive(Debug, Default)]
-pub(crate) struct Style {
-    pub(crate) slots: Vec<Named>,
-    pub(crate) parts: Vec<Named>,
-    pub(crate) css_properties: Vec<CssProperty>,
-    pub(crate) states: Vec<Named>,
+#[non_exhaustive]
+pub struct Style {
+    pub slots: Vec<Named>,
+    pub parts: Vec<Named>,
+    pub css_properties: Vec<CssProperty>,
+    pub states: Vec<Named>,
 }
 
 /// A name and the first line of its description, empty when absent.
 #[derive(Debug)]
-pub(crate) struct Named {
-    pub(crate) name: String,
-    pub(crate) description: String,
-    pub(crate) deprecated: Option<manifest::Deprecated>,
+#[non_exhaustive]
+pub struct Named {
+    pub name: String,
+    pub description: String,
+    pub deprecated: Option<manifest::Deprecated>,
 }
 
 #[derive(Debug)]
-pub(crate) struct CssProperty {
-    pub(crate) name: String,
-    pub(crate) description: String,
-    pub(crate) syntax: Option<String>,
-    pub(crate) default: Option<String>,
+#[non_exhaustive]
+pub struct CssProperty {
+    pub name: String,
+    pub description: String,
+    pub syntax: Option<String>,
+    pub default: Option<String>,
 }
 
 /// An event the element fires, own or inherited.
 #[derive(Debug)]
-pub(crate) struct Event {
-    pub(crate) name: String,
+#[non_exhaustive]
+pub struct Event {
+    pub name: String,
     /// The TS type text as the manifest has it, empty when absent.
-    pub(crate) text: String,
-    pub(crate) description: Option<String>,
-    pub(crate) detail: Detail,
+    pub text: String,
+    pub description: Option<String>,
+    pub detail: Detail,
 }
 
 /// What an event carries in `detail`.
 #[derive(Debug)]
-pub(crate) enum Detail {
+pub enum Detail {
     /// `CustomEvent<T>` with a `T` sofi models.
     Mapped(Shape),
     /// DOM events and `CustomEvent<T>` with a `T` only JS has.
@@ -82,47 +88,50 @@ pub(crate) enum Detail {
 /// A public JS field without an attribute; client backends set it, server
 /// render ignores it.
 #[derive(Debug)]
-pub(crate) struct Property {
-    pub(crate) name: String,
+#[non_exhaustive]
+pub struct Property {
+    pub name: String,
     /// The TS type text as the manifest has it, empty when absent.
-    pub(crate) text: String,
-    pub(crate) kind: Kind,
-    pub(crate) access: Access,
+    pub text: String,
+    pub kind: Kind,
+    pub access: Access,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Access {
+pub enum Access {
     ReadWrite,
     ReadOnly,
 }
 
 #[derive(Debug)]
-pub(crate) struct Attribute {
-    pub(crate) name: String,
-    pub(crate) description: Option<String>,
-    pub(crate) ty: AttrType,
+#[non_exhaustive]
+pub struct Attribute {
+    pub name: String,
+    pub description: Option<String>,
+    pub ty: AttrType,
     /// Host-type members of the union dropped for server render, as TS text.
-    pub(crate) dropped: Option<String>,
+    pub dropped: Option<String>,
     /// The manifest default as JS text; `None` for `undefined`/`null`.
-    pub(crate) default: Option<String>,
-    pub(crate) deprecated: Option<manifest::Deprecated>,
+    pub default: Option<String>,
+    pub deprecated: Option<manifest::Deprecated>,
 }
 
 /// Whether the attribute may be absent (`| undefined` or `| null` in the type).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Presence {
+pub enum Presence {
     Required,
     Optional,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct AttrType {
-    pub(crate) kind: Kind,
-    pub(crate) presence: Presence,
+#[non_exhaustive]
+pub struct AttrType {
+    pub kind: Kind,
+    pub presence: Presence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     String,
     Number,
     Boolean,
@@ -146,7 +155,7 @@ pub(crate) enum Kind {
 
 /// The type of a JSON-rendered value.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Shape {
+pub enum Shape {
     String,
     Number,
     Boolean,
@@ -178,15 +187,16 @@ pub(crate) enum Shape {
 
 /// One member of a [`Shape::Object`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Field {
-    pub(crate) name: String,
-    pub(crate) shape: Shape,
-    pub(crate) presence: Presence,
+#[non_exhaustive]
+pub struct Field {
+    pub name: String,
+    pub shape: Shape,
+    pub presence: Presence,
 }
 
 /// One member of a [`Kind::Union`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Member {
+pub enum Member {
     /// String literal, and the TS enum member name when it has one.
     StringLiteral {
         value: String,
@@ -204,7 +214,7 @@ pub(crate) enum Member {
 }
 
 #[derive(Debug)]
-pub(crate) enum Slot {
+pub enum Slot {
     Default,
     Named {
         name: String,

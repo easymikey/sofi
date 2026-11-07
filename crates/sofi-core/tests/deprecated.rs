@@ -6,34 +6,18 @@
 //! generated code compiles without unfulfilled lint expectations.
 
 #[path = "generated/deprecated.rs"] pub mod core;
-#[path = "generated/maud/deprecated.rs"] pub mod maud;
 
 const FIXTURE: &str = include_str!("fixtures/deprecated.json");
 
 #[test]
-fn checked_in_files_are_current() {
-    for (backend, expected) in [
-        (
-            sofi_core::Backend::Core,
-            include_str!("generated/deprecated.rs"),
-        ),
-        (
-            sofi_core::Backend::Maud,
-            include_str!("generated/maud/deprecated.rs"),
-        ),
-    ] {
-        let options = sofi_core::Options {
-            backend,
-            ..sofi_core::Options::default()
-        };
-        let fresh = sofi_core::generate_with(
-            FIXTURE,
-            "tests/fixtures/deprecated.json",
-            &options,
-        )
-        .map_or_else(|error| error.to_string(), |generated| generated.code);
-        assert_eq!(fresh, expected);
-    }
+fn checked_in_file_is_current() {
+    let fresh = sofi_core::generate_with(
+        FIXTURE,
+        "tests/fixtures/deprecated.json",
+        &sofi_core::Options::default(),
+    )
+    .map_or_else(|error| error.to_string(), |generated| generated.code);
+    assert_eq!(fresh, include_str!("generated/deprecated.rs"));
 }
 
 #[test]

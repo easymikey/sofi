@@ -1,11 +1,12 @@
 //! The leptos example of `readme.md`, checked verbatim by
-//! `sofi-core/tests/readme.rs`.
+//! `sofi-core/tests/readme.rs`; `just check-leptos` compiles it.
 
 use crate::shoelace;
 
 use leptos::prelude::*;
 use shoelace::{SlButtonVariant, components::SlButton};
 
+/// A save button that turns red on focus.
 #[component]
 pub fn Save() -> impl IntoView {
     let (variant, set_variant) = signal(SlButtonVariant::Primary);
