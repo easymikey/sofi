@@ -9,6 +9,36 @@ pub struct Property {
     pub ty: &'static str,
     pub readonly: bool,
 }
+/// Element or slot content: `Text` is escaped on output, `Raw` is
+/// written as is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Html {
+    Text(String),
+    Raw(String),
+}
+impl Default for Html {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
+impl From<&str> for Html {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_owned())
+    }
+}
+impl From<String> for Html {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+impl core::fmt::Display for Html {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Text(text) => write_escaped(f, text),
+            Self::Raw(html) => f.write_str(html),
+        }
+    }
+}
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -25,7 +55,8 @@ pub struct Slot {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PhoneNumberFormat {
     #[default]
     National,
@@ -33,21 +64,25 @@ pub enum PhoneNumberFormat {
     E164,
     Rfc3966,
     Significant,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl PhoneNumberFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::National => "national",
             Self::International => "international",
             Self::E164 => "e164",
             Self::Rfc3966 => "rfc3966",
             Self::Significant => "significant",
+            Self::Other(value) => value,
         }
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RegionCode {
     #[default]
     De,
@@ -55,61 +90,96 @@ pub enum RegionCode {
     Gb,
     Nl,
     Us,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl RegionCode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::De => "DE",
             Self::Fr => "FR",
             Self::Gb => "GB",
             Self::Nl => "NL",
             Self::Us => "US",
+            Self::Other(value) => value,
         }
     }
 }
 impl RegionCode {
-    fn write_json(self, out: &mut String) {
+    fn write_json(&self, out: &mut String) {
         match self {
             Self::De => out.push_str("\"DE\""),
             Self::Fr => out.push_str("\"FR\""),
             Self::Gb => out.push_str("\"GB\""),
             Self::Nl => out.push_str("\"NL\""),
             Self::Us => out.push_str("\"US\""),
+            Self::Other(value) => {
+                write_json_str(out, value);
+            }
         }
     }
 }
+///
+///
+/// # Slots
+///
+/// - `invoker`: The invoker element for the accordion
+/// - `content`: The content element for the accordion
+/// - `_accordion`: The slot for the accordion, used to rearrange invokers and content
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionAccordion {
     /// index number of the focused accordion
-    pub focused_index: f64,
+    pub focused_index: Option<f64>,
     /// array of indices of the expanded accordions
     /// Manifest type: `array`.
-    pub expanded: String,
+    pub expanded: Option<String>,
     /// exclusive property allows only one accordion slot to be open at a time
+    ///
+    /// Default: false.
     pub exclusive: bool,
     /// The invoker element for the accordion
     /// Markup that already carries slot="invoker".
-    pub invoker: Option<String>,
+    pub invoker: Option<Html>,
     /// The content element for the accordion
     /// Markup that already carries slot="content".
-    pub content: Option<String>,
+    pub content: Option<Html>,
     /// The slot for the accordion, used to rearrange invokers and content
     /// Markup that already carries slot="_accordion".
-    pub accordion: Option<String>,
+    pub accordion: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionAccordion {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-accordion")?;
-        {
-            let value = &self.focused_index;
+        if let Some(value) = &self.focused_index {
             f.write_str(" focusedIndex=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.expanded;
+        if let Some(value) = &self.expanded {
             f.write_str(" expanded=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -117,15 +187,35 @@ impl core::fmt::Display for LionAccordion {
         if self.exclusive {
             f.write_str(" exclusive")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.invoker {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.content {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.accordion {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</lion-accordion>")
     }
@@ -165,8 +255,32 @@ impl LionAccordion {
 /// - When implicit form submission should be supported on top, use LionButtonSubmit.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionButton {
+    /// Default: false.
     pub active: bool,
-    pub r#type: String,
+    /// Default: "button".
+    pub r#type: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -174,12 +288,31 @@ impl core::fmt::Display for LionButton {
         if self.active {
             f.write_str(" active")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-button>")
     }
@@ -198,8 +331,32 @@ impl core::fmt::Display for LionButton {
 /// buttons always use LionButtonSubmit.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionButtonReset {
+    /// Default: false.
     pub active: bool,
-    pub r#type: String,
+    /// Default: "button".
+    pub r#type: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionButtonReset {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -207,12 +364,31 @@ impl core::fmt::Display for LionButtonReset {
         if self.active {
             f.write_str(" active")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-button-reset>")
     }
@@ -226,8 +402,32 @@ impl core::fmt::Display for LionButtonReset {
 /// - a submit button with native form support is needed
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionButtonSubmit {
+    /// Default: false.
     pub active: bool,
-    pub r#type: String,
+    /// Default: "button".
+    pub r#type: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionButtonSubmit {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -235,21 +435,102 @@ impl core::fmt::Display for LionButtonSubmit {
         if self.active {
             f.write_str(" active")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-button-submit>")
     }
 }
+///
+///
+/// # Events
+///
+/// - `user-selected-date-changed`
+///
+/// # Methods
+///
+/// - `findNearestEnabledDate`
+/// - `findNextEnabledDate`
+/// - `findPreviousEnabledDate`
+/// - `focusCentralDate`
+/// - `focusDate`
+/// - `focusSelectedDate`
+/// - `goToNextMonth`
+/// - `goToNextYear`
+/// - `goToPreviousMonth`
+/// - `goToPreviousYear`
+/// - `initCentralDate`: This exposes an interface for datepickers that want to
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct LionCalendar;
+pub struct LionCalendar {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for LionCalendar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-calendar")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-calendar>")
     }
@@ -311,10 +592,53 @@ impl LionCalendar {
 }
 /// A wrapper around multiple checkboxes
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct LionCheckboxGroup;
+pub struct LionCheckboxGroup {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for LionCheckboxGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-checkbox-group")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-checkbox-group>")
     }
@@ -329,10 +653,24 @@ impl LionCheckboxGroup {
         },
     ];
 }
+///
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionCheckboxIndeterminate {
     /// Indeterminate state of the checkbox
+    ///
+    /// Default: false.
     pub indeterminate: bool,
+    /// Default: false.
     pub mixed_state: bool,
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
     /// the value of the input. The difference between disabled and readonly is that read-only
@@ -340,9 +678,35 @@ pub struct LionCheckboxIndeterminate {
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionCheckboxIndeterminate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -356,18 +720,36 @@ impl core::fmt::Display for LionCheckboxIndeterminate {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-checkbox-indeterminate>")
     }
@@ -382,6 +764,17 @@ impl LionCheckboxIndeterminate {
         },
     ];
 }
+///
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionCheckbox {
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
@@ -390,9 +783,35 @@ pub struct LionCheckbox {
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionCheckbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -400,18 +819,36 @@ impl core::fmt::Display for LionCheckbox {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-checkbox>")
     }
@@ -427,15 +864,53 @@ impl LionCheckbox {
     ];
 }
 /// `LionCollapsible` is a class for custom collapsible element (`<lion-collapsible>` web component).
+///
+/// # Slots
+///
+/// - `invoker`: The invoker element for the collapsible
+/// - `content`: The content element for the collapsible
+///
+/// # Events
+///
+/// - `opened-changed`
+///
+/// # Methods
+///
+/// - `hide`: Hide extra content.
+/// - `show`: Show extra content.
+/// - `toggle`: Toggle the current(opened/closed) state.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionCollapsible {
+    /// Default: false.
     pub opened: bool,
     /// The invoker element for the collapsible
     /// Markup that already carries slot="invoker".
-    pub invoker: Option<String>,
+    pub invoker: Option<Html>,
     /// The content element for the collapsible
     /// Markup that already carries slot="content".
-    pub content: Option<String>,
+    pub content: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionCollapsible {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -443,12 +918,32 @@ impl core::fmt::Display for LionCollapsible {
         if self.opened {
             f.write_str(" opened")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.invoker {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.content {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</lion-collapsible>")
     }
@@ -468,23 +963,27 @@ impl LionCollapsible {
 }
 /// When "list", will filter listbox suggestions based on textbox value.
 /// When "both", an inline completion string will be added to the textbox as well.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LionComboboxAutocomplete {
     #[default]
     None,
     List,
     Inline,
     Both,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl LionComboboxAutocomplete {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::None => "none",
             Self::List => "list",
             Self::Inline => "inline",
             Self::Both => "both",
+            Self::Other(value) => value,
         }
     }
 }
@@ -493,64 +992,119 @@ impl LionComboboxAutocomplete {
 /// => 'a' will match 'apple' from ['apple', 'pear', 'citrus'].
 /// When set to 'all', will match middle of the word as well
 /// => 'a' will match 'apple' and 'pear'
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LionComboboxMatchMode {
     #[default]
     Begin,
     All,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl LionComboboxMatchMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Begin => "begin",
             Self::All => "all",
+            Self::Other(value) => value,
         }
     }
 }
 /// LionCombobox: implements the wai-aria combobox design pattern and integrates it as a Lion
 /// FormControl
+///
+/// # Slots
+///
+/// - `listbox`: The listbox element for the combobox, e.g. <lion-options>
+/// - `selection-display`: The selection display element for the combobox, e.g. <lion-selection-display>
+///
+/// # Events
+///
+/// - `model-value-changed`
+/// - `opened-changed`
+///
+/// # Methods
+///
+/// - `clear`
+/// - `close`: Hides the overlay
+/// - `matchCondition`: When the preconfigurable `match-mode` conditions are not sufficient,
+/// - `open`: Shows the overlay
+/// - `parser`: Converts viewValue to modelValue
+/// - `repositionOverlay`: Sometimes it's needed to recompute Popper position of an overlay, for instance when we have
+/// - `reset`
+/// - `toggle`: Toggles the overlay
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionCombobox {
     /// When "list", will filter listbox suggestions based on textbox value.
     /// When "both", an inline completion string will be added to the textbox as well.
-    pub autocomplete: LionComboboxAutocomplete,
+    ///
+    /// Default: "both".
+    pub autocomplete: Option<LionComboboxAutocomplete>,
     /// When typing in the textbox, will by default be set on 'begin',
     /// only matching the beginning part in suggestion list.
     /// => 'a' will match 'apple' from ['apple', 'pear', 'citrus'].
     /// When set to 'all', will match middle of the word as well
     /// => 'a' will match 'apple' and 'pear'
-    pub match_mode: LionComboboxMatchMode,
+    ///
+    /// Default: "all".
+    pub match_mode: Option<LionComboboxMatchMode>,
     /// When true, the listbox is open and textbox goes from a value to empty, all options are shown.
     /// By default, the listbox closes on empty, similar to wai-aria example and <datalist>
+    ///
+    /// Default: false.
     pub show_all_on_empty: bool,
     /// If set to false, the value is allowed to not match any of the options.
     /// We set the default to true for backwards compatibility
+    ///
+    /// Default: true.
     pub require_option_match: bool,
     pub allow_custom_choice: bool,
-    pub should_autocomplete_next_update: String,
+    pub should_autocomplete_next_update: Option<String>,
     /// If you add the opened attribute a dialog will be opened on page load. The invoker can be left out
     /// in case the user does not need to be able to reopen the dialog.
+    ///
+    /// Default: false.
     pub opened: bool,
     /// The listbox element for the combobox, e.g. <lion-options>
     /// Markup that already carries slot="listbox".
-    pub listbox: Option<String>,
+    pub listbox: Option<Html>,
     /// The selection display element for the combobox, e.g. <lion-selection-display>
     /// Markup that already carries slot="selection-display".
-    pub selection_display: Option<String>,
+    pub selection_display: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionCombobox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-combobox")?;
-        {
-            let value = &self.autocomplete;
+        if let Some(value) = &self.autocomplete {
             f.write_str(" autocomplete=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.match_mode;
+        if let Some(value) = &self.match_mode {
             f.write_str(" match-mode=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -564,8 +1118,7 @@ impl core::fmt::Display for LionCombobox {
         if self.allow_custom_choice {
             f.write_str(" allow-custom-choice")?;
         }
-        {
-            let value = &self.should_autocomplete_next_update;
+        if let Some(value) = &self.should_autocomplete_next_update {
             f.write_str(" __shouldAutocompleteNextUpdate=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -573,12 +1126,32 @@ impl core::fmt::Display for LionCombobox {
         if self.opened {
             f.write_str(" opened")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.listbox {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.selection_display {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</lion-combobox>")
     }
@@ -651,12 +1224,49 @@ impl LionCombobox {
         },
     ];
 }
+///
+///
+/// # Events
+///
+/// - `opened-changed`
+///
+/// # Methods
+///
+/// - `close`: Hides the overlay
+/// - `open`: Shows the overlay
+/// - `repositionOverlay`: Sometimes it's needed to recompute Popper position of an overlay, for instance when we have
+/// - `toggle`: Toggles the overlay
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionDialog {
+    /// Default: false.
     pub is_alert_dialog: bool,
     /// If you add the opened attribute a dialog will be opened on page load. The invoker can be left out
     /// in case the user does not need to be able to reopen the dialog.
+    ///
+    /// Default: false.
     pub opened: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionDialog {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -667,6 +1277,26 @@ impl core::fmt::Display for LionDialog {
         if self.opened {
             f.write_str(" opened")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-dialog>")
     }
@@ -702,21 +1332,60 @@ impl LionDialog {
     ];
 }
 /// LionDrawer: extension of lion-collapsible with drawer specific styles and animations
+///
+/// # Slots
+///
+/// - `invoker`: The invoker element for the drawer
+/// - `content`: The content element for the drawer
+/// - `headline`: The headline element for the drawer
+///
+/// # Events
+///
+/// - `opened-changed`
+///
+/// # Methods
+///
+/// - `hide`: Hide extra content.
+/// - `show`: Show extra content.
+/// - `toggle`: Toggle the current(opened/closed) state.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionDrawer {
     pub transitioning: bool,
+    /// Default: false.
     pub opened: bool,
     /// Setter for position property, available values are 'top', 'left' and 'right'
-    pub position: String,
+    pub position: Option<String>,
     /// The invoker element for the drawer
     /// Markup that already carries slot="invoker".
-    pub invoker: Option<String>,
+    pub invoker: Option<Html>,
     /// The content element for the drawer
     /// Markup that already carries slot="content".
-    pub content: Option<String>,
+    pub content: Option<Html>,
     /// The headline element for the drawer
     /// Markup that already carries slot="headline".
-    pub headline: Option<String>,
+    pub headline: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionDrawer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -727,21 +1396,40 @@ impl core::fmt::Display for LionDrawer {
         if self.opened {
             f.write_str(" opened")?;
         }
-        {
-            let value = &self.position;
+        if let Some(value) = &self.position {
             f.write_str(" position=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.invoker {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.content {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.headline {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</lion-drawer>")
     }
@@ -778,14 +1466,68 @@ impl LionDrawer {
 /// don't: they should be considered 'end nodes' or 'leaves' of the form and their children/formElements
 /// cannot be accessed individually via object keys.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct LionFieldset;
+pub struct LionFieldset {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for LionFieldset {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-fieldset")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-fieldset>")
     }
 }
+///
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChoiceInputFoo {
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
@@ -794,9 +1536,35 @@ pub struct ChoiceInputFoo {
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for ChoiceInputFoo {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -804,18 +1572,36 @@ impl core::fmt::Display for ChoiceInputFoo {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</choice-input-foo>")
     }
@@ -830,6 +1616,17 @@ impl ChoiceInputFoo {
         },
     ];
 }
+///
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChoiceInputBar {
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
@@ -838,9 +1635,35 @@ pub struct ChoiceInputBar {
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for ChoiceInputBar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -848,18 +1671,36 @@ impl core::fmt::Display for ChoiceInputBar {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</choice-input-bar>")
     }
@@ -874,6 +1715,17 @@ impl ChoiceInputBar {
         },
     ];
 }
+///
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChoiceInput {
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
@@ -882,9 +1734,35 @@ pub struct ChoiceInput {
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for ChoiceInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -892,18 +1770,36 @@ impl core::fmt::Display for ChoiceInput {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</choice-input>")
     }
@@ -919,19 +1815,105 @@ impl ChoiceInput {
     ];
 }
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct ChoiceInputGroup;
+pub struct ChoiceInputGroup {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for ChoiceInputGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<choice-input-group")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</choice-input-group>")
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct TagString;
+pub struct TagString {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for TagString {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<tagString")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</tagString>")
     }
@@ -943,20 +1925,116 @@ impl core::fmt::Display for TagString {
 /// placeholders confuse the user with accessibility needs.
 ///
 /// Please see the docs for in depth information.
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct LionField;
+pub struct LionField {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for LionField {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-field")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-field>")
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct LionValidationFeedback;
+pub struct LionValidationFeedback {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for LionValidationFeedback {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-validation-feedback")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-validation-feedback>")
     }
@@ -972,26 +2050,106 @@ impl LionValidationFeedback {
     ];
 }
 /// LionForm: form wrapper providing extra features and integration with lion-field elements.
+///
+/// # Events
+///
+/// - `submit`
+/// - `reset`
+///
+/// # Methods
+///
+/// - `reset`
+/// - `submit`
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct LionForm;
+pub struct LionForm {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for LionForm {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-form")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-form>")
     }
 }
+///
+///
+/// # Methods
+///
+/// - `log`: Renders the passed content as a node, and appends it to the logger
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SbActionLogger {
-    pub title: String,
+    /// Default: "Action Logger".
+    pub title: Option<String>,
+    /// Default: false.
     pub simple: bool,
-    pub log_counter: f64,
+    /// Default: 0.
+    pub log_counter: Option<f64>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SbActionLogger {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sb-action-logger")?;
-        {
-            let value = &self.title;
+        if let Some(value) = &self.title {
             f.write_str(" title=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -999,12 +2157,30 @@ impl core::fmt::Display for SbActionLogger {
         if self.simple {
             f.write_str(" simple")?;
         }
-        {
-            let value = &self.log_counter;
+        if let Some(value) = &self.log_counter {
             f.write_str(" __logCounter=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</sb-action-logger>")
     }
@@ -1019,20 +2195,67 @@ impl SbActionLogger {
         },
     ];
 }
+///
+///
+/// # Methods
+///
+/// - `callback`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SbLocaleSwitcher {
     /// Manifest type: `array`.
-    pub show_locales: String,
+    /// Default: ['en-GB', 'en-US', 'en-AU', 'nl-NL', 'nl-BE'].
+    pub show_locales: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SbLocaleSwitcher {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sb-locale-switcher")?;
-        {
-            let value = &self.show_locales;
+        if let Some(value) = &self.show_locales {
             f.write_str(" show-locales=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</sb-locale-switcher>")
     }
@@ -1040,24 +2263,66 @@ impl core::fmt::Display for SbLocaleSwitcher {
 /// Custom element for rendering SVG icons
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionIcon {
-    pub aria_label: String,
-    pub icon_id: String,
+    /// Default: "".
+    pub aria_label: Option<String>,
+    /// Default: "".
+    pub icon_id: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionIcon {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-icon")?;
-        {
-            let value = &self.aria_label;
+        if let Some(value) = &self.aria_label {
             f.write_str(" aria-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.icon_id;
+        if let Some(value) = &self.icon_id {
             f.write_str(" icon-id=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-icon>")
     }
@@ -1078,46 +2343,88 @@ impl LionIcon {
 /// possible. Also, it doesn't need to be a `FormControl`, because it's purely a helper element
 /// to provide better UX: the modelValue (the text field) contains all needed info:
 /// the currency code following ISO 4217 and its corresponding currency symbol using Intl.
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `onLocaleChanged`
+/// - `onLocaleUpdated`
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionInputAmountDropdown {
     /// Regions that will be shown on top of the dropdown
     /// Manifest type: `CurrencyCode[]`.
-    pub preferred_currencies: String,
+    ///
+    /// Default: [].
+    pub preferred_currencies: Option<String>,
     /// Regions that are allowed to be selected in the dropdown.
     /// Manifest type: `CurrencyCode[]`.
-    pub allowed_currencies: String,
+    ///
+    /// Default: [].
+    pub allowed_currencies: Option<String>,
     /// Slot position to render the dropdown in
-    pub dropdown_slot: String,
+    ///
+    /// Default: "prefix".
+    pub dropdown_slot: Option<String>,
     pub currency: Option<String>,
-    pub currency_label: String,
-    pub model_value: String,
+    /// Default: "".
+    pub currency_label: Option<String>,
+    pub model_value: Option<String>,
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
     /// the value of the input. The difference between disabled and readonly is that read-only
     /// controls can still function, whereas disabled controls generally do not function as
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionInputAmountDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-amount-dropdown")?;
-        {
-            let value = &self.preferred_currencies;
+        if let Some(value) = &self.preferred_currencies {
             f.write_str(" preferredCurrencies=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.allowed_currencies;
+        if let Some(value) = &self.allowed_currencies {
             f.write_str(" allowedCurrencies=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dropdown_slot;
+        if let Some(value) = &self.dropdown_slot {
             f.write_str(" __dropdownSlot=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1127,14 +2434,12 @@ impl core::fmt::Display for LionInputAmountDropdown {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.currency_label;
+        if let Some(value) = &self.currency_label {
             f.write_str(" currency-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.model_value;
+        if let Some(value) = &self.model_value {
             f.write_str(" modelValue=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1142,18 +2447,36 @@ impl core::fmt::Display for LionInputAmountDropdown {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-input-amount-dropdown>")
     }
@@ -1203,20 +2526,71 @@ impl LionInputAmountDropdown {
         },
     ];
 }
+///
+///
+/// # Events
+///
+/// - `user-selected-date-changed`
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `findNearestEnabledDate`
+/// - `findNextEnabledDate`
+/// - `findPreviousEnabledDate`
+/// - `focusCentralDate`
+/// - `focusDate`
+/// - `focusSelectedDate`
+/// - `goToNextMonth`
+/// - `goToNextYear`
+/// - `goToPreviousMonth`
+/// - `goToPreviousYear`
+/// - `initCentralDate`: This exposes an interface for datepickers that want to
+/// - `clear`: Clears modelValue.
+/// - `onLocaleChanged`
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MyInputAmount {
     pub currency: Option<String>,
-    pub currency_label: String,
-    pub model_value: String,
+    /// Default: "".
+    pub currency_label: Option<String>,
+    pub model_value: Option<String>,
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
     /// the value of the input. The difference between disabled and readonly is that read-only
     /// controls can still function, whereas disabled controls generally do not function as
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MyInputAmount {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1226,14 +2600,12 @@ impl core::fmt::Display for MyInputAmount {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.currency_label;
+        if let Some(value) = &self.currency_label {
             f.write_str(" currency-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.model_value;
+        if let Some(value) = &self.model_value {
             f.write_str(" modelValue=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1241,18 +2613,36 @@ impl core::fmt::Display for MyInputAmount {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</my-input-amount>")
     }
@@ -1328,20 +2718,58 @@ impl MyInputAmount {
     ];
 }
 /// `LionInputAmount` is a class for an amount custom form element (`<lion-input-amount>`).
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `onLocaleChanged`
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionInputAmount {
     pub currency: Option<String>,
-    pub currency_label: String,
-    pub model_value: String,
+    /// Default: "".
+    pub currency_label: Option<String>,
+    pub model_value: Option<String>,
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
     /// the value of the input. The difference between disabled and readonly is that read-only
     /// controls can still function, whereas disabled controls generally do not function as
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionInputAmount {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1351,14 +2779,12 @@ impl core::fmt::Display for LionInputAmount {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.currency_label;
+        if let Some(value) = &self.currency_label {
             f.write_str(" currency-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.model_value;
+        if let Some(value) = &self.model_value {
             f.write_str(" modelValue=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1366,18 +2792,36 @@ impl core::fmt::Display for LionInputAmount {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-input-amount>")
     }
@@ -1409,24 +2853,61 @@ impl LionInputAmount {
 }
 /// `LionInputDate` has a .modelValue of type Date. It parses, formats and validates based
 /// on locale.
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `deserializer`
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
+/// - `serializer`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionInputDate {
-    pub model_value: String,
+    pub model_value: Option<String>,
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
     /// the value of the input. The difference between disabled and readonly is that read-only
     /// controls can still function, whereas disabled controls generally do not function as
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionInputDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-date")?;
-        {
-            let value = &self.model_value;
+        if let Some(value) = &self.model_value {
             f.write_str(" modelValue=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1434,18 +2915,36 @@ impl core::fmt::Display for LionInputDate {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-input-date>")
     }
@@ -1470,25 +2969,71 @@ impl LionInputDate {
         },
     ];
 }
+///
+///
+/// # Events
+///
+/// - `opened-changed`
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `close`: Hides the overlay
+/// - `deserializer`
+/// - `open`: Shows the overlay
+/// - `repositionOverlay`: Sometimes it's needed to recompute Popper position of an overlay, for instance when we have
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
+/// - `serializer`
+/// - `toggle`: Toggles the overlay
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TagName {
     /// If you add the opened attribute a dialog will be opened on page load. The invoker can be left out
     /// in case the user does not need to be able to reopen the dialog.
+    ///
+    /// Default: false.
     pub opened: bool,
     /// The heading to be added on top of the calendar overlay.
     /// Naming chosen from an Application Developer perspective.
     /// For a Subclasser 'calendarOverlayHeading' would be more appropriate.
-    pub calendar_heading: String,
-    pub model_value: String,
+    pub calendar_heading: Option<String>,
+    pub model_value: Option<String>,
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
     /// the value of the input. The difference between disabled and readonly is that read-only
     /// controls can still function, whereas disabled controls generally do not function as
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for TagName {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1496,14 +3041,12 @@ impl core::fmt::Display for TagName {
         if self.opened {
             f.write_str(" opened")?;
         }
-        {
-            let value = &self.calendar_heading;
+        if let Some(value) = &self.calendar_heading {
             f.write_str(" calendar-heading=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.model_value;
+        if let Some(value) = &self.model_value {
             f.write_str(" modelValue=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1511,18 +3054,36 @@ impl core::fmt::Display for TagName {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</tagName>")
     }
@@ -1573,39 +3134,127 @@ impl TagName {
     ];
 }
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct MyCalendarOverlayFrame;
+pub struct MyCalendarOverlayFrame {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for MyCalendarOverlayFrame {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<my-calendar-overlay-frame")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</my-calendar-overlay-frame>")
     }
 }
+///
+///
+/// # Events
+///
+/// - `opened-changed`
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `close`: Hides the overlay
+/// - `deserializer`
+/// - `open`: Shows the overlay
+/// - `repositionOverlay`: Sometimes it's needed to recompute Popper position of an overlay, for instance when we have
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
+/// - `serializer`
+/// - `toggle`: Toggles the overlay
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionInputDatepicker {
     /// The heading to be added on top of the calendar overlay.
     /// Naming chosen from an Application Developer perspective.
     /// For a Subclasser 'calendarOverlayHeading' would be more appropriate.
-    pub calendar_heading: String,
+    pub calendar_heading: Option<String>,
     /// If you add the opened attribute a dialog will be opened on page load. The invoker can be left out
     /// in case the user does not need to be able to reopen the dialog.
+    ///
+    /// Default: false.
     pub opened: bool,
-    pub model_value: String,
+    pub model_value: Option<String>,
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
     /// the value of the input. The difference between disabled and readonly is that read-only
     /// controls can still function, whereas disabled controls generally do not function as
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionInputDatepicker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-datepicker")?;
-        {
-            let value = &self.calendar_heading;
+        if let Some(value) = &self.calendar_heading {
             f.write_str(" calendar-heading=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1613,8 +3262,7 @@ impl core::fmt::Display for LionInputDatepicker {
         if self.opened {
             f.write_str(" opened")?;
         }
-        {
-            let value = &self.model_value;
+        if let Some(value) = &self.model_value {
             f.write_str(" modelValue=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1622,18 +3270,36 @@ impl core::fmt::Display for LionInputDatepicker {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-input-datepicker>")
     }
@@ -1684,6 +3350,16 @@ impl LionInputDatepicker {
     ];
 }
 /// LionInputEmail: extension of lion-input
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionInputEmail {
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
@@ -1692,9 +3368,35 @@ pub struct LionInputEmail {
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionInputEmail {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1702,18 +3404,36 @@ impl core::fmt::Display for LionInputEmail {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-input-email>")
     }
@@ -1735,32 +3455,82 @@ impl LionInputEmail {
 }
 /// LionInputFile: A file input component
 /// This component allows users to select files, displays selected files, and handles file uploads.
+///
+/// # Slots
+///
+/// - `file-select-button`: [private] The button to open the file dialog
+/// - `selected-file-list`: [private] The list of selected files
+///
+/// # Events
+///
+/// - `file-list-changed`
+/// - `file-removed`
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `formatter`
+/// - `onLocaleUpdated`
+/// - `parser`
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionInputFile {
-    pub accept: String,
+    /// Default: "".
+    pub accept: Option<String>,
+    /// Default: false.
     pub multiple: bool,
     /// The label of the button
-    pub button_label: String,
-    pub max_file_size: f64,
+    ///
+    /// Default: "".
+    pub button_label: Option<String>,
+    /// Default: MAX_FILE_SIZE.
+    pub max_file_size: Option<f64>,
+    /// Default: false.
     pub enable_drop_zone: bool,
+    /// Default: false.
     pub upload_on_select: bool,
     pub is_dragging: bool,
     /// Manifest type: `UploadResponse[]`.
-    pub upload_response: String,
+    /// Default: [].
+    pub upload_response: Option<String>,
     /// Manifest type: `InputFile[]`.
-    pub selected_files_meta_data: String,
+    /// Default: [].
+    pub selected_files_meta_data: Option<String>,
     /// [private] The button to open the file dialog
     /// Markup that already carries slot="file-select-button".
-    pub file_select_button: Option<String>,
+    pub file_select_button: Option<Html>,
     /// [private] The list of selected files
     /// Markup that already carries slot="selected-file-list".
-    pub selected_file_list: Option<String>,
+    pub selected_file_list: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionInputFile {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-file")?;
-        {
-            let value = &self.accept;
+        if let Some(value) = &self.accept {
             f.write_str(" accept=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1768,14 +3538,12 @@ impl core::fmt::Display for LionInputFile {
         if self.multiple {
             f.write_str(" multiple")?;
         }
-        {
-            let value = &self.button_label;
+        if let Some(value) = &self.button_label {
             f.write_str(" button-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max_file_size;
+        if let Some(value) = &self.max_file_size {
             f.write_str(" max-file-size=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -1789,24 +3557,42 @@ impl core::fmt::Display for LionInputFile {
         if self.is_dragging {
             f.write_str(" is-dragging")?;
         }
-        {
-            let value = &self.upload_response;
+        if let Some(value) = &self.upload_response {
             f.write_str(" uploadResponse=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.selected_files_meta_data;
+        if let Some(value) = &self.selected_files_meta_data {
             f.write_str(" _selectedFilesMetaData=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.file_select_button {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.selected_file_list {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</lion-input-file>")
     }
@@ -1849,17 +3635,45 @@ impl LionInputFile {
         },
     ];
 }
+///
+///
+/// # Events
+///
+/// - `file-remove-requested`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionSelectedFileList {
     /// Manifest type: `InputFile[]`.
-    pub file_list: String,
+    /// Default: [].
+    pub file_list: Option<String>,
+    /// Default: false.
     pub multiple: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionSelectedFileList {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-selected-file-list")?;
-        {
-            let value = &self.file_list;
+        if let Some(value) = &self.file_list {
             f.write_str(" fileList=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1867,11 +3681,41 @@ impl core::fmt::Display for LionSelectedFileList {
         if self.multiple {
             f.write_str(" multiple")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-selected-file-list>")
     }
 }
 /// `LionInputIban` is a class for an IBAN custom form element (`<lion-input-iban>`).
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionInputIban {
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
@@ -1880,9 +3724,35 @@ pub struct LionInputIban {
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionInputIban {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1890,18 +3760,36 @@ impl core::fmt::Display for LionInputIban {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-input-iban>")
     }
@@ -1927,48 +3815,87 @@ impl LionInputIban {
     ];
 }
 /// LionInputRange: extension of lion-input.
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionInputRange {
-    pub min: f64,
-    pub max: f64,
-    pub unit: String,
-    pub step: f64,
+    /// Default: Infinity.
+    pub min: Option<f64>,
+    /// Default: Infinity.
+    pub max: Option<f64>,
+    /// Default: "".
+    pub unit: Option<String>,
+    /// Default: 1.
+    pub step: Option<f64>,
+    /// Default: false.
     pub no_min_max_labels: bool,
-    pub min_label: String,
-    pub max_label: String,
+    /// Default: "".
+    pub min_label: Option<String>,
+    /// Default: "".
+    pub max_label: Option<String>,
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
     /// the value of the input. The difference between disabled and readonly is that read-only
     /// controls can still function, whereas disabled controls generally do not function as
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionInputRange {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<`lion-input-range`")?;
-        {
-            let value = &self.min;
+        if let Some(value) = &self.min {
             f.write_str(" min=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.unit;
+        if let Some(value) = &self.unit {
             f.write_str(" unit=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.step;
+        if let Some(value) = &self.step {
             f.write_str(" step=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -1976,14 +3903,12 @@ impl core::fmt::Display for LionInputRange {
         if self.no_min_max_labels {
             f.write_str(" no-min-max-labels")?;
         }
-        {
-            let value = &self.min_label;
+        if let Some(value) = &self.min_label {
             f.write_str(" min-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max_label;
+        if let Some(value) = &self.max_label {
             f.write_str(" max-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1991,18 +3916,36 @@ impl core::fmt::Display for LionInputRange {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</`lion-input-range`>")
     }
@@ -2028,40 +3971,78 @@ impl LionInputRange {
     ];
 }
 /// `LionInputStepper` is a class for custom input-stepper element (`<lion-input-stepper>` web component).
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionInputStepper {
-    pub min: f64,
-    pub max: f64,
+    /// Default: Infinity.
+    pub min: Option<f64>,
+    /// Default: Infinity.
+    pub max: Option<f64>,
     /// The aria-valuetext attribute defines the human-readable text alternative of aria-valuenow.
-    pub value_text_mapping: std::collections::BTreeMap<String, String>,
-    pub step: f64,
+    ///
+    /// Default: {}.
+    pub value_text_mapping: Option<std::collections::BTreeMap<String, String>>,
+    /// Default: 1.
+    pub step: Option<f64>,
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
     /// the value of the input. The difference between disabled and readonly is that read-only
     /// controls can still function, whereas disabled controls generally do not function as
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionInputStepper {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-stepper")?;
-        {
-            let value = &self.min;
+        if let Some(value) = &self.min {
             f.write_str(" min=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value_text_mapping;
+        if let Some(value) = &self.value_text_mapping {
             f.write_str(" valueTextMapping=\"")?;
             let out = &mut String::new();
             out.push('{');
@@ -2077,8 +4058,7 @@ impl core::fmt::Display for LionInputStepper {
             write_escaped(f, out)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.step;
+        if let Some(value) = &self.step {
             f.write_str(" step=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -2086,18 +4066,36 @@ impl core::fmt::Display for LionInputStepper {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-input-stepper>")
     }
@@ -2143,25 +4141,47 @@ impl LionInputStepper {
 /// possible. Also, it doesn't need to be a `FormControl`, because it's purely a helper element
 /// to provide better UX: the modelValue (the text field) contains all needed info, since it's in
 /// `e164` format that contains all info (both region code and national phone number).
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `formatter`
+/// - `onLocaleUpdated`
+/// - `parser`
+/// - `preprocessor`
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionInputTelDropdown {
     /// The regions that should be considered when international phone numbers are detected.
     /// (when not configured, all regions worldwide will be considered)
-    pub allowed_regions: Vec<RegionCode>,
+    ///
+    /// Default: [].
+    pub allowed_regions: Option<Vec<RegionCode>>,
     /// Determines what the formatter output should look like.
     /// Formatting strategies as provided by google-libphonenumber
     /// See: https://www.npmjs.com/package/google-libphonenumber
-    pub format_strategy: PhoneNumberFormat,
+    ///
+    /// Default: "international".
+    pub format_strategy: Option<PhoneNumberFormat>,
     /// Extra styling of the format strategy
     /// default | parentheses
-    pub format_country_code_style: String,
+    ///
+    /// Default: "default".
+    pub format_country_code_style: Option<String>,
     /// Currently active region based on:
     /// 1. allowed regions: get the region from configured allowed regions (if one entry)
     /// 2. user input: try to derive active region from user input
     /// 3. locale: try to get the region from locale (`html[lang]` attribute)
-    pub active_region: String,
+    pub active_region: Option<String>,
     /// Regions that will be shown on top of the dropdown
-    pub preferred_regions: Vec<RegionCode>,
+    ///
+    /// Default: [].
+    pub preferred_regions: Option<Vec<RegionCode>>,
     /// Manifest type: `AwesomePhoneNumber`.
     pub phone_util: Option<String>,
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
@@ -2170,15 +4190,40 @@ pub struct LionInputTelDropdown {
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionInputTelDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-tel-dropdown")?;
-        {
-            let value = &self.allowed_regions;
+        if let Some(value) = &self.allowed_regions {
             f.write_str(" allowedRegions=\"")?;
             let out = &mut String::new();
             out.push('[');
@@ -2192,26 +4237,22 @@ impl core::fmt::Display for LionInputTelDropdown {
             write_escaped(f, out)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.format_strategy;
+        if let Some(value) = &self.format_strategy {
             f.write_str(" format-strategy=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.format_country_code_style;
+        if let Some(value) = &self.format_country_code_style {
             f.write_str(" format-country-code-style=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.active_region;
+        if let Some(value) = &self.active_region {
             f.write_str(" activeRegion=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.preferred_regions;
+        if let Some(value) = &self.preferred_regions {
             f.write_str(" preferredRegions=\"")?;
             let out = &mut String::new();
             out.push('[');
@@ -2233,18 +4274,36 @@ impl core::fmt::Display for LionInputTelDropdown {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-input-tel-dropdown>")
     }
@@ -2279,25 +4338,48 @@ impl LionInputTelDropdown {
         },
     ];
 }
+///
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `formatter`
+/// - `onLocaleUpdated`
+/// - `parser`
+/// - `preprocessor`
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionInputTel {
     /// The regions that should be considered when international phone numbers are detected.
     /// (when not configured, all regions worldwide will be considered)
-    pub allowed_regions: Vec<RegionCode>,
+    ///
+    /// Default: [].
+    pub allowed_regions: Option<Vec<RegionCode>>,
     /// Determines what the formatter output should look like.
     /// Formatting strategies as provided by google-libphonenumber
     /// See: https://www.npmjs.com/package/google-libphonenumber
-    pub format_strategy: PhoneNumberFormat,
+    ///
+    /// Default: "international".
+    pub format_strategy: Option<PhoneNumberFormat>,
     /// Extra styling of the format strategy
     /// default | parentheses
-    pub format_country_code_style: String,
+    ///
+    /// Default: "default".
+    pub format_country_code_style: Option<String>,
     /// Currently active region based on:
     /// 1. allowed regions: get the region from configured allowed regions (if one entry)
     /// 2. user input: try to derive active region from user input
     /// 3. locale: try to get the region from locale (`html[lang]` attribute)
-    pub active_region: String,
+    pub active_region: Option<String>,
     /// Regions that will be shown on top of the dropdown
-    pub preferred_regions: Vec<RegionCode>,
+    ///
+    /// Default: [].
+    pub preferred_regions: Option<Vec<RegionCode>>,
     /// Manifest type: `AwesomePhoneNumber`.
     pub phone_util: Option<String>,
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
@@ -2306,15 +4388,40 @@ pub struct LionInputTel {
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionInputTel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-tel")?;
-        {
-            let value = &self.allowed_regions;
+        if let Some(value) = &self.allowed_regions {
             f.write_str(" allowedRegions=\"")?;
             let out = &mut String::new();
             out.push('[');
@@ -2328,26 +4435,22 @@ impl core::fmt::Display for LionInputTel {
             write_escaped(f, out)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.format_strategy;
+        if let Some(value) = &self.format_strategy {
             f.write_str(" format-strategy=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.format_country_code_style;
+        if let Some(value) = &self.format_country_code_style {
             f.write_str(" format-country-code-style=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.active_region;
+        if let Some(value) = &self.active_region {
             f.write_str(" activeRegion=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.preferred_regions;
+        if let Some(value) = &self.preferred_regions {
             f.write_str(" preferredRegions=\"")?;
             let out = &mut String::new();
             out.push('[');
@@ -2369,18 +4472,36 @@ impl core::fmt::Display for LionInputTel {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-input-tel>")
     }
@@ -2411,6 +4532,16 @@ impl LionInputTel {
     ];
 }
 /// LionInput: extension of lion-field with native input element in place and user friendly API.
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionInput {
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
@@ -2419,9 +4550,35 @@ pub struct LionInput {
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2429,18 +4586,36 @@ impl core::fmt::Display for LionInput {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-input>")
     }
@@ -2458,10 +4633,53 @@ impl LionInput {
 /// LionListbox: implements the wai-aria listbox design pattern and integrates it as a Lion
 /// FormControl
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct LionListbox;
+pub struct LionListbox {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for LionListbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-listbox")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-listbox>")
     }
@@ -2471,9 +4689,36 @@ impl core::fmt::Display for LionListbox {
 ///
 /// Element gets state supplied externally, reflects this to attributes,
 /// enabling SubClassers to style based on those states
+///
+/// # Events
+///
+/// - `active-changed`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionOption {
+    /// Default: false.
     pub active: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionOption {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2481,6 +4726,26 @@ impl core::fmt::Display for LionOption {
         if self.active {
             f.write_str(" active")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-option>")
     }
@@ -2498,35 +4763,81 @@ impl LionOption {
 /// LionOptions
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionOptions {
-    pub tabindex: f64,
+    /// Default: 0.
+    pub tabindex: Option<f64>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionOptions {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-options")?;
-        {
-            let value = &self.tabindex;
+        if let Some(value) = &self.tabindex {
             f.write_str(" tabindex=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-options>")
     }
 }
 /// Terminology aligned with https://open-ui.org/components/openable.explainer/
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LionMenuOpenableMode {
     #[default]
     Disclosure,
     Overlay,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl LionMenuOpenableMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Disclosure => "disclosure",
             Self::Overlay => "overlay",
+            Self::Other(value) => value,
         }
     }
 }
@@ -2535,18 +4846,47 @@ impl LionMenuOpenableMode {
 ///
 /// N.B. the actual switching will be delegated to the disclosure system (see the
 /// visibility-toggle controller); for now `disclosure` is the default.
+///
+/// # Methods
+///
+/// - `setCheckedIndex`: Allows groups within one level. In case we deal with menuitemcheckbox,
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionMenu {
     /// Terminology aligned with https://open-ui.org/components/openable.explainer/
-    pub openable_mode: LionMenuOpenableMode,
+    ///
+    /// Default: "disclosure".
+    pub openable_mode: Option<LionMenuOpenableMode>,
     /// Enable bar to use [role="menubar"] and horizontal navigation
+    ///
+    /// Default: false.
     pub bar: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionMenu {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-menu")?;
-        {
-            let value = &self.openable_mode;
+        if let Some(value) = &self.openable_mode {
             f.write_str(" openable-mode=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -2554,6 +4894,26 @@ impl core::fmt::Display for LionMenu {
         if self.bar {
             f.write_str(" bar")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-menu>")
     }
@@ -2573,7 +4933,8 @@ impl LionMenu {
         },
     ];
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LionItemType {
     #[default]
     Menuitem,
@@ -2584,11 +4945,13 @@ pub enum LionItemType {
     Radio,
     Checkbox,
     Empty,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl LionItemType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Menuitem => "menuitem",
             Self::Menuitemcheckbox => "menuitemcheckbox",
@@ -2598,6 +4961,7 @@ impl LionItemType {
             Self::Radio => "radio",
             Self::Checkbox => "checkbox",
             Self::Empty => "",
+            Self::Other(value) => value,
         }
     }
 }
@@ -2616,22 +4980,65 @@ impl LionItemType {
 /// for case 2 it would be the [slot=invoker].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionItem {
-    pub r#type: LionItemType,
+    /// Default: "".
+    pub r#type: Option<LionItemType>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-item")?;
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-item>")
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LionMenuitemType {
     #[default]
     Menuitem,
@@ -2642,11 +5049,13 @@ pub enum LionMenuitemType {
     Radio,
     Checkbox,
     Empty,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl LionMenuitemType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Menuitem => "menuitem",
             Self::Menuitemcheckbox => "menuitemcheckbox",
@@ -2656,92 +5065,232 @@ impl LionMenuitemType {
             Self::Radio => "radio",
             Self::Checkbox => "checkbox",
             Self::Empty => "",
+            Self::Other(value) => value,
         }
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionMenuitem {
-    pub r#type: LionMenuitemType,
+    /// Default: "".
+    pub r#type: Option<LionMenuitemType>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionMenuitem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-menuitem")?;
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-menuitem>")
     }
 }
 /// `LionPagination` is a class for custom Pagination element (`<lion-pagination>` web component).
+///
+/// # Methods
+///
+/// - `first`: Go to first page
+/// - `goto`: Go to the specific page
+/// - `last`: Go to the last page
+/// - `next`: Go next in pagination
+/// - `previous`: Go back in pagination
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionPagination {
-    pub current: f64,
-    pub count: f64,
+    /// Default: 1.
+    pub current: Option<f64>,
+    /// Default: 0.
+    pub count: Option<f64>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionPagination {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-pagination")?;
-        {
-            let value = &self.current;
+        if let Some(value) = &self.current {
             f.write_str(" current=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.count;
+        if let Some(value) = &self.count {
             f.write_str(" count=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-pagination>")
     }
 }
+///
+///
+/// # Methods
+///
+/// - `onLocaleUpdated`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionProgressIndicator {
-    pub value: f64,
-    pub min: f64,
-    pub max: f64,
-    pub aria_label: String,
-    pub aria_labelledby: String,
+    /// Default: 0.
+    pub value: Option<f64>,
+    /// Default: 0.
+    pub min: Option<f64>,
+    /// Default: 100.
+    pub max: Option<f64>,
+    /// Default: "".
+    pub aria_label: Option<String>,
+    /// Default: "".
+    pub aria_labelledby: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionProgressIndicator {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-progress-indicator")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.min;
+        if let Some(value) = &self.min {
             f.write_str(" min=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.aria_label;
+        if let Some(value) = &self.aria_label {
             f.write_str(" aria-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.aria_labelledby;
+        if let Some(value) = &self.aria_labelledby {
             f.write_str(" aria-labelledby=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-progress-indicator>")
     }
@@ -2757,11 +5306,58 @@ impl LionProgressIndicator {
     ];
 }
 /// LionRadioGroup: A wrapper around multiple radios.
+///
+/// # Methods
+///
+/// - `resetGroup`
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct LionRadioGroup;
+pub struct LionRadioGroup {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for LionRadioGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-radio-group")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-radio-group>")
     }
@@ -2781,6 +5377,16 @@ impl core::fmt::Display for LionRadioGroup {
 /// You can preselect an option by setting marking an lion-radio checked.
 ///   Example:
 ///   <lion-radio checked>
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionRadio {
     /// A Boolean attribute which, if present, indicates that the user should not be able to edit
@@ -2789,9 +5395,35 @@ pub struct LionRadio {
     /// controls until they are enabled.
     ///
     /// (From: https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#attr-readonly)
+    ///
+    /// Default: false.
     pub readonly: bool,
-    pub r#type: String,
-    pub placeholder: String,
+    /// Default: "text".
+    pub r#type: Option<String>,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionRadio {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2799,18 +5431,36 @@ impl core::fmt::Display for LionRadio {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-radio>")
     }
@@ -2827,37 +5477,84 @@ impl LionRadio {
 }
 /// Aligns behavior for 'selectionFollowFocus' and 'navigateWithinInvoker' with
 /// platform. When 'auto' (default), platform is automatically detected
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LionFieldWithSelectInteractionMode {
     #[default]
     WindowsLinux,
     Mac,
     Auto,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl LionFieldWithSelectInteractionMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::WindowsLinux => "windows/linux",
             Self::Mac => "mac",
             Self::Auto => "auto",
+            Self::Other(value) => value,
         }
     }
 }
 /// LionSelectRich: wraps the <lion-listbox> element
+///
+/// # Events
+///
+/// - `blur`
+/// - `opened-changed`
+///
+/// # Methods
+///
+/// - `addFormElement`
+/// - `close`: Hides the overlay
+/// - `open`: Shows the overlay
+/// - `removeFormElement`
+/// - `repositionOverlay`: Sometimes it's needed to recompute Popper position of an overlay, for instance when we have
+/// - `toggle`: Toggles the overlay
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionFieldWithSelect {
     /// When invoker has focus, up and down arrow keys changes active state of listbox,
     /// without opening overlay.
+    ///
+    /// Default: false.
     pub navigate_within_invoker: bool,
     /// Aligns behavior for 'selectionFollowFocus' and 'navigateWithinInvoker' with
     /// platform. When 'auto' (default), platform is automatically detected
-    pub interaction_mode: LionFieldWithSelectInteractionMode,
+    ///
+    /// Default: "auto".
+    pub interaction_mode: Option<LionFieldWithSelectInteractionMode>,
+    /// Default: false.
     pub single_option: bool,
     /// If you add the opened attribute a dialog will be opened on page load. The invoker can be left out
     /// in case the user does not need to be able to reopen the dialog.
+    ///
+    /// Default: false.
     pub opened: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionFieldWithSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2865,8 +5562,7 @@ impl core::fmt::Display for LionFieldWithSelect {
         if self.navigate_within_invoker {
             f.write_str(" navigate-within-invoker")?;
         }
-        {
-            let value = &self.interaction_mode;
+        if let Some(value) = &self.interaction_mode {
             f.write_str(" interaction-mode=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -2877,6 +5573,26 @@ impl core::fmt::Display for LionFieldWithSelect {
         if self.opened {
             f.write_str(" opened")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-field-with-select>")
     }
@@ -2928,12 +5644,40 @@ pub struct LionSelectInvoker {
     pub host_element: Option<String>,
     /// When the connected LionSelectRich instance is readOnly,
     /// this should be reflected in the invoker as well
+    ///
+    /// Default: false.
     pub readonly: bool,
     /// When the connected LionSelectRich instance has only one option,
     /// this should be reflected in the invoker as well
+    ///
+    /// Default: false.
     pub single_option: bool,
+    /// Default: false.
     pub active: bool,
-    pub r#type: String,
+    /// Default: "button".
+    pub r#type: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionSelectInvoker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2957,12 +5701,31 @@ impl core::fmt::Display for LionSelectInvoker {
         if self.active {
             f.write_str(" active")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-select-invoker>")
     }
@@ -2999,10 +5762,43 @@ impl LionSelectInvoker {
 /// facilitate the understandability and perceivability for screen reader users. Sets of options
 /// where each option name starts with the same word or phrase can also significantly degrade
 /// usability for keyboard and screen reader users.
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `formatter`
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionSelect {
     /// Delegates autocomplete to select
     pub autocomplete: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -3012,6 +5808,26 @@ impl core::fmt::Display for LionSelect {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-select>")
     }
@@ -3027,30 +5843,80 @@ impl LionSelect {
     ];
 }
 /// `LionSteps` is a controller for a multi step system.
+///
+/// # Events
+///
+/// - `transition`
+///
+/// # Methods
+///
+/// - `next`
+/// - `previous`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionSteps {
     /// Storage for data gathered across different steps.
     /// Data is passed into each step condition function as a first argument.
     /// Manifest type: `{[key: string]: any}`.
-    pub data: String,
+    ///
+    /// Default: {}.
+    pub data: Option<String>,
     /// Number of the current entered step.
-    pub current: f64,
+    ///
+    /// Default: 0.
+    pub current: Option<f64>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionSteps {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-steps")?;
-        {
-            let value = &self.data;
+        if let Some(value) = &self.data {
             f.write_str(" data=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.current;
+        if let Some(value) = &self.current {
             f.write_str(" current=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-steps>")
     }
@@ -3066,25 +5932,67 @@ impl LionSteps {
     ];
 }
 /// `LionStep` is one of many in a LionSteps Controller
+///
+/// # Events
+///
+/// - `enter`
+/// - `leave`
+/// - `skip`
+///
+/// # Methods
+///
+/// - `enter`
+/// - `leave`
+/// - `passesCondition`
+/// - `skip`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionStep {
     /// Step status, one of: "untouched", "entered", "left", "skipped".
-    pub status: String,
+    ///
+    /// Default: "untouched".
+    pub status: Option<String>,
     /// Allows to invert condition function result.
+    ///
+    /// Default: false.
     pub invert_condition: bool,
     /// Allows transition to step only in forward direction. Skips it if transitioned back.
     /// May be useful if the step is only showing some messages and does data loading and
     /// then makes transition to next step automatically.
+    ///
+    /// Default: false.
     pub forward_only: bool,
     /// If set this step will be the initially enabled step
     /// There should be only ONE intial step in each steps
+    ///
+    /// Default: false.
     pub initial_step: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-step")?;
-        {
-            let value = &self.status;
+        if let Some(value) = &self.status {
             f.write_str(" status=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -3098,6 +6006,26 @@ impl core::fmt::Display for LionStep {
         if self.initial_step {
             f.write_str(" initial-step")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-step>")
     }
@@ -3112,11 +6040,65 @@ impl LionStep {
         },
     ];
 }
+///
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct LionSwitch;
+pub struct LionSwitch {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for LionSwitch {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-switch")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-switch>")
     }
@@ -3137,10 +6119,38 @@ impl LionSwitch {
     ];
 }
 /// `LionSwitchButton` is a custom switch button component. It's a private component used within LionSwitch
+///
+/// # Events
+///
+/// - `checked-changed`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionSwitchButton {
+    /// Default: false.
     pub checked: bool,
+    /// Default: false.
     pub readonly: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionSwitchButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -3151,6 +6161,26 @@ impl core::fmt::Display for LionSwitchButton {
         if self.readonly {
             f.write_str(" readonly")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-switch-button>")
     }
@@ -3166,32 +6196,84 @@ impl LionSwitchButton {
     ];
 }
 /// LionTabs: A tabbed interface component
+///
+/// # Slots
+///
+/// - `tab`: The tab elements for the tabs
+/// - `panel`: The panel elements for the tabs
+///
+/// # Events
+///
+/// - `selected-changed`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionTabs {
     /// An index number of the selected tab
-    pub selected_index: f64,
+    ///
+    /// Default: 0.
+    pub selected_index: Option<f64>,
     /// The tab elements for the tabs
     /// Markup that already carries slot="tab".
-    pub tab: Option<String>,
+    pub tab: Option<Html>,
     /// The panel elements for the tabs
     /// Markup that already carries slot="panel".
-    pub panel: Option<String>,
+    pub panel: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionTabs {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-tabs")?;
-        {
-            let value = &self.selected_index;
+        if let Some(value) = &self.selected_index {
             f.write_str(" selected-index=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.tab {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.panel {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</lion-tabs>")
     }
@@ -3225,24 +6307,60 @@ impl LionTabs {
     ];
 }
 /// LionTextarea: extension of lion-field with native input element in place and user friendly API
+///
+/// # Events
+///
+/// - `user-input-changed`
+///
+/// # Methods
+///
+/// - `clear`: Clears modelValue.
+/// - `reset`: Resets modelValue to initial value.
+/// - `resetInteractionState`
+/// - `resizeTextarea`
+/// - `setTextareaMaxHeight`: To support maxRows we need to set max-height of the textarea
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionTextarea {
-    pub max_rows: f64,
-    pub rows: f64,
+    /// Default: 6.
+    pub max_rows: Option<f64>,
+    /// Default: 2.
+    pub rows: Option<f64>,
+    /// Default: false.
     pub readonly: bool,
-    pub placeholder: String,
+    /// Default: "".
+    pub placeholder: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionTextarea {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-textarea")?;
-        {
-            let value = &self.max_rows;
+        if let Some(value) = &self.max_rows {
             f.write_str(" max-rows=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.rows;
+        if let Some(value) = &self.rows {
             f.write_str(" rows=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -3250,12 +6368,31 @@ impl core::fmt::Display for LionTextarea {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-textarea>")
     }
@@ -3277,36 +6414,77 @@ impl LionTextarea {
 }
 /// Decides whether the tooltip invoker text should be considered a description
 /// (sets aria-describedby) or a label (sets aria-labelledby).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LionTooltipInvokerRelation {
     #[default]
     Label,
     Description,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl LionTooltipInvokerRelation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Label => "label",
             Self::Description => "description",
+            Self::Other(value) => value,
         }
     }
 }
+///
+///
+/// # Events
+///
+/// - `opened-changed`
+///
+/// # Methods
+///
+/// - `close`: Hides the overlay
+/// - `open`: Shows the overlay
+/// - `repositionOverlay`: Sometimes it's needed to recompute Popper position of an overlay, for instance when we have
+/// - `toggle`: Toggles the overlay
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LionTooltip {
     /// Decides whether the tooltip invoker text should be considered a description
     /// (sets aria-describedby) or a label (sets aria-labelledby).
-    pub invoker_relation: LionTooltipInvokerRelation,
+    ///
+    /// Default: "description".
+    pub invoker_relation: Option<LionTooltipInvokerRelation>,
     /// If you add the opened attribute a dialog will be opened on page load. The invoker can be left out
     /// in case the user does not need to be able to reopen the dialog.
+    ///
+    /// Default: false.
     pub opened: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for LionTooltip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-tooltip")?;
-        {
-            let value = &self.invoker_relation;
+        if let Some(value) = &self.invoker_relation {
             f.write_str(" invoker-relation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -3314,6 +6492,26 @@ impl core::fmt::Display for LionTooltip {
         if self.opened {
             f.write_str(" opened")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</lion-tooltip>")
     }
@@ -3355,17 +6553,59 @@ impl LionTooltip {
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TestRouter {
-    pub path: String,
+    /// Default: "".
+    pub path: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for TestRouter {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<test-router")?;
-        {
-            let value = &self.path;
+        if let Some(value) = &self.path {
             f.write_str(" path=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</test-router>")
     }
@@ -3380,28 +6620,77 @@ impl TestRouter {
         },
     ];
 }
+///
+///
+/// # Methods
+///
+/// - `attachShadow`
+/// - `createScopedElement`
+/// - `defineScopedElement`: Defines a scoped element.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WrapperTagName {
     /// Manifest type: `ScopedElementsMap`.
-    pub scoped_elements: String,
+    /// Default: scopedElement.
+    pub scoped_elements: Option<String>,
     /// Manifest type: `LitHTMLRenderable`.
-    pub template: String,
+    /// Default: template.
+    pub template: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WrapperTagName {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wrapperTagName")?;
-        {
-            let value = &self.scoped_elements;
+        if let Some(value) = &self.scoped_elements {
             f.write_str(" scopedElements=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.template;
+        if let Some(value) = &self.template {
             f.write_str(" template=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</wrapperTagName>")
     }
@@ -4388,6 +7677,587 @@ impl LionTooltipEvent {
         }
     }
 }
+impl LionAccordion {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-accordion.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionButtonReset {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-button-reset.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionButtonSubmit {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-button-submit.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionCalendar {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-calendar.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionCheckboxGroup {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-checkbox-group.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionCheckboxIndeterminate {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-checkbox-indeterminate.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionCheckbox {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-checkbox.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionCollapsible {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-collapsible.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionCombobox {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-combobox.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionDialog {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-dialog.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionDrawer {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-drawer.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionFieldset {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-fieldset.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl ChoiceInputFoo {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/form-core/test-suites/choice-group/ChoiceGroupMixin.suite.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl ChoiceInputBar {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/form-core/test-suites/choice-group/ChoiceGroupMixin.suite.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl ChoiceInput {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/form-core/test-suites/choice-group/ChoiceGroupMixin.suite.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl ChoiceInputGroup {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/form-core/test-suites/choice-group/ChoiceGroupMixin.suite.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl TagString {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/form-core/test-suites/FormRegistrationMixins.suite.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionField {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-field.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionValidationFeedback {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-validation-feedback.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionForm {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-form.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SbActionLogger {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define-helpers/sb-action-logger.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SbLocaleSwitcher {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define-helpers/sb-locale-switcher.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionIcon {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-icon.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionInputAmountDropdown {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-input-amount-dropdown.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MyInputAmount {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/input-amount/test-suites/lion-input-amount.suite.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionInputAmount {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-input-amount.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionInputDate {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-input-date.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl TagName {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/switch/test-suites/lion-switch.suite.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MyCalendarOverlayFrame {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/input-datepicker/test-suites/LionInputDatepicker.suite.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionInputDatepicker {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-input-datepicker.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionInputEmail {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-input-email.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionInputFile {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-input-file.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionSelectedFileList {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-selected-file-list.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionInputIban {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-input-iban.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionInputRange {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/input-range/src/LionInputRange.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionInputStepper {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-input-stepper.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionInputTelDropdown {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-input-tel-dropdown.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionInputTel {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-input-tel.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionInput {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-input.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionListbox {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-listbox.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionOption {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-option.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionOptions {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-options.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionMenu {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-menu.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionItem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-item.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionMenuitem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-menuitem.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionPagination {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-pagination.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionProgressIndicator {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-progress-indicator.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionRadioGroup {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-radio-group.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionRadio {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-radio.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionFieldWithSelect {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/select-rich/src/LionSelectRich.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionSelectInvoker {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-select-invoker.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionSelect {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-select.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionSteps {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-steps.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionStep {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-step.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionSwitch {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-switch.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionSwitchButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-switch-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionTabs {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-tabs.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionTextarea {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-textarea.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl LionTooltip {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "exports/define/lion-tooltip.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl TestRouter {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/dialog/test-helpers/test-router.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WrapperTagName {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "../../node_modules/@open-wc/testing-helpers/src/scopedElementsWrapper.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+/// Each tag of the file, then each tag they render that the file
+/// leaves out, with its module and its dependencies.
+const SCRIPTS: &[(&str, &str, &[&str])] = &[
+    ("lion-accordion", LionAccordion::MODULE, LionAccordion::DEPENDENCIES),
+    ("lion-button", LionButton::MODULE, LionButton::DEPENDENCIES),
+    ("lion-button-reset", LionButtonReset::MODULE, LionButtonReset::DEPENDENCIES),
+    ("lion-button-submit", LionButtonSubmit::MODULE, LionButtonSubmit::DEPENDENCIES),
+    ("lion-calendar", LionCalendar::MODULE, LionCalendar::DEPENDENCIES),
+    ("lion-checkbox-group", LionCheckboxGroup::MODULE, LionCheckboxGroup::DEPENDENCIES),
+    (
+        "lion-checkbox-indeterminate",
+        LionCheckboxIndeterminate::MODULE,
+        LionCheckboxIndeterminate::DEPENDENCIES,
+    ),
+    ("lion-checkbox", LionCheckbox::MODULE, LionCheckbox::DEPENDENCIES),
+    ("lion-collapsible", LionCollapsible::MODULE, LionCollapsible::DEPENDENCIES),
+    ("lion-combobox", LionCombobox::MODULE, LionCombobox::DEPENDENCIES),
+    ("lion-dialog", LionDialog::MODULE, LionDialog::DEPENDENCIES),
+    ("lion-drawer", LionDrawer::MODULE, LionDrawer::DEPENDENCIES),
+    ("lion-fieldset", LionFieldset::MODULE, LionFieldset::DEPENDENCIES),
+    ("choice-input-foo", ChoiceInputFoo::MODULE, ChoiceInputFoo::DEPENDENCIES),
+    ("choice-input-bar", ChoiceInputBar::MODULE, ChoiceInputBar::DEPENDENCIES),
+    ("choice-input", ChoiceInput::MODULE, ChoiceInput::DEPENDENCIES),
+    ("choice-input-group", ChoiceInputGroup::MODULE, ChoiceInputGroup::DEPENDENCIES),
+    ("tagString", TagString::MODULE, TagString::DEPENDENCIES),
+    ("lion-field", LionField::MODULE, LionField::DEPENDENCIES),
+    (
+        "lion-validation-feedback",
+        LionValidationFeedback::MODULE,
+        LionValidationFeedback::DEPENDENCIES,
+    ),
+    ("lion-form", LionForm::MODULE, LionForm::DEPENDENCIES),
+    ("sb-action-logger", SbActionLogger::MODULE, SbActionLogger::DEPENDENCIES),
+    ("sb-locale-switcher", SbLocaleSwitcher::MODULE, SbLocaleSwitcher::DEPENDENCIES),
+    ("lion-icon", LionIcon::MODULE, LionIcon::DEPENDENCIES),
+    (
+        "lion-input-amount-dropdown",
+        LionInputAmountDropdown::MODULE,
+        LionInputAmountDropdown::DEPENDENCIES,
+    ),
+    ("my-input-amount", MyInputAmount::MODULE, MyInputAmount::DEPENDENCIES),
+    ("lion-input-amount", LionInputAmount::MODULE, LionInputAmount::DEPENDENCIES),
+    ("lion-input-date", LionInputDate::MODULE, LionInputDate::DEPENDENCIES),
+    ("tagName", TagName::MODULE, TagName::DEPENDENCIES),
+    (
+        "my-calendar-overlay-frame",
+        MyCalendarOverlayFrame::MODULE,
+        MyCalendarOverlayFrame::DEPENDENCIES,
+    ),
+    (
+        "lion-input-datepicker",
+        LionInputDatepicker::MODULE,
+        LionInputDatepicker::DEPENDENCIES,
+    ),
+    ("lion-input-email", LionInputEmail::MODULE, LionInputEmail::DEPENDENCIES),
+    ("lion-input-file", LionInputFile::MODULE, LionInputFile::DEPENDENCIES),
+    (
+        "lion-selected-file-list",
+        LionSelectedFileList::MODULE,
+        LionSelectedFileList::DEPENDENCIES,
+    ),
+    ("lion-input-iban", LionInputIban::MODULE, LionInputIban::DEPENDENCIES),
+    ("`lion-input-range`", LionInputRange::MODULE, LionInputRange::DEPENDENCIES),
+    ("lion-input-stepper", LionInputStepper::MODULE, LionInputStepper::DEPENDENCIES),
+    (
+        "lion-input-tel-dropdown",
+        LionInputTelDropdown::MODULE,
+        LionInputTelDropdown::DEPENDENCIES,
+    ),
+    ("lion-input-tel", LionInputTel::MODULE, LionInputTel::DEPENDENCIES),
+    ("lion-input", LionInput::MODULE, LionInput::DEPENDENCIES),
+    ("lion-listbox", LionListbox::MODULE, LionListbox::DEPENDENCIES),
+    ("lion-option", LionOption::MODULE, LionOption::DEPENDENCIES),
+    ("lion-options", LionOptions::MODULE, LionOptions::DEPENDENCIES),
+    ("lion-menu", LionMenu::MODULE, LionMenu::DEPENDENCIES),
+    ("lion-item", LionItem::MODULE, LionItem::DEPENDENCIES),
+    ("lion-menuitem", LionMenuitem::MODULE, LionMenuitem::DEPENDENCIES),
+    ("lion-pagination", LionPagination::MODULE, LionPagination::DEPENDENCIES),
+    (
+        "lion-progress-indicator",
+        LionProgressIndicator::MODULE,
+        LionProgressIndicator::DEPENDENCIES,
+    ),
+    ("lion-radio-group", LionRadioGroup::MODULE, LionRadioGroup::DEPENDENCIES),
+    ("lion-radio", LionRadio::MODULE, LionRadio::DEPENDENCIES),
+    (
+        "lion-field-with-select",
+        LionFieldWithSelect::MODULE,
+        LionFieldWithSelect::DEPENDENCIES,
+    ),
+    ("lion-select-invoker", LionSelectInvoker::MODULE, LionSelectInvoker::DEPENDENCIES),
+    ("lion-select", LionSelect::MODULE, LionSelect::DEPENDENCIES),
+    ("lion-steps", LionSteps::MODULE, LionSteps::DEPENDENCIES),
+    ("lion-step", LionStep::MODULE, LionStep::DEPENDENCIES),
+    ("lion-switch", LionSwitch::MODULE, LionSwitch::DEPENDENCIES),
+    ("lion-switch-button", LionSwitchButton::MODULE, LionSwitchButton::DEPENDENCIES),
+    ("lion-tabs", LionTabs::MODULE, LionTabs::DEPENDENCIES),
+    ("lion-textarea", LionTextarea::MODULE, LionTextarea::DEPENDENCIES),
+    ("lion-tooltip", LionTooltip::MODULE, LionTooltip::DEPENDENCIES),
+    ("test-router", TestRouter::MODULE, TestRouter::DEPENDENCIES),
+    ("wrapperTagName", WrapperTagName::MODULE, WrapperTagName::DEPENDENCIES),
+];
+/// The modules that define `tags` and the tags they render,
+/// deduplicated, in first-use order; unknown tags are skipped.
+#[must_use]
+pub fn module_imports(tags: &[&str]) -> Vec<&'static str> {
+    let mut modules: Vec<&'static str> = Vec::new();
+    let mut queue: std::collections::VecDeque<&str> = tags.iter().copied().collect();
+    let mut seen: Vec<&str> = Vec::new();
+    while let Some(tag) = queue.pop_front() {
+        if seen.contains(&tag) {
+            continue;
+        }
+        seen.push(tag);
+        if let Some(&(_, module, dependencies)) = SCRIPTS
+            .iter()
+            .find(|(known, ..)| *known == tag)
+        {
+            if !modules.contains(&module) {
+                modules.push(module);
+            }
+            queue.extend(dependencies);
+        }
+    }
+    modules
+}
+/// One `<script type="module" src="{base}/{module}">` per module of
+/// [`module_imports`], attribute-escaped.
+#[must_use]
+pub fn script_tags(tags: &[&str], base: &str) -> String {
+    let mut html = String::new();
+    for module in module_imports(tags) {
+        html.push_str("<script type=\"module\" src=\"");
+        for c in base.chars().chain(core::iter::once('/')).chain(module.chars()) {
+            match c {
+                '&' => html.push_str("&amp;"),
+                '"' => html.push_str("&quot;"),
+                '<' => html.push_str("&lt;"),
+                '>' => html.push_str("&gt;"),
+                '\'' => html.push_str("&#39;"),
+                c => html.push(c),
+            }
+        }
+        html.push_str("\"></script>");
+    }
+    html
+}
 fn write_json_str(out: &mut String, value: &str) {
     out.push('"');
     for c in value.chars() {
@@ -4409,6 +8279,37 @@ fn write_json_str(out: &mut String, value: &str) {
     }
     out.push('"');
 }
+/// Writes ` name="value"` for each set value, the value escaped.
+fn write_texts(
+    f: &mut core::fmt::Formatter<'_>,
+    attributes: &[(&str, Option<&str>)],
+) -> core::fmt::Result {
+    for (name, value) in attributes {
+        if let Some(value) = value {
+            f.write_str(" ")?;
+            f.write_str(name)?;
+            f.write_str("=\"")?;
+            write_escaped(f, value)?;
+            f.write_str("\"")?;
+        }
+    }
+    Ok(())
+}
+/// Writes `{start}name="value"` for each pair, both escaped.
+fn write_pairs(
+    f: &mut core::fmt::Formatter<'_>,
+    start: &str,
+    pairs: &[(String, String)],
+) -> core::fmt::Result {
+    for (name, value) in pairs {
+        f.write_str(start)?;
+        write_escaped(f, name)?;
+        f.write_str("=\"")?;
+        write_escaped(f, value)?;
+        f.write_str("\"")?;
+    }
+    Ok(())
+}
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {
@@ -4416,6 +8317,7 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
             '"' => f.write_str("&quot;")?,
             '<' => f.write_str("&lt;")?,
             '>' => f.write_str("&gt;")?,
+            '\'' => f.write_str("&#39;")?,
             c => core::fmt::Write::write_char(f, c)?,
         }
     }

@@ -7,6 +7,7 @@
 
 #[path = "generated/maud/button.rs"] pub mod button;
 #[expect(
+    clippy::cognitive_complexity,
     clippy::doc_markdown,
     clippy::struct_excessive_bools,
     clippy::too_many_lines,
@@ -49,17 +50,16 @@ fn renders_inside_html_macro() {
     let markup = maud::html! {
         p { "a & b" }
         (SlButton {
-            label: "Say \"hi\" & <go>".to_owned(),
-            variant: SlButtonVariant::Danger,
-            children: "<b>Go</b>".to_owned(),
+            label: Some("Say \"hi\" & <go>".to_owned()),
+            variant: Some(SlButtonVariant::Danger),
+            children: maud::PreEscaped("<b>Go</b>".to_owned()),
             ..Default::default()
         })
     };
     assert_eq!(
         markup.into_string(),
         "<p>a &amp; b</p><sl-button label=\"Say &quot;hi&quot; &amp; &lt;go&gt;\" \
-         tab-index=\"0\" variant=\"danger\" type=\"button\" size=\"1\" \
-         step=\"0\"><b>Go</b></sl-button>"
+         variant=\"danger\"><b>Go</b></sl-button>"
     );
 }
 
@@ -69,4 +69,14 @@ fn render_to_ignores_the_write_result_plainly() {
         assert!(!checked_in.contains("is_err() {}"));
         assert!(checked_in.contains("buf.push_str(&self.to_string());"));
     }
+}
+
+#[test]
+fn escapes_children_unless_pre_escaped() {
+    let text = maud::html! { (SlButton { children: maud::html! { "<script>" }, ..Default::default() }) };
+    assert_eq!(text.into_string(), "<sl-button>&lt;script&gt;</sl-button>");
+    let raw = maud::html! {
+        (SlButton { children: maud::PreEscaped("<b>Go</b>".to_owned()), ..Default::default() })
+    };
+    assert_eq!(raw.into_string(), "<sl-button><b>Go</b></sl-button>");
 }

@@ -10,7 +10,14 @@ use crate::{
 #[derive(Debug)]
 pub(crate) struct Element {
     pub(crate) tag: String,
+    /// The manifest's tag, which Rust names derive from; `tag` may be
+    /// renamed.
+    pub(crate) name: String,
+    pub(crate) summary: Option<String>,
     pub(crate) description: Option<String>,
+    pub(crate) deprecated: Option<manifest::Deprecated>,
+    /// Public instance methods, own and inherited.
+    pub(crate) methods: Vec<Named>,
     pub(crate) attributes: Vec<Attribute>,
     pub(crate) properties: Vec<Property>,
     pub(crate) events: Vec<Event>,
@@ -18,6 +25,12 @@ pub(crate) struct Element {
     /// Own and inherited: slots (`""` is the default one), CSS parts, CSS
     /// custom properties and custom states.
     pub(crate) style: Style,
+    /// The module that defines the tag: its `custom-element-definition`
+    /// export, else the declaring module; a specifier after
+    /// `scripts::specifiers`.
+    pub(crate) module: String,
+    /// Tags the element renders internally, best effort.
+    pub(crate) dependencies: Vec<String>,
 }
 
 /// Names an element exposes to markup and CSS, own and inherited.
@@ -34,6 +47,7 @@ pub(crate) struct Style {
 pub(crate) struct Named {
     pub(crate) name: String,
     pub(crate) description: String,
+    pub(crate) deprecated: Option<manifest::Deprecated>,
 }
 
 #[derive(Debug)]
@@ -89,6 +103,9 @@ pub(crate) struct Attribute {
     pub(crate) ty: AttrType,
     /// Host-type members of the union dropped for server render, as TS text.
     pub(crate) dropped: Option<String>,
+    /// The manifest default as JS text; `None` for `undefined`/`null`.
+    pub(crate) default: Option<String>,
+    pub(crate) deprecated: Option<manifest::Deprecated>,
 }
 
 /// Whether the attribute may be absent (`| undefined` or `| null` in the type).
@@ -207,6 +224,17 @@ pub(crate) fn elements(
 ) -> Vec<Element> {
     let index = Index::new(manifest, package);
     let mut tags = std::collections::HashSet::new();
+    let definitions: std::collections::HashMap<&str, &str> = manifest
+        .modules
+        .iter()
+        .flat_map(|module| {
+            module
+                .exports
+                .iter()
+                .filter(|export| export.kind == "custom-element-definition")
+                .map(|export| (export.name.as_str(), module.path.as_str()))
+        })
+        .collect();
     manifest
         .modules
         .iter()
@@ -234,13 +262,23 @@ pub(crate) fn elements(
                 &mut members,
             );
             Some(Element {
-                tag,
+                summary: declaration.summary.clone(),
                 description: declaration.description.clone(),
+                deprecated: declaration.deprecated.clone(),
+                methods: members.methods,
                 attributes: members.attributes,
                 properties: members.properties,
                 events: members.events,
                 style: members.style,
                 slots: declaration.slots.iter().map(slot).collect(),
+                module: definitions
+                    .get(tag.as_str())
+                    .copied()
+                    .unwrap_or(path)
+                    .to_owned(),
+                dependencies: declaration.dependencies.clone().unwrap_or_default(),
+                name: tag.clone(),
+                tag,
             })
         })
         .collect()
@@ -257,6 +295,8 @@ struct Members<'m> {
     properties: Vec<Property>,
     event_names: std::collections::HashSet<&'m str>,
     events: Vec<Event>,
+    method_names: std::collections::HashSet<&'m str>,
+    methods: Vec<Named>,
     style_names: [std::collections::HashSet<&'m str>; 4],
     style: Style,
 }
@@ -325,10 +365,24 @@ impl<'m> Index<'m> {
                     own.description.as_ref(),
                     own.ty.as_ref(),
                     &own.name,
+                    own.default.as_deref(),
+                    own.deprecated.as_ref(),
                 ));
             }
         }
         for member in &declaration.members {
+            if member.kind == "method"
+                && !member.is_static
+                && member.privacy.as_deref().is_none_or(|p| p == "public")
+                && !member.name.starts_with(['#', '_'])
+                && out.method_names.insert(member.name.as_str())
+            {
+                out.methods.push(Named {
+                    name: member.name.clone(),
+                    description: first_line(member.description.as_deref()),
+                    deprecated: member.deprecated.clone(),
+                });
+            }
             if member.kind != "field" || member.is_static {
                 continue;
             }
@@ -341,6 +395,8 @@ impl<'m> Index<'m> {
                     member.description.as_ref(),
                     member.ty.as_ref(),
                     name,
+                    member.default.as_deref(),
+                    member.deprecated.as_ref(),
                 ));
             }
             let public = member.privacy.as_deref().is_none_or(|p| p == "public");
@@ -367,6 +423,7 @@ impl<'m> Index<'m> {
                     into.push(Named {
                         name: item.name.clone(),
                         description: first_line(item.description.as_deref()),
+                        deprecated: item.deprecated.clone(),
                     });
                 }
             }
@@ -428,7 +485,7 @@ impl<'m> Index<'m> {
         Event {
             name: event.name.clone(),
             text: text.to_owned(),
-            description: event.description.clone(),
+            description: noted(event.description.as_ref(), event.deprecated.as_ref()),
             detail,
         }
     }
@@ -441,7 +498,7 @@ impl<'m> Index<'m> {
                 let scope = self.package.map(|package| {
                     Scope::new(package, &package.entry(path), &ty.references)
                 });
-                let kind = parse_in(&ty.text, scope.as_ref()).kind;
+                let kind = parse_typed(ty, scope.as_ref()).kind;
                 if let Kind::Unknown(unmodelled) = &kind
                     && split_host(unmodelled, scope.as_ref()).is_some()
                 {
@@ -471,7 +528,13 @@ impl<'m> Index<'m> {
         description: Option<&String>,
         ty: Option<&manifest::TypeText>,
         name: &str,
+        default: Option<&str>,
+        deprecated: Option<&manifest::Deprecated>,
     ) -> Attribute {
+        let default = default
+            .map(str::trim)
+            .filter(|text| !matches!(*text, "" | "undefined" | "null"))
+            .map(str::to_owned);
         let Some(ty) = ty else {
             return Attribute {
                 name: name.to_owned(),
@@ -481,12 +544,14 @@ impl<'m> Index<'m> {
                     presence: Presence::Required,
                 },
                 dropped: None,
+                default,
+                deprecated: deprecated.cloned(),
             };
         };
         let scope = self
             .package
             .map(|package| Scope::new(package, &package.entry(path), &ty.references));
-        let mut parsed = parse_in(&ty.text, scope.as_ref());
+        let mut parsed = parse_typed(ty, scope.as_ref());
         let mut dropped = None;
         if matches!(parsed.kind, Kind::Unknown(_))
             && let Some((Some(renderable), host)) = split_host(&ty.text, scope.as_ref())
@@ -506,6 +571,8 @@ impl<'m> Index<'m> {
             description: description.cloned(),
             ty: parsed,
             dropped,
+            default,
+            deprecated: deprecated.cloned(),
         }
     }
 }
@@ -604,8 +671,28 @@ fn slot(slot: &manifest::Slot) -> Slot {
     } else {
         Slot::Named {
             name: slot.name.clone(),
-            description: slot.description.clone(),
+            description: noted(slot.description.as_ref(), slot.deprecated.as_ref()),
         }
+    }
+}
+
+/// `description` followed by the manifest's deprecation, if any.
+fn noted(
+    description: Option<&String>,
+    deprecated: Option<&manifest::Deprecated>,
+) -> Option<String> {
+    let note = match deprecated {
+        Some(manifest::Deprecated::Note(note)) if !note.is_empty() => {
+            Some(format!("Deprecated: {note}"))
+        }
+        Some(manifest::Deprecated::Note(_) | manifest::Deprecated::Flag(true)) => {
+            Some("Deprecated.".to_owned())
+        }
+        Some(manifest::Deprecated::Flag(false)) | None => None,
+    };
+    match (description, note) {
+        (Some(description), Some(note)) => Some(format!("{description}\n\n{note}")),
+        (description, note) => description.cloned().or(note),
     }
 }
 
@@ -650,6 +737,23 @@ pub(crate) fn parse_in(text: &str, scope: Option<&Scope<'_>>) -> AttrType {
         kind: Kind::Unknown(text.trim().to_owned()),
         presence: Presence::Required,
     })
+}
+
+/// `ty.text`, or the analyzer's resolved fallback text when sofi cannot
+/// model `ty.text`.
+fn parse_typed(ty: &manifest::TypeText, scope: Option<&Scope<'_>>) -> AttrType {
+    let parsed = parse_in(&ty.text, scope);
+    match &ty.fallback {
+        Some(fallback) if matches!(parsed.kind, Kind::Unknown(_)) => {
+            let resolved = parse_in(fallback, scope);
+            if matches!(resolved.kind, Kind::Unknown(_)) {
+                parsed
+            } else {
+                resolved
+            }
+        }
+        _ => parsed,
+    }
 }
 
 /// Runs `f` on the parsed type text and the source it was parsed from;
@@ -761,13 +865,8 @@ fn lower(
     source: &str,
     scope: Option<&Scope<'_>>,
 ) -> AttrType {
-    let ty = unparen(ty);
-    let members: Vec<&oxc_ast::ast::TSType<'_>> =
-        if let oxc_ast::ast::TSType::TSUnionType(union) = ty {
-            union.types.iter().collect()
-        } else {
-            vec![ty]
-        };
+    let mut members = Vec::new();
+    flatten_union(ty, &mut members);
     let rest: Vec<&oxc_ast::ast::TSType<'_>> = members
         .iter()
         .copied()
@@ -1211,6 +1310,21 @@ fn unparen<'b, 'a>(ty: &'b oxc_ast::ast::TSType<'a>) -> &'b oxc_ast::ast::TSType
             unparen(&operator.type_annotation)
         }
         _ => ty,
+    }
+}
+
+/// Pushes the members of `ty`, splicing parenthesised nested unions in.
+fn flatten_union<'b, 'a>(
+    ty: &'b oxc_ast::ast::TSType<'a>,
+    out: &mut Vec<&'b oxc_ast::ast::TSType<'a>>,
+) {
+    let ty = unparen(ty);
+    if let oxc_ast::ast::TSType::TSUnionType(union) = ty {
+        for member in &union.types {
+            flatten_union(member, out);
+        }
+    } else {
+        out.push(ty);
     }
 }
 

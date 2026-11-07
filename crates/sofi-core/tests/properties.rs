@@ -32,9 +32,10 @@ fn lists_properties_and_renders_attributes_only() {
         ]
     );
     let element = XProps {
-        anchor: "a".to_owned(),
-        target: "t".to_owned(),
-        label: "l".to_owned(),
+        anchor: Some("a".to_owned()),
+        target: Some("t".to_owned()),
+        label: Some("l".to_owned()),
+        ..Default::default()
     };
     assert_eq!(
         element.to_string(),

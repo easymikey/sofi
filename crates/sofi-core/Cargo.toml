@@ -27,6 +27,10 @@ serde_json.workspace = true
 syn.workspace = true
 thiserror.workspace = true
 
+[features]
+# `check_html` for users' tests.
+test-util = []
+
 [dev-dependencies]
 insta.workspace = true
 maud = "=0.27.0"
@@ -36,3 +40,7 @@ all-features = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "lint"
+required-features = ["test-util"]

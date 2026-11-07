@@ -1,4 +1,5 @@
 #[expect(
+    clippy::cognitive_complexity,
     clippy::doc_markdown,
     clippy::struct_excessive_bools,
     clippy::too_many_lines,
@@ -12,23 +13,20 @@ use shoelace::{SlButton, SlButtonVariant};
 
 fn save_button() -> String {
     SlButton {
-        variant: SlButtonVariant::Primary,
+        variant: Some(SlButtonVariant::Primary),
         disabled: true,
-        children: "Save".to_owned(),
+        children: "Save".into(),
         ..Default::default()
     }
     .to_string()
-    // <sl-button title="" variant="primary" ... disabled ...>Save</sl-button>
+    // <sl-button variant="primary" disabled>Save</sl-button>
 }
 
 #[test]
 fn renders_the_button() {
     let html = save_button();
-    assert!(
-        html.starts_with(
-            r#"<sl-button title="" variant="primary" size="small" disabled "#
-        ),
-        "{html}"
+    assert_eq!(
+        html,
+        r#"<sl-button variant="primary" disabled>Save</sl-button>"#
     );
-    assert!(html.ends_with(">Save</sl-button>"), "{html}");
 }

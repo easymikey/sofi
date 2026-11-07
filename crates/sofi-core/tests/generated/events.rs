@@ -19,51 +19,110 @@ pub struct ChangeDetail {
     pub value: String,
     pub count: f64,
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum XEventsSlSizeDetail {
     #[default]
     Small,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl XEventsSlSizeDetail {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Small => "small",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum XEventsSlPickDetail {
     #[default]
     One,
     Two,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl XEventsSlPickDetail {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::One => "one",
             Self::Two => "two",
+            Self::Other(value) => value,
         }
     }
 }
+/// # Events
+///
+/// - `sl-blur`: Own blur.
+/// - `sl-input`
+/// - `change:value`
+/// - `sl-click`
+/// - `sl-ready`
+/// - `sl-size`
+/// - `sl-pick`
+/// - `sl-after-show`: Inherited.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct XEvents {
-    pub label: String,
+    pub label: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for XEvents {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-events")?;
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</x-events>")
     }
@@ -145,6 +204,94 @@ impl XEventsEvent {
         }
     }
 }
+impl XEvents {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/x.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+/// Each tag of the file, then each tag they render that the file
+/// leaves out, with its module and its dependencies.
+const SCRIPTS: &[(&str, &str, &[&str])] = &[
+    ("x-events", XEvents::MODULE, XEvents::DEPENDENCIES),
+];
+/// The modules that define `tags` and the tags they render,
+/// deduplicated, in first-use order; unknown tags are skipped.
+#[must_use]
+pub fn module_imports(tags: &[&str]) -> Vec<&'static str> {
+    let mut modules: Vec<&'static str> = Vec::new();
+    let mut queue: std::collections::VecDeque<&str> = tags.iter().copied().collect();
+    let mut seen: Vec<&str> = Vec::new();
+    while let Some(tag) = queue.pop_front() {
+        if seen.contains(&tag) {
+            continue;
+        }
+        seen.push(tag);
+        if let Some(&(_, module, dependencies)) = SCRIPTS
+            .iter()
+            .find(|(known, ..)| *known == tag)
+        {
+            if !modules.contains(&module) {
+                modules.push(module);
+            }
+            queue.extend(dependencies);
+        }
+    }
+    modules
+}
+/// One `<script type="module" src="{base}/{module}">` per module of
+/// [`module_imports`], attribute-escaped.
+#[must_use]
+pub fn script_tags(tags: &[&str], base: &str) -> String {
+    let mut html = String::new();
+    for module in module_imports(tags) {
+        html.push_str("<script type=\"module\" src=\"");
+        for c in base.chars().chain(core::iter::once('/')).chain(module.chars()) {
+            match c {
+                '&' => html.push_str("&amp;"),
+                '"' => html.push_str("&quot;"),
+                '<' => html.push_str("&lt;"),
+                '>' => html.push_str("&gt;"),
+                '\'' => html.push_str("&#39;"),
+                c => html.push(c),
+            }
+        }
+        html.push_str("\"></script>");
+    }
+    html
+}
+/// Writes ` name="value"` for each set value, the value escaped.
+fn write_texts(
+    f: &mut core::fmt::Formatter<'_>,
+    attributes: &[(&str, Option<&str>)],
+) -> core::fmt::Result {
+    for (name, value) in attributes {
+        if let Some(value) = value {
+            f.write_str(" ")?;
+            f.write_str(name)?;
+            f.write_str("=\"")?;
+            write_escaped(f, value)?;
+            f.write_str("\"")?;
+        }
+    }
+    Ok(())
+}
+/// Writes `{start}name="value"` for each pair, both escaped.
+fn write_pairs(
+    f: &mut core::fmt::Formatter<'_>,
+    start: &str,
+    pairs: &[(String, String)],
+) -> core::fmt::Result {
+    for (name, value) in pairs {
+        f.write_str(start)?;
+        write_escaped(f, name)?;
+        f.write_str("=\"")?;
+        write_escaped(f, value)?;
+        f.write_str("\"")?;
+    }
+    Ok(())
+}
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {
@@ -152,6 +299,7 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
             '"' => f.write_str("&quot;")?,
             '<' => f.write_str("&lt;")?,
             '>' => f.write_str("&gt;")?,
+            '\'' => f.write_str("&#39;")?,
             c => core::fmt::Write::write_char(f, c)?,
         }
     }

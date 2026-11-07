@@ -7,6 +7,9 @@ pub mod details;
 #[expect(clippy::must_use_candidate, reason = "`#[component]` wraps the function")]
 #[rustfmt::skip]
 #[path = "../../sofi-core/tests/generated/leptos/button.rs"] pub mod button;
+#[expect(clippy::must_use_candidate, reason = "`#[component]` wraps the function")]
+#[rustfmt::skip]
+#[path = "../../sofi-core/tests/generated/leptos/button_acme.rs"] pub mod button_acme;
 #[expect(
     clippy::doc_markdown,
     clippy::must_use_candidate,

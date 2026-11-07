@@ -27,13 +27,13 @@ use shoelace::{SlButton, SlButtonVariant};
 
 fn save_button() -> String {
     SlButton {
-        variant: SlButtonVariant::Primary,
+        variant: Some(SlButtonVariant::Primary),
         disabled: true,
-        children: "Save".to_owned(),
+        children: "Save".into(),
         ..Default::default()
     }
     .to_string()
-    // <sl-button title="" variant="primary" ... disabled ...>Save</sl-button>
+    // <sl-button variant="primary" disabled>Save</sl-button>
 }
 ```
 
@@ -50,8 +50,8 @@ fn ready() -> maud::Markup {
     maud::html! {
         p { "Ready?" }
         (SlButton {
-            variant: SlButtonVariant::Danger,
-            children: "Go".to_owned(),
+            variant: Some(SlButtonVariant::Danger),
+            children: maud::html! { "Go" },
             ..Default::default()
         })
     }

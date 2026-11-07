@@ -9,6 +9,36 @@ pub struct Property {
     pub ty: &'static str,
     pub readonly: bool,
 }
+/// Element or slot content: `Text` is escaped on output, `Raw` is
+/// written as is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Html {
+    Text(String),
+    Raw(String),
+}
+impl Default for Html {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
+impl From<&str> for Html {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_owned())
+    }
+}
+impl From<String> for Html {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+impl core::fmt::Display for Html {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Text(text) => write_escaped(f, text),
+            Self::Raw(html) => f.write_str(html),
+        }
+    }
+}
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -48,27 +78,32 @@ pub struct State {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IconCanvas {
     #[default]
     Fixed,
     Auto,
     Square,
     Roomy,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl IconCanvas {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Fixed => "fixed",
             Self::Auto => "auto",
             Self::Square => "square",
             Self::Roomy => "roomy",
+            Self::Other(value) => value,
         }
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IconAnimation {
     #[default]
     Beat,
@@ -89,11 +124,13 @@ pub enum IconAnimation {
     Float,
     Swing,
     Jello,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl IconAnimation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Beat => "beat",
             Self::Fade => "fade",
@@ -113,46 +150,56 @@ impl IconAnimation {
             Self::Float => "float",
             Self::Swing => "swing",
             Self::Jello => "jello",
+            Self::Other(value) => value,
         }
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaKnownDateAppearance {
     #[default]
     Filled,
     Outlined,
     FilledOutlined,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaKnownDateAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Filled => "filled",
             Self::Outlined => "outlined",
             Self::FilledOutlined => "filled-outlined",
+            Self::Other(value) => value,
         }
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTimeInputHourFormat {
     #[default]
     Auto,
     V12,
     V24,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTimeInputHourFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Auto => "auto",
             Self::V12 => "12",
             Self::V24 => "24",
+            Self::Other(value) => value,
         }
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTimeInputPlacement {
     #[default]
     Top,
@@ -161,11 +208,13 @@ pub enum WaTimeInputPlacement {
     Bottom,
     BottomStart,
     BottomEnd,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTimeInputPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::TopStart => "top-start",
@@ -173,6 +222,7 @@ impl WaTimeInputPlacement {
             Self::Bottom => "bottom",
             Self::BottomStart => "bottom-start",
             Self::BottomEnd => "bottom-end",
+            Self::Other(value) => value,
         }
     }
 }
@@ -180,21 +230,25 @@ impl WaTimeInputPlacement {
 pub struct WaIncludeWaIncludeErrorDetail {
     pub status: f64,
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaRatingWaHoverDetailPhase {
     #[default]
     Start,
     Move,
     End,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaRatingWaHoverDetailPhase {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Start => "start",
             Self::Move => "move",
             Self::End => "end",
+            Self::Other(value) => value,
         }
     }
 }
@@ -212,24 +266,90 @@ pub struct WaTabGroupWaTabHideDetail {
     pub name: String,
 }
 /// Sets the flip direction of the icon along the 'x' (horizontal), 'y' (vertical), or 'both' axes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaIconFlip {
     #[default]
     X,
     Y,
     Both,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaIconFlip {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::X => "x",
             Self::Y => "y",
             Self::Both => "both",
+            Self::Other(value) => value,
         }
     }
 }
+/// Icons are scalable vector symbols that represent actions, content, or status throughout your application.
+/// They support Font Awesome and custom icon libraries with animation presets.
+///
+///
+///
+/// # Events
+///
+/// - `wa-load`: Emitted when the icon has loaded. When using `spriteSheet: true` this will not emit.
+/// - `wa-error`: Emitted when the icon fails to load due to an error. When using `spriteSheet: true` this will not emit.
+///
+/// # CSS custom properties
+///
+/// - `--animation-delay`: Sets when the animation will start.
+/// - `--animation-direction`: Defines whether or not the animation should play in reverse on alternate cycles.
+/// - `--animation-duration`: Defines the length of time that an animation takes to complete one cycle.
+/// - `--animation-iteration-count`: Defines the number of times an animation cycle is played.
+/// - `--animation-timing`: Describes how the animation will progress over one cycle of its duration.
+/// - `--beat-fade-opacity`: Set lowest opacity value an icon with `beat-fade` animation will fade to and from.
+/// - `--beat-fade-scale`: Set max value that an icon with `beat-fade` animation will scale.
+/// - `--beat-scale`: Set the scale multiplier for an icon with `beat` animation. This multiplies the animation's 1.25× base pulse, so the default `1.25` peaks at ~1.56× and `2` roughly doubles the pulse.
+/// - `--bounce-height`: Set the max height an icon with `bounce` animation will jump to when bouncing.
+/// - `--bounce-jump-scale-x`: Set the icon’s horizontal distortion (“squish”) at the top of the jump.
+/// - `--bounce-jump-scale-y`: Set the icon’s vertical distortion (“squish”) at the top of the jump.
+/// - `--bounce-land-scale-x`: Set the icon’s horizontal distortion (“squish”) when landing after the jump.
+/// - `--bounce-land-scale-y`: Set the icon’s vertical distortion (“squish”) when landing after the jump.
+/// - `--bounce-rebound`: Set the amount of rebound an icon with `bounce` animation has when landing after the jump.
+/// - `--bounce-start-scale-x`: Set the icon’s horizontal distortion (“squish”) when starting to bounce.
+/// - `--bounce-start-scale-y`: Set the icon’s vertical distortion (“squish”) when starting to bounce.
+/// - `--fade-opacity`: Set lowest opacity value an icon with `fade` animation will fade to and from.
+/// - `--flip-angle`: Set rotation angle of flip for an icon with `flip` or `flip-360` animation. A positive angle denotes a clockwise rotation, a negative angle a counter-clockwise one.
+/// - `--flip-x`: Set x-coordinate of the vector denoting the axis of rotation (between 0 and 1) for an icon with `flip` or `flip-360` animation.
+/// - `--flip-y`: Set y-coordinate of the vector denoting the axis of rotation (between 0 and 1) for an icon with `flip` or `flip-360` animation.
+/// - `--flip-z`: Set z-coordinate of the vector denoting the axis of rotation (between 0 and 1) for an icon with `flip` or `flip-360` animation.
+/// - `--flip-anticipation-scale`: Set the scale of the wind-up before an icon with `flip` or `flip-360` animation rotates.
+/// - `--flip-overshoot`: Set how far past the final angle an icon with `flip` or `flip-360` animation rotates before settling.
+/// - `--bounce-anticipation`: Set the downward squash distance before an icon with `bounce` animation jumps.
+/// - `--buzz-distance`: Set the horizontal travel of an icon with `buzz` animation.
+/// - `--wag-angle`: Set the peak rotation of an icon with `wag` animation.
+/// - `--swing-angle`: Set the peak rotation of an icon with `swing` animation.
+/// - `--jello-scale-x`: Set the horizontal stretch of an icon with `jello` animation.
+/// - `--jello-scale-y`: Set the vertical stretch of an icon with `jello` animation.
+/// - `--float-height`: Set the rise height of an icon with `float` animation.
+/// - `--float-drift`: Set the horizontal drift of an icon with `float` animation.
+/// - `--float-tilt`: Set the rotation of an icon with `float` animation.
+/// - `--float-squash-x`: Set the horizontal squash of an icon with `float` animation at rest.
+/// - `--float-squash-y`: Set the vertical squash of an icon with `float` animation at rest.
+/// - `--float-stretch-x`: Set the horizontal stretch of an icon with `float` animation at its peak.
+/// - `--float-stretch-y`: Set the vertical stretch of an icon with `float` animation at its peak.
+/// - `--primary-color`: Sets a duotone icon's primary color.
+/// - `--primary-opacity`: Sets a duotone icon's primary opacity.
+/// - `--secondary-color`: Sets a duotone icon's secondary color.
+/// - `--secondary-opacity`: Sets a duotone icon's secondary opacity.
+///
+/// # CSS parts
+///
+/// - `svg`: The internal SVG element.
+/// - `use`: The `<use>` element generated when using `spriteSheet: true`
+///
+/// # Methods
+///
+/// - `handleLabelChange`
+/// - `setIcon`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaIcon {
     /// The name of the icon to draw. Available names depend on the icon library being used.
@@ -238,37 +358,71 @@ pub struct WaIcon {
     /// Font Awesome Pro subscribers, valid options include, `classic`, `sharp`, `duotone`, `sharp-duotone`, and `brands`.
     /// A valid kit code must be present to show pro icons via CDN. You can set `<html data-fa-kit-code="...">` to provide
     /// one.
-    pub family: String,
+    pub family: Option<String>,
     /// The name of the icon's variant. For Font Awesome, valid options include `thin`, `light`, `regular`, and `solid` for
     /// the `classic` and `sharp` families. Some variants require a Font Awesome Pro subscription. Custom icon libraries
     /// may or may not use this property.
-    pub variant: String,
+    pub variant: Option<String>,
     /// Sets the icon canvas — the box the icon is centered within. Unset renders as `fixed` (1.25em × 1em); `auto` hugs the
     /// icon's width; `square` is 1.25em × 1.25em; `roomy` is 1.5em × 1.5em. Mirrors Font Awesome's `fa-fixed-width`,
     /// `fa-width-auto`, `fa-canvas-square`, and `fa-canvas-roomy`. Scales with `font-size`.
     pub canvas: Option<IconCanvas>,
     /// Sets the width of the icon to match the cropped SVG viewBox. This operates like the Font `fa-width-auto` class.
+    ///
+    /// Default: false.
+    #[deprecated(note = "Use `canvas=\"auto\"` instead.")]
     pub auto_width: bool,
     /// Swaps the opacity of duotone icons.
+    ///
+    /// Default: false.
     pub swap_opacity: bool,
     /// An external URL of an SVG file. Be sure you trust the content you are including, as it will be executed as code and
     /// can result in XSS attacks.
     pub src: Option<String>,
     /// An alternate description to use for assistive devices. If omitted, the icon will be considered presentational and
     /// ignored by assistive devices.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The name of a registered custom icon library.
-    pub library: String,
+    ///
+    /// Default: "default".
+    pub library: Option<String>,
     /// Sets the rotation degree of the icon
-    pub rotate: f64,
+    ///
+    /// Default: 0.
+    pub rotate: Option<f64>,
     /// Sets the flip direction of the icon along the 'x' (horizontal), 'y' (vertical), or 'both' axes.
     pub flip: Option<WaIconFlip>,
     /// Sets the animation for the icon
     pub animation: Option<IconAnimation>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl core::fmt::Display for WaIcon {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-icon")?;
@@ -277,14 +431,12 @@ impl core::fmt::Display for WaIcon {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.family;
+        if let Some(value) = &self.family {
             f.write_str(" family=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.variant;
+        if let Some(value) = &self.variant {
             f.write_str(" variant=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -305,20 +457,17 @@ impl core::fmt::Display for WaIcon {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.library;
+        if let Some(value) = &self.library {
             f.write_str(" library=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.rotate;
+        if let Some(value) = &self.rotate {
             f.write_str(" rotate=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -333,24 +482,41 @@ impl core::fmt::Display for WaIcon {
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</wa-icon>")
     }
@@ -642,6 +808,13 @@ impl WaIconPart {
         }
     }
 }
+impl WaIconPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaIcon`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaIconCssVar {
@@ -734,30 +907,931 @@ impl WaIconCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaIcon`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaIconStyle(String);
+impl WaIconStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--animation-delay`.
+    ///
+    /// Sets when the animation will start.
+    ///
+    /// Default: `0`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn animation_delay(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--animation-delay: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--animation-direction`.
+    ///
+    /// Defines whether or not the animation should play in reverse on alternate cycles.
+    ///
+    /// Default: `normal`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn animation_direction(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--animation-direction: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--animation-duration`.
+    ///
+    /// Defines the length of time that an animation takes to complete one cycle.
+    ///
+    /// Default: `1s`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn animation_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--animation-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--animation-iteration-count`.
+    ///
+    /// Defines the number of times an animation cycle is played.
+    ///
+    /// Default: `infinite`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn animation_iteration_count(
+        mut self,
+        value: impl ::core::fmt::Display,
+    ) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--animation-iteration-count: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--animation-timing`.
+    ///
+    /// Describes how the animation will progress over one cycle of its duration.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn animation_timing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--animation-timing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--beat-fade-opacity`.
+    ///
+    /// Set lowest opacity value an icon with `beat-fade` animation will fade to and from.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn beat_fade_opacity(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--beat-fade-opacity: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--beat-fade-scale`.
+    ///
+    /// Set max value that an icon with `beat-fade` animation will scale.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn beat_fade_scale(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--beat-fade-scale: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--beat-scale`.
+    ///
+    /// Set the scale multiplier for an icon with `beat` animation. This multiplies the animation's 1.25× base pulse, so the default `1.25` peaks at ~1.56× and `2` roughly doubles the pulse.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn beat_scale(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--beat-scale: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--bounce-height`.
+    ///
+    /// Set the max height an icon with `bounce` animation will jump to when bouncing.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn bounce_height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--bounce-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--bounce-jump-scale-x`.
+    ///
+    /// Set the icon’s horizontal distortion (“squish”) at the top of the jump.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn bounce_jump_scale_x(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--bounce-jump-scale-x: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--bounce-jump-scale-y`.
+    ///
+    /// Set the icon’s vertical distortion (“squish”) at the top of the jump.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn bounce_jump_scale_y(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--bounce-jump-scale-y: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--bounce-land-scale-x`.
+    ///
+    /// Set the icon’s horizontal distortion (“squish”) when landing after the jump.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn bounce_land_scale_x(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--bounce-land-scale-x: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--bounce-land-scale-y`.
+    ///
+    /// Set the icon’s vertical distortion (“squish”) when landing after the jump.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn bounce_land_scale_y(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--bounce-land-scale-y: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--bounce-rebound`.
+    ///
+    /// Set the amount of rebound an icon with `bounce` animation has when landing after the jump.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn bounce_rebound(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--bounce-rebound: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--bounce-start-scale-x`.
+    ///
+    /// Set the icon’s horizontal distortion (“squish”) when starting to bounce.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn bounce_start_scale_x(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--bounce-start-scale-x: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--bounce-start-scale-y`.
+    ///
+    /// Set the icon’s vertical distortion (“squish”) when starting to bounce.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn bounce_start_scale_y(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--bounce-start-scale-y: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--fade-opacity`.
+    ///
+    /// Set lowest opacity value an icon with `fade` animation will fade to and from.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn fade_opacity(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--fade-opacity: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--flip-angle`.
+    ///
+    /// Set rotation angle of flip for an icon with `flip` or `flip-360` animation. A positive angle denotes a clockwise rotation, a negative angle a counter-clockwise one.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn flip_angle(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--flip-angle: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--flip-x`.
+    ///
+    /// Set x-coordinate of the vector denoting the axis of rotation (between 0 and 1) for an icon with `flip` or `flip-360` animation.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn flip_x(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--flip-x: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--flip-y`.
+    ///
+    /// Set y-coordinate of the vector denoting the axis of rotation (between 0 and 1) for an icon with `flip` or `flip-360` animation.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn flip_y(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--flip-y: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--flip-z`.
+    ///
+    /// Set z-coordinate of the vector denoting the axis of rotation (between 0 and 1) for an icon with `flip` or `flip-360` animation.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn flip_z(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--flip-z: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--flip-anticipation-scale`.
+    ///
+    /// Set the scale of the wind-up before an icon with `flip` or `flip-360` animation rotates.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn flip_anticipation_scale(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--flip-anticipation-scale: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--flip-overshoot`.
+    ///
+    /// Set how far past the final angle an icon with `flip` or `flip-360` animation rotates before settling.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn flip_overshoot(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--flip-overshoot: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--bounce-anticipation`.
+    ///
+    /// Set the downward squash distance before an icon with `bounce` animation jumps.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn bounce_anticipation(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--bounce-anticipation: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--buzz-distance`.
+    ///
+    /// Set the horizontal travel of an icon with `buzz` animation.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn buzz_distance(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--buzz-distance: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--wag-angle`.
+    ///
+    /// Set the peak rotation of an icon with `wag` animation.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn wag_angle(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--wag-angle: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--swing-angle`.
+    ///
+    /// Set the peak rotation of an icon with `swing` animation.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn swing_angle(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--swing-angle: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--jello-scale-x`.
+    ///
+    /// Set the horizontal stretch of an icon with `jello` animation.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn jello_scale_x(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--jello-scale-x: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--jello-scale-y`.
+    ///
+    /// Set the vertical stretch of an icon with `jello` animation.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn jello_scale_y(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--jello-scale-y: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--float-height`.
+    ///
+    /// Set the rise height of an icon with `float` animation.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn float_height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--float-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--float-drift`.
+    ///
+    /// Set the horizontal drift of an icon with `float` animation.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn float_drift(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--float-drift: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--float-tilt`.
+    ///
+    /// Set the rotation of an icon with `float` animation.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn float_tilt(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--float-tilt: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--float-squash-x`.
+    ///
+    /// Set the horizontal squash of an icon with `float` animation at rest.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn float_squash_x(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--float-squash-x: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--float-squash-y`.
+    ///
+    /// Set the vertical squash of an icon with `float` animation at rest.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn float_squash_y(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--float-squash-y: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--float-stretch-x`.
+    ///
+    /// Set the horizontal stretch of an icon with `float` animation at its peak.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn float_stretch_x(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--float-stretch-x: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--float-stretch-y`.
+    ///
+    /// Set the vertical stretch of an icon with `float` animation at its peak.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn float_stretch_y(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--float-stretch-y: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--primary-color`.
+    ///
+    /// Sets a duotone icon's primary color.
+    ///
+    /// Default: `currentColor`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn primary_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--primary-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--primary-opacity`.
+    ///
+    /// Sets a duotone icon's primary opacity.
+    ///
+    /// Default: `1`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn primary_opacity(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--primary-opacity: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--secondary-color`.
+    ///
+    /// Sets a duotone icon's secondary color.
+    ///
+    /// Default: `currentColor`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn secondary_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--secondary-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--secondary-opacity`.
+    ///
+    /// Sets a duotone icon's secondary opacity.
+    ///
+    /// Default: `0.4`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn secondary_opacity(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--secondary-opacity: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaIconStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaIconStyle> for Option<String> {
+    fn from(style: WaIconStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Accordion items are used inside `<wa-accordion>` to create expandable sections with accessible headers.
+///
+///
+///
+/// # Slots
+///
+/// - default: The accordion item's body content.
+/// - `label`: The accordion item's label. Alternatively, use the `label` attribute.
+/// - `icon`: Optional expand/collapse icon. Works best with `<wa-icon>`.
+///
+/// # CSS custom properties
+///
+/// - `--spacing`: The amount of space around and between the item's header and content.
+/// - `--show-duration`: The duration of the expand animation.
+/// - `--hide-duration`: The duration of the collapse animation.
+/// - `--easing`: The easing of the expand/collapse animation.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `accordion-item` part instead.
+/// - `accordion-item`: The component's outer wrapper.
+/// - `heading`: The heading element wrapping the trigger button. Omitted when `heading-level="none"`.
+/// - `button`: The trigger button that toggles the panel.
+/// - `label`: The container that wraps the label.
+/// - `icon`: The container that wraps the expand/collapse icon.
+/// - `panel`: The panel that contains the item's content.
+/// - `content`: The content slot inside the panel.
+///
+/// # Methods
+///
+/// - `handleExpandedChange`
+/// - `expand`: Expands the accordion item with animation.
+/// - `collapse`: Collapses the accordion item with animation.
+/// - `toggle`: Toggles the accordion item's expanded state.
+/// - `focus`: Focuses the accordion item's trigger button.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaAccordionItem {
     /// The text label shown in the header. If you need HTML, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// Expands the accordion item.
+    ///
+    /// Default: false.
     pub expanded: bool,
     /// Disables the accordion item so it can't be toggled.
+    ///
+    /// Default: false.
     pub disabled: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// The accordion item's label. Alternatively, use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Optional expand/collapse icon. Works best with `<wa-icon>`.
     /// Markup that already carries slot="icon".
-    pub icon: Option<String>,
+    pub icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaAccordionItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-accordion-item")?;
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -768,31 +1842,51 @@ impl core::fmt::Display for WaAccordionItem {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-accordion-item>")
     }
@@ -901,6 +1995,9 @@ impl WaAccordionItem {
 /// Names of [`WaAccordionItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAccordionItemPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     AccordionItem,
     Heading,
@@ -910,6 +2007,7 @@ pub enum WaAccordionItemPart {
     Panel,
     Content,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaAccordionItemPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -924,6 +2022,13 @@ impl WaAccordionItemPart {
             Self::Panel => "panel",
             Self::Content => "content",
         }
+    }
+}
+impl WaAccordionItemPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaAccordionItem`].
@@ -960,33 +2065,203 @@ impl WaAccordionItemState {
         }
     }
 }
+impl WaAccordionItemState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaAccordionItem`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaAccordionItemStyle(String);
+impl WaAccordionItemStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--spacing`.
+    ///
+    /// The amount of space around and between the item's header and content.
+    ///
+    /// Default: `var(--wa-space-m)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--show-duration`.
+    ///
+    /// The duration of the expand animation.
+    ///
+    /// Default: `var(--wa-transition-normal)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn show_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--show-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--hide-duration`.
+    ///
+    /// The duration of the collapse animation.
+    ///
+    /// Default: `var(--wa-transition-normal)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn hide_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--hide-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--easing`.
+    ///
+    /// The easing of the expand/collapse animation.
+    ///
+    /// Default: `var(--wa-transition-easing)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn easing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--easing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaAccordionItemStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaAccordionItemStyle> for Option<String> {
+    fn from(style: WaAccordionItemStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Spinners indicate that an operation is in progress when the duration is unknown. Use them for loading states
+/// where a determinate progress bar isn't practical.
+///
+///
+///
+/// # CSS custom properties
+///
+/// - `--track-width`: The width of the track.
+/// - `--track-color`: The color of the track.
+/// - `--indicator-color`: The color of the spinner's indicator.
+/// - `--speed`: The time it takes for the spinner to complete one animation cycle.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `spinner` part instead.
+/// - `spinner`: The component's outer wrapper.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaSpinner {
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaSpinner {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-spinner")?;
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</wa-spinner>")
     }
@@ -1049,9 +2324,13 @@ impl WaSpinner {
 /// Names of [`WaSpinner`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSpinnerPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Spinner,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaSpinnerPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -1060,6 +2339,13 @@ impl WaSpinnerPart {
             Self::Base => "base",
             Self::Spinner => "spinner",
         }
+    }
+}
+impl WaSpinnerPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaSpinner`].
@@ -1082,10 +2368,111 @@ impl WaSpinnerCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaSpinner`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaSpinnerStyle(String);
+impl WaSpinnerStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--track-width`.
+    ///
+    /// The width of the track.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-color`.
+    ///
+    /// The color of the track.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indicator-color`.
+    ///
+    /// The color of the spinner's indicator.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indicator_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indicator-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--speed`.
+    ///
+    /// The time it takes for the spinner to complete one animation cycle.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn speed(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--speed: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaSpinnerStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaSpinnerStyle> for Option<String> {
+    fn from(style: WaSpinnerStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// Colors the step's marker with a semantic color. Upcoming `brand` steps keep a neutral outline so a default stepper
 /// reads quietly. The color is cosmetic; pair it with an icon in the `icon` slot and a clear label when a step needs
 /// to read as failed or flagged.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaStepVariant {
     #[default]
     Neutral,
@@ -1093,79 +2480,156 @@ pub enum WaStepVariant {
     Success,
     Warning,
     Danger,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaStepVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Neutral => "neutral",
             Self::Brand => "brand",
             Self::Success => "success",
             Self::Warning => "warning",
             Self::Danger => "danger",
+            Self::Other(value) => value,
         }
     }
 }
 /// Adds an animation to the step's marker to draw attention to it, e.g. the step the user should do next.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaStepAttention {
     #[default]
     None,
     Pulse,
     Bounce,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaStepAttention {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::None => "none",
             Self::Pulse => "pulse",
             Self::Bounce => "bounce",
+            Self::Other(value) => value,
         }
     }
 }
+/// Steps represent a single stage inside a `<wa-stepper>`, showing its position, label, and status.
+///
+///
+///
+/// # Slots
+///
+/// - default: The step's label.
+/// - `description`: Optional text shown under the label.
+/// - `icon`: An element, such as `<wa-icon>`, that replaces the step number, checkmark, or loading indicator.
+///
+/// # CSS custom properties
+///
+/// - `--pulse-color`: The color of the marker's pulse effect when using `attention="pulse"`. Defaults to the step's accent color.
+///
+/// # CSS parts
+///
+/// - `step`: The component's outer wrapper.
+/// - `connector`: The line connecting this step to its neighbors. Each step draws the half leading in and the half leading out, and both carry this part name.
+/// - `button`: The `<button>` wrapping the marker and content. Only rendered when the parent stepper is `clickable`; otherwise the same wrapper is a plain, non-focusable element.
+/// - `marker`: The circular marker that shows the step's number, checkmark, or loading indicator.
+/// - `spinner`: The spinner shown in the marker while the step is `loading`.
+/// - `content`: The wrapper around the label, status text, and description.
+/// - `label`: The step's label.
+/// - `status`: Visually hidden text that tells assistive technology whether the step is completed, not completed, or locked.
+/// - `description`: The step's description.
+///
+/// # Methods
+///
+/// - `handleCompletedChange`
+/// - `handleLoadingChange`
+/// - `handleDisabledChange`
+/// - `handleActiveChange`
+/// - `handleLockedChange`
+/// - `handleClickableChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaStep {
     /// Identifies the step. Matched against the stepper's `active` attribute and used in events.
-    pub name: String,
+    ///
+    /// Default: "".
+    pub name: Option<String>,
     /// Marks the step done. Shows a checkmark instead of the step number.
+    ///
+    /// Default: false.
     pub completed: bool,
     /// Shows a loading indicator instead of the step number, e.g. while an async transition is in progress.
+    ///
+    /// Default: false.
     pub loading: bool,
     /// Makes the step non-interactive. It can't be clicked or reached with `next()`/`goTo()`, and it renders as a
     /// disabled button when the stepper is `clickable`.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Colors the step's marker with a semantic color. Upcoming `brand` steps keep a neutral outline so a default stepper
     /// reads quietly. The color is cosmetic; pair it with an icon in the `icon` slot and a clear label when a step needs
     /// to read as failed or flagged.
-    pub variant: WaStepVariant,
+    ///
+    /// Default: "brand".
+    pub variant: Option<WaStepVariant>,
     /// Adds an animation to the step's marker to draw attention to it, e.g. the step the user should do next.
-    pub attention: WaStepAttention,
+    ///
+    /// Default: "none".
+    pub attention: Option<WaStepAttention>,
     /// Only required for SSR. Set to `true` if you're slotting in a `description` element, so the server-rendered
     /// markup includes it before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_description: bool,
     /// Draws the step as the stepper's current step. The parent `<wa-stepper>` sets this from its own `active`
     /// attribute, so you only need to set it yourself for SSR.
+    ///
+    /// Default: false.
     pub active: bool,
-    pub role: String,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    /// Default: "listitem".
+    pub role: Option<String>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// Optional text shown under the label.
     /// Markup that already carries slot="description".
-    pub description: Option<String>,
+    pub description: Option<Html>,
     /// An element, such as `<wa-icon>`, that replaces the step number, checkmark, or loading indicator.
     /// Markup that already carries slot="icon".
-    pub icon: Option<String>,
+    pub icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-step")?;
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1179,14 +2643,12 @@ impl core::fmt::Display for WaStep {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.variant;
+        if let Some(value) = &self.variant {
             f.write_str(" variant=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.attention;
+        if let Some(value) = &self.attention {
             f.write_str(" attention=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -1197,37 +2659,55 @@ impl core::fmt::Display for WaStep {
         if self.active {
             f.write_str(" active")?;
         }
-        {
-            let value = &self.role;
+        if let Some(value) = &self.role {
             f.write_str(" role=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.description {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-step>")
     }
@@ -1369,6 +2849,13 @@ impl WaStepPart {
         }
     }
 }
+impl WaStepPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaStep`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaStepCssVar {
@@ -1407,8 +2894,56 @@ impl WaStepState {
         }
     }
 }
+impl WaStepState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaStep`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaStepStyle(String);
+impl WaStepStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--pulse-color`.
+    ///
+    /// The color of the marker's pulse effect when using `attention="pulse"`. Defaults to the step's accent color.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn pulse_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--pulse-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaStepStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaStepStyle> for Option<String> {
+    fn from(style: WaStepStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The checkbox's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaCheckboxSize {
     #[default]
     Xs,
@@ -1419,11 +2954,13 @@ pub enum WaCheckboxSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaCheckboxSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -1433,43 +2970,129 @@ impl WaCheckboxSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Checkboxes let users toggle an option on or off, or select multiple items from a list. They also support an
+/// indeterminate state for partial selections in groups.
+///
+///
+///
+/// # Slots
+///
+/// - default: The checkbox's label.
+/// - `hint`: Text that describes how to use the checkbox. Alternatively, you can use the `hint` attribute.
+///
+/// # Events
+///
+/// - `change`: Emitted when the checked state changes.
+/// - `blur`: Emitted when the checkbox loses focus.
+/// - `focus`: Emitted when the checkbox gains focus.
+/// - `input`: Emitted when the checkbox receives input.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS custom properties
+///
+/// - `--checked-icon-color`: The color of the checked and indeterminate icons.
+/// - `--checked-icon-scale`: The size of the checked and indeterminate icons relative to the checkbox.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `checkbox` part instead.
+/// - `checkbox`: The component's outer wrapper.
+/// - `control`: The square container that wraps the checkbox's checked state.
+/// - `checked-icon`: The checked icon, a `<wa-icon>` element.
+/// - `indeterminate-icon`: The indeterminate icon, a `<wa-icon>` element.
+/// - `label`: The container that wraps the checkbox's label.
+/// - `hint`: The hint's wrapper.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `handleDefaultCheckedChange`
+/// - `handleValueOrCheckedChange`
+/// - `handleStateChange`
+/// - `handleDisabledChange`
+/// - `formResetCallback`
+/// - `click`: Simulates a click on the checkbox.
+/// - `focus`: Sets focus on the checkbox.
+/// - `blur`: Removes focus from the checkbox.
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formDisabledCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `setValue`
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaCheckbox {
-    pub title: String,
+    /// Default: "".
+    pub title: Option<String>,
     /// The value of the checkbox, submitted as a name/value pair with form data.
     pub value: Option<String>,
     /// The checkbox's size.
-    pub size: WaCheckboxSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaCheckboxSize>,
     /// Disables the checkbox.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Draws the checkbox in an indeterminate state. This is usually applied to checkboxes that represents a "select
     /// all/none" behavior when associated checkboxes have a mix of checked and unchecked states.
+    ///
+    /// Default: false.
     pub indeterminate: bool,
     /// The default value of the form control. Primarily used for resetting the form control.
     pub checked: bool,
     /// Makes the checkbox a required field.
+    ///
+    /// Default: false.
     pub required: bool,
     /// The checkbox's hint. If you need to display HTML, use the `hint` slot instead.
-    pub hint: String,
+    ///
+    /// Default: "".
+    pub hint: Option<String>,
     /// The name of the input, submitted as a name/value pair with form data.
     pub name: Option<String>,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// Text that describes how to use the checkbox. Alternatively, you can use the `hint` attribute.
     /// Markup that already carries slot="hint".
-    pub hint_slot: Option<String>,
+    pub hint_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaCheckbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-checkbox")?;
-        {
-            let value = &self.title;
+        if let Some(value) = &self.title {
             f.write_str(" title=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1479,8 +3102,7 @@ impl core::fmt::Display for WaCheckbox {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -1497,8 +3119,7 @@ impl core::fmt::Display for WaCheckbox {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.hint;
+        if let Some(value) = &self.hint {
             f.write_str(" hint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1513,28 +3134,47 @@ impl core::fmt::Display for WaCheckbox {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.hint_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-checkbox>")
     }
@@ -1706,6 +3346,9 @@ impl WaCheckbox {
 /// Names of [`WaCheckbox`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCheckboxPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Checkbox,
     Control,
@@ -1714,6 +3357,7 @@ pub enum WaCheckboxPart {
     Label,
     Hint,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaCheckboxPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -1727,6 +3371,13 @@ impl WaCheckboxPart {
             Self::Label => "label",
             Self::Hint => "hint",
         }
+    }
+}
+impl WaCheckboxPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaCheckbox`].
@@ -1763,28 +3414,179 @@ impl WaCheckboxState {
         }
     }
 }
+impl WaCheckboxState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaCheckbox`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaCheckboxStyle(String);
+impl WaCheckboxStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--checked-icon-color`.
+    ///
+    /// The color of the checked and indeterminate icons.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn checked_icon_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--checked-icon-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--checked-icon-scale`.
+    ///
+    /// The size of the checked and indeterminate icons relative to the checkbox.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn checked_icon_scale(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--checked-icon-scale: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaCheckboxStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaCheckboxStyle> for Option<String> {
+    fn from(style: WaCheckboxStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Tree items represent a single hierarchical node inside a tree, and can contain nested items that expand and
+/// collapse.
+///
+///
+///
+/// # Slots
+///
+/// - default: The default slot.
+/// - `expand-icon`: The icon to show when the tree item is expanded.
+/// - `collapse-icon`: The icon to show when the tree item is collapsed.
+///
+/// # Events
+///
+/// - `wa-expand`: Emitted when the tree item expands.
+/// - `wa-after-expand`: Emitted after the tree item expands and all animations are complete.
+/// - `wa-collapse`: Emitted when the tree item collapses.
+/// - `wa-after-collapse`: Emitted after the tree item collapses and all animations are complete.
+/// - `wa-lazy-change`: Emitted when the tree item's lazy state changes.
+/// - `wa-lazy-load`: Emitted when a lazy item is selected. Use this event to asynchronously load data and append items to the tree before expanding. After appending new items, remove the `lazy` attribute to remove the loading state and update the tree.
+///
+/// # CSS custom properties
+///
+/// - `--show-duration`: The animation duration when expanding tree items.
+/// - `--hide-duration`: The animation duration when collapsing tree items.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `tree-item` part instead.
+/// - `tree-item`: The component's outer wrapper.
+/// - `item`: The tree item's container. This element wraps everything except slotted tree item children.
+/// - `indentation`: The tree item's indentation container.
+/// - `expand-button`: The container that wraps the tree item's expand button and spinner.
+/// - `spinner`: The spinner that shows when a lazy tree item is in the loading state.
+/// - `spinner__base`: The spinner's base part.
+/// - `label`: The tree item's label.
+/// - `children`: The container that wraps the tree item's nested children.
+/// - `checkbox`: The checkbox that shows when using multiselect.
+/// - `checkbox__base`: The checkbox's exported `base` part.
+/// - `checkbox__control`: The checkbox's exported `control` part.
+/// - `checkbox__checked-icon`: The checkbox's exported `checked-icon` part.
+/// - `checkbox__indeterminate-icon`: The checkbox's exported `indeterminate-icon` part.
+/// - `checkbox__label`: The checkbox's exported `label` part.
+///
+/// # Methods
+///
+/// - `handleLoadingChange`
+/// - `handleDisabledChange`
+/// - `handleExpandedState`
+/// - `handleIndeterminateStateChange`
+/// - `handleSelectedChange`
+/// - `handleExpandedChange`
+/// - `handleExpandAnimation`
+/// - `handleLazyChange`
+/// - `getChildrenItems`: Gets all the nested tree items in this node.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaTreeItem {
     /// Expands the tree item.
+    ///
+    /// Default: false.
     pub expanded: bool,
     /// Draws the tree item in a selected state.
+    ///
+    /// Default: false.
     pub selected: bool,
     /// Disables the tree item.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Enables lazy loading behavior.
+    ///
+    /// Default: false.
     pub lazy: bool,
-    pub tabindex: f64,
-    pub role: String,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    /// Default: -1.
+    pub tabindex: Option<f64>,
+    /// Default: "treeitem".
+    pub role: Option<String>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// The icon to show when the tree item is expanded.
     /// Markup that already carries slot="expand-icon".
-    pub expand_icon: Option<String>,
+    pub expand_icon: Option<Html>,
     /// The icon to show when the tree item is collapsed.
     /// Markup that already carries slot="collapse-icon".
-    pub collapse_icon: Option<String>,
+    pub collapse_icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaTreeItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1801,43 +3603,60 @@ impl core::fmt::Display for WaTreeItem {
         if self.lazy {
             f.write_str(" lazy")?;
         }
-        {
-            let value = &self.tabindex;
+        if let Some(value) = &self.tabindex {
             f.write_str(" tabindex=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.role;
+        if let Some(value) = &self.role {
             f.write_str(" role=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.expand_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.collapse_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-tree-item>")
     }
@@ -2029,6 +3848,9 @@ impl WaTreeItem {
 /// Names of [`WaTreeItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTreeItemPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     TreeItem,
     Item,
@@ -2045,6 +3867,7 @@ pub enum WaTreeItemPart {
     CheckboxIndeterminateIcon,
     CheckboxLabel,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTreeItemPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -2066,6 +3889,13 @@ impl WaTreeItemPart {
             Self::CheckboxIndeterminateIcon => "checkbox__indeterminate-icon",
             Self::CheckboxLabel => "checkbox__label",
         }
+    }
+}
+impl WaTreeItemPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaTreeItem`].
@@ -2104,36 +3934,160 @@ impl WaTreeItemState {
         }
     }
 }
+impl WaTreeItemState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaTreeItem`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaTreeItemStyle(String);
+impl WaTreeItemStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--show-duration`.
+    ///
+    /// The animation duration when expanding tree items.
+    ///
+    /// Default: `var(--wa-transition-normal)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn show_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--show-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--hide-duration`.
+    ///
+    /// The animation duration when collapsing tree items.
+    ///
+    /// Default: `var(--wa-transition-normal)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn hide_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--hide-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaTreeItemStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaTreeItemStyle> for Option<String> {
+    fn from(style: WaTreeItemStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Carousel items represent individual slides within a carousel.
+///
+///
+///
+/// # Slots
+///
+/// - default: The carousel item's content..
+///
+/// # CSS custom properties
+///
+/// - `--aspect-ratio`: The slide's aspect ratio. Inherited from the carousel by default.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaCarouselItem {
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaCarouselItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-carousel-item")?;
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-carousel-item>")
     }
 }
@@ -2184,131 +4138,251 @@ impl WaCarouselItemCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaCarouselItem`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaCarouselItemStyle(String);
+impl WaCarouselItemStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--aspect-ratio`.
+    ///
+    /// The slide's aspect ratio. Inherited from the carousel by default.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn aspect_ratio(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--aspect-ratio: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaCarouselItemStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaCarouselItemStyle> for Option<String> {
+    fn from(style: WaCarouselItemStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// Controls how items can be expanded. `multiple` (the default) allows any number of items to be open at
 /// once. `single` allows only one item to be open at a time; opening a new item collapses the previously
 /// open one, and clicking an open item does not collapse it. `single-collapsible` is the same as `single`
 /// except that clicking the open item collapses it, so zero open items is a valid state.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaAccordionMode {
     #[default]
     Single,
     SingleCollapsible,
     Multiple,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaAccordionMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Single => "single",
             Self::SingleCollapsible => "single-collapsible",
             Self::Multiple => "multiple",
+            Self::Other(value) => value,
         }
     }
 }
 /// The location of the expand/collapse icon in child items.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaAccordionIconPlacement {
     #[default]
     Start,
     End,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaAccordionIconPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Start => "start",
             Self::End => "end",
+            Self::Other(value) => value,
         }
     }
 }
 /// The accordion's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaAccordionAppearance {
     #[default]
     Filled,
     Outlined,
     FilledOutlined,
     Plain,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaAccordionAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Filled => "filled",
             Self::Outlined => "outlined",
             Self::FilledOutlined => "filled-outlined",
             Self::Plain => "plain",
+            Self::Other(value) => value,
         }
     }
 }
+/// Accordions are a vertically stacked set of interactive headings that each contain a title, representing a section of content.
+///
+///
+///
+/// # Slots
+///
+/// - default: One or more `<wa-accordion-item>` elements.
+///
+/// # Events
+///
+/// - `wa-expand`: Emitted before an item expands. Cancelable.
+/// - `wa-after-expand`: Emitted after an item finishes expanding.
+/// - `wa-collapse`: Emitted before an item collapses. Cancelable.
+/// - `wa-after-collapse`: Emitted after an item finishes collapsing.
+///
+/// # Methods
+///
+/// - `syncIconPlacement`
+/// - `syncHeadingLevel`
+/// - `syncAppearance`
+/// - `expandAll`: Expands all accordion items. No-op when `mode` is `single` or `single-collapsible`.
+/// - `collapseAll`: Collapses all accordion items.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaAccordion {
     /// Controls how items can be expanded. `multiple` (the default) allows any number of items to be open at
     /// once. `single` allows only one item to be open at a time; opening a new item collapses the previously
     /// open one, and clicking an open item does not collapse it. `single-collapsible` is the same as `single`
     /// except that clicking the open item collapses it, so zero open items is a valid state.
-    pub mode: WaAccordionMode,
+    ///
+    /// Default: "multiple".
+    pub mode: Option<WaAccordionMode>,
     /// The location of the expand/collapse icon in child items.
-    pub icon_placement: WaAccordionIconPlacement,
+    ///
+    /// Default: "end".
+    pub icon_placement: Option<WaAccordionIconPlacement>,
     /// The heading level for child item triggers (1–6), or "none" to omit the heading wrapper. Defaults to 3.
-    pub heading_level: String,
+    ///
+    /// Default: "3".
+    pub heading_level: Option<String>,
     /// The accordion's visual appearance.
-    pub appearance: WaAccordionAppearance,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "outlined".
+    pub appearance: Option<WaAccordionAppearance>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaAccordion {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-accordion")?;
-        {
-            let value = &self.mode;
+        if let Some(value) = &self.mode {
             f.write_str(" mode=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.icon_placement;
+        if let Some(value) = &self.icon_placement {
             f.write_str(" icon-placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.heading_level;
+        if let Some(value) = &self.heading_level {
             f.write_str(" heading-level=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-accordion>")
     }
 }
@@ -2336,35 +4410,83 @@ impl WaAccordion {
         },
     ];
 }
+/// Animated images display GIFs and WEBPs with controls to play and pause them on demand. Use them when you
+/// want motion but need to give users control over when it plays.
+///
+///
+///
+/// # Slots
+///
+/// - `play-icon`: Optional play icon to use instead of the default. Works best with `<wa-icon>`.
+/// - `pause-icon`: Optional pause icon to use instead of the default. Works best with `<wa-icon>`.
+///
+/// # Events
+///
+/// - `wa-load`: Emitted when the image loads successfully.
+/// - `wa-error`: Emitted when the image fails to load.
+///
+/// # CSS custom properties
+///
+/// - `--control-box-size`: The size of the icon box.
+/// - `--icon-size`: The size of the play/pause icons.
+///
+/// # CSS parts
+///
+/// - `control-box`: The container that surrounds the pause/play icons and provides their background.
+///
+/// # Methods
+///
+/// - `handlePlayChange`
+/// - `handleSrcChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaAnimatedImage {
     /// The path to the image to load.
-    pub src: String,
+    pub src: Option<String>,
     /// A description of the image used by assistive devices.
-    pub alt: String,
+    pub alt: Option<String>,
     /// Plays the animation. When this attribute is remove, the animation will pause.
     pub play: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// Optional play icon to use instead of the default. Works best with `<wa-icon>`.
     /// Markup that already carries slot="play-icon".
-    pub play_icon: Option<String>,
+    pub play_icon: Option<Html>,
     /// Optional pause icon to use instead of the default. Works best with `<wa-icon>`.
     /// Markup that already carries slot="pause-icon".
-    pub pause_icon: Option<String>,
+    pub pause_icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaAnimatedImage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-animated-image")?;
-        {
-            let value = &self.src;
+        if let Some(value) = &self.src {
             f.write_str(" src=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.alt;
+        if let Some(value) = &self.alt {
             f.write_str(" alt=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2372,30 +4494,47 @@ impl core::fmt::Display for WaAnimatedImage {
         if self.play {
             f.write_str(" play")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.play_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.pause_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-animated-image>")
     }
@@ -2479,6 +4618,13 @@ impl WaAnimatedImagePart {
         }
     }
 }
+impl WaAnimatedImagePart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAnimatedImageCssVar {
@@ -2495,47 +4641,172 @@ impl WaAnimatedImageCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaAnimatedImage`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaAnimatedImageStyle(String);
+impl WaAnimatedImageStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--control-box-size`.
+    ///
+    /// The size of the icon box.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn control_box_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--control-box-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--icon-size`.
+    ///
+    /// The size of the play/pause icons.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn icon_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--icon-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaAnimatedImageStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaAnimatedImageStyle> for Option<String> {
+    fn from(style: WaAnimatedImageStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Animate elements declaratively with nearly 100 baked-in presets, or roll your own with custom keyframes.
+/// Powered by the Web Animations API.
+///
+///
+///
+/// # Slots
+///
+/// - default: The element to animate. Avoid slotting in more than one element, as subsequent ones will be ignored. To animate multiple elements, either wrap them in a single container or use multiple `<wa-animation>` elements.
+///
+/// # Events
+///
+/// - `wa-cancel`: Emitted when the animation is canceled.
+/// - `wa-finish`: Emitted when the animation finishes.
+/// - `wa-start`: Emitted when the animation starts or restarts.
+///
+/// # Methods
+///
+/// - `handleAnimationChange`
+/// - `handlePlayChange`
+/// - `handlePlaybackRateChange`
+/// - `cancel`: Clears all keyframe effects caused by this animation and aborts its playback.
+/// - `finish`: Sets the playback time to the end of the animation corresponding to the current playback direction.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaAnimation {
     /// The name of the built-in animation to use. For custom animations, use the `keyframes` prop.
-    pub name: String,
+    ///
+    /// Default: "none".
+    pub name: Option<String>,
     /// Plays the animation. When omitted, the animation will be paused. This attribute will be automatically removed when
     /// the animation finishes or gets canceled.
+    ///
+    /// Default: false.
     pub play: bool,
     /// The number of milliseconds to delay the start of the animation.
-    pub delay: f64,
+    ///
+    /// Default: 0.
+    pub delay: Option<f64>,
     /// Determines the direction of playback as well as the behavior when reaching the end of an iteration.
     /// [Learn more](https://developer.mozilla.org/en-US/docs/Web/CSS/animation-direction)
     /// Manifest type: `PlaybackDirection`.
-    pub direction: String,
+    ///
+    /// Default: "normal".
+    pub direction: Option<String>,
     /// The number of milliseconds each iteration of the animation takes to complete.
-    pub duration: f64,
+    ///
+    /// Default: 1000.
+    pub duration: Option<f64>,
     /// The easing function to use for the animation. This can be a Web Awesome easing function or a custom easing function
     /// such as `cubic-bezier(0, 1, .76, 1.14)`.
-    pub easing: String,
+    ///
+    /// Default: "linear".
+    pub easing: Option<String>,
     /// The number of milliseconds to delay after the active period of an animation sequence.
-    pub end_delay: f64,
+    ///
+    /// Default: 0.
+    pub end_delay: Option<f64>,
     /// Sets how the animation applies styles to its target before and after its execution.
     /// Manifest type: `FillMode`.
-    pub fill: String,
+    ///
+    /// Default: "auto".
+    pub fill: Option<String>,
     /// The number of iterations to run before the animation completes. Defaults to `Infinity`, which loops.
-    pub iterations: f64,
+    ///
+    /// Default: Infinity.
+    pub iterations: Option<f64>,
     /// The offset at which to start the animation, usually between 0 (start) and 1 (end).
-    pub iteration_start: f64,
+    ///
+    /// Default: 0.
+    pub iteration_start: Option<f64>,
     /// Sets the animation's playback rate. The default is `1`, which plays the animation at a normal speed. Setting this
     /// to `2`, for example, will double the animation's speed. A negative value can be used to reverse the animation. This
     /// value can be changed without causing the animation to restart.
-    pub playback_rate: f64,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: 1.
+    pub playback_rate: Option<f64>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaAnimation {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-animation")?;
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2543,80 +4814,91 @@ impl core::fmt::Display for WaAnimation {
         if self.play {
             f.write_str(" play")?;
         }
-        {
-            let value = &self.delay;
+        if let Some(value) = &self.delay {
             f.write_str(" delay=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.direction;
+        if let Some(value) = &self.direction {
             f.write_str(" direction=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.duration;
+        if let Some(value) = &self.duration {
             f.write_str(" duration=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.easing;
+        if let Some(value) = &self.easing {
             f.write_str(" easing=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.end_delay;
+        if let Some(value) = &self.end_delay {
             f.write_str(" end-delay=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.fill;
+        if let Some(value) = &self.fill {
             f.write_str(" fill=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.iterations;
+        if let Some(value) = &self.iterations {
             f.write_str(" iterations=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.iteration_start;
+        if let Some(value) = &self.iteration_start {
             f.write_str(" iteration-start=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.playback_rate;
+        if let Some(value) = &self.playback_rate {
             f.write_str(" playback-rate=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-animation>")
     }
 }
@@ -2660,114 +4942,192 @@ impl WaAnimation {
     ];
 }
 /// Indicates how the browser should load the image.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaAvatarLoading {
     #[default]
     Eager,
     Lazy,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaAvatarLoading {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Eager => "eager",
             Self::Lazy => "lazy",
+            Self::Other(value) => value,
         }
     }
 }
 /// The shape of the avatar.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaAvatarShape {
     #[default]
     Circle,
     Square,
     Rounded,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaAvatarShape {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Circle => "circle",
             Self::Square => "square",
             Self::Rounded => "rounded",
+            Self::Other(value) => value,
         }
     }
 }
+/// Avatars represent a person or object with an image, initials, or icon. Use them in lists, comments, and
+/// profiles to give users visual context at a glance.
+///
+///
+///
+/// # Slots
+///
+/// - `icon`: The default icon to use when no image or initials are present. Works best with `<wa-icon>`.
+///
+/// # Events
+///
+/// - `wa-error`: The image could not be loaded. This may because of an invalid URL, a temporary network condition, or some unknown cause.
+///
+/// # CSS custom properties
+///
+/// - `--size`: The size of the avatar.
+///
+/// # CSS parts
+///
+/// - `icon`: The container that wraps the avatar's icon.
+/// - `initials`: The container that wraps the avatar's initials.
+/// - `image`: The avatar image. Only shown when the `image` attribute is set.
+///
+/// # Methods
+///
+/// - `handleImageChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaAvatar {
     /// The image source to use for the avatar.
-    pub image: String,
+    ///
+    /// Default: "".
+    pub image: Option<String>,
     /// A label to use to describe the avatar to assistive devices.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// Initials to use as a fallback when no image is available (1-2 characters max recommended).
-    pub initials: String,
+    ///
+    /// Default: "".
+    pub initials: Option<String>,
     /// Indicates how the browser should load the image.
-    pub loading: WaAvatarLoading,
+    ///
+    /// Default: "eager".
+    pub loading: Option<WaAvatarLoading>,
     /// The shape of the avatar.
-    pub shape: WaAvatarShape,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    ///
+    /// Default: "circle".
+    pub shape: Option<WaAvatarShape>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// The default icon to use when no image or initials are present. Works best with `<wa-icon>`.
     /// Markup that already carries slot="icon".
-    pub icon: Option<String>,
+    pub icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaAvatar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-avatar")?;
-        {
-            let value = &self.image;
+        if let Some(value) = &self.image {
             f.write_str(" image=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.initials;
+        if let Some(value) = &self.initials {
             f.write_str(" initials=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.loading;
+        if let Some(value) = &self.loading {
             f.write_str(" loading=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.shape;
+        if let Some(value) = &self.shape {
             f.write_str(" shape=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-avatar>")
     }
@@ -2838,6 +5198,13 @@ impl WaAvatarPart {
         }
     }
 }
+impl WaAvatarPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAvatarCssVar {
@@ -2852,8 +5219,49 @@ impl WaAvatarCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaAvatar`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaAvatarStyle(String);
+impl WaAvatarStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--size`.
+    ///
+    /// The size of the avatar.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaAvatarStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaAvatarStyle> for Option<String> {
+    fn from(style: WaAvatarStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The badge's theme variant. Defaults to `brand` if not within another element with a variant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaBadgeVariant {
     #[default]
     Brand,
@@ -2861,92 +5269,152 @@ pub enum WaBadgeVariant {
     Success,
     Warning,
     Danger,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaBadgeVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Brand => "brand",
             Self::Neutral => "neutral",
             Self::Success => "success",
             Self::Warning => "warning",
             Self::Danger => "danger",
+            Self::Other(value) => value,
         }
     }
 }
 /// The badge's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaBadgeAppearance {
     #[default]
     Accent,
     Filled,
     Outlined,
     FilledOutlined,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaBadgeAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Accent => "accent",
             Self::Filled => "filled",
             Self::Outlined => "outlined",
             Self::FilledOutlined => "filled-outlined",
+            Self::Other(value) => value,
         }
     }
 }
 /// Adds an animation to draw attention to the badge.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaBadgeAttention {
     #[default]
     None,
     Pulse,
     Bounce,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaBadgeAttention {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::None => "none",
             Self::Pulse => "pulse",
             Self::Bounce => "bounce",
+            Self::Other(value) => value,
         }
     }
 }
+/// Badges draw attention to adjacent content by displaying a status, count, or label. Use them to highlight
+/// notifications, categorize items, or flag new activity.
+///
+///
+///
+/// # Slots
+///
+/// - default: The badge's content.
+/// - `start`: An element, such as `<wa-icon>`, placed before the label.
+/// - `end`: An element, such as `<wa-icon>`, placed after the label.
+///
+/// # CSS custom properties
+///
+/// - `--pulse-color`: The color of the badge's pulse effect when using `attention="pulse"`.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `badge` part instead.
+/// - `badge`: The component's outer wrapper.
+/// - `start`: The container that wraps the `start` slot.
+/// - `end`: The container that wraps the `end` slot.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaBadge {
     /// The badge's theme variant. Defaults to `brand` if not within another element with a variant.
-    pub variant: WaBadgeVariant,
+    ///
+    /// Default: "brand".
+    pub variant: Option<WaBadgeVariant>,
     /// The badge's visual appearance.
-    pub appearance: WaBadgeAppearance,
+    ///
+    /// Default: "accent".
+    pub appearance: Option<WaBadgeAppearance>,
     /// Draws a pill-style badge with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
     /// Adds an animation to draw attention to the badge.
-    pub attention: WaBadgeAttention,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "none".
+    pub attention: Option<WaBadgeAttention>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// An element, such as `<wa-icon>`, placed before the label.
     /// Markup that already carries slot="start".
-    pub start: Option<String>,
+    pub start: Option<Html>,
     /// An element, such as `<wa-icon>`, placed after the label.
     /// Markup that already carries slot="end".
-    pub end: Option<String>,
+    pub end: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaBadge {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-badge")?;
-        {
-            let value = &self.variant;
+        if let Some(value) = &self.variant {
             f.write_str(" variant=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -2954,37 +5422,56 @@ impl core::fmt::Display for WaBadge {
         if self.pill {
             f.write_str(" pill")?;
         }
-        {
-            let value = &self.attention;
+        if let Some(value) = &self.attention {
             f.write_str(" attention=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.start {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.end {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-badge>")
     }
@@ -3052,11 +5539,15 @@ impl WaBadge {
 /// Names of [`WaBadge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaBadgePart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Badge,
     Start,
     End,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaBadgePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -3067,6 +5558,13 @@ impl WaBadgePart {
             Self::Start => "start",
             Self::End => "end",
         }
+    }
+}
+impl WaBadgePart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaBadge`].
@@ -3083,27 +5581,94 @@ impl WaBadgeCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaBadge`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaBadgeStyle(String);
+impl WaBadgeStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--pulse-color`.
+    ///
+    /// The color of the badge's pulse effect when using `attention="pulse"`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn pulse_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--pulse-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaBadgeStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaBadgeStyle> for Option<String> {
+    fn from(style: WaBadgeStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// Tells the browser where to open the link. Only used when `href` is set.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaBreadcrumbItemTarget {
     #[default]
     Blank,
     Parent,
     SelfValue,
     Top,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaBreadcrumbItemTarget {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Blank => "_blank",
             Self::Parent => "_parent",
             Self::SelfValue => "_self",
             Self::Top => "_top",
+            Self::Other(value) => value,
         }
     }
 }
+/// Breadcrumb items represent individual links inside a breadcrumb, typically one per level of the site
+/// hierarchy.
+///
+///
+///
+/// # Slots
+///
+/// - default: The breadcrumb item's label.
+/// - `start`: An element, such as `<wa-icon>`, placed before the label.
+/// - `end`: An element, such as `<wa-icon>`, placed after the label.
+/// - `separator`: The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<wa-breadcrumb>` instead.
+///
+/// # CSS parts
+///
+/// - `label`: The breadcrumb item's label.
+/// - `start`: The container that wraps the `start` slot.
+/// - `end`: The container that wraps the `end` slot.
+/// - `separator`: The container that wraps the separator.
+///
+/// # Methods
+///
+/// - `hrefChanged`
+/// - `handleSlotChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaBreadcrumbItem {
     /// Optional URL to direct the user to when the breadcrumb item is activated. When set, a link will be rendered
@@ -3112,20 +5677,44 @@ pub struct WaBreadcrumbItem {
     /// Tells the browser where to open the link. Only used when `href` is set.
     pub target: Option<WaBreadcrumbItemTarget>,
     /// The `rel` attribute to use on the link. Only used when `href` is set.
-    pub rel: String,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "noreferrer noopener".
+    pub rel: Option<String>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// An element, such as `<wa-icon>`, placed before the label.
     /// Markup that already carries slot="start".
-    pub start: Option<String>,
+    pub start: Option<Html>,
     /// An element, such as `<wa-icon>`, placed after the label.
     /// Markup that already carries slot="end".
-    pub end: Option<String>,
+    pub end: Option<Html>,
     /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<wa-breadcrumb>` instead.
     /// Markup that already carries slot="separator".
-    pub separator: Option<String>,
+    pub separator: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaBreadcrumbItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -3140,40 +5729,59 @@ impl core::fmt::Display for WaBreadcrumbItem {
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.rel;
+        if let Some(value) = &self.rel {
             f.write_str(" rel=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.start {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.end {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.separator {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-breadcrumb-item>")
     }
@@ -3258,50 +5866,114 @@ impl WaBreadcrumbItemPart {
         }
     }
 }
+impl WaBreadcrumbItemPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
+/// Breadcrumbs display a trail of links that show users where they are in a site's hierarchy. They help users
+/// understand the current location and navigate back to parent pages.
+///
+///
+///
+/// # Slots
+///
+/// - default: One or more breadcrumb items to display.
+/// - `separator`: The separator to use between breadcrumb items. Works best with `<wa-icon>`.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `breadcrumb` part instead.
+/// - `breadcrumb`: The component's outer wrapper.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaBreadcrumb {
     /// The label to use for the breadcrumb control. This will not be shown on the screen, but it will be announced by
     /// screen readers and other assistive devices to provide more context for users.
-    pub label: String,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// The separator to use between breadcrumb items. Works best with `<wa-icon>`.
     /// Markup that already carries slot="separator".
-    pub separator: Option<String>,
+    pub separator: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaBreadcrumb {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-breadcrumb")?;
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.separator {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-breadcrumb>")
     }
@@ -3358,9 +6030,13 @@ impl WaBreadcrumb {
 /// Names of [`WaBreadcrumb`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaBreadcrumbPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Breadcrumb,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaBreadcrumbPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -3371,8 +6047,16 @@ impl WaBreadcrumbPart {
         }
     }
 }
+impl WaBreadcrumbPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The button's theme variant. Defaults to `neutral` if not within another element with a variant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaButtonVariant {
     #[default]
     Neutral,
@@ -3380,22 +6064,26 @@ pub enum WaButtonVariant {
     Success,
     Warning,
     Danger,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaButtonVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Neutral => "neutral",
             Self::Brand => "brand",
             Self::Success => "success",
             Self::Warning => "warning",
             Self::Danger => "danger",
+            Self::Other(value) => value,
         }
     }
 }
 /// The button's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaButtonAppearance {
     #[default]
     Accent,
@@ -3403,22 +6091,26 @@ pub enum WaButtonAppearance {
     Outlined,
     FilledOutlined,
     Plain,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaButtonAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Accent => "accent",
             Self::Filled => "filled",
             Self::Outlined => "outlined",
             Self::FilledOutlined => "filled-outlined",
             Self::Plain => "plain",
+            Self::Other(value) => value,
         }
     }
 }
 /// The button's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaButtonSize {
     #[default]
     Xs,
@@ -3429,11 +6121,13 @@ pub enum WaButtonSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaButtonSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -3443,83 +6137,100 @@ impl WaButtonSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
 /// The type of button. Note that the default value is `button` instead of `submit`, which is opposite of how native
 /// `<button>` elements behave. When the type is `submit`, the button will submit the surrounding form.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaButtonType {
     #[default]
     Button,
     Submit,
     Reset,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaButtonType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Button => "button",
             Self::Submit => "submit",
             Self::Reset => "reset",
+            Self::Other(value) => value,
         }
     }
 }
 /// Tells the browser where to open the link. Only used when `href` is present.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaButtonTarget {
     #[default]
     Blank,
     Parent,
     SelfValue,
     Top,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaButtonTarget {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Blank => "_blank",
             Self::Parent => "_parent",
             Self::SelfValue => "_self",
             Self::Top => "_top",
+            Self::Other(value) => value,
         }
     }
 }
 /// Used to override the form owner's `enctype` attribute.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaButtonFormenctype {
     #[default]
     ApplicationXWwwFormUrlencoded,
     MultipartFormData,
     TextPlain,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaButtonFormenctype {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::ApplicationXWwwFormUrlencoded => "application/x-www-form-urlencoded",
             Self::MultipartFormData => "multipart/form-data",
             Self::TextPlain => "text/plain",
+            Self::Other(value) => value,
         }
     }
 }
 /// Used to override the form owner's `method` attribute.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaButtonFormmethod {
     #[default]
     Post,
     Get,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaButtonFormmethod {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Post => "post",
             Self::Get => "get",
+            Self::Other(value) => value,
         }
     }
 }
@@ -3545,91 +6256,176 @@ impl core::fmt::Display for WaButtonFormtarget {
         }
     }
 }
+/// Buttons represent actions the user can take, such as submitting a form, opening a dialog, or navigating to
+/// another page.
+///
+///
+///
+/// # Slots
+///
+/// - default: The button's label.
+/// - `start`: An element, such as `<wa-icon>`, placed before the label.
+/// - `end`: An element, such as `<wa-icon>`, placed after the label.
+///
+/// # Events
+///
+/// - `blur`: Emitted when the button loses focus.
+/// - `focus`: Emitted when the button gains focus.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `button` part instead.
+/// - `button`: The component's outer wrapper.
+/// - `start`: The container that wraps the `start` slot.
+/// - `label`: The button's label.
+/// - `end`: The container that wraps the `end` slot.
+/// - `caret`: The button's caret icon, a `<wa-icon>` element.
+/// - `spinner`: The spinner that shows when the button is in the loading state.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `handleDisabledChange`
+/// - `handleHrefChange`
+/// - `handleLoadingChange`
+/// - `setValue`
+/// - `click`: Simulates a click on the button.
+/// - `focus`: Sets focus on the button.
+/// - `blur`: Removes focus from the button.
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formResetCallback`
+/// - `formDisabledCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaButton {
-    pub title: String,
+    /// Default: "".
+    pub title: Option<String>,
     /// The button's theme variant. Defaults to `neutral` if not within another element with a variant.
-    pub variant: WaButtonVariant,
+    ///
+    /// Default: "neutral".
+    pub variant: Option<WaButtonVariant>,
     /// The button's visual appearance.
-    pub appearance: WaButtonAppearance,
+    ///
+    /// Default: "accent".
+    pub appearance: Option<WaButtonAppearance>,
     /// The button's size.
-    pub size: WaButtonSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaButtonSize>,
     /// Draws the button with a caret. Used to indicate that the button triggers a dropdown menu or similar behavior.
+    ///
+    /// Default: false.
     pub with_caret: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `start` element so the server-rendered markup
     /// includes the start slot before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_start: bool,
     /// Only required for SSR. Set to `true` if you're slotting in an `end` element so the server-rendered markup
     /// includes the end slot before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_end: bool,
     /// Disables the button.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Draws the button in a loading state.
+    ///
+    /// Default: false.
     pub loading: bool,
     /// Draws a pill-style button with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
     /// The type of button. Note that the default value is `button` instead of `submit`, which is opposite of how native
     /// `<button>` elements behave. When the type is `submit`, the button will submit the surrounding form.
-    pub r#type: WaButtonType,
+    ///
+    /// Default: "button".
+    pub r#type: Option<WaButtonType>,
     /// The name of the button, submitted as a name/value pair with form data, but only when this button is the submitter.
     /// This attribute is ignored when `href` is present.
     pub name: Option<String>,
     /// The value of the button, submitted as a pair with the button's name as part of the form data, but only when this
     /// button is the submitter. This attribute is ignored when `href` is present.
-    pub value: String,
+    pub value: Option<String>,
     /// When set, the underlying button will be rendered as an `<a>` with this `href` instead of a `<button>`.
-    pub href: String,
+    pub href: Option<String>,
     /// Tells the browser where to open the link. Only used when `href` is present.
-    pub target: WaButtonTarget,
+    pub target: Option<WaButtonTarget>,
     /// When using `href`, this attribute will map to the underlying link's `rel` attribute.
     pub rel: Option<String>,
     /// Tells the browser to download the linked file as this filename. Only used when `href` is present.
     pub download: Option<String>,
     /// Used to override the form owner's `action` attribute.
-    pub formaction: String,
+    pub formaction: Option<String>,
     /// Used to override the form owner's `enctype` attribute.
-    pub formenctype: WaButtonFormenctype,
+    pub formenctype: Option<WaButtonFormenctype>,
     /// Used to override the form owner's `method` attribute.
-    pub formmethod: WaButtonFormmethod,
+    pub formmethod: Option<WaButtonFormmethod>,
     /// Used to override the form owner's `novalidate` attribute.
     pub formnovalidate: bool,
     /// Used to override the form owner's `target` attribute.
-    pub formtarget: WaButtonFormtarget,
+    pub formtarget: Option<WaButtonFormtarget>,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// An element, such as `<wa-icon>`, placed before the label.
     /// Markup that already carries slot="start".
-    pub start: Option<String>,
+    pub start: Option<Html>,
     /// An element, such as `<wa-icon>`, placed after the label.
     /// Markup that already carries slot="end".
-    pub end: Option<String>,
+    pub end: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-button")?;
-        {
-            let value = &self.title;
+        if let Some(value) = &self.title {
             f.write_str(" title=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.variant;
+        if let Some(value) = &self.variant {
             f.write_str(" variant=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -3652,8 +6448,7 @@ impl core::fmt::Display for WaButton {
         if self.pill {
             f.write_str(" pill")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -3663,20 +6458,17 @@ impl core::fmt::Display for WaButton {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -3691,20 +6483,17 @@ impl core::fmt::Display for WaButton {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.formaction;
+        if let Some(value) = &self.formaction {
             f.write_str(" formaction=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.formenctype;
+        if let Some(value) = &self.formenctype {
             f.write_str(" formenctype=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.formmethod;
+        if let Some(value) = &self.formmethod {
             f.write_str(" formmethod=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -3712,8 +6501,7 @@ impl core::fmt::Display for WaButton {
         if self.formnovalidate {
             f.write_str(" formnovalidate")?;
         }
-        {
-            let value = &self.formtarget;
+        if let Some(value) = &self.formtarget {
             f.write_str(" formtarget=\"")?;
             write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
@@ -3723,31 +6511,50 @@ impl core::fmt::Display for WaButton {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.start {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.end {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-button>")
     }
@@ -3927,6 +6734,9 @@ impl WaButton {
 /// Names of [`WaButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaButtonPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Button,
     Start,
@@ -3935,6 +6745,7 @@ pub enum WaButtonPart {
     Caret,
     Spinner,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaButtonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -3948,6 +6759,13 @@ impl WaButtonPart {
             Self::Caret => "caret",
             Self::Spinner => "spinner",
         }
+    }
+}
+impl WaButtonPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaButton`].
@@ -3970,70 +6788,137 @@ impl WaButtonState {
         }
     }
 }
+impl WaButtonState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
 /// The button group's orientation.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaButtonGroupOrientation {
     #[default]
     Horizontal,
     Vertical,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaButtonGroupOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Horizontal => "horizontal",
             Self::Vertical => "vertical",
+            Self::Other(value) => value,
         }
     }
 }
+/// Button groups combine related buttons into a single visual unit. Use them for toolbars, segmented controls,
+/// or any set of actions that belong together.
+///
+///
+///
+/// # Slots
+///
+/// - default: One or more `<wa-button>` elements to display in the button group.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Style the host element instead.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaButtonGroup {
     /// A label to use for the button group. This won't be displayed on the screen, but it will be announced by assistive
     /// devices when interacting with the control and is strongly recommended.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The button group's orientation.
-    pub orientation: WaButtonGroupOrientation,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "horizontal".
+    pub orientation: Option<WaButtonGroupOrientation>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaButtonGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-button-group")?;
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.orientation;
+        if let Some(value) = &self.orientation {
             f.write_str(" orientation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-button-group>")
     }
 }
@@ -4086,8 +6971,12 @@ impl WaButtonGroup {
 /// Names of [`WaButtonGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaButtonGroupPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaButtonGroupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -4097,8 +6986,16 @@ impl WaButtonGroupPart {
         }
     }
 }
+impl WaButtonGroupPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The callout's theme variant. Defaults to `brand` if not within another element with a variant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaCalloutVariant {
     #[default]
     Brand,
@@ -4106,22 +7003,26 @@ pub enum WaCalloutVariant {
     Success,
     Warning,
     Danger,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaCalloutVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Brand => "brand",
             Self::Neutral => "neutral",
             Self::Success => "success",
             Self::Warning => "warning",
             Self::Danger => "danger",
+            Self::Other(value) => value,
         }
     }
 }
 /// The callout's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaCalloutAppearance {
     #[default]
     Accent,
@@ -4129,22 +7030,26 @@ pub enum WaCalloutAppearance {
     Outlined,
     Plain,
     FilledOutlined,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaCalloutAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Accent => "accent",
             Self::Filled => "filled",
             Self::Outlined => "outlined",
             Self::Plain => "plain",
             Self::FilledOutlined => "filled-outlined",
+            Self::Other(value) => value,
         }
     }
 }
 /// The callout's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaCalloutSize {
     #[default]
     Xs,
@@ -4155,11 +7060,13 @@ pub enum WaCalloutSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaCalloutSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -4169,68 +7076,130 @@ impl WaCalloutSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Callouts display important messages inline with surrounding content. Use them to highlight tips, warnings,
+/// errors, or other information users should not miss.
+///
+///
+///
+/// # Slots
+///
+/// - default: The callout's main content.
+/// - `icon`: An icon to show in the callout. Works best with `<wa-icon>`.
+///
+/// # CSS parts
+///
+/// - `icon`: The container that wraps the optional icon.
+/// - `message`: The container that wraps the callout's main content.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaCallout {
     /// The callout's theme variant. Defaults to `brand` if not within another element with a variant.
-    pub variant: WaCalloutVariant,
+    ///
+    /// Default: "brand".
+    pub variant: Option<WaCalloutVariant>,
     /// The callout's visual appearance.
-    pub appearance: WaCalloutAppearance,
+    pub appearance: Option<WaCalloutAppearance>,
     /// The callout's size.
-    pub size: WaCalloutSize,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "m".
+    pub size: Option<WaCalloutSize>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// An icon to show in the callout. Works best with `<wa-icon>`.
     /// Markup that already carries slot="icon".
-    pub icon: Option<String>,
+    pub icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaCallout {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-callout")?;
-        {
-            let value = &self.variant;
+        if let Some(value) = &self.variant {
             f.write_str(" variant=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-callout>")
     }
@@ -4290,8 +7259,16 @@ impl WaCalloutPart {
         }
     }
 }
+impl WaCalloutPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The card's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaCardAppearance {
     #[default]
     Accent,
@@ -4299,86 +7276,154 @@ pub enum WaCardAppearance {
     Outlined,
     FilledOutlined,
     Plain,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaCardAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Accent => "accent",
             Self::Filled => "filled",
             Self::Outlined => "outlined",
             Self::FilledOutlined => "filled-outlined",
             Self::Plain => "plain",
+            Self::Other(value) => value,
         }
     }
 }
 /// Renders the card's orientation *
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaCardOrientation {
     #[default]
     Horizontal,
     Vertical,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaCardOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Horizontal => "horizontal",
             Self::Vertical => "vertical",
+            Self::Other(value) => value,
         }
     }
 }
+/// Cards group related content and actions inside a bordered container. Use them to present products, articles,
+/// user profiles, or any self-contained unit of information.
+///
+///
+///
+/// # Slots
+///
+/// - default: The card's main content.
+/// - `header`: An optional header for the card.
+/// - `footer`: An optional footer for the card.
+/// - `media`: An optional media section to render at the start of the card.
+/// - `actions`: An optional actions section to render at the end for the horizontal card.
+/// - `header-actions`: An optional actions section to render in the header of the vertical card.
+/// - `footer-actions`: An optional actions section to render in the footer of the vertical card.
+///
+/// # CSS custom properties
+///
+/// - `--spacing`: The amount of space around and between sections of the card. Expects a single value.
+///
+/// # CSS parts
+///
+/// - `media`: The container that wraps the card's media.
+/// - `header`: The container that wraps the card's header.
+/// - `body`: The container that wraps the card's main content.
+/// - `footer`: The container that wraps the card's footer.
+/// - `actions`: The container that wraps the card's actions.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaCard {
     /// The card's visual appearance.
-    pub appearance: WaCardAppearance,
+    ///
+    /// Default: "outlined".
+    pub appearance: Option<WaCardAppearance>,
     /// Only required for SSR. Set to `true` if you're slotting in a `header` element so the server-rendered markup
     /// includes the header before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_header: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `media` element so the server-rendered markup
     /// includes the media before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_media: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `footer` element so the server-rendered markup
     /// includes the footer before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_footer: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `header-actions` element so the server-rendered markup
     /// includes the media before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_header_actions: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `footer-actions` element so the server-rendered markup
     /// includes the media before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_footer_actions: bool,
     /// Renders the card's orientation *
-    pub orientation: WaCardOrientation,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "vertical".
+    pub orientation: Option<WaCardOrientation>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// An optional header for the card.
     /// Markup that already carries slot="header".
-    pub header: Option<String>,
+    pub header: Option<Html>,
     /// An optional footer for the card.
     /// Markup that already carries slot="footer".
-    pub footer: Option<String>,
+    pub footer: Option<Html>,
     /// An optional media section to render at the start of the card.
     /// Markup that already carries slot="media".
-    pub media: Option<String>,
+    pub media: Option<Html>,
     /// An optional actions section to render at the end for the horizontal card.
     /// Markup that already carries slot="actions".
-    pub actions: Option<String>,
+    pub actions: Option<Html>,
     /// An optional actions section to render in the header of the vertical card.
     /// Markup that already carries slot="header-actions".
-    pub header_actions: Option<String>,
+    pub header_actions: Option<Html>,
     /// An optional actions section to render in the footer of the vertical card.
     /// Markup that already carries slot="footer-actions".
-    pub footer_actions: Option<String>,
+    pub footer_actions: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-card")?;
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -4398,49 +7443,68 @@ impl core::fmt::Display for WaCard {
         if self.with_footer_actions {
             f.write_str(" with-footer-actions")?;
         }
-        {
-            let value = &self.orientation;
+        if let Some(value) = &self.orientation {
             f.write_str(" orientation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.header {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.footer {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.media {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.actions {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.header_actions {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.footer_actions {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-card>")
     }
@@ -4547,6 +7611,13 @@ impl WaCardPart {
         }
     }
 }
+impl WaCardPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaCard`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCardCssVar {
@@ -4561,56 +7632,189 @@ impl WaCardCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaCard`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaCardStyle(String);
+impl WaCardStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--spacing`.
+    ///
+    /// The amount of space around and between sections of the card. Expects a single value.
+    ///
+    /// Default: `var(--wa-space-l)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaCardStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaCardStyle> for Option<String> {
+    fn from(style: WaCardStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// Specifies the orientation in which the carousel will lay out.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaCarouselOrientation {
     #[default]
     Horizontal,
     Vertical,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaCarouselOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Horizontal => "horizontal",
             Self::Vertical => "vertical",
+            Self::Other(value) => value,
         }
     }
 }
+/// Carousels display a series of content slides along a horizontal or vertical axis, one or more at a time.
+/// Users can navigate between slides with controls, pagination, or autoplay.
+///
+///
+///
+/// # Slots
+///
+/// - default: The carousel's main content, one or more `<wa-carousel-item>` elements.
+/// - `next-icon`: Optional next icon to use instead of the default. Works best with `<wa-icon>`.
+/// - `previous-icon`: Optional previous icon to use instead of the default. Works best with `<wa-icon>`.
+///
+/// # Events
+///
+/// - `wa-slide-change`: Emitted when the active slide changes.
+///
+/// # CSS custom properties
+///
+/// - `--aspect-ratio`: The aspect ratio of each slide.
+/// - `--scroll-hint`: The amount of padding to apply to the scroll area, allowing adjacent slides to become partially visible as a scroll hint.
+/// - `--slide-gap`: The space between each slide.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `carousel` part instead.
+/// - `carousel`: The component's outer wrapper.
+/// - `scroll-container`: The scroll container that wraps the slides.
+/// - `pagination`: The pagination indicators wrapper.
+/// - `pagination-item`: The pagination indicator.
+/// - `pagination-item-active`: Applied when the item is active.
+/// - `navigation`: The navigation wrapper.
+/// - `navigation-button`: The navigation button.
+/// - `navigation-button-previous`: Applied to the previous button.
+/// - `navigation-button-next`: Applied to the next button.
+///
+/// # Methods
+///
+/// - `initializeSlides`
+/// - `handleSlideChange`
+/// - `updateSlidesSnap`
+/// - `handleAutoplayChange`
+/// - `previous`: Move the carousel backward by `slides-per-move` slides.
+/// - `next`: Move the carousel forward by `slides-per-move` slides.
+/// - `addSlide`: Adds a carousel item as the last real slide.
+/// - `removeSlide`: Removes the real slide at the specified index.
+/// - `goToSlide`: Scrolls the carousel to the slide specified by `index`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaCarousel {
     /// When set, allows the user to navigate the carousel in the same direction indefinitely.
+    ///
+    /// Default: false.
     pub r#loop: bool,
-    pub slides: f64,
-    pub current_slide: f64,
+    /// Default: 0.
+    pub slides: Option<f64>,
+    /// Default: 0.
+    pub current_slide: Option<f64>,
     /// When set, show the carousel's navigation.
+    ///
+    /// Default: false.
     pub navigation: bool,
     /// When set, show the carousel's pagination indicators.
+    ///
+    /// Default: false.
     pub pagination: bool,
     /// When set, the slides will scroll automatically when the user is not interacting with them.
+    ///
+    /// Default: false.
     pub autoplay: bool,
     /// Specifies the amount of time, in milliseconds, between each automatic scroll.
-    pub autoplay_interval: f64,
+    ///
+    /// Default: 3000.
+    pub autoplay_interval: Option<f64>,
     /// Specifies how many slides should be shown at a given time.
-    pub slides_per_page: f64,
+    ///
+    /// Default: 1.
+    pub slides_per_page: Option<f64>,
     /// Specifies the number of slides the carousel will advance when scrolling, useful when specifying a `slides-per-page`
     /// greater than one. It can't be higher than `slides-per-page`.
-    pub slides_per_move: f64,
+    ///
+    /// Default: 1.
+    pub slides_per_move: Option<f64>,
     /// Specifies the orientation in which the carousel will lay out.
-    pub orientation: WaCarouselOrientation,
+    ///
+    /// Default: "horizontal".
+    pub orientation: Option<WaCarouselOrientation>,
     /// When set, it is possible to scroll through the slides by dragging them with the mouse.
+    ///
+    /// Default: false.
     pub mouse_dragging: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// Optional next icon to use instead of the default. Works best with `<wa-icon>`.
     /// Markup that already carries slot="next-icon".
-    pub next_icon: Option<String>,
+    pub next_icon: Option<Html>,
     /// Optional previous icon to use instead of the default. Works best with `<wa-icon>`.
     /// Markup that already carries slot="previous-icon".
-    pub previous_icon: Option<String>,
+    pub previous_icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaCarousel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -4618,14 +7822,12 @@ impl core::fmt::Display for WaCarousel {
         if self.r#loop {
             f.write_str(" loop")?;
         }
-        {
-            let value = &self.slides;
+        if let Some(value) = &self.slides {
             f.write_str(" slides=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.current_slide;
+        if let Some(value) = &self.current_slide {
             f.write_str(" currentSlide=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -4639,26 +7841,22 @@ impl core::fmt::Display for WaCarousel {
         if self.autoplay {
             f.write_str(" autoplay")?;
         }
-        {
-            let value = &self.autoplay_interval;
+        if let Some(value) = &self.autoplay_interval {
             f.write_str(" autoplay-interval=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.slides_per_page;
+        if let Some(value) = &self.slides_per_page {
             f.write_str(" slides-per-page=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.slides_per_move;
+        if let Some(value) = &self.slides_per_move {
             f.write_str(" slides-per-move=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.orientation;
+        if let Some(value) = &self.orientation {
             f.write_str(" orientation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -4666,31 +7864,51 @@ impl core::fmt::Display for WaCarousel {
         if self.mouse_dragging {
             f.write_str(" mouse-dragging")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.next_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.previous_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-carousel>")
     }
@@ -4824,6 +8042,9 @@ impl WaCarousel {
 /// Names of [`WaCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCarouselPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Carousel,
     ScrollContainer,
@@ -4835,6 +8056,7 @@ pub enum WaCarouselPart {
     NavigationButtonPrevious,
     NavigationButtonNext,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaCarouselPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -4851,6 +8073,13 @@ impl WaCarouselPart {
             Self::NavigationButtonPrevious => "navigation-button-previous",
             Self::NavigationButtonNext => "navigation-button-next",
         }
+    }
+}
+impl WaCarouselPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaCarousel`].
@@ -4871,25 +8100,114 @@ impl WaCarouselCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaCarousel`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaCarouselStyle(String);
+impl WaCarouselStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--aspect-ratio`.
+    ///
+    /// The aspect ratio of each slide.
+    ///
+    /// Default: `16/9`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn aspect_ratio(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--aspect-ratio: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--scroll-hint`.
+    ///
+    /// The amount of padding to apply to the scroll area, allowing adjacent slides to become partially visible as a scroll hint.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn scroll_hint(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--scroll-hint: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--slide-gap`.
+    ///
+    /// The space between each slide.
+    ///
+    /// Default: `var(--wa-space-m)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn slide_gap(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--slide-gap: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaCarouselStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaCarouselStyle> for Option<String> {
+    fn from(style: WaCarouselStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The orientation in which to show grouped checkboxes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaCheckboxGroupOrientation {
     #[default]
     Horizontal,
     Vertical,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaCheckboxGroupOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Horizontal => "horizontal",
             Self::Vertical => "vertical",
+            Self::Other(value) => value,
         }
     }
 }
 /// The group's size. When present, this size will be applied to all `<wa-checkbox>` and `<wa-switch>` items inside.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaCheckboxGroupSize {
     #[default]
     Xs,
@@ -4900,11 +8218,13 @@ pub enum WaCheckboxGroupSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaCheckboxGroupSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -4914,64 +8234,120 @@ impl WaCheckboxGroupSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Checkbox groups wrap a set of related checkboxes or switches so they share a label, hint, and grouping
+/// semantics.
+///
+///
+///
+/// # Slots
+///
+/// - default: The default slot where `<wa-checkbox>` or `<wa-switch>` elements are placed.
+/// - `label`: The checkbox group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
+/// - `hint`: Text that describes how to use the checkbox group. Alternatively, you can use the `hint` attribute.
+///
+/// # CSS custom properties
+///
+/// - `--gap`: The gap between grouped checkboxes.
+///
+/// # CSS parts
+///
+/// - `form-control`: The form control that wraps the label, group, and hint.
+/// - `form-control-label`: The label.
+/// - `form-control-input`: The element that wraps the grouped checkboxes, exposed as a `role="group"`.
+/// - `hint`: The hint's wrapper.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaCheckboxGroup {
     /// The checkbox group's label. Required for proper accessibility. If you need to display HTML, use the `label` slot
     /// instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The checkbox group's hint. If you need to display HTML, use the `hint` slot instead.
-    pub hint: String,
+    ///
+    /// Default: "".
+    pub hint: Option<String>,
     /// The orientation in which to show grouped checkboxes.
-    pub orientation: WaCheckboxGroupOrientation,
+    ///
+    /// Default: "vertical".
+    pub orientation: Option<WaCheckboxGroupOrientation>,
     /// The group's size. When present, this size will be applied to all `<wa-checkbox>` and `<wa-switch>` items inside.
-    pub size: WaCheckboxGroupSize,
+    pub size: Option<WaCheckboxGroupSize>,
     /// Indicates that at least one option should be selected. This only adds a visual indicator to the label. To enforce
     /// the requirement, use the `required` attribute on the individual checkboxes and/or their `setCustomValidity()`
     /// method.
+    ///
+    /// Default: false.
     pub required: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `label` element so the server-rendered markup includes
     /// the label before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_label: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `hint` element so the server-rendered markup includes
     /// the hint before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_hint: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// The checkbox group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Text that describes how to use the checkbox group. Alternatively, you can use the `hint` attribute.
     /// Markup that already carries slot="hint".
-    pub hint_slot: Option<String>,
+    pub hint_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaCheckboxGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-checkbox-group")?;
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hint;
+        if let Some(value) = &self.hint {
             f.write_str(" hint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.orientation;
+        if let Some(value) = &self.orientation {
             f.write_str(" orientation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -4985,31 +8361,51 @@ impl core::fmt::Display for WaCheckboxGroup {
         if self.with_hint {
             f.write_str(" with-hint")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.hint_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-checkbox-group>")
     }
@@ -5094,6 +8490,13 @@ impl WaCheckboxGroupPart {
         }
     }
 }
+impl WaCheckboxGroupPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaCheckboxGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCheckboxGroupCssVar {
@@ -5108,9 +8511,52 @@ impl WaCheckboxGroupCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaCheckboxGroup`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaCheckboxGroupStyle(String);
+impl WaCheckboxGroupStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--gap`.
+    ///
+    /// The gap between grouped checkboxes.
+    ///
+    /// Default: `0.5em`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn gap(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--gap: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaCheckboxGroupStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaCheckboxGroupStyle> for Option<String> {
+    fn from(style: WaCheckboxGroupStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The type of input. Works the same as a native `<input>` element, but only a subset of types are supported. Defaults
 /// to `text`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaInputType {
     #[default]
     Date,
@@ -5123,11 +8569,13 @@ pub enum WaInputType {
     Text,
     Time,
     Url,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaInputType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Date => "date",
             Self::DatetimeLocal => "datetime-local",
@@ -5139,11 +8587,13 @@ impl WaInputType {
             Self::Text => "text",
             Self::Time => "time",
             Self::Url => "url",
+            Self::Other(value) => value,
         }
     }
 }
 /// The input's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaInputSize {
     #[default]
     Xs,
@@ -5154,11 +8604,13 @@ pub enum WaInputSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaInputSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -5168,25 +8620,30 @@ impl WaInputSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
 /// The input's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaInputAppearance {
     #[default]
     Filled,
     Outlined,
     FilledOutlined,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaInputAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Filled => "filled",
             Self::Outlined => "outlined",
             Self::FilledOutlined => "filled-outlined",
+            Self::Other(value) => value,
         }
     }
 }
@@ -5252,7 +8709,8 @@ impl core::fmt::Display for WaInputStep {
     }
 }
 /// Controls whether and how text input is automatically capitalized as it is entered by the user.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaInputAutocapitalize {
     #[default]
     Off,
@@ -5261,11 +8719,13 @@ pub enum WaInputAutocapitalize {
     Sentences,
     Words,
     Characters,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaInputAutocapitalize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Off => "off",
             Self::None => "none",
@@ -5273,11 +8733,13 @@ impl WaInputAutocapitalize {
             Self::Sentences => "sentences",
             Self::Words => "words",
             Self::Characters => "characters",
+            Self::Other(value) => value,
         }
     }
 }
 /// Used to customize the label or icon of the Enter key on virtual keyboards.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaInputEnterkeyhint {
     #[default]
     Enter,
@@ -5287,11 +8749,13 @@ pub enum WaInputEnterkeyhint {
     Previous,
     Search,
     Send,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaInputEnterkeyhint {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Enter => "enter",
             Self::Done => "done",
@@ -5300,12 +8764,14 @@ impl WaInputEnterkeyhint {
             Self::Previous => "previous",
             Self::Search => "search",
             Self::Send => "send",
+            Self::Other(value) => value,
         }
     }
 }
 /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
 /// keyboard on supportive devices.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaInputInputmode {
     #[default]
     None,
@@ -5316,11 +8782,13 @@ pub enum WaInputInputmode {
     Search,
     Email,
     Url,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaInputInputmode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::None => "none",
             Self::Text => "text",
@@ -5330,118 +8798,233 @@ impl WaInputInputmode {
             Self::Search => "search",
             Self::Email => "email",
             Self::Url => "url",
+            Self::Other(value) => value,
         }
     }
 }
+/// Inputs collect single-line data from the user, such as text, numbers, email addresses, and passwords. They
+/// support labels, hints, validation, and prefix or suffix slots.
+///
+///
+///
+/// # Slots
+///
+/// - `label`: The input's label. Alternatively, you can use the `label` attribute.
+/// - `start`: An element, such as `<wa-icon>`, placed at the start of the input control.
+/// - `end`: An element, such as `<wa-icon>`, placed at the end of the input control.
+/// - `clear-icon`: An icon to use in lieu of the default clear icon.
+/// - `show-password-icon`: An icon to use in lieu of the default show password icon.
+/// - `hide-password-icon`: An icon to use in lieu of the default hide password icon.
+/// - `hint`: Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
+///
+/// # Events
+///
+/// - `input`: Emitted when the control receives input.
+/// - `change`: Emitted when an alteration to the control's value is committed by the user.
+/// - `blur`: Emitted when the control loses focus.
+/// - `focus`: Emitted when the control gains focus.
+/// - `wa-clear`: Emitted when the clear button is activated.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS parts
+///
+/// - `form-control-label`: The label.
+/// - `label`: Deprecated. Use the `form-control-label` part instead.
+/// - `hint`: The hint's wrapper.
+/// - `base`: Deprecated. Use the `input-wrapper` part instead.
+/// - `input-wrapper`: The component's outer wrapper.
+/// - `input`: The internal `<input>` control.
+/// - `start`: The container that wraps the `start` slot.
+/// - `clear-button`: The clear button.
+/// - `password-toggle-button`: The password toggle button.
+/// - `end`: The container that wraps the `end` slot.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `handleStepChange`
+/// - `focus`: Sets focus on the input.
+/// - `blur`: Removes focus from the input.
+/// - `select`: Selects all the text in the input.
+/// - `setSelectionRange`: Sets the start and end positions of the text selection (0-based).
+/// - `setRangeText`: Replaces a range of text with a new string.
+/// - `showPicker`: Displays the browser picker for an input element (only works if the browser supports it for the input type).
+/// - `stepUp`: Increments the value of a numeric input type by the value of the step attribute.
+/// - `stepDown`: Decrements the value of a numeric input type by the value of the step attribute.
+/// - `formResetCallback`
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formDisabledCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `setValue`
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaInput {
-    pub title: String,
+    /// Default: "".
+    pub title: Option<String>,
     /// The type of input. Works the same as a native `<input>` element, but only a subset of types are supported. Defaults
     /// to `text`.
-    pub r#type: WaInputType,
+    ///
+    /// Default: "text".
+    pub r#type: Option<WaInputType>,
     /// The default value of the form control. Primarily used for resetting the form control.
     pub value: Option<String>,
     /// The input's size.
-    pub size: WaInputSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaInputSize>,
     /// The input's visual appearance.
-    pub appearance: WaInputAppearance,
+    ///
+    /// Default: "outlined".
+    pub appearance: Option<WaInputAppearance>,
     /// Draws a pill-style input with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
     /// The input's label. If you need to display HTML, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The input's hint. If you need to display HTML, use the `hint` slot instead.
-    pub hint: String,
+    ///
+    /// Default: "".
+    pub hint: Option<String>,
     /// Adds a clear button when the input is not empty.
+    ///
+    /// Default: false.
     pub with_clear: bool,
     /// Placeholder text to show as a hint when the input is empty.
-    pub placeholder: String,
+    ///
+    /// Default: "".
+    pub placeholder: Option<String>,
     /// Makes the input readonly.
+    ///
+    /// Default: false.
     pub readonly: bool,
     /// Adds a button to toggle the password's visibility. Only applies to password types.
+    ///
+    /// Default: false.
     pub password_toggle: bool,
     /// Determines whether or not the password is currently visible. Only applies to password input types.
+    ///
+    /// Default: false.
     pub password_visible: bool,
     /// Hides the browser's built-in increment/decrement spin buttons for number inputs.
+    ///
+    /// Default: false.
     pub without_spin_buttons: bool,
     /// Makes the input a required field.
+    ///
+    /// Default: false.
     pub required: bool,
     /// A regular expression pattern to validate input against.
-    pub pattern: String,
+    pub pattern: Option<String>,
     /// The minimum length of input that will be considered valid.
-    pub minlength: f64,
+    pub minlength: Option<f64>,
     /// The maximum length of input that will be considered valid.
-    pub maxlength: f64,
+    pub maxlength: Option<f64>,
     /// The input's minimum value. Only applies to date and number input types.
-    pub min: WaInputMin,
+    pub min: Option<WaInputMin>,
     /// The input's maximum value. Only applies to date and number input types.
-    pub max: WaInputMax,
+    pub max: Option<WaInputMax>,
     /// Specifies the granularity that the value must adhere to, or the special value `any` which means no stepping is
     /// implied, allowing any numeric value. Only applies to date and number input types.
-    pub step: WaInputStep,
+    pub step: Option<WaInputStep>,
     /// Controls whether and how text input is automatically capitalized as it is entered by the user.
-    pub autocapitalize: WaInputAutocapitalize,
+    pub autocapitalize: Option<WaInputAutocapitalize>,
     /// Indicates whether the browser's autocorrect feature is on or off. When set as an attribute, use `"off"` or `"on"`.
     /// When set as a property, use `true` or `false`.
     pub autocorrect: bool,
     /// Specifies what permission the browser has to provide assistance in filling out form field values. Refer to
     /// [this page on MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/autocomplete) for available values.
-    pub autocomplete: String,
+    pub autocomplete: Option<String>,
     /// Indicates that the input should receive focus on page load.
     pub autofocus: bool,
     /// Used to customize the label or icon of the Enter key on virtual keyboards.
-    pub enterkeyhint: WaInputEnterkeyhint,
+    pub enterkeyhint: Option<WaInputEnterkeyhint>,
     /// Enables spell checking on the input.
+    ///
+    /// Default: true.
     pub spellcheck: bool,
     /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
     /// keyboard on supportive devices.
-    pub inputmode: WaInputInputmode,
+    pub inputmode: Option<WaInputInputmode>,
     /// Only required for SSR. Set to `true` if you're slotting in a `label` element so the server-rendered markup
     /// includes the label before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_label: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `hint` element so the server-rendered markup
     /// includes the hint before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_hint: bool,
     /// The name of the input, submitted as a name/value pair with form data.
     pub name: Option<String>,
     /// Disables the form control.
+    ///
+    /// Default: false.
     pub disabled: bool,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// The input's label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// An element, such as `<wa-icon>`, placed at the start of the input control.
     /// Markup that already carries slot="start".
-    pub start: Option<String>,
+    pub start: Option<Html>,
     /// An element, such as `<wa-icon>`, placed at the end of the input control.
     /// Markup that already carries slot="end".
-    pub end: Option<String>,
+    pub end: Option<Html>,
     /// An icon to use in lieu of the default clear icon.
     /// Markup that already carries slot="clear-icon".
-    pub clear_icon: Option<String>,
+    pub clear_icon: Option<Html>,
     /// An icon to use in lieu of the default show password icon.
     /// Markup that already carries slot="show-password-icon".
-    pub show_password_icon: Option<String>,
+    pub show_password_icon: Option<Html>,
     /// An icon to use in lieu of the default hide password icon.
     /// Markup that already carries slot="hide-password-icon".
-    pub hide_password_icon: Option<String>,
+    pub hide_password_icon: Option<Html>,
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
     /// Markup that already carries slot="hint".
-    pub hint_slot: Option<String>,
+    pub hint_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-input")?;
-        {
-            let value = &self.title;
+        if let Some(value) = &self.title {
             f.write_str(" title=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -5451,14 +9034,12 @@ impl core::fmt::Display for WaInput {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -5466,14 +9047,12 @@ impl core::fmt::Display for WaInput {
         if self.pill {
             f.write_str(" pill")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hint;
+        if let Some(value) = &self.hint {
             f.write_str(" hint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -5481,8 +9060,7 @@ impl core::fmt::Display for WaInput {
         if self.with_clear {
             f.write_str(" with-clear")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -5502,44 +9080,37 @@ impl core::fmt::Display for WaInput {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.pattern;
+        if let Some(value) = &self.pattern {
             f.write_str(" pattern=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.minlength;
+        if let Some(value) = &self.minlength {
             f.write_str(" minlength=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.maxlength;
+        if let Some(value) = &self.maxlength {
             f.write_str(" maxlength=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.min;
+        if let Some(value) = &self.min {
             f.write_str(" min=\"")?;
             write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.step;
+        if let Some(value) = &self.step {
             f.write_str(" step=\"")?;
             write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.autocapitalize;
+        if let Some(value) = &self.autocapitalize {
             f.write_str(" autocapitalize=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -5547,8 +9118,7 @@ impl core::fmt::Display for WaInput {
         if self.autocorrect {
             f.write_str(" autocorrect")?;
         }
-        {
-            let value = &self.autocomplete;
+        if let Some(value) = &self.autocomplete {
             f.write_str(" autocomplete=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -5556,8 +9126,7 @@ impl core::fmt::Display for WaInput {
         if self.autofocus {
             f.write_str(" autofocus")?;
         }
-        {
-            let value = &self.enterkeyhint;
+        if let Some(value) = &self.enterkeyhint {
             f.write_str(" enterkeyhint=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -5565,8 +9134,7 @@ impl core::fmt::Display for WaInput {
         if self.spellcheck {
             f.write_str(" spellcheck")?;
         }
-        {
-            let value = &self.inputmode;
+        if let Some(value) = &self.inputmode {
             f.write_str(" inputmode=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -5590,45 +9158,61 @@ impl core::fmt::Display for WaInput {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.start {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.end {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.clear_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.show_password_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.hide_password_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.hint_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-input>")
     }
@@ -5805,8 +9389,14 @@ impl WaInput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaInputPart {
     FormControlLabel,
+    #[deprecated(
+        note = "Use the `form-control-label` part instead. This part will be removed in a future major version."
+    )]
     Label,
     Hint,
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     InputWrapper,
     Input,
@@ -5815,6 +9405,7 @@ pub enum WaInputPart {
     PasswordToggleButton,
     End,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaInputPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -5833,6 +9424,13 @@ impl WaInputPart {
         }
     }
 }
+impl WaInputPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaInputState {
@@ -5847,9 +9445,17 @@ impl WaInputState {
         }
     }
 }
+impl WaInputState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
 /// The preferred placement of the popup. Note that the actual placement will vary as configured to keep the
 /// panel inside of the viewport.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaPopupPlacement {
     #[default]
     Top,
@@ -5864,11 +9470,13 @@ pub enum WaPopupPlacement {
     Left,
     LeftStart,
     LeftEnd,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaPopupPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::TopStart => "top-start",
@@ -5882,192 +9490,299 @@ impl WaPopupPlacement {
             Self::Left => "left",
             Self::LeftStart => "left-start",
             Self::LeftEnd => "left-end",
+            Self::Other(value) => value,
         }
     }
 }
 /// The bounding box to use for flipping, shifting, and auto-sizing.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaPopupBoundary {
     #[default]
     Viewport,
     Scroll,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaPopupBoundary {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Viewport => "viewport",
             Self::Scroll => "scroll",
+            Self::Other(value) => value,
         }
     }
 }
 /// The placement of the arrow. The default is `anchor`, which will align the arrow as close to the center of the
 /// anchor as possible, considering available space and `arrow-padding`. A value of `start`, `end`, or `center` will
 /// align the arrow to the start, end, or center of the popover instead.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaPopupArrowPlacement {
     #[default]
     Start,
     End,
     Center,
     Anchor,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaPopupArrowPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Start => "start",
             Self::End => "end",
             Self::Center => "center",
             Self::Anchor => "anchor",
+            Self::Other(value) => value,
         }
     }
 }
 /// When neither the preferred placement nor the fallback placements fit, this value will be used to determine whether
 /// the popup should be positioned using the best available fit based on available space or as it was initially
 /// preferred.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaPopupFlipFallbackStrategy {
     #[default]
     BestFit,
     Initial,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaPopupFlipFallbackStrategy {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::BestFit => "best-fit",
             Self::Initial => "initial",
+            Self::Other(value) => value,
         }
     }
 }
 /// When set, this will cause the popup to automatically resize itself to prevent it from overflowing.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaPopupAutoSize {
     #[default]
     Horizontal,
     Vertical,
     Both,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaPopupAutoSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Horizontal => "horizontal",
             Self::Vertical => "vertical",
             Self::Both => "both",
+            Self::Other(value) => value,
         }
     }
 }
 /// Syncs the popup's width or height to that of the anchor element.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaPopupSync {
     #[default]
     Width,
     Height,
     Both,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaPopupSync {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Width => "width",
             Self::Height => "height",
             Self::Both => "both",
+            Self::Other(value) => value,
         }
     }
 }
+/// Popups declaratively anchor one element to another and keep them positioned together as the page scrolls or
+/// resizes. Primarily a low-level building block for popovers, dropdowns, and tooltips.
+///
+///
+///
+/// # Slots
+///
+/// - default: The popup's content.
+/// - `anchor`: The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
+///
+/// # Events
+///
+/// - `wa-reposition`: Emitted when the popup is repositioned. This event can fire a lot, so avoid putting expensive operations in your listener or consider debouncing it.
+///
+/// # CSS custom properties
+///
+/// - `--arrow-size`: The size of the arrow. Note that an arrow won't be shown unless the `arrow` attribute is used.
+/// - `--popup-border-width`: The width of any custom border applied to the popup. This is used to reposition the arrow to overlap to the inside edge of the popup border.
+/// - `--arrow-color`: The color of the arrow.
+/// - `--auto-size-available-width`: A read-only custom property that determines the amount of width the popup can be before overflowing. Useful for positioning child elements that need to overflow. This property is only available when using `auto-size`.
+/// - `--auto-size-available-height`: A read-only custom property that determines the amount of height the popup can be before overflowing. Useful for positioning child elements that need to overflow. This property is only available when using `auto-size`.
+/// - `--show-duration`: The show duration to use when applying built-in animation classes.
+/// - `--hide-duration`: The hide duration to use when applying built-in animation classes.
+///
+/// # CSS parts
+///
+/// - `arrow`: The arrow's container. Avoid setting `top|bottom|left|right` properties, as these values are assigned dynamically as the popup moves. This is most useful for applying a background color to match the popup, and maybe a border or box shadow.
+/// - `popup`: The popup's container. Useful for setting a background color, box shadow, etc.
+/// - `hover-bridge`: The hover bridge element. Only available when the `hover-bridge` option is enabled.
+///
+/// # Methods
+///
+/// - `reposition`: Forces the popup to recalculate and reposition itself.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaPopup {
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can provide the anchor
     /// element `id`, a DOM element reference, or a `VirtualElement`. If the anchor lives inside the popup, use the
     /// `anchor` slot instead.
     /// Manifest type: `Element | string | VirtualElement`.
-    pub anchor: String,
+    pub anchor: Option<String>,
     /// Activates the positioning logic and shows the popup. When this attribute is removed, the positioning logic is torn
     /// down and the popup will be hidden.
+    ///
+    /// Default: false.
     pub active: bool,
     /// The preferred placement of the popup. Note that the actual placement will vary as configured to keep the
     /// panel inside of the viewport.
-    pub placement: WaPopupPlacement,
+    ///
+    /// Default: "top".
+    pub placement: Option<WaPopupPlacement>,
     /// The bounding box to use for flipping, shifting, and auto-sizing.
-    pub boundary: WaPopupBoundary,
+    ///
+    /// Default: "viewport".
+    pub boundary: Option<WaPopupBoundary>,
     /// The distance in pixels from which to offset the panel away from its anchor.
-    pub distance: f64,
+    ///
+    /// Default: 0.
+    pub distance: Option<f64>,
     /// The distance in pixels from which to offset the panel along its anchor.
-    pub skidding: f64,
+    ///
+    /// Default: 0.
+    pub skidding: Option<f64>,
     /// Attaches an arrow to the popup. The arrow's size and color can be customized using the `--arrow-size` and
     /// `--arrow-color` custom properties. For additional customizations, you can also target the arrow using
     /// `::part(arrow)` in your stylesheet.
+    ///
+    /// Default: false.
     pub arrow: bool,
     /// The placement of the arrow. The default is `anchor`, which will align the arrow as close to the center of the
     /// anchor as possible, considering available space and `arrow-padding`. A value of `start`, `end`, or `center` will
     /// align the arrow to the start, end, or center of the popover instead.
-    pub arrow_placement: WaPopupArrowPlacement,
+    ///
+    /// Default: "anchor".
+    pub arrow_placement: Option<WaPopupArrowPlacement>,
     /// The amount of padding between the arrow and the edges of the popup. If the popup has a border-radius, for example,
     /// this will prevent it from overflowing the corners.
-    pub arrow_padding: f64,
+    ///
+    /// Default: 10.
+    pub arrow_padding: Option<f64>,
     /// When set, placement of the popup will flip to the opposite site to keep it in view. You can use
     /// `flipFallbackPlacements` to further configure how the fallback placement is determined.
+    ///
+    /// Default: false.
     pub flip: bool,
     /// If the preferred placement doesn't fit, popup will be tested in these fallback placements until one fits. Must be a
     /// string of any number of placements separated by a space, e.g. "top bottom left". If no placement fits, the flip
     /// fallback strategy will be used instead.
-    pub flip_fallback_placements: String,
+    ///
+    /// Default: "".
+    pub flip_fallback_placements: Option<String>,
     /// When neither the preferred placement nor the fallback placements fit, this value will be used to determine whether
     /// the popup should be positioned using the best available fit based on available space or as it was initially
     /// preferred.
-    pub flip_fallback_strategy: WaPopupFlipFallbackStrategy,
+    ///
+    /// Default: "best-fit".
+    pub flip_fallback_strategy: Option<WaPopupFlipFallbackStrategy>,
     /// The flip boundary describes clipping element(s) that overflow will be checked relative to when flipping. By
     /// default, the boundary includes overflow ancestors that will cause the element to be clipped. If needed, you can
     /// change the boundary by passing a reference to one or more elements to this property.
     /// Manifest type: `Element | Element[]`.
-    pub flip_boundary: String,
+    pub flip_boundary: Option<String>,
     /// The amount of padding, in pixels, to exceed before the flip behavior will occur.
-    pub flip_padding: f64,
+    ///
+    /// Default: 0.
+    pub flip_padding: Option<f64>,
     /// Moves the popup along the axis to keep it in view when clipped.
+    ///
+    /// Default: false.
     pub shift: bool,
     /// The shift boundary describes clipping element(s) that overflow will be checked relative to when shifting. By
     /// default, the boundary includes overflow ancestors that will cause the element to be clipped. If needed, you can
     /// change the boundary by passing a reference to one or more elements to this property.
     /// Manifest type: `Element | Element[]`.
-    pub shift_boundary: String,
+    pub shift_boundary: Option<String>,
     /// The amount of padding, in pixels, to exceed before the shift behavior will occur.
-    pub shift_padding: f64,
+    ///
+    /// Default: 0.
+    pub shift_padding: Option<f64>,
     /// When set, this will cause the popup to automatically resize itself to prevent it from overflowing.
-    pub auto_size: WaPopupAutoSize,
+    pub auto_size: Option<WaPopupAutoSize>,
     /// Syncs the popup's width or height to that of the anchor element.
-    pub sync: WaPopupSync,
+    pub sync: Option<WaPopupSync>,
     /// The auto-size boundary describes clipping element(s) that overflow will be checked relative to when resizing. By
     /// default, the boundary includes overflow ancestors that will cause the element to be clipped. If needed, you can
     /// change the boundary by passing a reference to one or more elements to this property.
     /// Manifest type: `Element | Element[]`.
-    pub auto_size_boundary: String,
+    pub auto_size_boundary: Option<String>,
     /// The amount of padding, in pixels, to exceed before the auto-size behavior will occur.
-    pub auto_size_padding: f64,
+    ///
+    /// Default: 0.
+    pub auto_size_padding: Option<f64>,
     /// When a gap exists between the anchor and the popup element, this option will add a "hover bridge" that fills the
     /// gap using an invisible element. This makes listening for events such as `mouseenter` and `mouseleave` more sane
     /// because the pointer never technically leaves the element. The hover bridge will only be drawn when the popover is
     /// active.
+    ///
+    /// Default: false.
     pub hover_bridge: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
     /// Markup that already carries slot="anchor".
-    pub anchor_slot: Option<String>,
+    pub anchor_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaPopup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-popup")?;
-        {
-            let value = &self.anchor;
+        if let Some(value) = &self.anchor {
             f.write_str(" anchor=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -6075,26 +9790,22 @@ impl core::fmt::Display for WaPopup {
         if self.active {
             f.write_str(" active")?;
         }
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.boundary;
+        if let Some(value) = &self.boundary {
             f.write_str(" boundary=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.distance;
+        if let Some(value) = &self.distance {
             f.write_str(" distance=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.skidding;
+        if let Some(value) = &self.skidding {
             f.write_str(" skidding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -6102,14 +9813,12 @@ impl core::fmt::Display for WaPopup {
         if self.arrow {
             f.write_str(" arrow")?;
         }
-        {
-            let value = &self.arrow_placement;
+        if let Some(value) = &self.arrow_placement {
             f.write_str(" arrow-placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.arrow_padding;
+        if let Some(value) = &self.arrow_padding {
             f.write_str(" arrow-padding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -6117,26 +9826,22 @@ impl core::fmt::Display for WaPopup {
         if self.flip {
             f.write_str(" flip")?;
         }
-        {
-            let value = &self.flip_fallback_placements;
+        if let Some(value) = &self.flip_fallback_placements {
             f.write_str(" flip-fallback-placements=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.flip_fallback_strategy;
+        if let Some(value) = &self.flip_fallback_strategy {
             f.write_str(" flip-fallback-strategy=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.flip_boundary;
+        if let Some(value) = &self.flip_boundary {
             f.write_str(" flipBoundary=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.flip_padding;
+        if let Some(value) = &self.flip_padding {
             f.write_str(" flip-padding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -6144,38 +9849,32 @@ impl core::fmt::Display for WaPopup {
         if self.shift {
             f.write_str(" shift")?;
         }
-        {
-            let value = &self.shift_boundary;
+        if let Some(value) = &self.shift_boundary {
             f.write_str(" shiftBoundary=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.shift_padding;
+        if let Some(value) = &self.shift_padding {
             f.write_str(" shift-padding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.auto_size;
+        if let Some(value) = &self.auto_size {
             f.write_str(" auto-size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.sync;
+        if let Some(value) = &self.sync {
             f.write_str(" sync=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.auto_size_boundary;
+        if let Some(value) = &self.auto_size_boundary {
             f.write_str(" autoSizeBoundary=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.auto_size_padding;
+        if let Some(value) = &self.auto_size_padding {
             f.write_str(" auto-size-padding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -6183,28 +9882,48 @@ impl core::fmt::Display for WaPopup {
         if self.hover_bridge {
             f.write_str(" hover-bridge")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.anchor_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-popup>")
     }
@@ -6320,6 +10039,13 @@ impl WaPopupPart {
         }
     }
 }
+impl WaPopupPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPopupCssVar {
@@ -6346,30 +10072,209 @@ impl WaPopupCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaPopup`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaPopupStyle(String);
+impl WaPopupStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--arrow-size`.
+    ///
+    /// The size of the arrow. Note that an arrow won't be shown unless the `arrow` attribute is used.
+    ///
+    /// Default: `6px`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn arrow_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--arrow-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--popup-border-width`.
+    ///
+    /// The width of any custom border applied to the popup. This is used to reposition the arrow to overlap to the inside edge of the popup border.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn popup_border_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--popup-border-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--arrow-color`.
+    ///
+    /// The color of the arrow.
+    ///
+    /// Default: `black`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn arrow_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--arrow-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--auto-size-available-width`.
+    ///
+    /// A read-only custom property that determines the amount of width the popup can be before overflowing. Useful for positioning child elements that need to overflow. This property is only available when using `auto-size`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn auto_size_available_width(
+        mut self,
+        value: impl ::core::fmt::Display,
+    ) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--auto-size-available-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--auto-size-available-height`.
+    ///
+    /// A read-only custom property that determines the amount of height the popup can be before overflowing. Useful for positioning child elements that need to overflow. This property is only available when using `auto-size`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn auto_size_available_height(
+        mut self,
+        value: impl ::core::fmt::Display,
+    ) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--auto-size-available-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--show-duration`.
+    ///
+    /// The show duration to use when applying built-in animation classes.
+    ///
+    /// Default: `var(--wa-transition-fast)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn show_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--show-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--hide-duration`.
+    ///
+    /// The hide duration to use when applying built-in animation classes.
+    ///
+    /// Default: `var(--wa-transition-fast)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn hide_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--hide-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaPopupStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaPopupStyle> for Option<String> {
+    fn from(style: WaPopupStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The format to use. If opacity is enabled, these will translate to HEXA, RGBA, HSLA, and HSVA respectively. The color
 /// picker will accept user input in any format (including CSS color names) and convert it to the desired format.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaColorPickerFormat {
     #[default]
     Hex,
     Rgb,
     Hsl,
     Hsv,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaColorPickerFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Hex => "hex",
             Self::Rgb => "rgb",
             Self::Hsl => "hsl",
             Self::Hsv => "hsv",
+            Self::Other(value) => value,
         }
     }
 }
 /// Determines the size of the color picker's trigger
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaColorPickerSize {
     #[default]
     Xs,
@@ -6380,11 +10285,13 @@ pub enum WaColorPickerSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaColorPickerSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -6394,12 +10301,14 @@ impl WaColorPickerSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
 /// The preferred placement of the color picker's popup. Note that the actual placement will vary as configured to
 /// keep the panel inside of the viewport.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaColorPickerPlacement {
     #[default]
     Top,
@@ -6414,11 +10323,13 @@ pub enum WaColorPickerPlacement {
     Left,
     LeftStart,
     LeftEnd,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaColorPickerPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::TopStart => "top-start",
@@ -6432,44 +10343,165 @@ impl WaColorPickerPlacement {
             Self::Left => "left",
             Self::LeftStart => "left-start",
             Self::LeftEnd => "left-end",
+            Self::Other(value) => value,
         }
     }
 }
+/// Color pickers let users choose a color from a visual palette or by entering a value. They support HEX, RGB,
+/// HSL, and HSV formats with optional alpha channel and swatch presets.
+///
+///
+///
+/// # Slots
+///
+/// - `label`: The color picker's form label. Alternatively, you can use the `label` attribute.
+/// - `hint`: The color picker's form hint. Alternatively, you can use the `hint` attribute.
+///
+/// # Events
+///
+/// - `change`: Emitted when the color picker's value changes.
+/// - `input`: Emitted when the color picker receives input.
+/// - `wa-show`
+/// - `wa-after-show`
+/// - `wa-hide`
+/// - `wa-after-hide`
+/// - `blur`: Emitted when the color picker loses focus.
+/// - `focus`: Emitted when the color picker receives focus.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS custom properties
+///
+/// - `--grid-width`: The width of the color grid.
+/// - `--grid-height`: The height of the color grid.
+/// - `--grid-handle-size`: The size of the color grid's handle.
+/// - `--slider-height`: The height of the hue and alpha sliders.
+/// - `--slider-handle-size`: The diameter of the slider's handle.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `color-picker` part instead.
+/// - `color-picker`: The dropdown panel that holds the grid, sliders, and swatches.
+/// - `trigger`: The color picker's dropdown trigger.
+/// - `trigger-container`: The container that wraps the color picker's trigger.
+/// - `form-control`: The form control that wraps the label, input, and hint.
+/// - `form-control-label`: The label.
+/// - `form-control-input`: The color picker's trigger button.
+/// - `hint`: The hint's wrapper.
+/// - `swatches`: The container that holds the swatches.
+/// - `swatch`: Each individual swatch.
+/// - `grid`: The color grid.
+/// - `grid-handle`: The color grid's handle.
+/// - `slider`: Hue and opacity sliders.
+/// - `slider-handle`: Hue and opacity slider handles.
+/// - `hue-slider`: The hue slider.
+/// - `hue-slider-handle`: The hue slider's handle.
+/// - `opacity-slider`: The opacity slider.
+/// - `opacity-slider-handle`: The opacity slider's handle.
+/// - `preview`: The preview color.
+/// - `input`: The text input.
+/// - `eyedropper-button`: The eye dropper button.
+/// - `eyedropper-button__base`: The eye dropper button's exported `button` part.
+/// - `eyedropper-button__start`: The eye dropper button's exported `start` part.
+/// - `eyedropper-button__label`: The eye dropper button's exported `label` part.
+/// - `eyedropper-button__end`: The eye dropper button's exported `end` part.
+/// - `eyedropper-button__caret`: The eye dropper button's exported `caret` part.
+/// - `format-button`: The format button.
+/// - `format-button__base`: The format button's exported `button` part.
+/// - `format-button__start`: The format button's exported `start` part.
+/// - `format-button__label`: The format button's exported `label` part.
+/// - `format-button__end`: The format button's exported `end` part.
+/// - `format-button__caret`: The format button's exported `caret` part.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `getHexString`: Generates a hex string from HSV values. Hue must be 0-360. All other arguments must be 0-100.
+/// - `handleFormatChange`
+/// - `handleOpacityChange`
+/// - `handleValueChange`
+/// - `focus`: Sets focus on the color picker.
+/// - `blur`: Removes focus from the color picker.
+/// - `getFormattedValue`: Returns the current value as a string in the specified format.
+/// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
+/// - `formResetCallback`
+/// - `handleTriggerClick`
+/// - `handleTriggerKeyDown`
+/// - `handleTriggerKeyUp`
+/// - `updateAccessibleTrigger`
+/// - `show`: Shows the color picker panel.
+/// - `hide`: Hides the color picker panel
+/// - `addOpenListeners`
+/// - `removeOpenListeners`
+/// - `handleOpenChange`
+/// - `getForm`
+/// - `checkValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formDisabledCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `setValue`
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaColorPicker {
     /// The default value of the form control. Primarily used for resetting the form control.
     pub value: Option<String>,
     /// Only required for SSR. Set to `true` if you're slotting in a `label` element so the server-rendered markup
     /// includes the label before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_label: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `hint` element so the server-rendered markup
     /// includes the hint before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_hint: bool,
     /// The color picker's label. This will not be displayed, but it will be announced by assistive devices. If you need to
     /// display HTML, you can use the `label` slot` instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The color picker's hint. If you need to display HTML, use the `hint` slot instead.
-    pub hint: String,
+    ///
+    /// Default: "".
+    pub hint: Option<String>,
     /// The format to use. If opacity is enabled, these will translate to HEXA, RGBA, HSLA, and HSVA respectively. The color
     /// picker will accept user input in any format (including CSS color names) and convert it to the desired format.
-    pub format: WaColorPickerFormat,
+    ///
+    /// Default: "hex".
+    pub format: Option<WaColorPickerFormat>,
     /// Determines the size of the color picker's trigger
-    pub size: WaColorPickerSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaColorPickerSize>,
     /// The preferred placement of the color picker's popup. Note that the actual placement will vary as configured to
     /// keep the panel inside of the viewport.
-    pub placement: WaColorPickerPlacement,
+    ///
+    /// Default: "bottom-start".
+    pub placement: Option<WaColorPickerPlacement>,
     /// Removes the button that lets users toggle between format.
+    ///
+    /// Default: false.
     pub without_format_toggle: bool,
     /// The name of the form control, submitted as a name/value pair with form data.
     pub name: Option<String>,
     /// Disables the color picker.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Indicates whether or not the popup is open. You can toggle this attribute to show and hide the popup, or you
     /// can use the `show()` and `hide()` methods and this attribute will reflect the popup's open state.
+    ///
+    /// Default: false.
     pub open: bool,
     /// Shows the opacity slider. Enabling this will cause the formatted value to be HEXA, RGBA, or HSLA.
+    ///
+    /// Default: false.
     pub opacity: bool,
     /// By default, values are lowercase. With this attribute, values will be uppercase instead.
+    ///
+    /// Default: false.
     pub uppercase: bool,
     /// One or more predefined color swatches to display as presets in the color picker. Can include any format the color
     /// picker can parse, including HEX(A), RGB(A), HSL(A), HSV(A), and CSS color names. Each color must be separated by a
@@ -6477,19 +10509,45 @@ pub struct WaColorPicker {
     /// this property using JavaScript. When using objects with labels, the label will be used for the swatch's accessible
     /// name instead of the raw color value.
     /// Manifest type: `string | string[] | WaColorPickerSwatch[]`.
-    pub swatches: String,
+    ///
+    /// Default: "".
+    pub swatches: Option<String>,
     /// Makes the color picker a required field.
+    ///
+    /// Default: false.
     pub required: bool,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// The color picker's form label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// The color picker's form hint. Alternatively, you can use the `hint` attribute.
     /// Markup that already carries slot="hint".
-    pub hint_slot: Option<String>,
+    pub hint_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaColorPicker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -6505,32 +10563,27 @@ impl core::fmt::Display for WaColorPicker {
         if self.with_hint {
             f.write_str(" with-hint")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hint;
+        if let Some(value) = &self.hint {
             f.write_str(" hint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.format;
+        if let Some(value) = &self.format {
             f.write_str(" format=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -6555,8 +10608,7 @@ impl core::fmt::Display for WaColorPicker {
         if self.uppercase {
             f.write_str(" uppercase")?;
         }
-        {
-            let value = &self.swatches;
+        if let Some(value) = &self.swatches {
             f.write_str(" swatches=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -6569,30 +10621,47 @@ impl core::fmt::Display for WaColorPicker {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.hint_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-color-picker>")
     }
@@ -6892,6 +10961,9 @@ impl WaColorPicker {
 /// Names of [`WaColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaColorPickerPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     ColorPicker,
     Trigger,
@@ -6925,6 +10997,7 @@ pub enum WaColorPickerPart {
     FormatButtonEnd,
     FormatButtonCaret,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaColorPickerPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -6965,6 +11038,13 @@ impl WaColorPickerPart {
         }
     }
 }
+impl WaColorPickerPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaColorPickerCssVar {
@@ -6987,59 +11067,251 @@ impl WaColorPickerCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaColorPicker`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaColorPickerStyle(String);
+impl WaColorPickerStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--grid-width`.
+    ///
+    /// The width of the color grid.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn grid_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--grid-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--grid-height`.
+    ///
+    /// The height of the color grid.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn grid_height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--grid-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--grid-handle-size`.
+    ///
+    /// The size of the color grid's handle.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn grid_handle_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--grid-handle-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--slider-height`.
+    ///
+    /// The height of the hue and alpha sliders.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn slider_height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--slider-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--slider-handle-size`.
+    ///
+    /// The diameter of the slider's handle.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn slider_handle_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--slider-handle-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaColorPickerStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaColorPickerStyle> for Option<String> {
+    fn from(style: WaColorPickerStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Comparisons show the visual differences between two pieces of similar content using a draggable divider. Use
+/// them for before/after images, design revisions, or side-by-side previews.
+///
+///
+///
+/// # Slots
+///
+/// - `before`: The before content, often an `<img>` or `<svg>` element.
+/// - `after`: The after content, often an `<img>` or `<svg>` element.
+/// - `handle`: The icon used inside the handle.
+///
+/// # Events
+///
+/// - `change`: Emitted when the position changes.
+///
+/// # CSS custom properties
+///
+/// - `--divider-width`: The width of the dividing line.
+/// - `--handle-size`: The size of the compare handle.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `comparison` part instead.
+/// - `comparison`: The component's outer wrapper.
+/// - `before`: The container that wraps the before content.
+/// - `after`: The container that wraps the after content.
+/// - `divider`: The divider that separates the before and after content.
+/// - `handle`: The handle that the user drags to expose the after content.
+///
+/// # Methods
+///
+/// - `handlePositionChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaComparison {
     /// The position of the divider as a percentage.
-    pub position: f64,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    ///
+    /// Default: 50.
+    pub position: Option<f64>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// The before content, often an `<img>` or `<svg>` element.
     /// Markup that already carries slot="before".
-    pub before: Option<String>,
+    pub before: Option<Html>,
     /// The after content, often an `<img>` or `<svg>` element.
     /// Markup that already carries slot="after".
-    pub after: Option<String>,
+    pub after: Option<Html>,
     /// The icon used inside the handle.
     /// Markup that already carries slot="handle".
-    pub handle: Option<String>,
+    pub handle: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaComparison {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-comparison")?;
-        {
-            let value = &self.position;
+        if let Some(value) = &self.position {
             f.write_str(" position=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.before {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.after {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.handle {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-comparison>")
     }
@@ -7133,6 +11405,9 @@ impl WaComparison {
 /// Names of [`WaComparison`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaComparisonPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Comparison,
     Before,
@@ -7140,6 +11415,7 @@ pub enum WaComparisonPart {
     Divider,
     Handle,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaComparisonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -7152,6 +11428,13 @@ impl WaComparisonPart {
             Self::Divider => "divider",
             Self::Handle => "handle",
         }
+    }
+}
+impl WaComparisonPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaComparison`].
@@ -7184,9 +11467,77 @@ impl WaComparisonState {
         }
     }
 }
+impl WaComparisonState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaComparison`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaComparisonStyle(String);
+impl WaComparisonStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--divider-width`.
+    ///
+    /// The width of the dividing line.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn divider_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--divider-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--handle-size`.
+    ///
+    /// The size of the compare handle.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn handle_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--handle-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaComparisonStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaComparisonStyle> for Option<String> {
+    fn from(style: WaComparisonStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The preferred placement of the tooltip. Note that the actual placement may vary as needed to keep the tooltip
 /// inside of the viewport.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTooltipPlacement {
     #[default]
     Top,
@@ -7201,11 +11552,13 @@ pub enum WaTooltipPlacement {
     Left,
     LeftStart,
     LeftEnd,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTooltipPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::TopStart => "top-start",
@@ -7219,43 +11572,118 @@ impl WaTooltipPlacement {
             Self::Left => "left",
             Self::LeftStart => "left-start",
             Self::LeftEnd => "left-end",
+            Self::Other(value) => value,
         }
     }
 }
+/// Tooltips display brief contextual information when the user hovers, focuses, or taps a target element.
+///
+///
+///
+/// # Slots
+///
+/// - default: The tooltip's default slot where any content should live. Interactive content should be avoided.
+///
+/// # Events
+///
+/// - `wa-show`: Emitted when the tooltip begins to show.
+/// - `wa-after-show`: Emitted after the tooltip has shown and all animations are complete.
+/// - `wa-hide`: Emitted when the tooltip begins to hide.
+/// - `wa-after-hide`: Emitted after the tooltip has hidden and all animations are complete.
+///
+/// # CSS custom properties
+///
+/// - `--max-width`: The maximum width of the tooltip before its content will wrap.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `tooltip` part instead.
+/// - `tooltip`: The component's outer wrapper.
+/// - `base__popup`: The popup's exported `popup` part. Use this to target the tooltip's popup container.
+/// - `base__arrow`: The popup's exported `arrow` part. Use this to target the tooltip's arrow.
+/// - `body`: The tooltip's body where its content is rendered.
+///
+/// # Methods
+///
+/// - `handleOpenChange`
+/// - `handleForChange`
+/// - `handleOptionsChange`
+/// - `handleDisabledChange`
+/// - `show`: Shows the tooltip.
+/// - `hide`: Hides the tooltip
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaTooltip {
     /// The preferred placement of the tooltip. Note that the actual placement may vary as needed to keep the tooltip
     /// inside of the viewport.
-    pub placement: WaTooltipPlacement,
+    ///
+    /// Default: "top".
+    pub placement: Option<WaTooltipPlacement>,
     /// Disables the tooltip so it won't show when triggered.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// The distance in pixels from which to offset the tooltip away from its target.
-    pub distance: f64,
+    ///
+    /// Default: 8.
+    pub distance: Option<f64>,
     /// Indicates whether or not the tooltip is open. You can use this in lieu of the show/hide methods.
+    ///
+    /// Default: false.
     pub open: bool,
     /// The distance in pixels from which to offset the tooltip along its target.
-    pub skidding: f64,
+    ///
+    /// Default: 0.
+    pub skidding: Option<f64>,
     /// The amount of time to wait before showing the tooltip when the user mouses in.
-    pub show_delay: f64,
+    ///
+    /// Default: 150.
+    pub show_delay: Option<f64>,
     /// The amount of time to wait before hiding the tooltip when the user mouses out.
-    pub hide_delay: f64,
+    ///
+    /// Default: 0.
+    pub hide_delay: Option<f64>,
     /// Controls how the tooltip is activated. Possible options include `click`, `hover`, `focus`, and `manual`. Multiple
     /// options can be passed by separating them with a space. When manual is used, the tooltip must be activated
     /// programmatically.
-    pub trigger: String,
+    ///
+    /// Default: "hover focus".
+    pub trigger: Option<String>,
     /// Removes the arrow from the tooltip.
+    ///
+    /// Default: false.
     pub without_arrow: bool,
     pub r#for: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaTooltip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tooltip")?;
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -7263,8 +11691,7 @@ impl core::fmt::Display for WaTooltip {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.distance;
+        if let Some(value) = &self.distance {
             f.write_str(" distance=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -7272,26 +11699,22 @@ impl core::fmt::Display for WaTooltip {
         if self.open {
             f.write_str(" open")?;
         }
-        {
-            let value = &self.skidding;
+        if let Some(value) = &self.skidding {
             f.write_str(" skidding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.show_delay;
+        if let Some(value) = &self.show_delay {
             f.write_str(" show-delay=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hide_delay;
+        if let Some(value) = &self.hide_delay {
             f.write_str(" hide-delay=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.trigger;
+        if let Some(value) = &self.trigger {
             f.write_str(" trigger=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -7304,26 +11727,46 @@ impl core::fmt::Display for WaTooltip {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-tooltip>")
     }
 }
@@ -7406,12 +11849,16 @@ impl WaTooltip {
 /// Names of [`WaTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTooltipPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Tooltip,
     BasePopup,
     BaseArrow,
     Body,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTooltipPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -7423,6 +11870,13 @@ impl WaTooltipPart {
             Self::BaseArrow => "base__arrow",
             Self::Body => "body",
         }
+    }
+}
+impl WaTooltipPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaTooltip`].
@@ -7439,98 +11893,215 @@ impl WaTooltipCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaTooltip`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaTooltipStyle(String);
+impl WaTooltipStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--max-width`.
+    ///
+    /// The maximum width of the tooltip before its content will wrap.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn max_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--max-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaTooltipStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaTooltipStyle> for Option<String> {
+    fn from(style: WaTooltipStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The preferred placement of the tooltip.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaCopyButtonTooltipPlacement {
     #[default]
     Top,
     Right,
     Bottom,
     Left,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaCopyButtonTooltipPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::Right => "right",
             Self::Bottom => "bottom",
             Self::Left => "left",
+            Self::Other(value) => value,
         }
     }
 }
 /// Controls the built-in tooltip. `full` (default) shows the tooltip on hover and focus and during copy feedback.
 /// `copy` keeps the tooltip silent on hover/focus and only shows it briefly to confirm a successful or failed copy.
 /// `none` disables the tooltip entirely. Applies to both the default and custom triggers.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaCopyButtonTooltip {
     #[default]
     Full,
     Copy,
     None,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaCopyButtonTooltip {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Full => "full",
             Self::Copy => "copy",
             Self::None => "none",
+            Self::Other(value) => value,
         }
     }
 }
+/// Copy buttons copy text to the clipboard when the user activates them. They provide built-in success and
+/// error feedback so users know the copy worked.
+///
+///
+///
+/// # Slots
+///
+/// - default: The trigger element. By default, a copy icon button is rendered so this is optional. If desired, you can slot in a custom element such as `<wa-button>` or `<button>`.
+/// - `copy-icon`: The icon to show in the default copy state. Works best with `<wa-icon>`.
+/// - `success-icon`: The icon to show when the content is copied. Works best with `<wa-icon>`.
+/// - `error-icon`: The icon to show when a copy error occurs. Works best with `<wa-icon>`.
+///
+/// # Events
+///
+/// - `wa-copy`: Emitted when the data has been copied.
+/// - `wa-error`: Emitted when the data could not be copied.
+///
+/// # CSS parts
+///
+/// - `button`: The internal `<button>` element.
+/// - `copy-icon`: The container that holds the copy icon.
+/// - `success-icon`: The container that holds the success icon.
+/// - `error-icon`: The container that holds the error icon.
+/// - `feedback`: The internal `<wa-tooltip>` element.
+///
+/// # Methods
+///
+/// - `handleStatusChange`
+/// - `handleLabelChange`
+/// - `handleTooltipOptionsChange`
+/// - `handleTooltipModeChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaCopyButton {
     /// The text value to copy.
-    pub value: String,
+    ///
+    /// Default: "".
+    pub value: Option<String>,
     /// An id that references an element in the same document from which data will be copied. If both this and `value` are
     /// present, this value will take precedence. By default, the target element's `textContent` will be copied. To copy an
     /// attribute, append the attribute name wrapped in square brackets, e.g. `from="el[value]"`. To copy a property,
     /// append a dot and the property name, e.g. `from="el.value"`.
-    pub from: String,
+    ///
+    /// Default: "".
+    pub from: Option<String>,
     /// Disables the copy button.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// A custom label to use as the accessible name and tooltip text in the default copy state.
-    pub copy_label: String,
+    ///
+    /// Default: "".
+    pub copy_label: Option<String>,
     /// A custom label to show in the tooltip after copying.
-    pub success_label: String,
+    ///
+    /// Default: "".
+    pub success_label: Option<String>,
     /// A custom label to show in the tooltip when a copy error occurs.
-    pub error_label: String,
+    ///
+    /// Default: "".
+    pub error_label: Option<String>,
     /// The length of time to show feedback before restoring the default trigger.
-    pub feedback_duration: f64,
+    ///
+    /// Default: 1000.
+    pub feedback_duration: Option<f64>,
     /// The preferred placement of the tooltip.
-    pub tooltip_placement: WaCopyButtonTooltipPlacement,
+    ///
+    /// Default: "top".
+    pub tooltip_placement: Option<WaCopyButtonTooltipPlacement>,
     /// Controls the built-in tooltip. `full` (default) shows the tooltip on hover and focus and during copy feedback.
     /// `copy` keeps the tooltip silent on hover/focus and only shows it briefly to confirm a successful or failed copy.
     /// `none` disables the tooltip entirely. Applies to both the default and custom triggers.
-    pub tooltip: WaCopyButtonTooltip,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "full".
+    pub tooltip: Option<WaCopyButtonTooltip>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// The icon to show in the default copy state. Works best with `<wa-icon>`.
     /// Markup that already carries slot="copy-icon".
-    pub copy_icon: Option<String>,
+    pub copy_icon: Option<Html>,
     /// The icon to show when the content is copied. Works best with `<wa-icon>`.
     /// Markup that already carries slot="success-icon".
-    pub success_icon: Option<String>,
+    pub success_icon: Option<Html>,
     /// The icon to show when a copy error occurs. Works best with `<wa-icon>`.
     /// Markup that already carries slot="error-icon".
-    pub error_icon: Option<String>,
+    pub error_icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaCopyButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-copy-button")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.from;
+        if let Some(value) = &self.from {
             f.write_str(" from=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -7538,70 +12109,84 @@ impl core::fmt::Display for WaCopyButton {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.copy_label;
+        if let Some(value) = &self.copy_label {
             f.write_str(" copy-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.success_label;
+        if let Some(value) = &self.success_label {
             f.write_str(" success-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.error_label;
+        if let Some(value) = &self.error_label {
             f.write_str(" error-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.feedback_duration;
+        if let Some(value) = &self.feedback_duration {
             f.write_str(" feedback-duration=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.tooltip_placement;
+        if let Some(value) = &self.tooltip_placement {
             f.write_str(" tooltip-placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.tooltip;
+        if let Some(value) = &self.tooltip {
             f.write_str(" tooltip=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.copy_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.success_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.error_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-copy-button>")
     }
@@ -7738,6 +12323,13 @@ impl WaCopyButtonPart {
         }
     }
 }
+impl WaCopyButtonPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaCopyButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCopyButtonState {
@@ -7754,72 +12346,156 @@ impl WaCopyButtonState {
         }
     }
 }
+impl WaCopyButtonState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
 /// The element's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaDetailsAppearance {
     #[default]
     Filled,
     Outlined,
     FilledOutlined,
     Plain,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaDetailsAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Filled => "filled",
             Self::Outlined => "outlined",
             Self::FilledOutlined => "filled-outlined",
             Self::Plain => "plain",
+            Self::Other(value) => value,
         }
     }
 }
 /// The location of the expand/collapse icon.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaDetailsIconPlacement {
     #[default]
     Start,
     End,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaDetailsIconPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Start => "start",
             Self::End => "end",
+            Self::Other(value) => value,
         }
     }
 }
+/// Details display a brief summary and expand to reveal additional content. Use them to progressively disclose
+/// information, group related FAQs, or hide advanced options.
+///
+///
+///
+/// # Slots
+///
+/// - default: The details' main content.
+/// - `summary`: The details' summary. Alternatively, you can use the `summary` attribute.
+/// - `expand-icon`: Optional expand icon to use instead of the default. Works best with `<wa-icon>`.
+/// - `collapse-icon`: Optional collapse icon to use instead of the default. Works best with `<wa-icon>`.
+///
+/// # Events
+///
+/// - `wa-show`: Emitted when the details opens.
+/// - `wa-after-show`: Emitted after the details opens and all animations are complete.
+/// - `wa-hide`: Emitted when the details closes.
+/// - `wa-after-hide`: Emitted after the details closes and all animations are complete.
+///
+/// # CSS custom properties
+///
+/// - `--spacing`: The amount of space around and between the details' content. Expects a single value.
+/// - `--show-duration`: The show duration to use when applying built-in animation classes.
+/// - `--hide-duration`: The hide duration to use when applying built-in animation classes.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `details` part instead.
+/// - `details`: The component's outer wrapper. Styles you apply to the component are automatically applied to this part, so you usually don't need to deal with it unless you need to set the `display` property.
+/// - `header`: The header that wraps both the summary and the expand/collapse icon.
+/// - `summary`: The container that wraps the summary.
+/// - `icon`: The container that wraps the expand/collapse icons.
+/// - `content`: The details content.
+///
+/// # Methods
+///
+/// - `handleOpenChange`
+/// - `show`: Shows the details.
+/// - `hide`: Hides the details
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaDetails {
     /// Indicates whether or not the details is open. You can toggle this attribute to show and hide the details, or you
     /// can use the `show()` and `hide()` methods and this attribute will reflect the details' open state.
+    ///
+    /// Default: false.
     pub open: bool,
     /// The summary to show in the header. If you need to display HTML, use the `summary` slot instead.
-    pub summary: String,
+    pub summary: Option<String>,
     /// Groups related details elements. When one opens, others with the same name will close.
-    pub name: String,
+    pub name: Option<String>,
     /// Disables the details so it can't be toggled.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// The element's visual appearance.
-    pub appearance: WaDetailsAppearance,
+    ///
+    /// Default: "outlined".
+    pub appearance: Option<WaDetailsAppearance>,
     /// The location of the expand/collapse icon.
-    pub icon_placement: WaDetailsIconPlacement,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "end".
+    pub icon_placement: Option<WaDetailsIconPlacement>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// The details' summary. Alternatively, you can use the `summary` attribute.
     /// Markup that already carries slot="summary".
-    pub summary_slot: Option<String>,
+    pub summary_slot: Option<Html>,
     /// Optional expand icon to use instead of the default. Works best with `<wa-icon>`.
     /// Markup that already carries slot="expand-icon".
-    pub expand_icon: Option<String>,
+    pub expand_icon: Option<Html>,
     /// Optional collapse icon to use instead of the default. Works best with `<wa-icon>`.
     /// Markup that already carries slot="collapse-icon".
-    pub collapse_icon: Option<String>,
+    pub collapse_icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaDetails {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -7827,14 +12503,12 @@ impl core::fmt::Display for WaDetails {
         if self.open {
             f.write_str(" open")?;
         }
-        {
-            let value = &self.summary;
+        if let Some(value) = &self.summary {
             f.write_str(" summary=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -7842,46 +12516,64 @@ impl core::fmt::Display for WaDetails {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.icon_placement;
+        if let Some(value) = &self.icon_placement {
             f.write_str(" icon-placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.summary_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.expand_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.collapse_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-details>")
     }
@@ -8005,6 +12697,9 @@ impl WaDetails {
 /// Names of [`WaDetails`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDetailsPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Details,
     Header,
@@ -8012,6 +12707,7 @@ pub enum WaDetailsPart {
     Icon,
     Content,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaDetailsPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -8024,6 +12720,13 @@ impl WaDetailsPart {
             Self::Icon => "icon",
             Self::Content => "content",
         }
+    }
+}
+impl WaDetailsPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaDetails`].
@@ -8058,37 +12761,203 @@ impl WaDetailsState {
         }
     }
 }
+impl WaDetailsState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaDetails`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaDetailsStyle(String);
+impl WaDetailsStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--spacing`.
+    ///
+    /// The amount of space around and between the details' content. Expects a single value.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--show-duration`.
+    ///
+    /// The show duration to use when applying built-in animation classes.
+    ///
+    /// Default: `var(--wa-transition-normal)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn show_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--show-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--hide-duration`.
+    ///
+    /// The hide duration to use when applying built-in animation classes.
+    ///
+    /// Default: `var(--wa-transition-normal)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn hide_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--hide-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaDetailsStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaDetailsStyle> for Option<String> {
+    fn from(style: WaDetailsStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Dialogs appear above the page and require the user's immediate attention. Use them for confirmations, forms,
+/// or focused tasks that interrupt the main flow.
+///
+///
+///
+/// # Slots
+///
+/// - default: The dialog's main content.
+/// - `label`: The dialog's label. Alternatively, you can use the `label` attribute.
+/// - `header-actions`: Optional actions to add to the header. Works best with `<wa-button>`.
+/// - `footer`: The dialog's footer, usually one or more buttons representing various options.
+///
+/// # Events
+///
+/// - `wa-show`: Emitted when the dialog opens.
+/// - `wa-after-show`: Emitted after the dialog opens and all animations are complete.
+/// - `wa-hide`: Emitted when the dialog is requested to close. Calling `event.preventDefault()` will prevent the dialog from closing. You can inspect `event.detail.source` to see which element caused the dialog to close. If the source is the dialog element itself, the user has pressed [[Escape]] or the dialog has been closed programmatically. Avoid using this unless closing the dialog will result in destructive behavior such as data loss.
+/// - `wa-after-hide`: Emitted after the dialog closes and all animations are complete.
+///
+/// # CSS custom properties
+///
+/// - `--spacing`: The amount of space around and between the dialog's content.
+/// - `--width`: The preferred width of the dialog. Note that the dialog will shrink to accommodate smaller screens.
+/// - `--backdrop-filter`: A filter to apply to the backdrop behind the dialog.
+/// - `--show-duration`: The animation duration when showing the dialog.
+/// - `--hide-duration`: The animation duration when hiding the dialog.
+///
+/// # CSS parts
+///
+/// - `dialog`: The dialog's internal `<dialog>` element.
+/// - `header`: The dialog's header. This element wraps the title and header actions.
+/// - `header-actions`: Optional actions to add to the header. Works best with `<wa-button>`.
+/// - `title`: The dialog's title.
+/// - `close-button`: The close button, a `<wa-button>`.
+/// - `close-button__base`: The close button's exported `base` part.
+/// - `body`: The dialog's body.
+/// - `footer`: The dialog's footer.
+///
+/// # Methods
+///
+/// - `handleOpenChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaDialog {
     /// Indicates whether or not the dialog is open. Toggle this attribute to show and hide the dialog.
+    ///
+    /// Default: false.
     pub open: bool,
     /// The dialog's label as displayed in the header. You should always include a relevant label, as it is required for
     /// proper accessibility. If you need to display HTML, use the `label` slot instead. When `without-header` is set,
     /// only the attribute provides the dialog's accessible name.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// Disables the header. This will also remove the default close button.
+    ///
+    /// Default: false.
     pub without_header: bool,
     /// When enabled, the dialog will be closed when the user clicks outside of it.
+    ///
+    /// Default: false.
     pub light_dismiss: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `footer` element so the server-rendered markup
     /// includes the footer before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_footer: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `label` element so the server-rendered markup names
     /// the dialog before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_label: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// The dialog's label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Optional actions to add to the header. Works best with `<wa-button>`.
     /// Markup that already carries slot="header-actions".
-    pub header_actions: Option<String>,
+    pub header_actions: Option<Html>,
     /// The dialog's footer, usually one or more buttons representing various options.
     /// Markup that already carries slot="footer".
-    pub footer: Option<String>,
+    pub footer: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaDialog {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -8096,8 +12965,7 @@ impl core::fmt::Display for WaDialog {
         if self.open {
             f.write_str(" open")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -8114,34 +12982,54 @@ impl core::fmt::Display for WaDialog {
         if self.with_label {
             f.write_str(" with-label")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.header_actions {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.footer {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-dialog>")
     }
@@ -8283,6 +13171,13 @@ impl WaDialogPart {
         }
     }
 }
+impl WaDialogPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDialogCssVar {
@@ -8305,61 +13200,246 @@ impl WaDialogCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaDialog`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaDialogStyle(String);
+impl WaDialogStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--spacing`.
+    ///
+    /// The amount of space around and between the dialog's content.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--width`.
+    ///
+    /// The preferred width of the dialog. Note that the dialog will shrink to accommodate smaller screens.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--backdrop-filter`.
+    ///
+    /// A filter to apply to the backdrop behind the dialog.
+    ///
+    /// Default: `none`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn backdrop_filter(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--backdrop-filter: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--show-duration`.
+    ///
+    /// The animation duration when showing the dialog.
+    ///
+    /// Default: `var(--wa-transition-normal)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn show_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--show-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--hide-duration`.
+    ///
+    /// The animation duration when hiding the dialog.
+    ///
+    /// Default: `var(--wa-transition-normal)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn hide_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--hide-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaDialogStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaDialogStyle> for Option<String> {
+    fn from(style: WaDialogStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// Sets the divider's orientation.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaDividerOrientation {
     #[default]
     Horizontal,
     Vertical,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaDividerOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Horizontal => "horizontal",
             Self::Vertical => "vertical",
+            Self::Other(value) => value,
         }
     }
 }
 /// Where the label sits along the divider.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaDividerLabelPlacement {
     #[default]
     Start,
     Center,
     End,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaDividerLabelPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Start => "start",
             Self::Center => "center",
             Self::End => "end",
+            Self::Other(value) => value,
         }
     }
 }
+/// Dividers visually separate or group adjacent elements with a horizontal or vertical line. Use them to
+/// establish rhythm and hierarchy within menus, toolbars, and layouts.
+///
+///
+///
+/// # Slots
+///
+/// - default: An optional label to show in the center of the divider.
+///
+/// # CSS custom properties
+///
+/// - `--color`: The color of the divider.
+/// - `--width`: The width of the divider.
+/// - `--spacing`: The spacing of the divider.
+/// - `--label-spacing`: The amount of space between the label and the divider's lines.
+/// - `--label-offset`: The length of the line between the divider's edge and a label placed at the `start` or `end`.
+///
+/// # CSS parts
+///
+/// - `label`: The container that wraps the divider's label.
+///
+/// # Methods
+///
+/// - `handleVerticalChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaDivider {
     /// Sets the divider's orientation.
-    pub orientation: WaDividerOrientation,
+    ///
+    /// Default: "horizontal".
+    pub orientation: Option<WaDividerOrientation>,
     /// Only required for SSR. Set to `true` if you're slotting in a label so the server-rendered markup includes the
     /// label's layout before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_label: bool,
     /// Where the label sits along the divider.
-    pub label_placement: WaDividerLabelPlacement,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "center".
+    pub label_placement: Option<WaDividerLabelPlacement>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaDivider {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-divider")?;
-        {
-            let value = &self.orientation;
+        if let Some(value) = &self.orientation {
             f.write_str(" orientation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -8367,32 +13447,51 @@ impl core::fmt::Display for WaDivider {
         if self.with_label {
             f.write_str(" with-label")?;
         }
-        {
-            let value = &self.label_placement;
+        if let Some(value) = &self.label_placement {
             f.write_str(" label-placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-divider>")
     }
 }
@@ -8474,6 +13573,13 @@ impl WaDividerPart {
         }
     }
 }
+impl WaDividerPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaDivider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDividerCssVar {
@@ -8496,60 +13602,261 @@ impl WaDividerCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaDivider`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaDividerStyle(String);
+impl WaDividerStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--color`.
+    ///
+    /// The color of the divider.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--width`.
+    ///
+    /// The width of the divider.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--spacing`.
+    ///
+    /// The spacing of the divider.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--label-spacing`.
+    ///
+    /// The amount of space between the label and the divider's lines.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn label_spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--label-spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--label-offset`.
+    ///
+    /// The length of the line between the divider's edge and a label placed at the `start` or `end`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn label_offset(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--label-offset: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaDividerStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaDividerStyle> for Option<String> {
+    fn from(style: WaDividerStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The direction from which the drawer will open.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaDrawerPlacement {
     #[default]
     Top,
     End,
     Bottom,
     Start,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaDrawerPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::End => "end",
             Self::Bottom => "bottom",
             Self::Start => "start",
+            Self::Other(value) => value,
         }
     }
 }
+/// Drawers slide in from the edge of a container to expose additional options and information without
+/// navigating away. Useful for navigation menus, filters, and secondary content.
+///
+///
+///
+/// # Slots
+///
+/// - default: The drawer's main content.
+/// - `label`: The drawer's label. Alternatively, you can use the `label` attribute.
+/// - `header-actions`: Optional actions to add to the header. Works best with `<wa-button>`.
+/// - `footer`: The drawer's footer, usually one or more buttons representing various options.
+///
+/// # Events
+///
+/// - `wa-show`: Emitted when the drawer opens.
+/// - `wa-after-show`: Emitted after the drawer opens and all animations are complete.
+/// - `wa-hide`: Emitted when the drawer is requesting to close. Calling `event.preventDefault()` will prevent the drawer from closing. You can inspect `event.detail.source` to see which element caused the drawer to close. If the source is the drawer element itself, the user has pressed [[Escape]] or the drawer has been closed programmatically. Avoid using this unless closing the drawer will result in destructive behavior such as data loss.
+/// - `wa-after-hide`: Emitted after the drawer closes and all animations are complete.
+///
+/// # CSS custom properties
+///
+/// - `--spacing`: The amount of space around and between the drawer's content.
+/// - `--size`: The preferred size of the drawer. This will be applied to the drawer's width or height depending on its `placement`. Note that the drawer will shrink to accommodate smaller screens.
+/// - `--backdrop-filter`: A filter to apply to the backdrop behind the drawer.
+/// - `--show-duration`: The animation duration when showing the drawer.
+/// - `--hide-duration`: The animation duration when hiding the drawer.
+///
+/// # CSS parts
+///
+/// - `dialog`: The drawer's internal `<dialog>` element.
+/// - `header`: The drawer's header. This element wraps the title and header actions.
+/// - `header-actions`: Optional actions to add to the header. Works best with `<wa-button>`.
+/// - `title`: The drawer's title.
+/// - `close-button`: The close button, a `<wa-button>`.
+/// - `close-button__base`: The close button's exported `base` part.
+/// - `body`: The drawer's body.
+/// - `footer`: The drawer's footer.
+///
+/// # Methods
+///
+/// - `handleOpenChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaDrawer {
     /// Indicates whether or not the drawer is open. Toggle this attribute to show and hide the drawer.
+    ///
+    /// Default: false.
     pub open: bool,
     /// The drawer's label as displayed in the header. You should always include a relevant label, as it is required for
     /// proper accessibility. If you need to display HTML, use the `label` slot instead. When `without-header` is set,
     /// only the attribute provides the drawer's accessible name.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The direction from which the drawer will open.
-    pub placement: WaDrawerPlacement,
+    ///
+    /// Default: "end".
+    pub placement: Option<WaDrawerPlacement>,
     /// Disables the header. This will also remove the default close button.
+    ///
+    /// Default: false.
     pub without_header: bool,
     /// When enabled, the drawer will be closed when the user clicks outside of it.
+    ///
+    /// Default: false.
     pub light_dismiss: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `footer` element so the server-rendered markup
     /// includes the footer before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_footer: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `label` element so the server-rendered markup names
     /// the drawer before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_label: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// The drawer's label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Optional actions to add to the header. Works best with `<wa-button>`.
     /// Markup that already carries slot="header-actions".
-    pub header_actions: Option<String>,
+    pub header_actions: Option<Html>,
     /// The drawer's footer, usually one or more buttons representing various options.
     /// Markup that already carries slot="footer".
-    pub footer: Option<String>,
+    pub footer: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaDrawer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -8557,14 +13864,12 @@ impl core::fmt::Display for WaDrawer {
         if self.open {
             f.write_str(" open")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -8581,34 +13886,54 @@ impl core::fmt::Display for WaDrawer {
         if self.with_label {
             f.write_str(" with-label")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.header_actions {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.footer {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-drawer>")
     }
@@ -8755,6 +14080,13 @@ impl WaDrawerPart {
         }
     }
 }
+impl WaDrawerPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDrawerCssVar {
@@ -8777,116 +14109,314 @@ impl WaDrawerCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaDrawer`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaDrawerStyle(String);
+impl WaDrawerStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--spacing`.
+    ///
+    /// The amount of space around and between the drawer's content.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--size`.
+    ///
+    /// The preferred size of the drawer. This will be applied to the drawer's width or height depending on its `placement`. Note that the drawer will shrink to accommodate smaller screens.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--backdrop-filter`.
+    ///
+    /// A filter to apply to the backdrop behind the drawer.
+    ///
+    /// Default: `none`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn backdrop_filter(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--backdrop-filter: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--show-duration`.
+    ///
+    /// The animation duration when showing the drawer.
+    ///
+    /// Default: `var(--wa-transition-normal)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn show_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--show-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--hide-duration`.
+    ///
+    /// The animation duration when hiding the drawer.
+    ///
+    /// Default: `var(--wa-transition-normal)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn hide_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--hide-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaDrawerStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaDrawerStyle> for Option<String> {
+    fn from(style: WaDrawerStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The type of menu item to render.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaDropdownItemVariant {
     #[default]
     Danger,
     Default,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaDropdownItemVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Danger => "danger",
             Self::Default => "default",
+            Self::Other(value) => value,
         }
     }
 }
 /// Set to `checkbox` to make the item a checkbox.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaDropdownItemType {
     #[default]
     Normal,
     Checkbox,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaDropdownItemType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Normal => "normal",
             Self::Checkbox => "checkbox",
+            Self::Other(value) => value,
         }
     }
 }
 /// Tells the browser where to open the link. Only used when `href` is present.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaDropdownItemTarget {
     #[default]
     Blank,
     Parent,
     SelfValue,
     Top,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaDropdownItemTarget {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Blank => "_blank",
             Self::Parent => "_parent",
             Self::SelfValue => "_self",
             Self::Top => "_top",
+            Self::Other(value) => value,
         }
     }
 }
+/// Dropdown items represent selectable entries within a dropdown menu, including standard actions, checkable
+/// items, and submenu triggers.
+///
+///
+///
+/// # Slots
+///
+/// - default: The dropdown item's label.
+/// - `icon`: An optional icon to display before the label.
+/// - `details`: Additional content or details to display after the label.
+/// - `submenu`: Submenu items, typically `<wa-dropdown-item>` elements, to create a nested menu.
+///
+/// # Events
+///
+/// - `blur`: Emitted when the dropdown item loses focus.
+/// - `focus`: Emitted when the dropdown item gains focus.
+///
+/// # CSS parts
+///
+/// - `checkmark`: The checkmark icon (a `<wa-icon>` element) when the item is a checkbox.
+/// - `icon`: The container for the icon slot.
+/// - `label`: The container for the label slot.
+/// - `details`: The container for the details slot.
+/// - `submenu-icon`: The submenu indicator icon (a `<wa-icon>` element).
+/// - `submenu`: The submenu container.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `openSubmenu`: Opens the submenu.
+/// - `closeSubmenu`: Closes the submenu.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaDropdownItem {
     /// The type of menu item to render.
-    pub variant: WaDropdownItemVariant,
+    ///
+    /// Default: "default".
+    pub variant: Option<WaDropdownItemVariant>,
     /// An optional value for the menu item. This is useful for determining which item was selected when listening to the
     /// dropdown's `wa-select` event.
-    pub value: String,
+    pub value: Option<String>,
     /// Set to `checkbox` to make the item a checkbox.
-    pub r#type: WaDropdownItemType,
+    ///
+    /// Default: "normal".
+    pub r#type: Option<WaDropdownItemType>,
     /// Set to true to check the dropdown item. Only valid when `type` is `checkbox`.
+    ///
+    /// Default: false.
     pub checked: bool,
     /// Disables the dropdown item.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Whether the submenu is currently open.
+    ///
+    /// Default: false.
     pub submenu_open: bool,
     /// When set, selecting the item will navigate to this URL. The item remains a menu item for assistive devices, so
     /// make sure the label describes where the link goes. Ignored when the item has a submenu.
-    pub href: String,
+    pub href: Option<String>,
     /// Tells the browser where to open the link. Only used when `href` is present.
-    pub target: WaDropdownItemTarget,
+    pub target: Option<WaDropdownItemTarget>,
     /// When using `href`, this attribute will map to the underlying link's `rel` attribute.
-    pub rel: String,
+    pub rel: Option<String>,
     /// Tells the browser to download the linked file as this filename. Only used when `href` is present.
-    pub download: String,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub download: Option<String>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// An optional icon to display before the label.
     /// Markup that already carries slot="icon".
-    pub icon: Option<String>,
+    pub icon: Option<Html>,
     /// Additional content or details to display after the label.
     /// Markup that already carries slot="details".
-    pub details: Option<String>,
+    pub details: Option<Html>,
     /// Submenu items, typically `<wa-dropdown-item>` elements, to create a nested menu.
     /// Markup that already carries slot="submenu".
-    pub submenu: Option<String>,
+    pub submenu: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaDropdownItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-dropdown-item")?;
-        {
-            let value = &self.variant;
+        if let Some(value) = &self.variant {
             f.write_str(" variant=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -8900,58 +14430,74 @@ impl core::fmt::Display for WaDropdownItem {
         if self.submenu_open {
             f.write_str(" submenuOpen")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.rel;
+        if let Some(value) = &self.rel {
             f.write_str(" rel=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.download;
+        if let Some(value) = &self.download {
             f.write_str(" download=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.details {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.submenu {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-dropdown-item>")
     }
@@ -9075,6 +14621,13 @@ impl WaDropdownItemPart {
         }
     }
 }
+impl WaDropdownItemPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaDropdownItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDropdownItemState {
@@ -9099,8 +14652,16 @@ impl WaDropdownItemState {
         }
     }
 }
+impl WaDropdownItemState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
 /// The dropdown's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaDropdownSize {
     #[default]
     Xs,
@@ -9111,11 +14672,13 @@ pub enum WaDropdownSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaDropdownSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -9125,12 +14688,14 @@ impl WaDropdownSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
 /// The placement of the dropdown menu in reference to the trigger. The menu will shift to a more optimal location if
 /// the preferred placement doesn't have enough room.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaDropdownPlacement {
     #[default]
     Top,
@@ -9145,11 +14710,13 @@ pub enum WaDropdownPlacement {
     Left,
     LeftStart,
     LeftEnd,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaDropdownPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::TopStart => "top-start",
@@ -9163,29 +14730,93 @@ impl WaDropdownPlacement {
             Self::Left => "left",
             Self::LeftStart => "left-start",
             Self::LeftEnd => "left-end",
+            Self::Other(value) => value,
         }
     }
 }
+/// Dropdowns display a list of options triggered by a button or other element. They support keyboard
+/// navigation, submenus, and checkable items for building menus and context actions.
+///
+///
+///
+/// # Slots
+///
+/// - default: The dropdown's items, typically `<wa-dropdown-item>` elements.
+/// - `trigger`: The element that triggers the dropdown, such as a `<wa-button>` or `<button>`.
+///
+/// # Events
+///
+/// - `wa-show`: Emitted when the dropdown is about to show.
+/// - `wa-after-show`: Emitted after the dropdown has been shown.
+/// - `wa-hide`: Emitted when the dropdown is about to hide.
+/// - `wa-after-hide`: Emitted after the dropdown has been hidden.
+/// - `wa-select`: Emitted when an item in the dropdown is selected.
+///
+/// # CSS custom properties
+///
+/// - `--show-duration`: The duration of the show animation.
+/// - `--hide-duration`: The duration of the hide animation.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Style the host element instead.
+/// - `menu`: The dropdown menu container.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaDropdown {
     /// Opens or closes the dropdown.
+    ///
+    /// Default: false.
     pub open: bool,
     /// The dropdown's size.
-    pub size: WaDropdownSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaDropdownSize>,
     /// The placement of the dropdown menu in reference to the trigger. The menu will shift to a more optimal location if
     /// the preferred placement doesn't have enough room.
-    pub placement: WaDropdownPlacement,
+    ///
+    /// Default: "bottom-start".
+    pub placement: Option<WaDropdownPlacement>,
     /// The distance of the dropdown menu from its trigger.
-    pub distance: f64,
+    ///
+    /// Default: 0.
+    pub distance: Option<f64>,
     /// The offset of the dropdown menu along its trigger.
-    pub skidding: f64,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: 0.
+    pub skidding: Option<f64>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// The element that triggers the dropdown, such as a `<wa-button>` or `<button>`.
     /// Markup that already carries slot="trigger".
-    pub trigger: Option<String>,
+    pub trigger: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -9193,52 +14824,68 @@ impl core::fmt::Display for WaDropdown {
         if self.open {
             f.write_str(" open")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.distance;
+        if let Some(value) = &self.distance {
             f.write_str(" distance=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.skidding;
+        if let Some(value) = &self.skidding {
             f.write_str(" skidding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.trigger {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-dropdown>")
     }
@@ -9305,9 +14952,13 @@ impl WaDropdown {
 /// Names of [`WaDropdown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDropdownPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Menu,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaDropdownPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -9316,6 +14967,13 @@ impl WaDropdownPart {
             Self::Base => "base",
             Self::Menu => "menu",
         }
+    }
+}
+impl WaDropdownPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaDropdown`].
@@ -9334,93 +14992,206 @@ impl WaDropdownCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaDropdown`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaDropdownStyle(String);
+impl WaDropdownStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--show-duration`.
+    ///
+    /// The duration of the show animation.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn show_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--show-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--hide-duration`.
+    ///
+    /// The duration of the hide animation.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn hide_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--hide-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaDropdownStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaDropdownStyle> for Option<String> {
+    fn from(style: WaDropdownStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The type of unit to display.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaFormatBytesUnit {
     #[default]
     Byte,
     Bit,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaFormatBytesUnit {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Byte => "byte",
             Self::Bit => "bit",
+            Self::Other(value) => value,
         }
     }
 }
 /// Determines how to display the result, e.g. "100 bytes", "100 b", or "100b".
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaFormatBytesDisplay {
     #[default]
     Long,
     Short,
     Narrow,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaFormatBytesDisplay {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Long => "long",
             Self::Short => "short",
             Self::Narrow => "narrow",
+            Self::Other(value) => value,
         }
     }
 }
+/// Formats a number of bytes as a human-readable string with the appropriate unit, such as kB, MB, or GB.
+/// Supports both byte and bit units with configurable locale.
+///
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaFormatBytes {
     /// The number to format in bytes.
-    pub value: f64,
+    ///
+    /// Default: 0.
+    pub value: Option<f64>,
     /// The type of unit to display.
-    pub unit: WaFormatBytesUnit,
+    ///
+    /// Default: "byte".
+    pub unit: Option<WaFormatBytesUnit>,
     /// Determines how to display the result, e.g. "100 bytes", "100 b", or "100b".
-    pub display: WaFormatBytesDisplay,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    ///
+    /// Default: "short".
+    pub display: Option<WaFormatBytesDisplay>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaFormatBytes {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-format-bytes")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.unit;
+        if let Some(value) = &self.unit {
             f.write_str(" unit=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.display;
+        if let Some(value) = &self.display {
             f.write_str(" display=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</wa-format-bytes>")
     }
@@ -9441,62 +15212,75 @@ impl WaFormatBytes {
     ];
 }
 /// The format for displaying the weekday.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaFormatDateWeekday {
     #[default]
     Narrow,
     Short,
     Long,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaFormatDateWeekday {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Narrow => "narrow",
             Self::Short => "short",
             Self::Long => "long",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the era.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaFormatDateEra {
     #[default]
     Narrow,
     Short,
     Long,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaFormatDateEra {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Narrow => "narrow",
             Self::Short => "short",
             Self::Long => "long",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the year.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaFormatDateYear {
     #[default]
     Numeric,
     V2Digit,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaFormatDateYear {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Numeric => "numeric",
             Self::V2Digit => "2-digit",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the month.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaFormatDateMonth {
     #[default]
     Numeric,
@@ -9504,250 +15288,311 @@ pub enum WaFormatDateMonth {
     Narrow,
     Short,
     Long,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaFormatDateMonth {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Numeric => "numeric",
             Self::V2Digit => "2-digit",
             Self::Narrow => "narrow",
             Self::Short => "short",
             Self::Long => "long",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the day.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaFormatDateDay {
     #[default]
     Numeric,
     V2Digit,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaFormatDateDay {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Numeric => "numeric",
             Self::V2Digit => "2-digit",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the hour.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaFormatDateHour {
     #[default]
     Numeric,
     V2Digit,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaFormatDateHour {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Numeric => "numeric",
             Self::V2Digit => "2-digit",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the minute.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaFormatDateMinute {
     #[default]
     Numeric,
     V2Digit,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaFormatDateMinute {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Numeric => "numeric",
             Self::V2Digit => "2-digit",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the second.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaFormatDateSecond {
     #[default]
     Numeric,
     V2Digit,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaFormatDateSecond {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Numeric => "numeric",
             Self::V2Digit => "2-digit",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the time.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaFormatDateTimeZoneName {
     #[default]
     Short,
     Long,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaFormatDateTimeZoneName {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Short => "short",
             Self::Long => "long",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the hour.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaFormatDateHourFormat {
     #[default]
     Auto,
     V12,
     V24,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaFormatDateHourFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Auto => "auto",
             Self::V12 => "12",
             Self::V24 => "24",
+            Self::Other(value) => value,
         }
     }
 }
+/// Formats a date or time for display using the specified locale and options. Powered by the
+/// Intl.DateTimeFormat API for consistent, localized output.
+///
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaFormatDate {
     /// The date/time to format. If not set, the current date and time will be used. When passing a string, it's strongly
     /// recommended to use the ISO 8601 format to ensure timezones are handled correctly. To convert a date to this format
     /// in JavaScript, use [`date.toISOString()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString).
+    ///
+    /// Default: new Date().
     /// Not rendered: `Date` exists only in JS.
-    pub date: String,
+    pub date: Option<String>,
     /// The format for displaying the weekday.
-    pub weekday: WaFormatDateWeekday,
+    pub weekday: Option<WaFormatDateWeekday>,
     /// The format for displaying the era.
-    pub era: WaFormatDateEra,
+    pub era: Option<WaFormatDateEra>,
     /// The format for displaying the year.
-    pub year: WaFormatDateYear,
+    pub year: Option<WaFormatDateYear>,
     /// The format for displaying the month.
-    pub month: WaFormatDateMonth,
+    pub month: Option<WaFormatDateMonth>,
     /// The format for displaying the day.
-    pub day: WaFormatDateDay,
+    pub day: Option<WaFormatDateDay>,
     /// The format for displaying the hour.
-    pub hour: WaFormatDateHour,
+    pub hour: Option<WaFormatDateHour>,
     /// The format for displaying the minute.
-    pub minute: WaFormatDateMinute,
+    pub minute: Option<WaFormatDateMinute>,
     /// The format for displaying the second.
-    pub second: WaFormatDateSecond,
+    pub second: Option<WaFormatDateSecond>,
     /// The format for displaying the time.
-    pub time_zone_name: WaFormatDateTimeZoneName,
+    pub time_zone_name: Option<WaFormatDateTimeZoneName>,
     /// The time zone to express the time in.
-    pub time_zone: String,
+    pub time_zone: Option<String>,
     /// The format for displaying the hour.
-    pub hour_format: WaFormatDateHourFormat,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    ///
+    /// Default: "auto".
+    pub hour_format: Option<WaFormatDateHourFormat>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaFormatDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-format-date")?;
-        {
-            let value = &self.date;
+        if let Some(value) = &self.date {
             f.write_str(" date=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.weekday;
+        if let Some(value) = &self.weekday {
             f.write_str(" weekday=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.era;
+        if let Some(value) = &self.era {
             f.write_str(" era=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.year;
+        if let Some(value) = &self.year {
             f.write_str(" year=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.month;
+        if let Some(value) = &self.month {
             f.write_str(" month=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.day;
+        if let Some(value) = &self.day {
             f.write_str(" day=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hour;
+        if let Some(value) = &self.hour {
             f.write_str(" hour=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.minute;
+        if let Some(value) = &self.minute {
             f.write_str(" minute=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.second;
+        if let Some(value) = &self.second {
             f.write_str(" second=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.time_zone_name;
+        if let Some(value) = &self.time_zone_name {
             f.write_str(" time-zone-name=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.time_zone;
+        if let Some(value) = &self.time_zone {
             f.write_str(" time-zone=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hour_format;
+        if let Some(value) = &self.hour_format {
             f.write_str(" hour-format=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</wa-format-date>")
     }
@@ -9768,82 +15613,123 @@ impl WaFormatDate {
     ];
 }
 /// The formatting style to use.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaFormatNumberType {
     #[default]
     Currency,
     Decimal,
     Percent,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaFormatNumberType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Currency => "currency",
             Self::Decimal => "decimal",
             Self::Percent => "percent",
+            Self::Other(value) => value,
         }
     }
 }
 /// How to display the currency.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaFormatNumberCurrencyDisplay {
     #[default]
     Symbol,
     NarrowSymbol,
     Code,
     Name,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaFormatNumberCurrencyDisplay {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Symbol => "symbol",
             Self::NarrowSymbol => "narrowSymbol",
             Self::Code => "code",
             Self::Name => "name",
+            Self::Other(value) => value,
         }
     }
 }
+/// Formats a number for display using the specified locale and options, including currency, percent, and unit
+/// styles. Powered by the Intl.NumberFormat API.
+///
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaFormatNumber {
     /// The number to format.
-    pub value: f64,
+    ///
+    /// Default: 0.
+    pub value: Option<f64>,
     /// The formatting style to use.
-    pub r#type: WaFormatNumberType,
+    ///
+    /// Default: "decimal".
+    pub r#type: Option<WaFormatNumberType>,
     /// Turns off grouping separators.
+    ///
+    /// Default: false.
     pub without_grouping: bool,
     /// The [ISO 4217](https://en.wikipedia.org/wiki/ISO_4217) currency code to use when formatting.
-    pub currency: String,
+    ///
+    /// Default: "USD".
+    pub currency: Option<String>,
     /// How to display the currency.
-    pub currency_display: WaFormatNumberCurrencyDisplay,
+    ///
+    /// Default: "symbol".
+    pub currency_display: Option<WaFormatNumberCurrencyDisplay>,
     /// The minimum number of integer digits to use. Possible values are 1-21.
-    pub minimum_integer_digits: f64,
+    pub minimum_integer_digits: Option<f64>,
     /// The minimum number of fraction digits to use. Possible values are 0-100.
-    pub minimum_fraction_digits: f64,
+    pub minimum_fraction_digits: Option<f64>,
     /// The maximum number of fraction digits to use. Possible values are 0-100.
-    pub maximum_fraction_digits: f64,
+    pub maximum_fraction_digits: Option<f64>,
     /// The minimum number of significant digits to use. Possible values are 1-21.
-    pub minimum_significant_digits: f64,
+    pub minimum_significant_digits: Option<f64>,
     /// The maximum number of significant digits to use,. Possible values are 1-21.
-    pub maximum_significant_digits: f64,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub maximum_significant_digits: Option<f64>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaFormatNumber {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-format-number")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -9851,66 +15737,76 @@ impl core::fmt::Display for WaFormatNumber {
         if self.without_grouping {
             f.write_str(" without-grouping")?;
         }
-        {
-            let value = &self.currency;
+        if let Some(value) = &self.currency {
             f.write_str(" currency=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.currency_display;
+        if let Some(value) = &self.currency_display {
             f.write_str(" currency-display=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.minimum_integer_digits;
+        if let Some(value) = &self.minimum_integer_digits {
             f.write_str(" minimum-integer-digits=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.minimum_fraction_digits;
+        if let Some(value) = &self.minimum_fraction_digits {
             f.write_str(" minimum-fraction-digits=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.maximum_fraction_digits;
+        if let Some(value) = &self.maximum_fraction_digits {
             f.write_str(" maximum-fraction-digits=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.minimum_significant_digits;
+        if let Some(value) = &self.minimum_significant_digits {
             f.write_str(" minimum-significant-digits=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.maximum_significant_digits;
+        if let Some(value) = &self.maximum_significant_digits {
             f.write_str(" maximum-significant-digits=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</wa-format-number>")
     }
@@ -9931,24 +15827,41 @@ impl WaFormatNumber {
     ];
 }
 /// The fetch mode to use.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaIncludeMode {
     #[default]
     Cors,
     NoCors,
     SameOrigin,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaIncludeMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Cors => "cors",
             Self::NoCors => "no-cors",
             Self::SameOrigin => "same-origin",
+            Self::Other(value) => value,
         }
     }
 }
+/// Fetches an external HTML file and embeds its contents inline on the page. Useful for reusing shared markup
+/// like headers, footers, and partials across multiple pages.
+///
+///
+///
+/// # Events
+///
+/// - `wa-load`: Emitted when the included file is loaded.
+/// - `wa-include-error`: Emitted when the included file fails to load due to an error.
+///
+/// # Methods
+///
+/// - `handleSrcChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaInclude {
     /// The location of the content to include. This can be a URL to an HTML file, a same-page reference to an element's id
@@ -9956,27 +15869,51 @@ pub struct WaInclude {
     /// (e.g. `/partials.html#my-id`). When targeting an element by id, its content is cloned. If the target is a
     /// `<template>`, its child nodes are cloned. Be sure you trust the content you are including as it will be executed as
     /// code and can result in XSS attacks.
-    pub src: String,
+    pub src: Option<String>,
     /// The fetch mode to use.
-    pub mode: WaIncludeMode,
+    ///
+    /// Default: "cors".
+    pub mode: Option<WaIncludeMode>,
     /// Allows included scripts to be executed. Be sure you trust the content you are including as it will be executed as
     /// code and can result in XSS attacks.
+    ///
+    /// Default: false.
     pub allow_scripts: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaInclude {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-include")?;
-        {
-            let value = &self.src;
+        if let Some(value) = &self.src {
             f.write_str(" src=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.mode;
+        if let Some(value) = &self.mode {
             f.write_str(" mode=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -9984,24 +15921,41 @@ impl core::fmt::Display for WaInclude {
         if self.allow_scripts {
             f.write_str(" allow-scripts")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</wa-include>")
     }
@@ -10021,25 +15975,74 @@ impl WaInclude {
         },
     ];
 }
+/// Tracks immediate child elements and fires events as they move in and out of view. Useful for lazy loading,
+/// scroll-triggered animations, and viewport-aware interactions.
+///
+///
+///
+/// # Slots
+///
+/// - default: Elements to track. Only immediate children of the host are monitored.
+///
+/// # Events
+///
+/// - `wa-intersect`: Fired when a tracked element begins or ceases intersecting.
+///
+/// # Methods
+///
+/// - `handleDisabledChange`
+/// - `handleOptionsChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaIntersectionObserver {
     /// Element ID to define the viewport boundaries for tracked targets.
     pub root: Option<String>,
     /// Offset space around the root boundary. Accepts values like CSS margin syntax.
-    pub root_margin: String,
+    ///
+    /// Default: "0px".
+    pub root_margin: Option<String>,
     /// One or more space-separated values representing visibility percentages that trigger the observer callback.
-    pub threshold: String,
+    ///
+    /// Default: "0".
+    pub threshold: Option<String>,
     /// CSS class applied to elements during intersection. Automatically removed when elements leave
     /// the viewport, enabling pure CSS styling based on visibility state.
-    pub intersect_class: String,
+    ///
+    /// Default: "".
+    pub intersect_class: Option<String>,
     /// If enabled, observation ceases after initial intersection.
+    ///
+    /// Default: false.
     pub once: bool,
     /// Deactivates the intersection observer functionality.
+    ///
+    /// Default: false.
     pub disabled: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaIntersectionObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -10049,20 +16052,17 @@ impl core::fmt::Display for WaIntersectionObserver {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.root_margin;
+        if let Some(value) = &self.root_margin {
             f.write_str(" root-margin=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.threshold;
+        if let Some(value) = &self.threshold {
             f.write_str(" threshold=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.intersect_class;
+        if let Some(value) = &self.intersect_class {
             f.write_str(" intersect-class=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -10073,26 +16073,46 @@ impl core::fmt::Display for WaIntersectionObserver {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-intersection-observer>")
     }
 }
@@ -10121,7 +16141,8 @@ impl WaIntersectionObserver {
     ];
 }
 /// The known date's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaKnownDateSize {
     #[default]
     Xs,
@@ -10132,11 +16153,13 @@ pub enum WaKnownDateSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaKnownDateSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -10146,55 +16169,162 @@ impl WaKnownDateSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Known dates let users enter dates they already know - birthdays, expirations, document
+/// dates - through three separate day, month, and year fields shown in the locale's natural order.
+///
+///
+///
+/// # Slots
+///
+/// - `label`: The known date's group label. Alternatively, use the `label` attribute.
+/// - `hint`: Text that describes how to use the known date. Alternatively, use the `hint` attribute.
+///
+/// # Events
+///
+/// - `input`: Emitted as the user types in any field.
+/// - `change`: Emitted when the committed value transitions to a new ISO date.
+/// - `blur`: Emitted when the control loses focus.
+/// - `focus`: Emitted when the control gains focus.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS parts
+///
+/// - `form-control`: The form control's outer wrapper.
+/// - `form-control-label`: The wrapper inside the legend that styles the visible label text.
+/// - `form-control-input`: Alias on the fields row matching other form controls.
+/// - `hint`: The hint's wrapper.
+/// - `label`: Deprecated. Use the `form-control-label` part instead.
+/// - `base`: Deprecated. Use the `known-date` part instead.
+/// - `known-date`: The component's outer wrapper.
+/// - `fieldset`: The `<fieldset>` element grouping the three fields (or a `role="group"` div).
+/// - `legend`: The `<legend>` element (when a label is present).
+/// - `fields`: The flex row holding the three field blocks.
+/// - `field`: Each field block (label + input).
+/// - `field-day`: Added to the day field block.
+/// - `field-month`: Added to the month field block.
+/// - `field-year`: Added to the year field block.
+/// - `field-label`: The text label above each field's input.
+/// - `field-input`: The native `<input>` inside a field.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `focus`: Focuses the first empty field, or the first field when all are filled.
+/// - `blur`: Removes focus from the known date.
+/// - `formResetCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formDisabledCallback`
+/// - `setValue`
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaKnownDate {
     /// The name submitted with form data.
+    ///
+    /// Default: "".
     pub name: Option<String>,
     /// The default value used for form reset.
-    pub value: String,
+    pub value: Option<String>,
     /// Disables the known date.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Makes the known date required for form submission.
+    ///
+    /// Default: false.
     pub required: bool,
     /// Makes the fields non-editable.
+    ///
+    /// Default: false.
     pub readonly: bool,
     /// The known date's size.
-    pub size: WaKnownDateSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaKnownDateSize>,
     /// The known date's visual appearance.
-    pub appearance: WaKnownDateAppearance,
+    ///
+    /// Default: "outlined".
+    pub appearance: Option<WaKnownDateAppearance>,
     /// Draws pill-style fields with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
     /// The known date's label. If you need to display HTML, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The known date's hint. If you need to display HTML, use the `hint` slot instead.
-    pub hint: String,
+    ///
+    /// Default: "".
+    pub hint: Option<String>,
     /// Browser autofill family. When set to `bday`, the three fields receive `bday-day`, `bday-month`, and
     /// `bday-year` respectively. The field-agnostic directives `off` and `on` are applied to all three fields.
     /// Any other value is forwarded only to the year field.
-    pub autocomplete: String,
+    ///
+    /// Default: "".
+    pub autocomplete: Option<String>,
     /// Earliest selectable date as `YYYY-MM-DD`.
-    pub min: String,
+    ///
+    /// Default: "".
+    pub min: Option<String>,
     /// Latest selectable date as `YYYY-MM-DD`.
-    pub max: String,
+    ///
+    /// Default: "".
+    pub max: Option<String>,
     /// BCP-47 locale override. When empty, the inherited `lang` attribute is used.
-    pub locale: String,
+    ///
+    /// Default: "".
+    pub locale: Option<String>,
     /// Only required for SSR. Set to `true` if you're slotting in a `label` element.
+    ///
+    /// Default: false.
     pub with_label: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `hint` element.
+    ///
+    /// Default: false.
     pub with_hint: bool,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// The known date's group label. Alternatively, use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Text that describes how to use the known date. Alternatively, use the `hint` attribute.
     /// Markup that already carries slot="hint".
-    pub hint_slot: Option<String>,
+    pub hint_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaKnownDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -10204,8 +16334,7 @@ impl core::fmt::Display for WaKnownDate {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -10219,14 +16348,12 @@ impl core::fmt::Display for WaKnownDate {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -10234,38 +16361,32 @@ impl core::fmt::Display for WaKnownDate {
         if self.pill {
             f.write_str(" pill")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hint;
+        if let Some(value) = &self.hint {
             f.write_str(" hint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.autocomplete;
+        if let Some(value) = &self.autocomplete {
             f.write_str(" autocomplete=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.min;
+        if let Some(value) = &self.min {
             f.write_str(" min=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.locale;
+        if let Some(value) = &self.locale {
             f.write_str(" locale=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -10281,30 +16402,47 @@ impl core::fmt::Display for WaKnownDate {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.hint_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-known-date>")
     }
@@ -10512,7 +16650,13 @@ pub enum WaKnownDatePart {
     FormControlLabel,
     FormControlInput,
     Hint,
+    #[deprecated(
+        note = "Use the `form-control-label` part instead. This part will be removed in a future major version."
+    )]
     Label,
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     KnownDate,
     Fieldset,
@@ -10525,6 +16669,7 @@ pub enum WaKnownDatePart {
     FieldLabel,
     FieldInput,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaKnownDatePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -10549,6 +16694,13 @@ impl WaKnownDatePart {
         }
     }
 }
+impl WaKnownDatePart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaKnownDate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaKnownDateState {
@@ -10565,41 +16717,96 @@ impl WaKnownDateState {
         }
     }
 }
+impl WaKnownDateState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// Markdown elements render markdown content as HTML directly in the browser, making it easy to display
+/// user-generated content or documentation without a server-side build step.
+///
+///
+///
+/// # Methods
+///
+/// - `renderMarkdown`: Reads the script content, normalizes whitespace, parses markdown, and injects the result.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaMarkdown {
     /// The tab stop width used when converting leading tabs to spaces during whitespace normalization.
-    pub tab_size: f64,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    ///
+    /// Default: 4.
+    pub tab_size: Option<f64>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaMarkdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-markdown")?;
-        {
-            let value = &self.tab_size;
+        if let Some(value) = &self.tab_size {
             f.write_str(" tab-size=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</wa-markdown>")
     }
@@ -10624,31 +16831,79 @@ impl WaMarkdown {
         },
     ];
 }
+/// Mutation observers watch for changes to an element's DOM tree and emit an event when they occur. Provides a
+/// thin, declarative interface to the browser's MutationObserver API.
+///
+///
+///
+/// # Slots
+///
+/// - default: The content to watch for mutations.
+///
+/// # Events
+///
+/// - `wa-mutation`: Emitted when a mutation occurs.
+///
+/// # Methods
+///
+/// - `handleDisabledChange`
+/// - `handleChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaMutationObserver {
     /// Watches for changes to attributes. To watch only specific attributes, separate them by a space, e.g.
     /// `attr="class id title"`. To watch all attributes, use `*`.
-    pub attr: String,
+    pub attr: Option<String>,
     /// Indicates whether or not the attribute's previous value should be recorded when monitoring changes.
+    ///
+    /// Default: false.
     pub attr_old_value: bool,
     /// Watches for changes to the character data contained within the node.
+    ///
+    /// Default: false.
     pub char_data: bool,
     /// Indicates whether or not the previous value of the node's text should be recorded.
+    ///
+    /// Default: false.
     pub char_data_old_value: bool,
     /// Watches for the addition or removal of new child nodes.
+    ///
+    /// Default: false.
     pub child_list: bool,
     /// Disables the observer.
+    ///
+    /// Default: false.
     pub disabled: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaMutationObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-mutation-observer")?;
-        {
-            let value = &self.attr;
+        if let Some(value) = &self.attr {
             f.write_str(" attr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -10668,26 +16923,46 @@ impl core::fmt::Display for WaMutationObserver {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-mutation-observer>")
     }
 }
@@ -10716,7 +16991,8 @@ impl WaMutationObserver {
     ];
 }
 /// The input's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaNumberInputSize {
     #[default]
     Xs,
@@ -10727,11 +17003,13 @@ pub enum WaNumberInputSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaNumberInputSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -10741,25 +17019,30 @@ impl WaNumberInputSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
 /// The input's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaNumberInputAppearance {
     #[default]
     Filled,
     Outlined,
     FilledOutlined,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaNumberInputAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Filled => "filled",
             Self::Outlined => "outlined",
             Self::FilledOutlined => "filled-outlined",
+            Self::Other(value) => value,
         }
     }
 }
@@ -10785,7 +17068,8 @@ impl core::fmt::Display for WaNumberInputStep {
     }
 }
 /// Used to customize the label or icon of the Enter key on virtual keyboards.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaNumberInputEnterkeyhint {
     #[default]
     Enter,
@@ -10795,11 +17079,13 @@ pub enum WaNumberInputEnterkeyhint {
     Previous,
     Search,
     Send,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaNumberInputEnterkeyhint {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Enter => "enter",
             Self::Done => "done",
@@ -10808,105 +17094,216 @@ impl WaNumberInputEnterkeyhint {
             Self::Previous => "previous",
             Self::Search => "search",
             Self::Send => "send",
+            Self::Other(value) => value,
         }
     }
 }
 /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
 /// keyboard on supportive devices.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaNumberInputInputmode {
     #[default]
     Numeric,
     Decimal,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaNumberInputInputmode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Numeric => "numeric",
             Self::Decimal => "decimal",
+            Self::Other(value) => value,
         }
     }
 }
+/// Number inputs let users enter and edit numeric values, with optional stepper buttons for incrementing and
+/// decrementing. Use them for quantities, measurements, and other numeric form fields.
+///
+///
+///
+/// # Slots
+///
+/// - `label`: The input's label. Alternatively, you can use the `label` attribute.
+/// - `start`: An element, such as `<wa-icon>`, placed at the start of the input control.
+/// - `end`: An element, such as `<wa-icon>`, placed at the end of the input control (before steppers).
+/// - `increment-icon`: An icon to use in lieu of the default increment icon.
+/// - `decrement-icon`: An icon to use in lieu of the default decrement icon.
+/// - `hint`: Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
+///
+/// # Events
+///
+/// - `input`: Emitted when the control receives input.
+/// - `change`: Emitted when an alteration to the control's value is committed by the user.
+/// - `blur`: Emitted when the control loses focus.
+/// - `focus`: Emitted when the control gains focus.
+/// - `beforeinput`: Emitted before the value changes. Can be cancelled with `event.preventDefault()` to prevent the value from changing.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS parts
+///
+/// - `form-control-label`: The label.
+/// - `label`: Deprecated. Use the `form-control-label` part instead.
+/// - `hint`: The hint element.
+/// - `base`: Deprecated. Use the `number-input` part instead.
+/// - `number-input`: The component's outer wrapper.
+/// - `input`: The internal `<input>` control.
+/// - `start`: The container that wraps the `start` slot.
+/// - `end`: The container that wraps the `end` slot.
+/// - `stepper`: Both stepper buttons (for shared styling).
+/// - `stepper-increment`: The increment (+) button on the end side.
+/// - `stepper-decrement`: The decrement (-) button on the start side.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `handleStepChange`
+/// - `focus`: Sets focus on the input.
+/// - `blur`: Removes focus from the input.
+/// - `select`: Selects all the text in the input.
+/// - `stepUp`: Increments the value by the step amount.
+/// - `stepDown`: Decrements the value by the step amount.
+/// - `formResetCallback`
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formDisabledCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `setValue`
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaNumberInput {
-    pub title: String,
+    /// Default: "".
+    pub title: Option<String>,
     /// The default value of the form control. Primarily used for resetting the form control.
     pub value: Option<String>,
     /// The input's size.
-    pub size: WaNumberInputSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaNumberInputSize>,
     /// The input's visual appearance.
-    pub appearance: WaNumberInputAppearance,
+    ///
+    /// Default: "outlined".
+    pub appearance: Option<WaNumberInputAppearance>,
     /// Draws a pill-style input with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
     /// The input's label. If you need to display HTML, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The input's hint. If you need to display HTML, use the `hint` slot instead.
-    pub hint: String,
+    ///
+    /// Default: "".
+    pub hint: Option<String>,
     /// Placeholder text to show as a hint when the input is empty.
-    pub placeholder: String,
+    ///
+    /// Default: "".
+    pub placeholder: Option<String>,
     /// Makes the input readonly.
+    ///
+    /// Default: false.
     pub readonly: bool,
     /// Makes the input a required field.
+    ///
+    /// Default: false.
     pub required: bool,
     /// The input's minimum value.
-    pub min: f64,
+    pub min: Option<f64>,
     /// The input's maximum value.
-    pub max: f64,
+    pub max: Option<f64>,
     /// Specifies the granularity that the value must adhere to, or the special value `any` which means no stepping is
     /// implied, allowing any numeric value.
-    pub step: WaNumberInputStep,
+    ///
+    /// Default: 1.
+    pub step: Option<WaNumberInputStep>,
     /// Hides the increment/decrement stepper buttons.
+    ///
+    /// Default: false.
     pub without_steppers: bool,
     /// Specifies what permission the browser has to provide assistance in filling out form field values. Refer to
     /// [this page on MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/autocomplete) for available values.
-    pub autocomplete: String,
+    pub autocomplete: Option<String>,
     /// Indicates that the input should receive focus on page load.
     pub autofocus: bool,
     /// Used to customize the label or icon of the Enter key on virtual keyboards.
-    pub enterkeyhint: WaNumberInputEnterkeyhint,
+    pub enterkeyhint: Option<WaNumberInputEnterkeyhint>,
     /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
     /// keyboard on supportive devices.
-    pub inputmode: WaNumberInputInputmode,
+    ///
+    /// Default: "numeric".
+    pub inputmode: Option<WaNumberInputInputmode>,
     /// Only required for SSR. Set to `true` if you're slotting in a `label` element so the server-rendered markup
     /// includes the label before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_label: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `hint` element so the server-rendered markup
     /// includes the hint before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_hint: bool,
     /// The name of the input, submitted as a name/value pair with form data.
     pub name: Option<String>,
     /// Disables the form control.
+    ///
+    /// Default: false.
     pub disabled: bool,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// The input's label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// An element, such as `<wa-icon>`, placed at the start of the input control.
     /// Markup that already carries slot="start".
-    pub start: Option<String>,
+    pub start: Option<Html>,
     /// An element, such as `<wa-icon>`, placed at the end of the input control (before steppers).
     /// Markup that already carries slot="end".
-    pub end: Option<String>,
+    pub end: Option<Html>,
     /// An icon to use in lieu of the default increment icon.
     /// Markup that already carries slot="increment-icon".
-    pub increment_icon: Option<String>,
+    pub increment_icon: Option<Html>,
     /// An icon to use in lieu of the default decrement icon.
     /// Markup that already carries slot="decrement-icon".
-    pub decrement_icon: Option<String>,
+    pub decrement_icon: Option<Html>,
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
     /// Markup that already carries slot="hint".
-    pub hint_slot: Option<String>,
+    pub hint_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaNumberInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-number-input")?;
-        {
-            let value = &self.title;
+        if let Some(value) = &self.title {
             f.write_str(" title=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -10916,14 +17313,12 @@ impl core::fmt::Display for WaNumberInput {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -10931,20 +17326,17 @@ impl core::fmt::Display for WaNumberInput {
         if self.pill {
             f.write_str(" pill")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hint;
+        if let Some(value) = &self.hint {
             f.write_str(" hint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -10955,20 +17347,17 @@ impl core::fmt::Display for WaNumberInput {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.min;
+        if let Some(value) = &self.min {
             f.write_str(" min=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.step;
+        if let Some(value) = &self.step {
             f.write_str(" step=\"")?;
             write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
@@ -10976,8 +17365,7 @@ impl core::fmt::Display for WaNumberInput {
         if self.without_steppers {
             f.write_str(" without-steppers")?;
         }
-        {
-            let value = &self.autocomplete;
+        if let Some(value) = &self.autocomplete {
             f.write_str(" autocomplete=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -10985,14 +17373,12 @@ impl core::fmt::Display for WaNumberInput {
         if self.autofocus {
             f.write_str(" autofocus")?;
         }
-        {
-            let value = &self.enterkeyhint;
+        if let Some(value) = &self.enterkeyhint {
             f.write_str(" enterkeyhint=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.inputmode;
+        if let Some(value) = &self.inputmode {
             f.write_str(" inputmode=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -11016,42 +17402,58 @@ impl core::fmt::Display for WaNumberInput {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.start {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.end {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.increment_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.decrement_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.hint_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-number-input>")
     }
@@ -11232,8 +17634,14 @@ impl WaNumberInput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaNumberInputPart {
     FormControlLabel,
+    #[deprecated(
+        note = "Use the `form-control-label` part instead. This part will be removed in a future major version."
+    )]
     Label,
     Hint,
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     NumberInput,
     Input,
@@ -11243,6 +17651,7 @@ pub enum WaNumberInputPart {
     StepperIncrement,
     StepperDecrement,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaNumberInputPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -11262,6 +17671,13 @@ impl WaNumberInputPart {
         }
     }
 }
+impl WaNumberInputPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaNumberInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaNumberInputState {
@@ -11278,8 +17694,16 @@ impl WaNumberInputState {
         }
     }
 }
+impl WaNumberInputState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
 /// The tag's theme variant. Defaults to `neutral` if not within another element with a variant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTagVariant {
     #[default]
     Brand,
@@ -11287,43 +17711,51 @@ pub enum WaTagVariant {
     Success,
     Warning,
     Danger,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTagVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Brand => "brand",
             Self::Neutral => "neutral",
             Self::Success => "success",
             Self::Warning => "warning",
             Self::Danger => "danger",
+            Self::Other(value) => value,
         }
     }
 }
 /// The tag's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTagAppearance {
     #[default]
     Accent,
     Filled,
     Outlined,
     FilledOutlined,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTagAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Accent => "accent",
             Self::Filled => "filled",
             Self::Outlined => "outlined",
             Self::FilledOutlined => "filled-outlined",
+            Self::Other(value) => value,
         }
     }
 }
 /// The tag's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTagSize {
     #[default]
     Xs,
@@ -11334,11 +17766,13 @@ pub enum WaTagSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTagSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -11348,43 +17782,96 @@ impl WaTagSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Tags label, categorize, or represent selections with a compact visual marker. Use them for status
+/// indicators, filters, or removable chips.
+///
+///
+///
+/// # Slots
+///
+/// - default: The tag's content.
+///
+/// # Events
+///
+/// - `wa-remove`: Emitted when the remove button is activated.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Style the host element instead.
+/// - `content`: The tag's content.
+/// - `remove-button`: The tag's remove button, a `<wa-button>`.
+/// - `remove-button__base`: The remove button's exported `base` part.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaTag {
     /// The tag's theme variant. Defaults to `neutral` if not within another element with a variant.
-    pub variant: WaTagVariant,
+    ///
+    /// Default: "neutral".
+    pub variant: Option<WaTagVariant>,
     /// The tag's visual appearance.
-    pub appearance: WaTagAppearance,
+    ///
+    /// Default: "filled-outlined".
+    pub appearance: Option<WaTagAppearance>,
     /// The tag's size.
-    pub size: WaTagSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaTagSize>,
     /// Draws a pill-style tag with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
     /// Makes the tag removable and shows a remove button.
+    ///
+    /// Default: false.
     pub with_remove: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaTag {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tag")?;
-        {
-            let value = &self.variant;
+        if let Some(value) = &self.variant {
             f.write_str(" variant=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -11395,26 +17882,46 @@ impl core::fmt::Display for WaTag {
         if self.with_remove {
             f.write_str(" with-remove")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-tag>")
     }
 }
@@ -11464,11 +17971,15 @@ impl WaTag {
 /// Names of [`WaTag`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTagPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Content,
     RemoveButton,
     RemoveButtonBase,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTagPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -11481,8 +17992,16 @@ impl WaTagPart {
         }
     }
 }
+impl WaTagPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The select's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaSelectSize {
     #[default]
     Xs,
@@ -11493,11 +18012,13 @@ pub enum WaSelectSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaSelectSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -11507,110 +18028,251 @@ impl WaSelectSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
 /// The select's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaSelectAppearance {
     #[default]
     Filled,
     Outlined,
     FilledOutlined,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaSelectAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Filled => "filled",
             Self::Outlined => "outlined",
             Self::FilledOutlined => "filled-outlined",
+            Self::Other(value) => value,
         }
     }
 }
 /// The preferred placement of the select's menu. Note that the actual placement may vary as needed to keep the listbox
 /// inside of the viewport.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaSelectPlacement {
     #[default]
     Top,
     Bottom,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaSelectPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::Bottom => "bottom",
+            Self::Other(value) => value,
         }
     }
 }
+/// Selects let users choose one or more values from a dropdown list of predefined options. Use them in forms
+/// when a fixed set of choices needs to fit in limited space.
+///
+///
+///
+/// # Slots
+///
+/// - default: The listbox options. Must be `<wa-option>` elements. You can use `<wa-divider>` to group items visually.
+/// - `label`: The input's label. Alternatively, you can use the `label` attribute.
+/// - `start`: An element, such as `<wa-icon>`, placed at the start of the combobox.
+/// - `end`: An element, such as `<wa-icon>`, placed at the end of the combobox.
+/// - `clear-icon`: An icon to use in lieu of the default clear icon.
+/// - `expand-icon`: The icon to show when the control is expanded and collapsed. Rotates on open and close.
+/// - `hint`: Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
+///
+/// # Events
+///
+/// - `input`: Emitted when the control receives input.
+/// - `change`: Emitted when the control's value changes.
+/// - `focus`: Emitted when the control gains focus.
+/// - `blur`: Emitted when the control loses focus.
+/// - `wa-clear`: Emitted when the control's value is cleared.
+/// - `wa-show`: Emitted when the select's menu opens.
+/// - `wa-after-show`: Emitted after the select's menu opens and all animations are complete.
+/// - `wa-hide`: Emitted when the select's menu closes.
+/// - `wa-after-hide`: Emitted after the select's menu closes and all animations are complete.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS custom properties
+///
+/// - `--show-duration`: The duration of the show animation.
+/// - `--hide-duration`: The duration of the hide animation.
+/// - `--tag-max-size`: When using `multiple`, the max size of tags before their content is truncated.
+///
+/// # CSS parts
+///
+/// - `form-control`: The form control that wraps the label, input, and hint.
+/// - `form-control-label`: The label.
+/// - `label`: Deprecated. Use the `form-control-label` part instead.
+/// - `form-control-input`: The select's wrapper.
+/// - `hint`: The hint's wrapper.
+/// - `combobox`: The container the wraps the start, end, value, clear icon, and expand button.
+/// - `start`: The container that wraps the `start` slot.
+/// - `end`: The container that wraps the `end` slot.
+/// - `display-input`: The element that displays the selected option's label, an `<input>` element.
+/// - `listbox`: The listbox container where options are slotted.
+/// - `tags`: The container that houses option tags when `multiselect` is used.
+/// - `tag`: The individual tags that represent each multiselect option.
+/// - `tag__content`: The tag's content part.
+/// - `tag__remove-button`: The tag's remove button.
+/// - `tag__remove-button__base`: The tag's remove button base part.
+/// - `clear-button`: The clear button.
+/// - `expand-icon`: The container that wraps the expand icon.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `handleDefaultSlotChange`
+/// - `selectionChanged`
+/// - `handleDisabledChange`
+/// - `handleValueChange`
+/// - `handleOpenChange`
+/// - `show`: Shows the listbox.
+/// - `hide`: Hides the listbox.
+/// - `focus`: Sets focus on the control.
+/// - `blur`: Removes focus from the control.
+/// - `formResetCallback`
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formDisabledCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `setValue`
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaSelect {
     /// The name of the select, submitted as a name/value pair with form data.
+    ///
+    /// Default: "".
     pub name: Option<String>,
     /// The select's value. This will be a string for single select or an array for multi-select.
-    pub value: String,
+    pub value: Option<String>,
     /// The select's size.
-    pub size: WaSelectSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaSelectSize>,
     /// Placeholder text to show as a hint when the select is empty.
-    pub placeholder: String,
+    ///
+    /// Default: "".
+    pub placeholder: Option<String>,
     /// Allows more than one option to be selected.
+    ///
+    /// Default: false.
     pub multiple: bool,
     /// The maximum number of selected options to show when `multiple` is true. After the maximum, "+n" will be shown to
     /// indicate the number of additional items that are selected. Set to 0 to remove the limit.
-    pub max_options_visible: f64,
+    ///
+    /// Default: 3.
+    pub max_options_visible: Option<f64>,
     /// Disables the select control.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Adds a clear button when the select is not empty.
+    ///
+    /// Default: false.
     pub with_clear: bool,
     /// Indicates whether or not the select is open. You can toggle this attribute to show and hide the menu, or you can
     /// use the `show()` and `hide()` methods and this attribute will reflect the select's open state.
+    ///
+    /// Default: false.
     pub open: bool,
     /// The select's visual appearance.
-    pub appearance: WaSelectAppearance,
+    ///
+    /// Default: "outlined".
+    pub appearance: Option<WaSelectAppearance>,
     /// Draws a pill-style select with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
     /// The select's label. If you need to display HTML, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The preferred placement of the select's menu. Note that the actual placement may vary as needed to keep the listbox
     /// inside of the viewport.
-    pub placement: WaSelectPlacement,
+    ///
+    /// Default: "bottom".
+    pub placement: Option<WaSelectPlacement>,
     /// The select's hint. If you need to display HTML, use the `hint` slot instead.
-    pub hint: String,
+    ///
+    /// Default: "".
+    pub hint: Option<String>,
     /// Only required for SSR. Set to `true` if you're slotting in a `label` element so the server-rendered markup
     /// includes the label before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_label: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `hint` element so the server-rendered markup
     /// includes the hint before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_hint: bool,
     /// The select's required attribute.
+    ///
+    /// Default: false.
     pub required: bool,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// The input's label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// An element, such as `<wa-icon>`, placed at the start of the combobox.
     /// Markup that already carries slot="start".
-    pub start: Option<String>,
+    pub start: Option<Html>,
     /// An element, such as `<wa-icon>`, placed at the end of the combobox.
     /// Markup that already carries slot="end".
-    pub end: Option<String>,
+    pub end: Option<Html>,
     /// An icon to use in lieu of the default clear icon.
     /// Markup that already carries slot="clear-icon".
-    pub clear_icon: Option<String>,
+    pub clear_icon: Option<Html>,
     /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
     /// Markup that already carries slot="expand-icon".
-    pub expand_icon: Option<String>,
+    pub expand_icon: Option<Html>,
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
     /// Markup that already carries slot="hint".
-    pub hint_slot: Option<String>,
+    pub hint_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -11620,20 +18282,17 @@ impl core::fmt::Display for WaSelect {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -11641,8 +18300,7 @@ impl core::fmt::Display for WaSelect {
         if self.multiple {
             f.write_str(" multiple")?;
         }
-        {
-            let value = &self.max_options_visible;
+        if let Some(value) = &self.max_options_visible {
             f.write_str(" max-options-visible=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -11656,8 +18314,7 @@ impl core::fmt::Display for WaSelect {
         if self.open {
             f.write_str(" open")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -11665,20 +18322,17 @@ impl core::fmt::Display for WaSelect {
         if self.pill {
             f.write_str(" pill")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hint;
+        if let Some(value) = &self.hint {
             f.write_str(" hint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -11697,43 +18351,63 @@ impl core::fmt::Display for WaSelect {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.start {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.end {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.clear_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.expand_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.hint_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-select>")
     }
@@ -12005,6 +18679,9 @@ impl WaSelect {
 pub enum WaSelectPart {
     FormControl,
     FormControlLabel,
+    #[deprecated(
+        note = "Use the `form-control-label` part instead. This part will be removed in a future major version."
+    )]
     Label,
     FormControlInput,
     Hint,
@@ -12021,6 +18698,7 @@ pub enum WaSelectPart {
     ClearButton,
     ExpandIcon,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaSelectPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -12044,6 +18722,13 @@ impl WaSelectPart {
             Self::ClearButton => "clear-button",
             Self::ExpandIcon => "expand-icon",
         }
+    }
+}
+impl WaSelectPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaSelect`].
@@ -12078,35 +18763,180 @@ impl WaSelectState {
         }
     }
 }
+impl WaSelectState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaSelect`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaSelectStyle(String);
+impl WaSelectStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--show-duration`.
+    ///
+    /// The duration of the show animation.
+    ///
+    /// Default: `var(--wa-transition-fast)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn show_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--show-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--hide-duration`.
+    ///
+    /// The duration of the hide animation.
+    ///
+    /// Default: `var(--wa-transition-fast)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn hide_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--hide-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--tag-max-size`.
+    ///
+    /// When using `multiple`, the max size of tags before their content is truncated.
+    ///
+    /// Default: `10ch`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn tag_max_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--tag-max-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaSelectStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaSelectStyle> for Option<String> {
+    fn from(style: WaSelectStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Options represent the individual choices inside a select or similar form control. Each option holds a value
+/// and the label shown to the user.
+///
+///
+///
+/// # Slots
+///
+/// - default: The option's label.
+/// - `start`: An element, such as `<wa-icon>`, placed before the label.
+/// - `end`: An element, such as `<wa-icon>`, placed after the label.
+///
+/// # CSS custom properties
+///
+/// - `--current-text-color`: The text color of the current (highlighted) option, paired with `--wa-form-control-activated-color`.
+///
+/// # CSS parts
+///
+/// - `checked-icon`: The checked icon, a `<wa-icon>` element.
+/// - `label`: The option's label.
+/// - `start`: The container that wraps the `start` slot.
+/// - `end`: The container that wraps the `end` slot.
+///
+/// # Methods
+///
+/// - `syncDefaultSelected`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaOption {
     /// The option's value. When selected, the containing form control will receive this value. The value must be unique
     /// from other options in the same group. Values may not contain spaces, as spaces are used as delimiters when listing
     /// multiple values.
-    pub value: String,
+    ///
+    /// Default: "".
+    pub value: Option<String>,
     /// Draws the option in a disabled state, preventing selection.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Selects an option initially.
+    ///
+    /// Default: false.
     pub selected: bool,
     /// The option’s plain text label.
     /// Usually automatically generated, but can be useful to provide manually for cases involving complex content.
-    pub label: String,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub label: Option<String>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// An element, such as `<wa-icon>`, placed before the label.
     /// Markup that already carries slot="start".
-    pub start: Option<String>,
+    pub start: Option<Html>,
     /// An element, such as `<wa-icon>`, placed after the label.
     /// Markup that already carries slot="end".
-    pub end: Option<String>,
+    pub end: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaOption {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-option")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -12117,37 +18947,56 @@ impl core::fmt::Display for WaOption {
         if self.selected {
             f.write_str(" selected")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.start {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.end {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-option>")
     }
@@ -12271,6 +19120,13 @@ impl WaOptionPart {
         }
     }
 }
+impl WaOptionPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaOption`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaOptionCssVar {
@@ -12305,67 +19161,127 @@ impl WaOptionState {
         }
     }
 }
+impl WaOptionState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaOption`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaOptionStyle(String);
+impl WaOptionStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--current-text-color`.
+    ///
+    /// The text color of the current (highlighted) option, paired with `--wa-form-control-activated-color`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn current_text_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--current-text-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaOptionStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaOptionStyle> for Option<String> {
+    fn from(style: WaOptionStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// Visual appearance of the segments.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaOtpInputAppearance {
     #[default]
     Outlined,
     Filled,
     FilledOutlined,
     Contained,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaOtpInputAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Outlined => "outlined",
             Self::Filled => "filled",
             Self::FilledOutlined => "filled-outlined",
             Self::Contained => "contained",
+            Self::Other(value) => value,
         }
     }
 }
 /// Allowed character class.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaOtpInputType {
     #[default]
     Numeric,
     Alpha,
     Alphanumeric,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaOtpInputType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Numeric => "numeric",
             Self::Alpha => "alpha",
             Self::Alphanumeric => "alphanumeric",
+            Self::Other(value) => value,
         }
     }
 }
 /// Case transformation applied to entered characters.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaOtpInputCase {
     #[default]
     Preserve,
     Upper,
     Lower,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaOtpInputCase {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Preserve => "preserve",
             Self::Upper => "upper",
             Self::Lower => "lower",
+            Self::Other(value) => value,
         }
     }
 }
 /// The size of each segment.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaOtpInputSize {
     #[default]
     Xs,
@@ -12376,11 +19292,13 @@ pub enum WaOtpInputSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaOtpInputSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -12390,59 +19308,168 @@ impl WaOtpInputSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// OTP inputs collect one-time passcodes, PINs, and other fixed-length codes, one character per segment.
+/// Use them for SMS verification, two-factor authentication, and invite codes.
+///
+///
+///
+/// # Slots
+///
+/// - `label`: An optional label. Use this for labels that contain HTML. When `label` attribute is set it takes priority.
+/// - `hint`: Optional hint text. Use this for hints that contain HTML. When `hint` attribute is set it takes priority.
+///
+/// # Events
+///
+/// - `input`: Emitted when a character is entered or removed.
+/// - `change`: Emitted when the value changes and the field loses focus.
+/// - `focus`: Emitted when the control gains focus.
+/// - `blur`: Emitted when the control loses focus.
+/// - `wa-complete`: Emitted once when all segments are filled. Cancelable — call `preventDefault()` to stop `autosubmit` from submitting the form for this completion.
+/// - `wa-clear`: Emitted when the control's value is cleared.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS custom properties
+///
+/// - `--segment-size`: Width and height of each segment cell.
+/// - `--segment-gap`: Gap between segments (not used in `contained` appearance).
+/// - `--segment-border-radius`: Corner radius of each segment.
+/// - `--mask-char`: Character shown in place of entered values when `mask` is set, and as a hint in empty segments when `with-mask` is set.
+///
+/// # CSS parts
+///
+/// - `label`: The label element.
+/// - `hint`: The hint element.
+/// - `segments`: The wrapper around all segment cells and separators.
+/// - `segment`: An individual character segment cell.
+/// - `segment-literal`: Inert literal text between segment groups (e.g. space or dash).
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `formResetCallback`
+/// - `clear`: Clears the current value and returns focus to the field.
+/// - `focus`: Focuses the field.
+/// - `blur`: Removes focus from the field.
+/// - `select`: Selects all entered characters in the hidden input.
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formDisabledCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `setValue`
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaOtpInput {
     /// The default value. Used to restore the field on form reset. Reflects the `value` HTML attribute.
     pub value: Option<String>,
     /// Number of character segments to display. Overridden by `format` when set.
-    pub length: f64,
+    ///
+    /// Default: 6.
+    pub length: Option<f64>,
     /// Visual appearance of the segments.
-    pub appearance: WaOtpInputAppearance,
+    ///
+    /// Default: "outlined".
+    pub appearance: Option<WaOtpInputAppearance>,
     /// Allowed character class.
-    pub r#type: WaOtpInputType,
+    ///
+    /// Default: "numeric".
+    pub r#type: Option<WaOtpInputType>,
     /// When true, entered characters are displayed as `--mask-char` instead of their real value.
+    ///
+    /// Default: false.
     pub mask: bool,
     /// Case transformation applied to entered characters.
-    pub case: WaOtpInputCase,
+    ///
+    /// Default: "preserve".
+    pub case: Option<WaOtpInputCase>,
     /// The size of each segment.
-    pub size: WaOtpInputSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaOtpInputSize>,
     /// A label shown above the segments. Use the `label` slot for HTML content.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// Hint text shown below the segments. Use the `hint` slot for HTML content.
-    pub hint: String,
+    ///
+    /// Default: "".
+    pub hint: Option<String>,
     /// Segment format string using `#` as a segment placeholder and any other character as a literal separator.
     /// Setting `format` overrides `length` (the segment count is derived from the number of `#` characters).
-    pub format: String,
+    ///
+    /// Default: "".
+    pub format: Option<String>,
     /// The `autocomplete` attribute forwarded to the underlying input.
-    pub autocomplete: String,
+    ///
+    /// Default: "one-time-code".
+    pub autocomplete: Option<String>,
     /// Makes the field required. A partially-filled field is always invalid regardless of this attribute.
+    ///
+    /// Default: false.
     pub required: bool,
     /// Makes the field readonly — the value displays but cannot be edited by the user.
+    ///
+    /// Default: false.
     pub readonly: bool,
     /// When true, the form is submitted automatically once all segments are filled.
+    ///
+    /// Default: false.
     pub autosubmit: bool,
     /// Automatically focuses the field when the page loads.
+    ///
+    /// Default: false.
     pub autofocus: bool,
     /// When true, empty segments show `--mask-char` as a hint instead of appearing blank, similar to
     /// how a password field communicates its expected length before anything is typed.
+    ///
+    /// Default: false.
     pub with_mask: bool,
     /// The name of the input, submitted as a name/value pair with form data.
     pub name: Option<String>,
     /// Disables the form control.
+    ///
+    /// Default: false.
     pub disabled: bool,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// An optional label. Use this for labels that contain HTML. When `label` attribute is set it takes priority.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Optional hint text. Use this for hints that contain HTML. When `hint` attribute is set it takes priority.
     /// Markup that already carries slot="hint".
-    pub hint_slot: Option<String>,
+    pub hint_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaOtpInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -12452,20 +19479,17 @@ impl core::fmt::Display for WaOtpInput {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.length;
+        if let Some(value) = &self.length {
             f.write_str(" length=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -12473,38 +19497,32 @@ impl core::fmt::Display for WaOtpInput {
         if self.mask {
             f.write_str(" mask")?;
         }
-        {
-            let value = &self.case;
+        if let Some(value) = &self.case {
             f.write_str(" case=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hint;
+        if let Some(value) = &self.hint {
             f.write_str(" hint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.format;
+        if let Some(value) = &self.format {
             f.write_str(" format=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.autocomplete;
+        if let Some(value) = &self.autocomplete {
             f.write_str(" autocomplete=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -12537,30 +19555,47 @@ impl core::fmt::Display for WaOtpInput {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.hint_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-otp-input>")
     }
@@ -12763,6 +19798,13 @@ impl WaOtpInputPart {
         }
     }
 }
+impl WaOtpInputPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaOtpInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaOtpInputCssVar {
@@ -12805,117 +19847,333 @@ impl WaOtpInputState {
         }
     }
 }
+impl WaOtpInputState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaOtpInput`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaOtpInputStyle(String);
+impl WaOtpInputStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--segment-size`.
+    ///
+    /// Width and height of each segment cell.
+    ///
+    /// Default: `2.5em`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn segment_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--segment-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--segment-gap`.
+    ///
+    /// Gap between segments (not used in `contained` appearance).
+    ///
+    /// Default: `var(--wa-space-xs)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn segment_gap(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--segment-gap: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--segment-border-radius`.
+    ///
+    /// Corner radius of each segment.
+    ///
+    /// Default: `var(--wa-form-control-border-radius)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn segment_border_radius(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--segment-border-radius: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--mask-char`.
+    ///
+    /// Character shown in place of entered values when `mask` is set, and as a hint in empty segments when `with-mask` is set.
+    ///
+    /// Default: `'•'`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn mask_char(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--mask-char: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaOtpInputStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaOtpInputStyle> for Option<String> {
+    fn from(style: WaOtpInputStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The view is a reflection of the "mobileBreakpoint", when the page is larger than the `mobile-breakpoint` (768px by
 /// default), it is considered to be a "desktop" view. The view is merely a way to distinguish when to show/hide the
 /// navigation. You can use additional media queries to make other adjustments to content as necessary.
 /// The default is "desktop" because the "mobile navigation drawer" isn't accessible via SSR due to drawer requiring JS.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaPageView {
     #[default]
     Mobile,
     Desktop,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaPageView {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Mobile => "mobile",
             Self::Desktop => "desktop",
+            Self::Other(value) => value,
         }
     }
 }
 /// Where to place the navigation when in the mobile viewport.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaPageNavigationPlacement {
     #[default]
     Start,
     End,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaPageNavigationPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Start => "start",
             Self::End => "end",
+            Self::Other(value) => value,
         }
     }
 }
+/// Pages scaffold an entire application layout with header, navigation, sidebar, main content, aside, and
+/// footer regions. Use them to structure full pages with minimal markup and responsive behavior built in.
+///
+///
+///
+/// # Slots
+///
+/// - default: The page's main content.
+/// - `banner`: The banner that gets display above the header. The banner will not be shown if no content is provided.
+/// - `header`: The header to display at the top of the page. If a banner is present, the header will appear below the banner. The header will not be shown if there is no content.
+/// - `subheader`: A subheader to display below the `header`. This is a good place to put things like breadcrumbs.
+/// - `menu`: The left side of the page. If you slot an element in here, you will override the default `navigation` slot and will be handling navigation on your own. This also will not disable the fallback behavior of the navigation button. This section "sticks" to the top as the page scrolls.
+/// - `navigation-header`: The header for a navigation area. On mobile this will be the header for `<wa-drawer>`.
+/// - `navigation`: The main content to display in the navigation area. This is displayed on the left side of the page, if `menu` is not used. This section "sticks" to the top as the page scrolls.
+/// - `navigation-footer`: The footer for a navigation area. On mobile this will be the footer for `<wa-drawer>`.
+/// - `navigation-toggle`: Use this slot to slot in your own button + icon for toggling the navigation drawer. By default it is a `<wa-button>` + a 3 bars `<wa-icon>`
+/// - `navigation-toggle-icon`: Use this to slot in your own icon for toggling the navigation drawer. By default it is 3 bars `<wa-icon>`.
+/// - `main-header`: Header to display inline above the main content.
+/// - `main-footer`: Footer to display inline below the main content.
+/// - `aside`: Content to be shown on the right side of the page. Typically contains a table of contents, ads, etc. This section "sticks" to the top as the page scrolls.
+/// - `skip-to-content`: The "skip to content" slot. You can override this If you would like to override the `Skip to content` button and add additional "Skip to X", they can be inserted here.
+/// - `footer`: The content to display in the footer. This is always displayed underneath the viewport so will always make the page "scrollable".
+///
+/// # CSS custom properties
+///
+/// - `--menu-width`: The width of the page's "menu" section.
+/// - `--main-width`: The width of the page's "main" section.
+/// - `--aside-width`: The wide of the page's "aside" section.
+/// - `--banner-height`: The height of the banner. This gets calculated when the page initializes. If the height is known, you can set it here to prevent shifting when the page loads.
+/// - `--header-height`: The height of the header. This gets calculated when the page initializes. If the height is known, you can set it here to prevent shifting when the page loads.
+/// - `--subheader-height`: The height of the subheader. This gets calculated when the page initializes. If the height is known, you can set it here to prevent shifting when the page loads.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `page` part instead.
+/// - `page`: The component's outer wrapper.
+/// - `banner`: The banner to show above header.
+/// - `header`: The header, usually for top level navigation / branding.
+/// - `subheader`: Shown below the header, usually intended for things like breadcrumbs and other page level navigation.
+/// - `body`: The wrapper around menu, main, and aside.
+/// - `menu`: The left hand side of the page. Generally intended for navigation.
+/// - `navigation`: The `<nav>` that wraps the navigation slots on desktop viewports.
+/// - `navigation-desktop`: The `<nav>` for navigation on desktop viewports.
+/// - `navigation-header`: The header for a navigation area. On mobile this will be the header for `<wa-drawer>`.
+/// - `navigation-footer`: The footer for a navigation area. On mobile this will be the footer for `<wa-drawer>`.
+/// - `navigation-toggle`: The default `<wa-button>` that will toggle the `<wa-drawer>` for mobile viewports.
+/// - `navigation-toggle-icon`: The default `<wa-icon>` displayed inside of the navigation-toggle button.
+/// - `drawer`: The `<wa-drawer>` that contains the navigation on mobile viewports.
+/// - `main`: The wrapper around the main header, content, and footer.
+/// - `main-header`: The header above main content.
+/// - `main-content`: The main content.
+/// - `main-footer`: The footer below main content.
+/// - `aside`: The right hand side of the page. Used for things like table of contents, ads, etc.
+/// - `skip-to-content`: The "skip to content" link that lets keyboard users bypass navigation.
+/// - `footer`: The footer of the page. This is always below the initial viewport size.
+///
+/// # Methods
+///
+/// - `visiblePixelsInViewport`: https://stackoverflow.com/a/26831113
+/// - `showNavigation`: Shows the mobile navigation drawer
+/// - `hideNavigation`: Hides the mobile navigation drawer
+/// - `toggleNavigation`: Toggles the mobile navigation drawer
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaPage {
     /// The view is a reflection of the "mobileBreakpoint", when the page is larger than the `mobile-breakpoint` (768px by
     /// default), it is considered to be a "desktop" view. The view is merely a way to distinguish when to show/hide the
     /// navigation. You can use additional media queries to make other adjustments to content as necessary.
     /// The default is "desktop" because the "mobile navigation drawer" isn't accessible via SSR due to drawer requiring JS.
-    pub view: WaPageView,
+    ///
+    /// Default: "desktop".
+    pub view: Option<WaPageView>,
     /// Sets a `nonce` for the injected `<style>` tag used for handling media queries. The style tag will use `window.litNonce` if `nonce` isn't defined on `<wa-page>`
     pub nonce: Option<String>,
     /// Whether or not the navigation drawer is open. Note, the navigation drawer is only "open" on mobile views.
+    ///
+    /// Default: false.
     pub nav_open: bool,
     /// At what page width to hide the "navigation" slot and collapse into a hamburger button.
     /// Accepts both numbers (interpreted as px) and CSS lengths (e.g. `50em`), which are resolved based on the root element.
-    pub mobile_breakpoint: String,
+    ///
+    /// Default: "768px".
+    pub mobile_breakpoint: Option<String>,
     /// Where to place the navigation when in the mobile viewport.
-    pub navigation_placement: WaPageNavigationPlacement,
+    ///
+    /// Default: "start".
+    pub navigation_placement: Option<WaPageNavigationPlacement>,
     /// Determines whether or not to hide the default hamburger button. This will automatically flip to "true" if you add
     /// an element with `data-toggle-nav` anywhere in the element light DOM. Generally this will be set for you and you
     /// don't need to do anything, unless you're using SSR, in which case you should set this manually for initial page
     /// loads. If you set this yourself, automatic detection is skipped. This is useful when your toggle lives inside
     /// another component's shadow root, where it can't be detected.
+    ///
+    /// Default: false.
     pub disable_navigation_toggle: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// The banner that gets display above the header. The banner will not be shown if no content is provided.
     /// Markup that already carries slot="banner".
-    pub banner: Option<String>,
+    pub banner: Option<Html>,
     /// The header to display at the top of the page. If a banner is present, the header will appear below the banner. The header will not be shown if there is no content.
     /// Markup that already carries slot="header".
-    pub header: Option<String>,
+    pub header: Option<Html>,
     /// A subheader to display below the `header`. This is a good place to put things like breadcrumbs.
     /// Markup that already carries slot="subheader".
-    pub subheader: Option<String>,
+    pub subheader: Option<Html>,
     /// The left side of the page. If you slot an element in here, you will override the default `navigation` slot and will be handling navigation on your own. This also will not disable the fallback behavior of the navigation button. This section "sticks" to the top as the page scrolls.
     /// Markup that already carries slot="menu".
-    pub menu: Option<String>,
+    pub menu: Option<Html>,
     /// The header for a navigation area. On mobile this will be the header for `<wa-drawer>`.
     /// Markup that already carries slot="navigation-header".
-    pub navigation_header: Option<String>,
+    pub navigation_header: Option<Html>,
     /// The main content to display in the navigation area. This is displayed on the left side of the page, if `menu` is not used. This section "sticks" to the top as the page scrolls.
     /// Markup that already carries slot="navigation".
-    pub navigation: Option<String>,
+    pub navigation: Option<Html>,
     /// The footer for a navigation area. On mobile this will be the footer for `<wa-drawer>`.
     /// Markup that already carries slot="navigation-footer".
-    pub navigation_footer: Option<String>,
+    pub navigation_footer: Option<Html>,
     /// Use this slot to slot in your own button + icon for toggling the navigation drawer. By default it is a `<wa-button>` + a 3 bars `<wa-icon>`
     /// Markup that already carries slot="navigation-toggle".
-    pub navigation_toggle: Option<String>,
+    pub navigation_toggle: Option<Html>,
     /// Use this to slot in your own icon for toggling the navigation drawer. By default it is 3 bars `<wa-icon>`.
     /// Markup that already carries slot="navigation-toggle-icon".
-    pub navigation_toggle_icon: Option<String>,
+    pub navigation_toggle_icon: Option<Html>,
     /// Header to display inline above the main content.
     /// Markup that already carries slot="main-header".
-    pub main_header: Option<String>,
+    pub main_header: Option<Html>,
     /// Footer to display inline below the main content.
     /// Markup that already carries slot="main-footer".
-    pub main_footer: Option<String>,
+    pub main_footer: Option<Html>,
     /// Content to be shown on the right side of the page. Typically contains a table of contents, ads, etc. This section "sticks" to the top as the page scrolls.
     /// Markup that already carries slot="aside".
-    pub aside: Option<String>,
+    pub aside: Option<Html>,
     /// The "skip to content" slot. You can override this If you would like to override the `Skip to content` button and add additional "Skip to X", they can be inserted here.
     /// Markup that already carries slot="skip-to-content".
-    pub skip_to_content: Option<String>,
+    pub skip_to_content: Option<Html>,
     /// The content to display in the footer. This is always displayed underneath the viewport so will always make the page "scrollable".
     /// Markup that already carries slot="footer".
-    pub footer: Option<String>,
+    pub footer: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaPage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-page")?;
-        {
-            let value = &self.view;
+        if let Some(value) = &self.view {
             f.write_str(" view=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -12928,14 +20186,12 @@ impl core::fmt::Display for WaPage {
         if self.nav_open {
             f.write_str(" nav-open")?;
         }
-        {
-            let value = &self.mobile_breakpoint;
+        if let Some(value) = &self.mobile_breakpoint {
             f.write_str(" mobile-breakpoint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.navigation_placement;
+        if let Some(value) = &self.navigation_placement {
             f.write_str(" navigation-placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -12943,67 +20199,87 @@ impl core::fmt::Display for WaPage {
         if self.disable_navigation_toggle {
             f.write_str(" disable-navigation-toggle")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.banner {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.header {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.subheader {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.menu {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.navigation_header {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.navigation {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.navigation_footer {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.navigation_toggle {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.navigation_toggle_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.main_header {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.main_footer {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.aside {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.skip_to_content {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.footer {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-page>")
     }
@@ -13267,6 +20543,9 @@ impl WaPage {
 /// Names of [`WaPage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPagePart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Page,
     Banner,
@@ -13289,6 +20568,7 @@ pub enum WaPagePart {
     SkipToContent,
     Footer,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaPagePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -13318,6 +20598,13 @@ impl WaPagePart {
         }
     }
 }
+impl WaPagePart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaPage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPageCssVar {
@@ -13342,126 +20629,367 @@ impl WaPageCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaPage`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaPageStyle(String);
+impl WaPageStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--menu-width`.
+    ///
+    /// The width of the page's "menu" section.
+    ///
+    /// Default: `auto`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn menu_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--menu-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--main-width`.
+    ///
+    /// The width of the page's "main" section.
+    ///
+    /// Default: `1fr`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn main_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--main-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--aside-width`.
+    ///
+    /// The wide of the page's "aside" section.
+    ///
+    /// Default: `auto`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn aside_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--aside-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--banner-height`.
+    ///
+    /// The height of the banner. This gets calculated when the page initializes. If the height is known, you can set it here to prevent shifting when the page loads.
+    ///
+    /// Default: `0px`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn banner_height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--banner-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--header-height`.
+    ///
+    /// The height of the header. This gets calculated when the page initializes. If the height is known, you can set it here to prevent shifting when the page loads.
+    ///
+    /// Default: `0px`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn header_height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--header-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--subheader-height`.
+    ///
+    /// The height of the subheader. This gets calculated when the page initializes. If the height is known, you can set it here to prevent shifting when the page loads.
+    ///
+    /// Default: `0px`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn subheader_height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--subheader-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaPageStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaPageStyle> for Option<String> {
+    fn from(style: WaPageStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The pagination's layout. The default `standard` format shows the full page list with ellipses; `compact` collapses
 /// it into a short "1 of 5" label flanked by the previous and next buttons, useful in tight spaces like toolbars and
 /// cards.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaPaginationFormat {
     #[default]
     Standard,
     Compact,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaPaginationFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Standard => "standard",
             Self::Compact => "compact",
+            Self::Other(value) => value,
         }
     }
 }
 /// The pagination's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaPaginationAppearance {
     #[default]
     Outlined,
     Filled,
     Plain,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaPaginationAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Outlined => "outlined",
             Self::Filled => "filled",
             Self::Plain => "plain",
+            Self::Other(value) => value,
         }
     }
 }
+/// Pagination splits long lists of content into pages, letting users navigate between them.
+///
+///
+///
+/// # Slots
+///
+/// - `previous-icon`: An icon to use in lieu of the default previous icon.
+/// - `next-icon`: An icon to use in lieu of the default next icon.
+/// - `first-icon`: An icon to use in lieu of the default first icon.
+/// - `last-icon`: An icon to use in lieu of the default last icon.
+///
+/// # Events
+///
+/// - `wa-before-page-change`: Emitted when the page is about to change but before it does. Canceling this event with `event.preventDefault()` prevents the page from changing.
+/// - `wa-page-change`: Emitted after the page changes.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `pagination` part instead.
+/// - `pagination`: The component's outer wrapper, a `<nav>` element.
+/// - `button`: Every button or link, including page numbers and navigation controls.
+/// - `previous-button`: The previous button.
+/// - `next-button`: The next button.
+/// - `first-button`: The first button.
+/// - `last-button`: The last button.
+/// - `pages`: The list that wraps the page number items.
+/// - `page`: A page number button or link.
+/// - `page-current`: The current page number button or link.
+/// - `ellipsis`: An ellipsis for collapsed pages. Acts as a button that jumps several pages toward that side.
+/// - `summary`: The summary of items on the current page, shown with the `with-summary` attribute.
+/// - `label`: The "1 of 5" label shown between the navigation buttons in the `compact` layout.
+///
+/// # Methods
+///
+/// - `handleDisabledChange`
+/// - `handlePageBoundsChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaPagination {
     /// The total number of items to paginate.
-    pub total: f64,
+    ///
+    /// Default: 0.
+    pub total: Option<f64>,
     /// The number of items shown per page.
-    pub page_size: f64,
+    ///
+    /// Default: 10.
+    pub page_size: Option<f64>,
     /// The current page, starting at 1.
-    pub page: f64,
+    ///
+    /// Default: 1.
+    pub page: Option<f64>,
     /// The number of pages to show on each side of the current page.
-    pub sibling_count: f64,
+    ///
+    /// Default: 2.
+    pub sibling_count: Option<f64>,
     /// The number of pages to always show at the start and end.
-    pub boundary_count: f64,
+    ///
+    /// Default: 1.
+    pub boundary_count: Option<f64>,
     /// Hides the previous and next buttons.
+    ///
+    /// Default: false.
     pub without_nav: bool,
     /// Shows buttons that jump to the first and last pages.
+    ///
+    /// Default: false.
     pub with_edges: bool,
     /// Shows a summary of the items on the current page, e.g. "1–10 of 237".
+    ///
+    /// Default: false.
     pub with_summary: bool,
     /// The pagination's layout. The default `standard` format shows the full page list with ellipses; `compact` collapses
     /// it into a short "1 of 5" label flanked by the previous and next buttons, useful in tight spaces like toolbars and
     /// cards.
-    pub format: WaPaginationFormat,
+    ///
+    /// Default: "standard".
+    pub format: Option<WaPaginationFormat>,
     /// A URL template used to render page items as links instead of buttons. When set, items render as `<a>` elements for
     /// SSR, SEO, and no-JS support. Provide a string with `{page}` as a placeholder for the page number, e.g.
     /// `/products?page={page}`. In JavaScript, you can also assign a function that receives the page number and returns
     /// the URL, e.g. `el.hrefTemplate = page => \`/products?page=${page}\``.
+    ///
+    /// Default: "".
     /// Not rendered: `((page: number) => string)` exists only in JS.
-    pub href_template: String,
+    pub href_template: Option<String>,
     /// Renders nothing when there's only one page.
+    ///
+    /// Default: false.
     pub hide_single_page: bool,
     /// A label that describes the pagination to assistive devices. This won't be shown on the screen, but it will be
     /// announced by screen readers. Especially useful when more than one pagination control exists on the same page.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The pagination's visual appearance.
-    pub appearance: WaPaginationAppearance,
+    ///
+    /// Default: "outlined".
+    pub appearance: Option<WaPaginationAppearance>,
     /// Disables the pagination.
+    ///
+    /// Default: false.
     pub disabled: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// An icon to use in lieu of the default previous icon.
     /// Markup that already carries slot="previous-icon".
-    pub previous_icon: Option<String>,
+    pub previous_icon: Option<Html>,
     /// An icon to use in lieu of the default next icon.
     /// Markup that already carries slot="next-icon".
-    pub next_icon: Option<String>,
+    pub next_icon: Option<Html>,
     /// An icon to use in lieu of the default first icon.
     /// Markup that already carries slot="first-icon".
-    pub first_icon: Option<String>,
+    pub first_icon: Option<Html>,
     /// An icon to use in lieu of the default last icon.
     /// Markup that already carries slot="last-icon".
-    pub last_icon: Option<String>,
+    pub last_icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaPagination {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-pagination")?;
-        {
-            let value = &self.total;
+        if let Some(value) = &self.total {
             f.write_str(" total=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.page_size;
+        if let Some(value) = &self.page_size {
             f.write_str(" page-size=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.page;
+        if let Some(value) = &self.page {
             f.write_str(" page=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.sibling_count;
+        if let Some(value) = &self.sibling_count {
             f.write_str(" sibling-count=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.boundary_count;
+        if let Some(value) = &self.boundary_count {
             f.write_str(" boundary-count=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -13475,14 +21003,12 @@ impl core::fmt::Display for WaPagination {
         if self.with_summary {
             f.write_str(" with-summary")?;
         }
-        {
-            let value = &self.format;
+        if let Some(value) = &self.format {
             f.write_str(" format=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.href_template;
+        if let Some(value) = &self.href_template {
             f.write_str(" href-template=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -13490,14 +21016,12 @@ impl core::fmt::Display for WaPagination {
         if self.hide_single_page {
             f.write_str(" hide-single-page")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -13505,36 +21029,53 @@ impl core::fmt::Display for WaPagination {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.previous_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.next_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.first_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.last_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-pagination>")
     }
@@ -13645,6 +21186,9 @@ impl WaPagination {
 /// Names of [`WaPagination`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPaginationPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Pagination,
     Button,
@@ -13659,6 +21203,7 @@ pub enum WaPaginationPart {
     Summary,
     Label,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaPaginationPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -13680,6 +21225,13 @@ impl WaPaginationPart {
         }
     }
 }
+impl WaPaginationPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaPagination`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPaginationState {
@@ -13694,9 +21246,17 @@ impl WaPaginationState {
         }
     }
 }
+impl WaPaginationState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
 /// The preferred placement of the popover. Note that the actual placement may vary as needed to keep the popover
 /// inside of the viewport.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaPopoverPlacement {
     #[default]
     Top,
@@ -13711,11 +21271,13 @@ pub enum WaPopoverPlacement {
     Left,
     LeftStart,
     LeftEnd,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaPopoverPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::TopStart => "top-start",
@@ -13729,34 +21291,104 @@ impl WaPopoverPlacement {
             Self::Left => "left",
             Self::LeftStart => "left-start",
             Self::LeftEnd => "left-end",
+            Self::Other(value) => value,
         }
     }
 }
+/// Popovers display contextual content and interactive elements in a floating panel anchored to a trigger. Use
+/// them for rich tooltips, menus, or any content that appears on demand without navigating away.
+///
+///
+///
+/// # Slots
+///
+/// - default: The popover's content. Interactive elements such as buttons and links are supported.
+///
+/// # Events
+///
+/// - `wa-show`: Emitted when the popover begins to show. Canceling this event will stop the popover from showing.
+/// - `wa-after-show`: Emitted after the popover has shown and all animations are complete.
+/// - `wa-hide`: Emitted when the popover begins to hide. Canceling this event will stop the popover from hiding.
+/// - `wa-after-hide`: Emitted after the popover has hidden and all animations are complete.
+///
+/// # CSS custom properties
+///
+/// - `--arrow-size`: The size of the tiny arrow that points to the popover (set to zero to remove).
+/// - `--max-width`: The maximum width of the popover's body content.
+/// - `--show-duration`: The speed of the show animation.
+/// - `--hide-duration`: The speed of the hide animation.
+///
+/// # CSS parts
+///
+/// - `dialog`: The native dialog element that contains the popover content.
+/// - `body`: The popover's body where its content is rendered.
+/// - `popup`: The internal `<wa-popup>` element that positions the popover.
+/// - `popup__popup`: The popup's exported `popup` part. Use this to target the popover's popup container.
+/// - `popup__arrow`: The popup's exported `arrow` part. Use this to target the popover's arrow.
+///
+/// # Methods
+///
+/// - `handleOpenChange`
+/// - `handleForChange`
+/// - `handleOptionsChange`
+/// - `show`: Shows the popover.
+/// - `hide`: Hides the popover.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaPopover {
     /// The preferred placement of the popover. Note that the actual placement may vary as needed to keep the popover
     /// inside of the viewport.
-    pub placement: WaPopoverPlacement,
+    ///
+    /// Default: "top".
+    pub placement: Option<WaPopoverPlacement>,
     /// Shows or hides the popover.
+    ///
+    /// Default: false.
     pub open: bool,
     /// The distance in pixels from which to offset the popover away from its target.
-    pub distance: f64,
+    ///
+    /// Default: 8.
+    pub distance: Option<f64>,
     /// The distance in pixels from which to offset the popover along its target.
-    pub skidding: f64,
+    ///
+    /// Default: 0.
+    pub skidding: Option<f64>,
     /// The ID of the popover's anchor element. This must be an interactive/focusable element such as a button.
     pub r#for: Option<String>,
     /// Removes the arrow from the popover.
+    ///
+    /// Default: false.
     pub without_arrow: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaPopover {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-popover")?;
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -13764,14 +21396,12 @@ impl core::fmt::Display for WaPopover {
         if self.open {
             f.write_str(" open")?;
         }
-        {
-            let value = &self.distance;
+        if let Some(value) = &self.distance {
             f.write_str(" distance=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.skidding;
+        if let Some(value) = &self.skidding {
             f.write_str(" skidding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -13784,26 +21414,46 @@ impl core::fmt::Display for WaPopover {
         if self.without_arrow {
             f.write_str(" without-arrow")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-popover>")
     }
 }
@@ -13930,6 +21580,13 @@ impl WaPopoverPart {
         }
     }
 }
+impl WaPopoverPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaPopover`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPopoverCssVar {
@@ -13964,24 +21621,187 @@ impl WaPopoverState {
         }
     }
 }
+impl WaPopoverState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaPopover`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaPopoverStyle(String);
+impl WaPopoverStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--arrow-size`.
+    ///
+    /// The size of the tiny arrow that points to the popover (set to zero to remove).
+    ///
+    /// Default: `0.375rem`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn arrow_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--arrow-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--max-width`.
+    ///
+    /// The maximum width of the popover's body content.
+    ///
+    /// Default: `25rem`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn max_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--max-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--show-duration`.
+    ///
+    /// The speed of the show animation.
+    ///
+    /// Default: `var(--wa-transition-fast)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn show_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--show-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--hide-duration`.
+    ///
+    /// The speed of the hide animation.
+    ///
+    /// Default: `var(--wa-transition-fast)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn hide_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--hide-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaPopoverStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaPopoverStyle> for Option<String> {
+    fn from(style: WaPopoverStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Progress bars show how far along an ongoing operation is as a horizontal fill. Use them for file uploads,
+/// multi-step flows, or any task with measurable progress.
+///
+///
+///
+/// # Slots
+///
+/// - default: A label to show inside the progress indicator.
+///
+/// # CSS custom properties
+///
+/// - `--track-height`: The height of the track.
+/// - `--track-color`: The color of the track.
+/// - `--indicator-color`: The color of the indicator.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `progress-bar` part instead.
+/// - `progress-bar`: The component's outer wrapper.
+/// - `indicator`: The progress bar's indicator.
+/// - `label`: The progress bar's label.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaProgressBar {
     /// The current progress as a percentage, 0 to 100.
-    pub value: f64,
+    ///
+    /// Default: 0.
+    pub value: Option<f64>,
     /// When true, percentage is ignored, the label is hidden, and the progress bar is drawn in an indeterminate state.
+    ///
+    /// Default: false.
     pub indeterminate: bool,
     /// A custom label for assistive devices.
-    pub label: String,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaProgressBar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-progress-bar")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -13989,32 +21809,51 @@ impl core::fmt::Display for WaProgressBar {
         if self.indeterminate {
             f.write_str(" indeterminate")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-progress-bar>")
     }
 }
@@ -14085,11 +21924,15 @@ impl WaProgressBar {
 /// Names of [`WaProgressBar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaProgressBarPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     ProgressBar,
     Indicator,
     Label,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaProgressBarPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -14100,6 +21943,13 @@ impl WaProgressBarPart {
             Self::Indicator => "indicator",
             Self::Label => "label",
         }
+    }
+}
+impl WaProgressBarPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaProgressBar`].
@@ -14120,52 +21970,207 @@ impl WaProgressBarCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaProgressBar`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaProgressBarStyle(String);
+impl WaProgressBarStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--track-height`.
+    ///
+    /// The height of the track.
+    ///
+    /// Default: `1rem`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-color`.
+    ///
+    /// The color of the track.
+    ///
+    /// Default: `var(--wa-color-neutral-fill-normal)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indicator-color`.
+    ///
+    /// The color of the indicator.
+    ///
+    /// Default: `var(--wa-color-brand-fill-loud)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indicator_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indicator-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaProgressBarStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaProgressBarStyle> for Option<String> {
+    fn from(style: WaProgressBarStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Progress rings show how far along a determinate operation is using a circular indicator. Use them as a
+/// compact alternative to progress bars when horizontal space is limited.
+///
+///
+///
+/// # Slots
+///
+/// - default: A label to show inside the ring.
+///
+/// # CSS custom properties
+///
+/// - `--size`: The diameter of the progress ring (cannot be a percentage).
+/// - `--track-width`: The width of the track.
+/// - `--track-color`: The color of the track.
+/// - `--indicator-width`: The width of the indicator. Defaults to the track width.
+/// - `--indicator-color`: The color of the indicator.
+/// - `--indicator-transition-duration`: The duration of the indicator's transition when the value changes.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `progress-ring` part instead.
+/// - `progress-ring`: The component's outer wrapper.
+/// - `label`: The progress ring label.
+/// - `track`: The progress ring's track.
+/// - `indicator`: The progress ring's indicator.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaProgressRing {
     /// The current progress as a percentage, 0 to 100.
-    pub value: f64,
+    ///
+    /// Default: 0.
+    pub value: Option<f64>,
     /// A custom label for assistive devices.
-    pub label: String,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaProgressRing {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-progress-ring")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-progress-ring>")
     }
 }
@@ -14268,12 +22273,16 @@ impl WaProgressRing {
 /// Names of [`WaProgressRing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaProgressRingPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     ProgressRing,
     Label,
     Track,
     Indicator,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaProgressRingPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -14285,6 +22294,13 @@ impl WaProgressRingPart {
             Self::Track => "track",
             Self::Indicator => "indicator",
         }
+    }
+}
+impl WaProgressRingPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaProgressRing`].
@@ -14311,92 +22327,286 @@ impl WaProgressRingCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaProgressRing`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaProgressRingStyle(String);
+impl WaProgressRingStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--size`.
+    ///
+    /// The diameter of the progress ring (cannot be a percentage).
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-width`.
+    ///
+    /// The width of the track.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-color`.
+    ///
+    /// The color of the track.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indicator-width`.
+    ///
+    /// The width of the indicator. Defaults to the track width.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indicator_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indicator-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indicator-color`.
+    ///
+    /// The color of the indicator.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indicator_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indicator-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indicator-transition-duration`.
+    ///
+    /// The duration of the indicator's transition when the value changes.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indicator_transition_duration(
+        mut self,
+        value: impl ::core::fmt::Display,
+    ) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indicator-transition-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaProgressRingStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaProgressRingStyle> for Option<String> {
+    fn from(style: WaProgressRingStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The level of error correction to use. [Learn more](https://www.qrcode.com/en/about/error_correction.html)
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaQrCodeErrorCorrection {
     #[default]
     L,
     M,
     Q,
     H,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaQrCodeErrorCorrection {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::L => "L",
             Self::M => "M",
             Self::Q => "Q",
             Self::H => "H",
+            Self::Other(value) => value,
         }
     }
 }
+/// QR codes encode a URL or other short text into a scannable image, rendered client-side using the Canvas API.
+/// Use them to share links, contact info, or Wi-Fi credentials that visitors can scan with a phone.
+///
+///
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `qr-code` part instead.
+/// - `qr-code`: The component's outer wrapper.
+///
+/// # Methods
+///
+/// - `generate`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaQrCode {
     /// The QR code's value.
-    pub value: String,
+    ///
+    /// Default: "".
+    pub value: Option<String>,
     /// The label for assistive devices to announce. If unspecified, the value will be used instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The size of the QR code, in pixels.
-    pub size: f64,
+    ///
+    /// Default: 128.
+    pub size: Option<f64>,
     /// The fill color. This can be any valid CSS color, but not a CSS custom property.
-    pub fill: String,
+    ///
+    /// Default: "".
+    #[deprecated(note = "Use the `color` CSS property instead.")]
+    pub fill: Option<String>,
     /// The background color. This can be any valid CSS color or `transparent`. It cannot be a CSS custom property.
-    pub background: String,
+    ///
+    /// Default: "".
+    #[deprecated(
+        note = "Use the `background` or `background-color` CSS property on the host element instead."
+    )]
+    pub background: Option<String>,
     /// The edge radius of each module. Must be between 0 and 0.5.
-    pub radius: f64,
+    ///
+    /// Default: 0.
+    pub radius: Option<f64>,
     /// The level of error correction to use. [Learn more](https://www.qrcode.com/en/about/error_correction.html)
-    pub error_correction: WaQrCodeErrorCorrection,
+    ///
+    /// Default: "H".
+    pub error_correction: Option<WaQrCodeErrorCorrection>,
     pub image: Option<String>,
     pub image_background: Option<String>,
     pub image_coverage: Option<f64>,
     pub image_padding: Option<f64>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl core::fmt::Display for WaQrCode {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-qr-code")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.fill;
+        if let Some(value) = &self.fill {
             f.write_str(" fill=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.background;
+        if let Some(value) = &self.background {
             f.write_str(" background=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.radius;
+        if let Some(value) = &self.radius {
             f.write_str(" radius=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.error_correction;
+        if let Some(value) = &self.error_correction {
             f.write_str(" error-correction=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -14421,24 +22631,41 @@ impl core::fmt::Display for WaQrCode {
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</wa-qr-code>")
     }
@@ -14479,9 +22706,13 @@ impl WaQrCode {
 /// Names of [`WaQrCode`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaQrCodePart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     QrCode,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaQrCodePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -14492,26 +22723,38 @@ impl WaQrCodePart {
         }
     }
 }
+impl WaQrCodePart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The radio's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaRadioAppearance {
     #[default]
     Default,
     Button,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaRadioAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Default => "default",
             Self::Button => "button",
+            Self::Other(value) => value,
         }
     }
 }
 /// The radio's size. When used inside a radio group, the size will be determined by the radio group's size, which will
 /// override this attribute.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaRadioSize {
     #[default]
     Xs,
@@ -14522,11 +22765,13 @@ pub enum WaRadioSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaRadioSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -14536,45 +22781,109 @@ impl WaRadioSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Radios represent a single option within a mutually exclusive set. Use them inside a radio group when users
+/// must pick exactly one choice from a small list.
+///
+///
+///
+/// # Slots
+///
+/// - default: The radio's label.
+///
+/// # Events
+///
+/// - `blur`: Emitted when the control loses focus.
+/// - `focus`: Emitted when the control gains focus.
+///
+/// # CSS custom properties
+///
+/// - `--checked-icon-color`: The color of the checked icon.
+/// - `--checked-icon-scale`: The size of the checked icon relative to the radio.
+///
+/// # CSS parts
+///
+/// - `control`: The circular container that wraps the radio's checked state.
+/// - `checked-icon`: The checked icon.
+/// - `label`: The container that wraps the radio's label.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `setValue`
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formResetCallback`
+/// - `formDisabledCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaRadio {
     /// The radio's value. When selected, the radio group will receive this value.
-    pub value: String,
+    pub value: Option<String>,
     /// The radio's visual appearance.
-    pub appearance: WaRadioAppearance,
+    ///
+    /// Default: "default".
+    pub appearance: Option<WaRadioAppearance>,
     /// The radio's size. When used inside a radio group, the size will be determined by the radio group's size, which will
     /// override this attribute.
-    pub size: WaRadioSize,
+    pub size: Option<WaRadioSize>,
     /// Disables the radio.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// The name of the input, submitted as a name/value pair with form data.
     pub name: Option<String>,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaRadio {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-radio")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -14592,26 +22901,46 @@ impl core::fmt::Display for WaRadio {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-radio>")
     }
 }
@@ -14773,6 +23102,13 @@ impl WaRadioPart {
         }
     }
 }
+impl WaRadioPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaRadio`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRadioCssVar {
@@ -14805,25 +23141,97 @@ impl WaRadioState {
         }
     }
 }
+impl WaRadioState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaRadio`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaRadioStyle(String);
+impl WaRadioStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--checked-icon-color`.
+    ///
+    /// The color of the checked icon.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn checked_icon_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--checked-icon-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--checked-icon-scale`.
+    ///
+    /// The size of the checked icon relative to the radio.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn checked_icon_scale(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--checked-icon-scale: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaRadioStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaRadioStyle> for Option<String> {
+    fn from(style: WaRadioStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The orientation in which to show radio items.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaRadioGroupOrientation {
     #[default]
     Horizontal,
     Vertical,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaRadioGroupOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Horizontal => "horizontal",
             Self::Vertical => "vertical",
+            Self::Other(value) => value,
         }
     }
 }
 /// The radio group's size. When present, this size will be applied to all `<wa-radio>` items inside.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaRadioGroupSize {
     #[default]
     Xs,
@@ -14834,11 +23242,13 @@ pub enum WaRadioGroupSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaRadioGroupSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -14848,57 +23258,132 @@ impl WaRadioGroupSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Radio groups wrap a set of radios so they function as a single form control with one shared value. They
+/// handle keyboard navigation, labeling, and validation for the group as a whole.
+///
+///
+///
+/// # Slots
+///
+/// - default: The default slot where `<wa-radio>` elements are placed.
+/// - `label`: The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
+/// - `hint`: Text that describes how to use the radio group. Alternatively, you can use the `hint` attribute.
+///
+/// # Events
+///
+/// - `input`: Emitted when the radio group receives user input.
+/// - `change`: Emitted when the radio group's selected value changes.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS parts
+///
+/// - `form-control`: The form control that wraps the label, input, and hint.
+/// - `form-control-label`: The label.
+/// - `form-control-input`: The element that wraps the grouped radios, styled as a flex container by default.
+/// - `hint`: The hint's wrapper.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `formResetCallback`
+/// - `focus`: Sets focus on the radio group.
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formDisabledCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `setValue`
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaRadioGroup {
     /// The radio group's label. Required for proper accessibility. If you need to display HTML, use the `label` slot
     /// instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The radio groups's hint. If you need to display HTML, use the `hint` slot instead.
-    pub hint: String,
+    ///
+    /// Default: "".
+    pub hint: Option<String>,
     /// The name of the radio group, submitted as a name/value pair with form data.
     pub name: Option<String>,
     /// Disables the radio group and all child radios.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// The orientation in which to show radio items.
-    pub orientation: WaRadioGroupOrientation,
+    ///
+    /// Default: "vertical".
+    pub orientation: Option<WaRadioGroupOrientation>,
     /// The default value of the form control. Primarily used for resetting the form control.
     pub value: Option<String>,
     /// The radio group's size. When present, this size will be applied to all `<wa-radio>` items inside.
-    pub size: WaRadioGroupSize,
+    pub size: Option<WaRadioGroupSize>,
     /// Ensures a child radio is checked before allowing the containing form to submit.
+    ///
+    /// Default: false.
     pub required: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `label` element so the server-rendered markup
     /// includes the label before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_label: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `hint` element so the server-rendered markup
     /// includes the hint before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_hint: bool,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Text that describes how to use the radio group. Alternatively, you can use the `hint` attribute.
     /// Markup that already carries slot="hint".
-    pub hint_slot: Option<String>,
+    pub hint_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaRadioGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-radio-group")?;
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hint;
+        if let Some(value) = &self.hint {
             f.write_str(" hint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -14911,8 +23396,7 @@ impl core::fmt::Display for WaRadioGroup {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.orientation;
+        if let Some(value) = &self.orientation {
             f.write_str(" orientation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -14922,8 +23406,7 @@ impl core::fmt::Display for WaRadioGroup {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -14942,31 +23425,51 @@ impl core::fmt::Display for WaRadioGroup {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.hint_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-radio-group>")
     }
@@ -15117,27 +23620,39 @@ impl WaRadioGroupPart {
         }
     }
 }
+impl WaRadioGroupPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Selection strategy: `unique` (default), `random`, or `sequence`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaRandomContentMode {
     #[default]
     Random,
     Unique,
     Sequence,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaRandomContentMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Random => "random",
             Self::Unique => "unique",
             Self::Sequence => "sequence",
+            Self::Other(value) => value,
         }
     }
 }
 /// Entrance animation for newly shown children.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaRandomContentAnimation {
     #[default]
     None,
@@ -15146,11 +23661,13 @@ pub enum WaRandomContentAnimation {
     FadeDown,
     FadeLeft,
     FadeRight,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaRandomContentAnimation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::None => "none",
             Self::Fade => "fade",
@@ -15158,37 +23675,92 @@ impl WaRandomContentAnimation {
             Self::FadeDown => "fade-down",
             Self::FadeLeft => "fade-left",
             Self::FadeRight => "fade-right",
+            Self::Other(value) => value,
         }
     }
 }
+/// Selects one or more child elements at random and displays them, hiding the rest.
+///
+///
+///
+/// # Slots
+///
+/// - default: The pool of children to choose from. Only direct element children are eligible; unselected children are hidden with the `hidden` attribute.
+///
+/// # Events
+///
+/// - `wa-content-change`: Emitted whenever the displayed selection changes, including on first render, on `randomize()`, and on each autoplay tick.
+///
+/// # CSS custom properties
+///
+/// - `--animation-duration`: Duration of the entrance animation. Default is `300ms`.
+/// - `--animation-easing`: Easing function for the entrance animation. Default is `ease`.
+/// - `--animation-translate`: Translation distance for directional animations (`fade-up`, `fade-down`, `fade-left`, `fade-right`). Default is `0.5em`.
+///
+/// # Methods
+///
+/// - `handleAutoplayChange`
+/// - `handleModeChange`
+/// - `handleItemsChange`
+/// - `randomize`: Selects a new set of children using the current mode. Returns the elements now shown.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaRandomContent {
     /// Number of children to show simultaneously. Clamped to [1, childCount].
-    pub items: f64,
+    ///
+    /// Default: 1.
+    pub items: Option<f64>,
     /// Selection strategy: `unique` (default), `random`, or `sequence`.
-    pub mode: WaRandomContentMode,
+    ///
+    /// Default: "unique".
+    pub mode: Option<WaRandomContentMode>,
     /// Rotate the content automatically. Set the cadence with `autoplay-interval`.
+    ///
+    /// Default: false.
     pub autoplay: bool,
     /// Autoplay cadence in milliseconds.
-    pub autoplay_interval: f64,
+    ///
+    /// Default: 3000.
+    pub autoplay_interval: Option<f64>,
     /// Entrance animation for newly shown children.
-    pub animation: WaRandomContentAnimation,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "none".
+    pub animation: Option<WaRandomContentAnimation>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaRandomContent {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-random-content")?;
-        {
-            let value = &self.items;
+        if let Some(value) = &self.items {
             f.write_str(" items=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.mode;
+        if let Some(value) = &self.mode {
             f.write_str(" mode=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -15196,38 +23768,56 @@ impl core::fmt::Display for WaRandomContent {
         if self.autoplay {
             f.write_str(" autoplay")?;
         }
-        {
-            let value = &self.autoplay_interval;
+        if let Some(value) = &self.autoplay_interval {
             f.write_str(" autoplay-interval=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.animation;
+        if let Some(value) = &self.animation {
             f.write_str(" animation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-random-content>")
     }
 }
@@ -15294,8 +23884,89 @@ impl WaRandomContentCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaRandomContent`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaRandomContentStyle(String);
+impl WaRandomContentStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--animation-duration`.
+    ///
+    /// Duration of the entrance animation. Default is `300ms`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn animation_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--animation-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--animation-easing`.
+    ///
+    /// Easing function for the entrance animation. Default is `ease`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn animation_easing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--animation-easing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--animation-translate`.
+    ///
+    /// Translation distance for directional animations (`fade-up`, `fade-down`, `fade-left`, `fade-right`). Default is `0.5em`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn animation_translate(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--animation-translate: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaRandomContentStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaRandomContentStyle> for Option<String> {
+    fn from(style: WaRandomContentStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The component's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaRatingSize {
     #[default]
     Xs,
@@ -15306,11 +23977,13 @@ pub enum WaRatingSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaRatingSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -15320,48 +23993,126 @@ impl WaRatingSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Ratings display a numeric score as a row of selectable symbols, typically stars. Use them to capture quick
+/// feedback or show an average rating for a product or piece of content.
+///
+///
+///
+/// # Events
+///
+/// - `change`: Emitted when the rating's value changes.
+/// - `wa-hover`: Emitted when the user hovers over a value. The `phase` property indicates when hovering starts, moves to a new value, or ends. The `value` property tells what the rating's value would be if the user were to commit to the hovered value.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS custom properties
+///
+/// - `--symbol-color`: The inactive color for symbols.
+/// - `--symbol-color-active`: The active color for symbols.
+/// - `--symbol-spacing`: The spacing to use around symbols.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `rating` part instead.
+/// - `rating`: The component's outer wrapper.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `handleHoverValueChange`
+/// - `handleIsHoveringChange`
+/// - `formResetCallback`
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formDisabledCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `setValue`
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaRating {
-    pub role: String,
+    /// Default: "slider".
+    pub role: Option<String>,
     /// The name of the rating, submitted as a name/value pair with form data.
     pub name: Option<String>,
     /// A label that describes the rating to assistive devices.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The current rating.
-    pub value: f64,
+    ///
+    /// Default: 0.
+    pub value: Option<f64>,
     /// The default value of the form control. Used to reset the rating to its initial value.
-    pub default_value: f64,
+    ///
+    /// Default: 0.
+    pub default_value: Option<f64>,
     /// The highest rating to show.
-    pub max: f64,
+    ///
+    /// Default: 5.
+    pub max: Option<f64>,
     /// The precision at which the rating will increase and decrease. For example, to allow half-star ratings, set this
     /// attribute to `0.5`.
-    pub precision: f64,
+    ///
+    /// Default: 1.
+    pub precision: Option<f64>,
     /// Makes the rating readonly.
+    ///
+    /// Default: false.
     pub readonly: bool,
     /// Disables the rating.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Makes the rating a required field.
+    ///
+    /// Default: false.
     pub required: bool,
     /// A function that customizes the symbol to be rendered. The first and only argument is the rating's current value.
     /// The function should return a string containing trusted HTML of the symbol to render at the specified value. Works
     /// well with `<wa-icon>` elements.
     /// Manifest type: `(value: number, isSelected: boolean) => string`.
-    pub get_symbol: String,
+    pub get_symbol: Option<String>,
     /// The component's size.
-    pub size: WaRatingSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaRatingSize>,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaRating {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-rating")?;
-        {
-            let value = &self.role;
+        if let Some(value) = &self.role {
             f.write_str(" role=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -15371,32 +24122,27 @@ impl core::fmt::Display for WaRating {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.default_value;
+        if let Some(value) = &self.default_value {
             f.write_str(" default-value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.precision;
+        if let Some(value) = &self.precision {
             f.write_str(" precision=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -15410,14 +24156,12 @@ impl core::fmt::Display for WaRating {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.get_symbol;
+        if let Some(value) = &self.get_symbol {
             f.write_str(" getSymbol=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -15427,24 +24171,40 @@ impl core::fmt::Display for WaRating {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</wa-rating>")
     }
@@ -15566,9 +24326,13 @@ impl WaRating {
 /// Names of [`WaRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRatingPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Rating,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaRatingPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -15577,6 +24341,13 @@ impl WaRatingPart {
             Self::Base => "base",
             Self::Rating => "rating",
         }
+    }
+}
+impl WaRatingPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaRating`].
@@ -15597,78 +24368,196 @@ impl WaRatingCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaRating`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaRatingStyle(String);
+impl WaRatingStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--symbol-color`.
+    ///
+    /// The inactive color for symbols.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn symbol_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--symbol-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--symbol-color-active`.
+    ///
+    /// The active color for symbols.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn symbol_color_active(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--symbol-color-active: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--symbol-spacing`.
+    ///
+    /// The spacing to use around symbols.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn symbol_spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--symbol-spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaRatingStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaRatingStyle> for Option<String> {
+    fn from(style: WaRatingStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The formatting style to use.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaRelativeTimeFormat {
     #[default]
     Long,
     Short,
     Narrow,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaRelativeTimeFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Long => "long",
             Self::Short => "short",
             Self::Narrow => "narrow",
+            Self::Other(value) => value,
         }
     }
 }
 /// When `auto`, values such as "yesterday" and "tomorrow" will be shown when possible. When `always`, values such as
 /// "1 day ago" and "in 1 day" will be shown.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaRelativeTimeNumeric {
     #[default]
     Always,
     Auto,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaRelativeTimeNumeric {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Always => "always",
             Self::Auto => "auto",
+            Self::Other(value) => value,
         }
     }
 }
+/// Relative times display a date as a localized phrase relative to now, such as "3 hours ago" or "in 2 days".
+/// The phrase updates automatically as time passes and respects the user's locale.
+///
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaRelativeTime {
     /// The date from which to calculate time from. If not set, the current date and time will be used. When passing a
     /// string, it's strongly recommended to use the ISO 8601 format to ensure timezones are handled correctly. To convert
     /// a date to this format in JavaScript, use [`date.toISOString()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString).
+    ///
+    /// Default: new Date().
     /// Not rendered: `Date` exists only in JS.
-    pub date: String,
+    pub date: Option<String>,
     /// The formatting style to use.
-    pub format: WaRelativeTimeFormat,
+    ///
+    /// Default: "long".
+    pub format: Option<WaRelativeTimeFormat>,
     /// When `auto`, values such as "yesterday" and "tomorrow" will be shown when possible. When `always`, values such as
     /// "1 day ago" and "in 1 day" will be shown.
-    pub numeric: WaRelativeTimeNumeric,
+    ///
+    /// Default: "auto".
+    pub numeric: Option<WaRelativeTimeNumeric>,
     /// Keep the displayed value up to date as time passes.
+    ///
+    /// Default: false.
     pub sync: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaRelativeTime {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-relative-time")?;
-        {
-            let value = &self.date;
+        if let Some(value) = &self.date {
             f.write_str(" date=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.format;
+        if let Some(value) = &self.format {
             f.write_str(" format=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.numeric;
+        if let Some(value) = &self.numeric {
             f.write_str(" numeric=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -15676,24 +24565,41 @@ impl core::fmt::Display for WaRelativeTime {
         if self.sync {
             f.write_str(" sync")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</wa-relative-time>")
     }
@@ -15713,14 +24619,54 @@ impl WaRelativeTime {
         },
     ];
 }
+/// Resize observers watch their slotted elements for size changes and emit an event when they occur. Provides a
+/// thin, declarative interface to the browser's ResizeObserver API.
+///
+///
+///
+/// # Slots
+///
+/// - default: One or more elements to watch for resizing.
+///
+/// # Events
+///
+/// - `wa-resize`: Emitted when the element is resized.
+///
+/// # Methods
+///
+/// - `handleDisabledChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaResizeObserver {
     /// Disables the observer.
+    ///
+    /// Default: false.
     pub disabled: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaResizeObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -15728,26 +24674,46 @@ impl core::fmt::Display for WaResizeObserver {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-resize-observer>")
     }
 }
@@ -15776,40 +24742,90 @@ impl WaResizeObserver {
     ];
 }
 /// The scroller's orientation.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaScrollerOrientation {
     #[default]
     Horizontal,
     Vertical,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaScrollerOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Horizontal => "horizontal",
             Self::Vertical => "vertical",
+            Self::Other(value) => value,
         }
     }
 }
+/// Scrollers wrap overflowing content in an accessible container with visual cues that help users recognize and
+/// navigate scrollable regions.
+///
+///
+///
+/// # Slots
+///
+/// - default: The content to show inside the scroller.
+///
+/// # CSS custom properties
+///
+/// - `--shadow-color`: The base color of the shadow.
+/// - `--shadow-size`: The size of the shadow.
+///
+/// # CSS parts
+///
+/// - `content`: The container that wraps the slotted content.
+/// - `start-shadow`: The scroll shadow shown at the start edge when more content is available, unless `without-shadow` is set.
+/// - `end-shadow`: The scroll shadow shown at the end edge when more content is available, unless `without-shadow` is set.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaScroller {
     /// The scroller's orientation.
-    pub orientation: WaScrollerOrientation,
+    ///
+    /// Default: "horizontal".
+    pub orientation: Option<WaScrollerOrientation>,
     /// Removes the visible scrollbar.
+    ///
+    /// Default: false.
     pub without_scrollbar: bool,
     /// Removes the shadows.
+    ///
+    /// Default: false.
     pub without_shadow: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaScroller {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-scroller")?;
-        {
-            let value = &self.orientation;
+        if let Some(value) = &self.orientation {
             f.write_str(" orientation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -15820,26 +24836,46 @@ impl core::fmt::Display for WaScroller {
         if self.without_shadow {
             f.write_str(" without-shadow")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-scroller>")
     }
 }
@@ -15925,6 +24961,13 @@ impl WaScrollerPart {
         }
     }
 }
+impl WaScrollerPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaScroller`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaScrollerCssVar {
@@ -15941,60 +24984,181 @@ impl WaScrollerCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaScroller`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaScrollerStyle(String);
+impl WaScrollerStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--shadow-color`.
+    ///
+    /// The base color of the shadow.
+    ///
+    /// Default: `var(--wa-color-surface-default)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn shadow_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--shadow-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--shadow-size`.
+    ///
+    /// The size of the shadow.
+    ///
+    /// Default: `2rem`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn shadow_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--shadow-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaScrollerStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaScrollerStyle> for Option<String> {
+    fn from(style: WaScrollerStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// Determines which effect the skeleton will use.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaSkeletonEffect {
     #[default]
     Pulse,
     Sheen,
     None,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaSkeletonEffect {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Pulse => "pulse",
             Self::Sheen => "sheen",
             Self::None => "none",
+            Self::Other(value) => value,
         }
     }
 }
+/// Skeletons show placeholder shapes where content will appear once it finishes loading, reducing perceived
+/// wait time and preventing layout shift.
+///
+///
+///
+/// # CSS custom properties
+///
+/// - `--color`: The color of the skeleton.
+/// - `--sheen-color`: The sheen color when the skeleton is in its loading state.
+///
+/// # CSS parts
+///
+/// - `indicator`: The skeleton's indicator which is responsible for its color and animation.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaSkeleton {
     /// Determines which effect the skeleton will use.
-    pub effect: WaSkeletonEffect,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    ///
+    /// Default: "none".
+    pub effect: Option<WaSkeletonEffect>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaSkeleton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-skeleton")?;
-        {
-            let value = &self.effect;
+        if let Some(value) = &self.effect {
             f.write_str(" effect=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</wa-skeleton>")
     }
@@ -16052,6 +25216,13 @@ impl WaSkeletonPart {
         }
     }
 }
+impl WaSkeletonPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaSkeleton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSkeletonCssVar {
@@ -16068,25 +25239,90 @@ impl WaSkeletonCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaSkeleton`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaSkeletonStyle(String);
+impl WaSkeletonStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--color`.
+    ///
+    /// The color of the skeleton.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--sheen-color`.
+    ///
+    /// The sheen color when the skeleton is in its loading state.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn sheen_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--sheen-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaSkeletonStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaSkeletonStyle> for Option<String> {
+    fn from(style: WaSkeletonStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The orientation of the slider.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaSliderOrientation {
     #[default]
     Horizontal,
     Vertical,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaSliderOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Horizontal => "horizontal",
             Self::Vertical => "vertical",
+            Self::Other(value) => value,
         }
     }
 }
 /// The slider's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaSliderSize {
     #[default]
     Xs,
@@ -16097,11 +25333,13 @@ pub enum WaSliderSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaSliderSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -16111,104 +25349,227 @@ impl WaSliderSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
 /// The placement of the tooltip in reference to the slider's thumb.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaSliderTooltipPlacement {
     #[default]
     Top,
     Right,
     Bottom,
     Left,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaSliderTooltipPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::Right => "right",
             Self::Bottom => "bottom",
             Self::Left => "left",
+            Self::Other(value) => value,
         }
     }
 }
+/// Sliders let users choose a numeric value within a defined range by dragging a thumb along a track.
+///
 /// <wa-slider>
+///
+/// # Slots
+///
+/// - `label`: The slider label. Alternatively, you can use the `label` attribute.
+/// - `hint`: Text that describes how to use the input. Alternatively, you can use the `hint` attribute. instead.
+/// - `reference`: One or more reference labels to show visually below the slider.
+///
+/// # Events
+///
+/// - `change`: Emitted when an alteration to the control's value is committed by the user.
+/// - `blur`: Emitted when the control loses focus.
+/// - `focus`: Emitted when the control gains focus.
+/// - `input`: Emitted when the control receives input.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS custom properties
+///
+/// - `--track-size`: The height or width of the slider's track.
+/// - `--marker-width`: The width of each individual marker.
+/// - `--marker-height`: The height of each individual marker.
+/// - `--thumb-width`: The width of the thumb.
+/// - `--thumb-height`: The height of the thumb.
+///
+/// # CSS parts
+///
+/// - `label`: The element that contains the sliders's label.
+/// - `hint`: The element that contains the slider's description.
+/// - `slider`: The focusable element with `role="slider"`. Contains the track and reference slot.
+/// - `track`: The slider's track.
+/// - `indicator`: The colored indicator that shows from the start of the slider to the current value.
+/// - `markers`: The container that holds all the markers when `with-markers` is used.
+/// - `marker`: The individual markers that are shown when `with-markers` is used.
+/// - `references`: The container that holds references that get slotted in.
+/// - `thumb`: The slider's thumb.
+/// - `thumb-min`: The min value thumb in a range slider.
+/// - `thumb-max`: The max value thumb in a range slider.
+/// - `tooltip`: The tooltip, a `<wa-tooltip>` element.
+/// - `tooltip__tooltip`: The tooltip's `tooltip` part.
+/// - `tooltip__body`: The tooltip's `body` part.
+/// - `tooltip__arrow`: The tooltip's `arrow` part.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `focus`: Sets focus to the slider.
+/// - `blur`: Removes focus from the slider.
+/// - `stepDown`: Decreases the slider's value by `step`. This is a programmatic change, so `input` and `change` events will not be
+/// - `stepUp`: Increases the slider's value by `step`. This is a programmatic change, so `input` and `change` events will not be
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formResetCallback`
+/// - `formDisabledCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `setValue`
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaSlider {
     /// The slider's label. If you need to provide HTML in the label, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The slider hint. If you need to display HTML, use the hint slot instead.
-    pub hint: String,
+    ///
+    /// Default: "".
+    pub hint: Option<String>,
     /// The name of the slider. This will be submitted with the form as a name/value pair.
     pub name: Option<String>,
     /// The minimum value of a range selection. Used only when range attribute is set.
-    pub min_value: f64,
+    ///
+    /// Default: 0.
+    pub min_value: Option<f64>,
     /// The maximum value of a range selection. Used only when range attribute is set.
-    pub max_value: f64,
+    ///
+    /// Default: 50.
+    pub max_value: Option<f64>,
     /// The default value of the form control. Primarily used for resetting the form control.
-    pub value: f64,
+    pub value: Option<f64>,
     /// Converts the slider to a range slider with two thumbs.
+    ///
+    /// Default: false.
     pub range: bool,
     /// Disables the slider.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Makes the slider a read-only field.
+    ///
+    /// Default: false.
     pub readonly: bool,
     /// The orientation of the slider.
-    pub orientation: WaSliderOrientation,
+    ///
+    /// Default: "horizontal".
+    pub orientation: Option<WaSliderOrientation>,
     /// The slider's size.
-    pub size: WaSliderSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaSliderSize>,
     /// The starting value from which to draw the slider's fill, which is based on its current value.
-    pub indicator_offset: f64,
+    pub indicator_offset: Option<f64>,
     /// The minimum value allowed.
-    pub min: f64,
+    ///
+    /// Default: 0.
+    pub min: Option<f64>,
     /// The maximum value allowed.
-    pub max: f64,
+    ///
+    /// Default: 100.
+    pub max: Option<f64>,
     /// The granularity the value must adhere to when incrementing and decrementing.
-    pub step: f64,
+    ///
+    /// Default: 1.
+    pub step: Option<f64>,
     /// Tells the browser to focus the slider when the page loads or a dialog is shown.
     pub autofocus: bool,
     /// The distance of the tooltip from the slider's thumb.
-    pub tooltip_distance: f64,
+    ///
+    /// Default: 8.
+    pub tooltip_distance: Option<f64>,
     /// The placement of the tooltip in reference to the slider's thumb.
-    pub tooltip_placement: WaSliderTooltipPlacement,
+    ///
+    /// Default: "top".
+    pub tooltip_placement: Option<WaSliderTooltipPlacement>,
     /// Draws markers at each step along the slider.
+    ///
+    /// Default: false.
     pub with_markers: bool,
     /// Draws a tooltip above the thumb when the control has focus or is dragged.
+    ///
+    /// Default: false.
     pub with_tooltip: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `label` element so the server-rendered markup
     /// includes the label before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_label: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `hint` element so the server-rendered markup
     /// includes the hint before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_hint: bool,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// The slider label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute. instead.
     /// Markup that already carries slot="hint".
-    pub hint_slot: Option<String>,
+    pub hint_slot: Option<Html>,
     /// One or more reference labels to show visually below the slider.
     /// Markup that already carries slot="reference".
-    pub reference: Option<String>,
+    pub reference: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaSlider {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-slider")?;
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hint;
+        if let Some(value) = &self.hint {
             f.write_str(" hint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -16218,20 +25579,17 @@ impl core::fmt::Display for WaSlider {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.min_value;
+        if let Some(value) = &self.min_value {
             f.write_str(" min-value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max_value;
+        if let Some(value) = &self.max_value {
             f.write_str(" max-value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -16245,38 +25603,32 @@ impl core::fmt::Display for WaSlider {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.orientation;
+        if let Some(value) = &self.orientation {
             f.write_str(" orientation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.indicator_offset;
+        if let Some(value) = &self.indicator_offset {
             f.write_str(" indicator-offset=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.min;
+        if let Some(value) = &self.min {
             f.write_str(" min=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.step;
+        if let Some(value) = &self.step {
             f.write_str(" step=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -16284,14 +25636,12 @@ impl core::fmt::Display for WaSlider {
         if self.autofocus {
             f.write_str(" autofocus")?;
         }
-        {
-            let value = &self.tooltip_distance;
+        if let Some(value) = &self.tooltip_distance {
             f.write_str(" tooltip-distance=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.tooltip_placement;
+        if let Some(value) = &self.tooltip_placement {
             f.write_str(" tooltip-placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -16313,33 +25663,50 @@ impl core::fmt::Display for WaSlider {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.hint_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.reference {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-slider>")
     }
@@ -16652,6 +26019,13 @@ impl WaSliderPart {
         }
     }
 }
+impl WaSliderPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaSlider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSliderCssVar {
@@ -16696,52 +26070,237 @@ impl WaSliderState {
         }
     }
 }
+impl WaSliderState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaSlider`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaSliderStyle(String);
+impl WaSliderStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--track-size`.
+    ///
+    /// The height or width of the slider's track.
+    ///
+    /// Default: `0.75em`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--marker-width`.
+    ///
+    /// The width of each individual marker.
+    ///
+    /// Default: `0.1875em`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn marker_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--marker-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--marker-height`.
+    ///
+    /// The height of each individual marker.
+    ///
+    /// Default: `0.1875em`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn marker_height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--marker-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--thumb-width`.
+    ///
+    /// The width of the thumb.
+    ///
+    /// Default: `1.25em`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn thumb_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--thumb-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--thumb-height`.
+    ///
+    /// The height of the thumb.
+    ///
+    /// Default: `1.25em`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn thumb_height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--thumb-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaSliderStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaSliderStyle> for Option<String> {
+    fn from(style: WaSliderStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// Sets the split panel's orientation.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaSplitPanelOrientation {
     #[default]
     Horizontal,
     Vertical,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaSplitPanelOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Horizontal => "horizontal",
             Self::Vertical => "vertical",
+            Self::Other(value) => value,
         }
     }
 }
 /// If no primary panel is designated, both panels will resize proportionally when the host element is resized. If a
 /// primary panel is designated, it will maintain its size and the other panel will grow or shrink as needed when the
 /// host element is resized.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaSplitPanelPrimary {
     #[default]
     Start,
     End,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaSplitPanelPrimary {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Start => "start",
             Self::End => "end",
+            Self::Other(value) => value,
         }
     }
 }
+/// Split panels display two adjacent panels separated by a draggable divider, letting users resize each side to
+/// suit their workflow.
+///
+///
+///
+/// # Slots
+///
+/// - `start`: Content to place in the start panel.
+/// - `end`: Content to place in the end panel.
+/// - `divider`: The divider. Useful for slotting in a custom icon that renders as a handle.
+///
+/// # Events
+///
+/// - `wa-reposition`: Emitted when the divider's position changes.
+///
+/// # CSS custom properties
+///
+/// - `--divider-width`: The width of the visible divider.
+/// - `--divider-hit-area`: The invisible region around the divider where dragging can occur. This is usually wider than the divider to facilitate easier dragging.
+/// - `--min`: The minimum allowed size of the primary panel.
+/// - `--max`: The maximum allowed size of the primary panel.
+///
+/// # CSS parts
+///
+/// - `start`: The start panel.
+/// - `end`: The end panel.
+/// - `panel`: Targets both the start and end panels.
+/// - `divider`: The divider that separates the start and end panels.
+///
+/// # Methods
+///
+/// - `handlePositionChange`
+/// - `handlePositionInPixelsChange`
+/// - `handleVerticalChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaSplitPanel {
     /// The current position of the divider from the primary panel's edge as a percentage 0-100. Defaults to 50% of the
     /// container's initial size.
-    pub position: f64,
+    ///
+    /// Default: 50.
+    pub position: Option<f64>,
     /// The current position of the divider from the primary panel's edge in pixels.
-    pub position_in_pixels: f64,
+    pub position_in_pixels: Option<f64>,
     /// Sets the split panel's orientation.
-    pub orientation: WaSplitPanelOrientation,
+    ///
+    /// Default: "horizontal".
+    pub orientation: Option<WaSplitPanelOrientation>,
     /// Disables resizing. Note that the position may still change as a result of resizing the host element.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// If no primary panel is designated, both panels will resize proportionally when the host element is resized. If a
     /// primary panel is designated, it will maintain its size and the other panel will grow or shrink as needed when the
@@ -16751,37 +26310,58 @@ pub struct WaSplitPanel {
     /// `"100px 50%"`.
     pub snap: Option<String>,
     /// How close the divider must be to a snap point until snapping occurs.
-    pub snap_threshold: f64,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    ///
+    /// Default: 12.
+    pub snap_threshold: Option<f64>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// Content to place in the start panel.
     /// Markup that already carries slot="start".
-    pub start: Option<String>,
+    pub start: Option<Html>,
     /// Content to place in the end panel.
     /// Markup that already carries slot="end".
-    pub end: Option<String>,
+    pub end: Option<Html>,
     /// The divider. Useful for slotting in a custom icon that renders as a handle.
     /// Markup that already carries slot="divider".
-    pub divider: Option<String>,
+    pub divider: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaSplitPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-split-panel")?;
-        {
-            let value = &self.position;
+        if let Some(value) = &self.position {
             f.write_str(" position=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.position_in_pixels;
+        if let Some(value) = &self.position_in_pixels {
             f.write_str(" position-in-pixels=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.orientation;
+        if let Some(value) = &self.orientation {
             f.write_str(" orientation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -16799,39 +26379,55 @@ impl core::fmt::Display for WaSplitPanel {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.snap_threshold;
+        if let Some(value) = &self.snap_threshold {
             f.write_str(" snap-threshold=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.start {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.end {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.divider {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-split-panel>")
     }
@@ -16939,6 +26535,13 @@ impl WaSplitPanelPart {
         }
     }
 }
+impl WaSplitPanelPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSplitPanelCssVar {
@@ -16959,63 +26562,241 @@ impl WaSplitPanelCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaSplitPanel`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaSplitPanelStyle(String);
+impl WaSplitPanelStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--divider-width`.
+    ///
+    /// The width of the visible divider.
+    ///
+    /// Default: `4px`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn divider_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--divider-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--divider-hit-area`.
+    ///
+    /// The invisible region around the divider where dragging can occur. This is usually wider than the divider to facilitate easier dragging.
+    ///
+    /// Default: `12px`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn divider_hit_area(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--divider-hit-area: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--min`.
+    ///
+    /// The minimum allowed size of the primary panel.
+    ///
+    /// Default: `0`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn min(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--min: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--max`.
+    ///
+    /// The maximum allowed size of the primary panel.
+    ///
+    /// Default: `100%`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn max(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--max: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaSplitPanelStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaSplitPanelStyle> for Option<String> {
+    fn from(style: WaSplitPanelStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The stepper's layout direction. `auto` lays steps out in a row and stacks them when the stepper is too narrow to
 /// give each step about 6em of width, so labels stay legible on small screens; use it for anything shown on a
 /// phone. It relies on measuring the stepper, so a server-rendered `auto` stepper starts as a row and stacks once
 /// it hydrates, which is why `horizontal` is the default.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaStepperOrientation {
     #[default]
     Horizontal,
     Vertical,
     Auto,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaStepperOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Horizontal => "horizontal",
             Self::Vertical => "vertical",
             Self::Auto => "auto",
+            Self::Other(value) => value,
         }
     }
 }
+/// Steppers visually guide users through a process step by step, breaking content into clear, logical
+/// stages. Use them for checkout flows, multi-step setup, onboarding, or just to show the status of a process.
+///
+///
+///
+/// # Slots
+///
+/// - default: One or more `<wa-step>` elements.
+///
+/// # Events
+///
+/// - `detail`
+/// - `wa-before-step-change`: Emitted before the active step changes. Calling `event.preventDefault()` prevents the change, to guard against invalid or unsaved data.
+/// - `wa-step-change`: Emitted after the active step changes.
+///
+/// # CSS custom properties
+///
+/// - `--gap`: The space between steps.
+/// - `--marker-size`: The size of each step's marker.
+/// - `--connector-color`: The color of the connector line after a step that isn't completed.
+/// - `--connector-color-active`: The color of the connector line after a completed step. Unset by default, so the line takes the completed marker's fill and follows its `variant`.
+/// - `--connector-width`: The thickness of the connector line, in either orientation.
+/// - `--connector-gap`: The gap between a marker's edge and the connector line, on both sides. Kept clear of the marker geometrically, so it holds even if a marker's background is transparent.
+///
+/// # CSS parts
+///
+/// - `stepper`: The component's outer wrapper. A `<nav>` landmark when the stepper is `clickable`, since its steps are then controls you can navigate with; otherwise a labeled `role="group"`, since a display-only stepper has nothing to navigate.
+/// - `summary`: Visually hidden "Step X of Y" text that tells assistive technology where the active step sits.
+/// - `steps`: The `<ol>` that lays out the steps.
+///
+/// # Methods
+///
+/// - `handleStateChange`
+/// - `goTo`: Requests a change to the named step. Emits a cancelable `wa-before-step-change`; if not canceled, updates
+/// - `next`: Advances to the step after the active one, if any.
+/// - `previous`: Goes back to the step before the active one, if any.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaStepper {
     /// The name of the active step. Falls back to the first step if unset, or if it doesn't match any step's name.
-    pub active: String,
+    ///
+    /// Default: "".
+    pub active: Option<String>,
     /// The stepper's layout direction. `auto` lays steps out in a row and stacks them when the stepper is too narrow to
     /// give each step about 6em of width, so labels stay legible on small screens; use it for anything shown on a
     /// phone. It relies on measuring the stepper, so a server-rendered `auto` stepper starts as a row and stacks once
     /// it hydrates, which is why `horizontal` is the default.
-    pub orientation: WaStepperOrientation,
+    ///
+    /// Default: "horizontal".
+    pub orientation: Option<WaStepperOrientation>,
     /// Requires steps to be completed in order. When set, `next()`/`goTo()`/a `data-stepper` invoker and, if
     /// `clickable` is also set, clicking or activating a step can't reach a step until every step before it is
     /// completed. Every step past that point renders as locked.
+    ///
+    /// Default: false.
     pub linear: bool,
     /// Allows clicking a step, or focusing it and pressing Enter/Space, to jump straight to it. When unset (the
     /// default), only `next()`/`previous()`/`goTo()` change the active step, e.g. from your own Next/Back buttons or a
     /// `data-stepper` invoker.
+    ///
+    /// Default: false.
     pub clickable: bool,
     /// A label that describes the stepper to assistive devices. Especially useful when more than one is on the page.
-    pub label: String,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaStepper {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-stepper")?;
-        {
-            let value = &self.active;
+        if let Some(value) = &self.active {
             f.write_str(" active=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.orientation;
+        if let Some(value) = &self.orientation {
             f.write_str(" orientation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -17026,32 +26807,51 @@ impl core::fmt::Display for WaStepper {
         if self.clickable {
             f.write_str(" clickable")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-stepper>")
     }
 }
@@ -17176,6 +26976,13 @@ impl WaStepperPart {
         }
     }
 }
+impl WaStepperPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaStepper`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaStepperCssVar {
@@ -17218,8 +27025,166 @@ impl WaStepperState {
         }
     }
 }
+impl WaStepperState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaStepper`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaStepperStyle(String);
+impl WaStepperStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--gap`.
+    ///
+    /// The space between steps.
+    ///
+    /// Default: `var(--wa-space-l)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn gap(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--gap: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--marker-size`.
+    ///
+    /// The size of each step's marker.
+    ///
+    /// Default: `2em`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn marker_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--marker-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--connector-color`.
+    ///
+    /// The color of the connector line after a step that isn't completed.
+    ///
+    /// Default: `var(--wa-color-neutral-fill-normal)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn connector_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--connector-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--connector-color-active`.
+    ///
+    /// The color of the connector line after a completed step. Unset by default, so the line takes the completed marker's fill and follows its `variant`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn connector_color_active(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--connector-color-active: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--connector-width`.
+    ///
+    /// The thickness of the connector line, in either orientation.
+    ///
+    /// Default: `var(--wa-border-width-m)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn connector_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--connector-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--connector-gap`.
+    ///
+    /// The gap between a marker's edge and the connector line, on both sides. Kept clear of the marker geometrically, so it holds even if a marker's background is transparent.
+    ///
+    /// Default: `0.35em`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn connector_gap(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--connector-gap: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaStepperStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaStepperStyle> for Option<String> {
+    fn from(style: WaStepperStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The switch's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaSwitchSize {
     #[default]
     Xs,
@@ -17230,11 +27195,13 @@ pub enum WaSwitchSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaSwitchSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -17244,43 +27211,128 @@ impl WaSwitchSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Switches toggle a single setting on or off and apply the change immediately, without requiring a form
+/// submission.
+///
+///
+///
+/// # Slots
+///
+/// - default: The switch's label.
+/// - `hint`: Text that describes how to use the switch. Alternatively, you can use the `hint` attribute.
+///
+/// # Events
+///
+/// - `change`: Emitted when the control's checked state changes.
+/// - `input`: Emitted when the control receives input.
+/// - `blur`: Emitted when the control loses focus.
+/// - `focus`: Emitted when the control gains focus.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS custom properties
+///
+/// - `--width`: The width of the switch.
+/// - `--height`: The height of the switch.
+/// - `--thumb-size`: The size of the thumb.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `switch` part instead.
+/// - `switch`: The component's outer wrapper.
+/// - `control`: The control that houses the switch's thumb.
+/// - `thumb`: The switch's thumb.
+/// - `label`: The switch's label.
+/// - `hint`: The hint's wrapper.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `handleValueOrCheckedChange`
+/// - `handleStateChange`
+/// - `handleDisabledChange`
+/// - `click`: Simulates a click on the switch.
+/// - `focus`: Sets focus on the switch.
+/// - `blur`: Removes focus from the switch.
+/// - `setValue`
+/// - `formResetCallback`
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formDisabledCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaSwitch {
-    pub title: String,
+    /// Default: "".
+    pub title: Option<String>,
     /// The name of the switch, submitted as a name/value pair with form data.
     pub name: Option<String>,
     /// The value of the switch, submitted as a name/value pair with form data.
     pub value: Option<String>,
     /// The switch's size.
-    pub size: WaSwitchSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaSwitchSize>,
     /// Disables the switch.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// The default value of the form control. Primarily used for resetting the form control.
     pub checked: bool,
     /// Makes the switch a required field.
+    ///
+    /// Default: false.
     pub required: bool,
     /// The switch's hint. If you need to display HTML, use the `hint` slot instead.
-    pub hint: String,
+    ///
+    /// Default: "".
+    pub hint: Option<String>,
     /// Only required for SSR. Set to `true` if you're slotting in a `hint` element so the server-rendered markup
     /// includes the hint before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_hint: bool,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// Text that describes how to use the switch. Alternatively, you can use the `hint` attribute.
     /// Markup that already carries slot="hint".
-    pub hint_slot: Option<String>,
+    pub hint_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaSwitch {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-switch")?;
-        {
-            let value = &self.title;
+        if let Some(value) = &self.title {
             f.write_str(" title=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -17295,8 +27347,7 @@ impl core::fmt::Display for WaSwitch {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -17310,8 +27361,7 @@ impl core::fmt::Display for WaSwitch {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.hint;
+        if let Some(value) = &self.hint {
             f.write_str(" hint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -17324,28 +27374,47 @@ impl core::fmt::Display for WaSwitch {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.hint_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-switch>")
     }
@@ -17504,6 +27573,9 @@ impl WaSwitch {
 /// Names of [`WaSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSwitchPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Switch,
     Control,
@@ -17511,6 +27583,7 @@ pub enum WaSwitchPart {
     Label,
     Hint,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaSwitchPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -17523,6 +27596,13 @@ impl WaSwitchPart {
             Self::Label => "label",
             Self::Hint => "hint",
         }
+    }
+}
+impl WaSwitchPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaSwitch`].
@@ -17543,23 +27623,146 @@ impl WaSwitchCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaSwitch`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaSwitchStyle(String);
+impl WaSwitchStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--width`.
+    ///
+    /// The width of the switch.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--height`.
+    ///
+    /// The height of the switch.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--thumb-size`.
+    ///
+    /// The size of the thumb.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn thumb_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--thumb-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaSwitchStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaSwitchStyle> for Option<String> {
+    fn from(style: WaSwitchStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Tab panels hold the content shown for a single tab inside a tab group.
+///
+///
+///
+/// # Slots
+///
+/// - default: The tab panel's content.
+///
+/// # CSS custom properties
+///
+/// - `--padding`: The tab panel's padding.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Style the host element instead.
+///
+/// # Methods
+///
+/// - `handleActiveChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaTabPanel {
     /// The tab panel's name.
-    pub name: String,
+    ///
+    /// Default: "".
+    pub name: Option<String>,
     /// When true, the tab panel will be shown.
+    ///
+    /// Default: false.
     pub active: bool,
-    pub role: String,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    /// Default: "tabpanel".
+    pub role: Option<String>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaTabPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tab-panel")?;
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -17567,32 +27770,50 @@ impl core::fmt::Display for WaTabPanel {
         if self.active {
             f.write_str(" active")?;
         }
-        {
-            let value = &self.role;
+        if let Some(value) = &self.role {
             f.write_str(" role=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-tab-panel>")
     }
 }
@@ -17639,8 +27860,12 @@ impl WaTabPanel {
 /// Names of [`WaTabPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTabPanelPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTabPanelPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -17648,6 +27873,13 @@ impl WaTabPanelPart {
         match self {
             Self::Base => "base",
         }
+    }
+}
+impl WaTabPanelPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaTabPanel`].
@@ -17664,23 +27896,104 @@ impl WaTabPanelCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaTabPanel`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaTabPanelStyle(String);
+impl WaTabPanelStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--padding`.
+    ///
+    /// The tab panel's padding.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn padding(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--padding: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaTabPanelStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaTabPanelStyle> for Option<String> {
+    fn from(style: WaTabPanelStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Tabs label and activate an individual panel inside a tab group.
+///
+///
+///
+/// # Slots
+///
+/// - default: The tab's label.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `tab` part instead.
+/// - `tab`: The component's outer wrapper.
+///
+/// # Methods
+///
+/// - `handleActiveChange`
+/// - `handleDisabledChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaTab {
     /// The name of the tab panel this tab is associated with. The panel must be located in the same tab group.
-    pub panel: String,
+    ///
+    /// Default: "".
+    pub panel: Option<String>,
     /// Disables the tab and prevents selection.
+    ///
+    /// Default: false.
     pub disabled: bool,
-    pub role: String,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    /// Default: "tab".
+    pub role: Option<String>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaTab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tab")?;
-        {
-            let value = &self.panel;
+        if let Some(value) = &self.panel {
             f.write_str(" panel=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -17688,32 +28001,50 @@ impl core::fmt::Display for WaTab {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.role;
+        if let Some(value) = &self.role {
             f.write_str(" role=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-tab>")
     }
 }
@@ -17760,9 +28091,13 @@ impl WaTab {
 /// Names of [`WaTab`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTabPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Tab,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTabPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -17773,81 +28108,160 @@ impl WaTabPart {
         }
     }
 }
+impl WaTabPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The placement of the tabs.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTabGroupPlacement {
     #[default]
     Top,
     Bottom,
     Start,
     End,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTabGroupPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::Bottom => "bottom",
             Self::Start => "start",
             Self::End => "end",
+            Self::Other(value) => value,
         }
     }
 }
 /// When set to auto, navigating tabs with the arrow keys will instantly show the corresponding tab panel. When set to
 /// manual, the tab will receive focus but will not show until the user presses spacebar or enter.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTabGroupActivation {
     #[default]
     Auto,
     Manual,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTabGroupActivation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Auto => "auto",
             Self::Manual => "manual",
+            Self::Other(value) => value,
         }
     }
 }
+/// Tab groups organize related content into a single container that displays one panel at a time, with tabs for
+/// switching between them.
+///
+///
+///
+/// # Slots
+///
+/// - default: Used for grouping tab panels in the tab group. Must be `<wa-tab-panel>` elements.
+/// - `nav`: Used for grouping tabs in the tab group. Must be `<wa-tab>` elements. Note that `<wa-tab>` will set this slot on itself automatically.
+///
+/// # Events
+///
+/// - `wa-tab-show`: Emitted when a tab is shown.
+/// - `wa-tab-hide`: Emitted when a tab is hidden.
+///
+/// # CSS custom properties
+///
+/// - `--indicator-color`: The color of the active tab indicator.
+/// - `--track-color`: The color of the indicator's track (the line that separates tabs from panels).
+/// - `--track-width`: The width of the indicator's track (the line that separates tabs from panels).
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `tab-group` part instead.
+/// - `tab-group`: The component's outer wrapper.
+/// - `nav`: The tab group's navigation container where tabs are slotted in.
+/// - `tabs`: The container that wraps the tabs.
+/// - `body`: The tab group's body where tab panels are slotted in.
+/// - `scroll-button`: The previous/next scroll buttons that show when tabs are scrollable, a `<wa-button>`.
+/// - `scroll-button-start`: The starting scroll button.
+/// - `scroll-button-end`: The ending scroll button.
+/// - `scroll-button__base`: The scroll button's exported `base` part.
+///
+/// # Methods
+///
+/// - `updateActiveTab`
+/// - `updateScrollControls`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaTabGroup {
     /// Sets the active tab.
-    pub active: String,
+    ///
+    /// Default: "".
+    pub active: Option<String>,
     /// The placement of the tabs.
-    pub placement: WaTabGroupPlacement,
+    ///
+    /// Default: "top".
+    pub placement: Option<WaTabGroupPlacement>,
     /// When set to auto, navigating tabs with the arrow keys will instantly show the corresponding tab panel. When set to
     /// manual, the tab will receive focus but will not show until the user presses spacebar or enter.
-    pub activation: WaTabGroupActivation,
+    ///
+    /// Default: "auto".
+    pub activation: Option<WaTabGroupActivation>,
     /// Disables the scroll arrows that appear when tabs overflow.
+    ///
+    /// Default: false.
     pub without_scroll_controls: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// Used for grouping tabs in the tab group. Must be `<wa-tab>` elements. Note that `<wa-tab>` will set this slot on itself automatically.
     /// Markup that already carries slot="nav".
-    pub nav: Option<String>,
+    pub nav: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaTabGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tab-group")?;
-        {
-            let value = &self.active;
+        if let Some(value) = &self.active {
             f.write_str(" active=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.activation;
+        if let Some(value) = &self.activation {
             f.write_str(" activation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -17855,28 +28269,48 @@ impl core::fmt::Display for WaTabGroup {
         if self.without_scroll_controls {
             f.write_str(" without-scroll-controls")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.nav {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-tab-group>")
     }
@@ -17987,6 +28421,9 @@ impl WaTabGroup {
 /// Names of [`WaTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTabGroupPart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     TabGroup,
     Nav,
@@ -17997,6 +28434,7 @@ pub enum WaTabGroupPart {
     ScrollButtonEnd,
     ScrollButtonBase,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTabGroupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -18012,6 +28450,13 @@ impl WaTabGroupPart {
             Self::ScrollButtonEnd => "scroll-button-end",
             Self::ScrollButtonBase => "scroll-button__base",
         }
+    }
+}
+impl WaTabGroupPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaTabGroup`].
@@ -18032,8 +28477,89 @@ impl WaTabGroupCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaTabGroup`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaTabGroupStyle(String);
+impl WaTabGroupStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--indicator-color`.
+    ///
+    /// The color of the active tab indicator.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indicator_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indicator-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-color`.
+    ///
+    /// The color of the indicator's track (the line that separates tabs from panels).
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-width`.
+    ///
+    /// The width of the indicator's track (the line that separates tabs from panels).
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaTabGroupStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaTabGroupStyle> for Option<String> {
+    fn from(style: WaTabGroupStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The tag input's size. Also applied to each tag.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTagInputSize {
     #[default]
     Xs,
@@ -18044,11 +28570,13 @@ pub enum WaTagInputSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTagInputSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -18058,30 +28586,36 @@ impl WaTagInputSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
 /// The tag input's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTagInputAppearance {
     #[default]
     Filled,
     Outlined,
     FilledOutlined,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTagInputAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Filled => "filled",
             Self::Outlined => "outlined",
             Self::FilledOutlined => "filled-outlined",
+            Self::Other(value) => value,
         }
     }
 }
 /// Controls whether and how text input is automatically capitalized as it is entered by the user.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTagInputAutocapitalize {
     #[default]
     Off,
@@ -18090,11 +28624,13 @@ pub enum WaTagInputAutocapitalize {
     Sentences,
     Words,
     Characters,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTagInputAutocapitalize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Off => "off",
             Self::None => "none",
@@ -18102,11 +28638,13 @@ impl WaTagInputAutocapitalize {
             Self::Sentences => "sentences",
             Self::Words => "words",
             Self::Characters => "characters",
+            Self::Other(value) => value,
         }
     }
 }
 /// Used to customize the label or icon of the Enter key on virtual keyboards.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTagInputEnterkeyhint {
     #[default]
     Enter,
@@ -18116,11 +28654,13 @@ pub enum WaTagInputEnterkeyhint {
     Previous,
     Search,
     Send,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTagInputEnterkeyhint {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Enter => "enter",
             Self::Done => "done",
@@ -18129,12 +28669,14 @@ impl WaTagInputEnterkeyhint {
             Self::Previous => "previous",
             Self::Search => "search",
             Self::Send => "send",
+            Self::Other(value) => value,
         }
     }
 }
 /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
 /// keyboard on supportive devices.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTagInputInputmode {
     #[default]
     None,
@@ -18145,11 +28687,13 @@ pub enum WaTagInputInputmode {
     Search,
     Email,
     Url,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTagInputInputmode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::None => "none",
             Self::Text => "text",
@@ -18159,9 +28703,65 @@ impl WaTagInputInputmode {
             Self::Search => "search",
             Self::Email => "email",
             Self::Url => "url",
+            Self::Other(value) => value,
         }
     }
 }
+/// Tag inputs collect a list of short values, such as keywords, email addresses, or labels, as removable tags.
+/// Users add a tag by typing and pressing Enter or a delimiter, and each tag is submitted as its own form value.
+///
+///
+///
+/// # Slots
+///
+/// - `label`: The tag input's label. Alternatively, you can use the `label` attribute.
+/// - `start`: An element, such as `<wa-icon>`, placed at the start of the control.
+/// - `end`: An element, such as `<wa-icon>`, placed at the end of the control.
+/// - `clear-icon`: An icon to use in lieu of the default clear icon.
+/// - `hint`: Text that describes how to use the tag input. Alternatively, you can use the `hint` attribute.
+///
+/// # Events
+///
+/// - `input`: Emitted when the user types in the text box or when a tag is added or removed.
+/// - `change`: Emitted when a tag is added, removed, or all tags are cleared by the user.
+/// - `blur`: Emitted when the control loses focus.
+/// - `focus`: Emitted when the control gains focus.
+/// - `wa-create`: Emitted before typed text becomes a tag. Call `event.preventDefault()` to reject it. The event `detail` contains `{ inputValue: string }`, the text that would become the tag.
+/// - `wa-clear`: Emitted when the clear button is activated.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS parts
+///
+/// - `form-control-label`: The label.
+/// - `tag-input`: The component's outer wrapper, the bordered box that holds the tags and text box.
+/// - `start`: The container that wraps the `start` slot.
+/// - `tags`: The list that holds the tags.
+/// - `tag`: Each tag, a `<wa-tag>`.
+/// - `tag__content`: The tag's content part.
+/// - `tag__remove-button`: The tag's remove button.
+/// - `tag__remove-button__base`: The tag's remove button base part.
+/// - `input`: The internal text box, an `<input>` element.
+/// - `clear-button`: The clear button.
+/// - `end`: The container that wraps the `end` slot.
+/// - `hint`: The hint's wrapper.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `formResetCallback`
+/// - `focus`: Sets focus on the text box.
+/// - `blur`: Removes focus from the text box.
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formDisabledCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `setValue`
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaTagInput {
     /// The default value of the form control as a delimiter-separated string. Primarily used for resetting the form
@@ -18170,76 +28770,128 @@ pub struct WaTagInput {
     /// The characters that turn typed text into a tag. Each character is a separate delimiter, so `",;"` accepts both
     /// commas and semicolons. Pasted text is split on the same characters. Set to an empty string so only Enter adds a
     /// tag. Also used to parse the `value` attribute, which falls back to a comma when the delimiter is empty.
-    pub delimiter: String,
+    ///
+    /// Default: ",".
+    pub delimiter: Option<String>,
     /// The maximum number of tags that can be added. Once reached, no more tags can be added until one is removed.
-    pub max_tags: f64,
+    pub max_tags: Option<f64>,
     /// The minimum number of tags required for the control to be valid. Has no effect when there are no tags.
-    pub min_tags: f64,
+    pub min_tags: Option<f64>,
     /// Allows the same tag to be added more than once. By default, duplicates are ignored.
+    ///
+    /// Default: false.
     pub allow_duplicates: bool,
     /// Adds a clear button that removes all tags.
+    ///
+    /// Default: false.
     pub with_clear: bool,
     /// Placeholder text to show in the text box. Hidden once the maximum number of tags is reached.
-    pub placeholder: String,
+    ///
+    /// Default: "".
+    pub placeholder: Option<String>,
     /// The tag input's label. If you need to display HTML, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The tag input's hint. If you need to display HTML, use the `hint` slot instead.
-    pub hint: String,
+    ///
+    /// Default: "".
+    pub hint: Option<String>,
     /// Only required for SSR. Set to `true` if you're slotting in a `label` element so the server-rendered markup
     /// includes the label before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_label: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `hint` element so the server-rendered markup
     /// includes the hint before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_hint: bool,
     /// The tag input's size. Also applied to each tag.
-    pub size: WaTagInputSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaTagInputSize>,
     /// The tag input's visual appearance.
-    pub appearance: WaTagInputAppearance,
+    ///
+    /// Default: "outlined".
+    pub appearance: Option<WaTagInputAppearance>,
     /// Draws a pill-style tag input, and pill-style tags, with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
     /// Makes the tag input readonly. Tags stay visible and are still submitted, but can't be added or removed.
+    ///
+    /// Default: false.
     pub readonly: bool,
     /// Makes the tag input a required field, so at least one tag must be added.
+    ///
+    /// Default: false.
     pub required: bool,
     /// Controls whether and how text input is automatically capitalized as it is entered by the user.
-    pub autocapitalize: WaTagInputAutocapitalize,
+    pub autocapitalize: Option<WaTagInputAutocapitalize>,
     /// Indicates whether the browser's autocorrect feature is on or off. When set as an attribute, use `"off"` or `"on"`.
     /// When set as a property, use `true` or `false`.
     pub autocorrect: bool,
     /// Specifies what permission the browser has to provide assistance in filling out form field values. Refer to
     /// [this page on MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/autocomplete) for available values.
     /// Defaults to `off`.
-    pub autocomplete: String,
+    pub autocomplete: Option<String>,
     /// Used to customize the label or icon of the Enter key on virtual keyboards.
-    pub enterkeyhint: WaTagInputEnterkeyhint,
+    pub enterkeyhint: Option<WaTagInputEnterkeyhint>,
     /// Enables spell checking on the text box.
+    ///
+    /// Default: true.
     pub spellcheck: bool,
     /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
     /// keyboard on supportive devices.
-    pub inputmode: WaTagInputInputmode,
+    pub inputmode: Option<WaTagInputInputmode>,
     /// The name of the input, submitted as a name/value pair with form data.
     pub name: Option<String>,
     /// Disables the form control.
+    ///
+    /// Default: false.
     pub disabled: bool,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// The tag input's label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// An element, such as `<wa-icon>`, placed at the start of the control.
     /// Markup that already carries slot="start".
-    pub start: Option<String>,
+    pub start: Option<Html>,
     /// An element, such as `<wa-icon>`, placed at the end of the control.
     /// Markup that already carries slot="end".
-    pub end: Option<String>,
+    pub end: Option<Html>,
     /// An icon to use in lieu of the default clear icon.
     /// Markup that already carries slot="clear-icon".
-    pub clear_icon: Option<String>,
+    pub clear_icon: Option<Html>,
     /// Text that describes how to use the tag input. Alternatively, you can use the `hint` attribute.
     /// Markup that already carries slot="hint".
-    pub hint_slot: Option<String>,
+    pub hint_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaTagInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -18249,20 +28901,17 @@ impl core::fmt::Display for WaTagInput {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.delimiter;
+        if let Some(value) = &self.delimiter {
             f.write_str(" delimiter=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max_tags;
+        if let Some(value) = &self.max_tags {
             f.write_str(" max-tags=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.min_tags;
+        if let Some(value) = &self.min_tags {
             f.write_str(" min-tags=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -18273,20 +28922,17 @@ impl core::fmt::Display for WaTagInput {
         if self.with_clear {
             f.write_str(" with-clear")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hint;
+        if let Some(value) = &self.hint {
             f.write_str(" hint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -18297,14 +28943,12 @@ impl core::fmt::Display for WaTagInput {
         if self.with_hint {
             f.write_str(" with-hint")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -18318,8 +28962,7 @@ impl core::fmt::Display for WaTagInput {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.autocapitalize;
+        if let Some(value) = &self.autocapitalize {
             f.write_str(" autocapitalize=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -18327,14 +28970,12 @@ impl core::fmt::Display for WaTagInput {
         if self.autocorrect {
             f.write_str(" autocorrect")?;
         }
-        {
-            let value = &self.autocomplete;
+        if let Some(value) = &self.autocomplete {
             f.write_str(" autocomplete=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.enterkeyhint;
+        if let Some(value) = &self.enterkeyhint {
             f.write_str(" enterkeyhint=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -18342,8 +28983,7 @@ impl core::fmt::Display for WaTagInput {
         if self.spellcheck {
             f.write_str(" spellcheck")?;
         }
-        {
-            let value = &self.inputmode;
+        if let Some(value) = &self.inputmode {
             f.write_str(" inputmode=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -18361,39 +29001,56 @@ impl core::fmt::Display for WaTagInput {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.start {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.end {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.clear_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.hint_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-tag-input>")
     }
@@ -18611,6 +29268,13 @@ impl WaTagInputPart {
         }
     }
 }
+impl WaTagInputPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaTagInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTagInputState {
@@ -18627,8 +29291,16 @@ impl WaTagInputState {
         }
     }
 }
+impl WaTagInputState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
 /// The textarea's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTextareaSize {
     #[default]
     Xs,
@@ -18639,11 +29311,13 @@ pub enum WaTextareaSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTextareaSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -18653,30 +29327,36 @@ impl WaTextareaSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
 /// The textarea's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTextareaAppearance {
     #[default]
     Filled,
     Outlined,
     FilledOutlined,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTextareaAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Filled => "filled",
             Self::Outlined => "outlined",
             Self::FilledOutlined => "filled-outlined",
+            Self::Other(value) => value,
         }
     }
 }
 /// Controls how the textarea can be resized.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTextareaResize {
     #[default]
     None,
@@ -18684,22 +29364,26 @@ pub enum WaTextareaResize {
     Horizontal,
     Both,
     Auto,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTextareaResize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::None => "none",
             Self::Vertical => "vertical",
             Self::Horizontal => "horizontal",
             Self::Both => "both",
             Self::Auto => "auto",
+            Self::Other(value) => value,
         }
     }
 }
 /// Controls whether and how text input is automatically capitalized as it is entered by the user.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTextareaAutocapitalize {
     #[default]
     Off,
@@ -18708,11 +29392,13 @@ pub enum WaTextareaAutocapitalize {
     Sentences,
     Words,
     Characters,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTextareaAutocapitalize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Off => "off",
             Self::None => "none",
@@ -18720,11 +29406,13 @@ impl WaTextareaAutocapitalize {
             Self::Sentences => "sentences",
             Self::Words => "words",
             Self::Characters => "characters",
+            Self::Other(value) => value,
         }
     }
 }
 /// Used to customize the label or icon of the Enter key on virtual keyboards.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTextareaEnterkeyhint {
     #[default]
     Enter,
@@ -18734,11 +29422,13 @@ pub enum WaTextareaEnterkeyhint {
     Previous,
     Search,
     Send,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTextareaEnterkeyhint {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Enter => "enter",
             Self::Done => "done",
@@ -18747,12 +29437,14 @@ impl WaTextareaEnterkeyhint {
             Self::Previous => "previous",
             Self::Search => "search",
             Self::Send => "send",
+            Self::Other(value) => value,
         }
     }
 }
 /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
 /// keyboard on supportive devices.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTextareaInputmode {
     #[default]
     None,
@@ -18763,11 +29455,13 @@ pub enum WaTextareaInputmode {
     Search,
     Email,
     Url,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTextareaInputmode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::None => "none",
             Self::Text => "text",
@@ -18777,81 +29471,181 @@ impl WaTextareaInputmode {
             Self::Search => "search",
             Self::Email => "email",
             Self::Url => "url",
+            Self::Other(value) => value,
         }
     }
 }
+/// Textareas collect multi-line text input from the user, with optional resizing and character counting.
+///
+///
+///
+/// # Slots
+///
+/// - `label`: The textarea's label. Alternatively, you can use the `label` attribute.
+/// - `hint`: Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
+///
+/// # Events
+///
+/// - `blur`: Emitted when the control loses focus.
+/// - `change`: Emitted when an alteration to the control's value is committed by the user.
+/// - `focus`: Emitted when the control gains focus.
+/// - `input`: Emitted when the control receives input.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS parts
+///
+/// - `form-control-label`: The label.
+/// - `label`: Deprecated. Use the `form-control-label` part instead.
+/// - `hint`: The hint's wrapper.
+/// - `textarea`: The internal `<textarea>` control.
+/// - `base`: Deprecated. Use the `textarea-wrapper` part instead.
+/// - `textarea-wrapper`: The component's outer wrapper.
+/// - `textarea-adjuster`: The invisible sizer that grows the control to fit its content when `resize` is `auto`.
+/// - `count`: The character count element, rendered when the `with-count` attribute is present.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `handleRowsChange`
+/// - `handleValueChange`
+/// - `focus`: Sets focus on the textarea.
+/// - `blur`: Removes focus from the textarea.
+/// - `select`: Selects all the text in the textarea.
+/// - `scrollPosition`: Gets or sets the textarea's scroll position.
+/// - `setSelectionRange`: Sets the start and end positions of the text selection (0-based).
+/// - `setRangeText`: Replaces a range of text with a new string.
+/// - `formResetCallback`
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formDisabledCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `setValue`
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaTextarea {
-    pub title: String,
+    /// Default: "".
+    pub title: Option<String>,
     /// The name of the textarea, submitted as a name/value pair with form data.
     pub name: Option<String>,
     /// The default value of the form control. Primarily used for resetting the form control.
-    pub value: String,
+    pub value: Option<String>,
     /// The textarea's size.
-    pub size: WaTextareaSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaTextareaSize>,
     /// The textarea's visual appearance.
-    pub appearance: WaTextareaAppearance,
+    ///
+    /// Default: "outlined".
+    pub appearance: Option<WaTextareaAppearance>,
     /// The textarea's label. If you need to display HTML, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The textarea's hint. If you need to display HTML, use the `hint` slot instead.
-    pub hint: String,
+    ///
+    /// Default: "".
+    pub hint: Option<String>,
     /// Placeholder text to show as a hint when the input is empty.
-    pub placeholder: String,
+    ///
+    /// Default: "".
+    pub placeholder: Option<String>,
     /// The number of rows to display by default.
-    pub rows: f64,
+    ///
+    /// Default: 4.
+    pub rows: Option<f64>,
     /// Controls how the textarea can be resized.
-    pub resize: WaTextareaResize,
+    ///
+    /// Default: "vertical".
+    pub resize: Option<WaTextareaResize>,
     /// Disables the textarea.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Makes the textarea readonly.
+    ///
+    /// Default: false.
     pub readonly: bool,
     /// Makes the textarea a required field.
+    ///
+    /// Default: false.
     pub required: bool,
     /// The minimum length of input that will be considered valid.
-    pub minlength: f64,
+    pub minlength: Option<f64>,
     /// The maximum length of input that will be considered valid.
-    pub maxlength: f64,
+    pub maxlength: Option<f64>,
     /// Controls whether and how text input is automatically capitalized as it is entered by the user.
-    pub autocapitalize: WaTextareaAutocapitalize,
+    pub autocapitalize: Option<WaTextareaAutocapitalize>,
     /// Indicates whether the browser's autocorrect feature is on or off. When set as an attribute, use `"off"` or `"on"`.
     /// When set as a property, use `true` or `false`.
     pub autocorrect: bool,
     /// Specifies what permission the browser has to provide assistance in filling out form field values. Refer to
     /// [this page on MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/autocomplete) for available values.
-    pub autocomplete: String,
+    pub autocomplete: Option<String>,
     /// Indicates that the input should receive focus on page load.
     pub autofocus: bool,
     /// Used to customize the label or icon of the Enter key on virtual keyboards.
-    pub enterkeyhint: WaTextareaEnterkeyhint,
+    pub enterkeyhint: Option<WaTextareaEnterkeyhint>,
     /// Enables spell checking on the textarea.
+    ///
+    /// Default: true.
     pub spellcheck: bool,
     /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
     /// keyboard on supportive devices.
-    pub inputmode: WaTextareaInputmode,
+    pub inputmode: Option<WaTextareaInputmode>,
     /// Only required for SSR. Set to `true` if you're slotting in a `label` element so the server-rendered markup
     /// includes the label before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_label: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `hint` element so the server-rendered markup
     /// includes the hint before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_hint: bool,
     /// Shows a character count below the textarea. When `maxlength` is set, shows remaining characters instead.
+    ///
+    /// Default: false.
     pub with_count: bool,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// The textarea's label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
     /// Markup that already carries slot="hint".
-    pub hint_slot: Option<String>,
+    pub hint_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaTextarea {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-textarea")?;
-        {
-            let value = &self.title;
+        if let Some(value) = &self.title {
             f.write_str(" title=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -18861,50 +29655,42 @@ impl core::fmt::Display for WaTextarea {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hint;
+        if let Some(value) = &self.hint {
             f.write_str(" hint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.rows;
+        if let Some(value) = &self.rows {
             f.write_str(" rows=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.resize;
+        if let Some(value) = &self.resize {
             f.write_str(" resize=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -18918,20 +29704,17 @@ impl core::fmt::Display for WaTextarea {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.minlength;
+        if let Some(value) = &self.minlength {
             f.write_str(" minlength=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.maxlength;
+        if let Some(value) = &self.maxlength {
             f.write_str(" maxlength=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.autocapitalize;
+        if let Some(value) = &self.autocapitalize {
             f.write_str(" autocapitalize=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -18939,8 +29722,7 @@ impl core::fmt::Display for WaTextarea {
         if self.autocorrect {
             f.write_str(" autocorrect")?;
         }
-        {
-            let value = &self.autocomplete;
+        if let Some(value) = &self.autocomplete {
             f.write_str(" autocomplete=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -18948,8 +29730,7 @@ impl core::fmt::Display for WaTextarea {
         if self.autofocus {
             f.write_str(" autofocus")?;
         }
-        {
-            let value = &self.enterkeyhint;
+        if let Some(value) = &self.enterkeyhint {
             f.write_str(" enterkeyhint=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -18957,8 +29738,7 @@ impl core::fmt::Display for WaTextarea {
         if self.spellcheck {
             f.write_str(" spellcheck")?;
         }
-        {
-            let value = &self.inputmode;
+        if let Some(value) = &self.inputmode {
             f.write_str(" inputmode=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -18977,30 +29757,46 @@ impl core::fmt::Display for WaTextarea {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.hint_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-textarea>")
     }
@@ -19159,14 +29955,21 @@ impl WaTextarea {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTextareaPart {
     FormControlLabel,
+    #[deprecated(
+        note = "Use the `form-control-label` part instead. This part will be removed in a future major version."
+    )]
     Label,
     Hint,
     Textarea,
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     TextareaWrapper,
     TextareaAdjuster,
     Count,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTextareaPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -19183,6 +29986,13 @@ impl WaTextareaPart {
         }
     }
 }
+impl WaTextareaPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaTextarea`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTextareaState {
@@ -19197,8 +30007,16 @@ impl WaTextareaState {
         }
     }
 }
+impl WaTextareaState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
 /// The time picker's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTimeInputSize {
     #[default]
     Xs,
@@ -19209,11 +30027,13 @@ pub enum WaTimeInputSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTimeInputSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -19223,25 +30043,30 @@ impl WaTimeInputSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
 /// The time picker's visual appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTimeInputAppearance {
     #[default]
     Filled,
     Outlined,
     FilledOutlined,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTimeInputAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Filled => "filled",
             Self::Outlined => "outlined",
             Self::FilledOutlined => "filled-outlined",
+            Self::Other(value) => value,
         }
     }
 }
@@ -19266,79 +30091,224 @@ impl core::fmt::Display for WaTimeInputStep {
         }
     }
 }
+/// Time pickers let users enter a time through a segmented field or select one visually from a popup column
+/// picker. They support 12- and 24-hour formats, optional seconds, and locale-aware segment order.
+///
+///
+///
+/// # Slots
+///
+/// - `label`: The time picker's label. Alternatively, use the `label` attribute.
+/// - `hint`: Text that describes how to use the time picker. Alternatively, use the `hint` attribute.
+/// - `start`: An element placed at the start of the input.
+/// - `end`: An element placed at the end of the input.
+/// - `clear-icon`: An icon to use in lieu of the default clear icon.
+/// - `expand-icon`: The icon to show on the popup toggle button. Defaults to a clock icon.
+/// - `footer`: Content shown below the column picker in the popup. Replaces the default Now button when present.
+///
+/// # Events
+///
+/// - `input`: Emitted as the user types into a segment or interacts with the popup columns.
+/// - `change`: Emitted when the committed value changes.
+/// - `focus`: Emitted when the control receives focus.
+/// - `blur`: Emitted when the control loses focus.
+/// - `wa-clear`: Emitted when the clear button is activated.
+/// - `wa-show`: Emitted when the popup is about to open. Cancelable.
+/// - `wa-after-show`: Emitted after the popup opens and animations complete.
+/// - `wa-hide`: Emitted when the popup is about to close. Cancelable.
+/// - `wa-after-hide`: Emitted after the popup closes and animations complete.
+/// - `wa-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS custom properties
+///
+/// - `--show-duration`: The duration of the show animation.
+/// - `--hide-duration`: The duration of the hide animation.
+/// - `--column-item-height`: Height of each option inside a popup column.
+/// - `--column-width`: Width of each popup column.
+///
+/// # CSS parts
+///
+/// - `form-control`: The form control that wraps the label, input, and hint.
+/// - `form-control-label`: The label.
+/// - `label`: Deprecated. Use the `form-control-label` part instead.
+/// - `form-control-input`: The input's wrapper.
+/// - `hint`: The hint's wrapper.
+/// - `base`: Deprecated. Use the `time-input` part instead.
+/// - `time-input`: The component's outer wrapper.
+/// - `input-wrapper`: The container around the start slot, segmented input, clear button, and expand button.
+/// - `start`: The container that wraps the `start` slot.
+/// - `end`: The container that wraps the `end` slot.
+/// - `input`: The segmented input group.
+/// - `segment`: Each editable segment (hour/minute/second/AM-PM spinbutton). Use `[part~="segment"]` to style all.
+/// - `segment-literal`: Inert literal text between segments (separators).
+/// - `clear-button`: The clear button.
+/// - `expand-button`: The popup toggle button.
+/// - `expand-icon`: The expand icon wrapper.
+/// - `popup`: The popup container.
+/// - `columns`: The row of column listboxes inside the popup.
+/// - `column`: Each column listbox.
+/// - `column-item`: Each option inside a column.
+/// - `column-item-selected`: The currently selected option inside a column.
+/// - `now-button`: The default "Now" button rendered in the popup footer when `with-now` is set.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `handleDisabledChange`
+/// - `handleOpenChange`
+/// - `focus`: Sets focus on the first empty (else first) segment.
+/// - `blur`: Removes focus from the time picker.
+/// - `show`: Opens the popup.
+/// - `hide`: Closes the popup.
+/// - `formResetCallback`
+/// - `formStateRestoreCallback`: Called when the browser is trying to restore element’s state to state in which case reason is "restore", or when
+/// - `getForm`
+/// - `checkValidity`
+/// - `reportValidity`
+/// - `setValidity`
+/// - `setCustomStates`
+/// - `setCustomValidity`: Do not use this when creating a "Validator". This is intended for end users of components.
+/// - `formDisabledCallback`
+/// - `setValue`
+/// - `resetValidity`: Reset validity is a way of removing manual custom errors and native validation.
+/// - `updateValidity`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaTimeInput {
     /// The time picker's name, submitted as a name/value pair with form data.
+    ///
+    /// Default: "".
     pub name: Option<String>,
     /// The default value of the form control. Used for form reset.
-    pub value: String,
+    pub value: Option<String>,
     /// Disables the time picker.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Makes the time picker required for form submission.
+    ///
+    /// Default: false.
     pub required: bool,
     /// Makes the input non-editable. The popup still opens for browsing.
+    ///
+    /// Default: false.
     pub readonly: bool,
     /// The time picker's size.
-    pub size: WaTimeInputSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaTimeInputSize>,
     /// The time picker's visual appearance.
-    pub appearance: WaTimeInputAppearance,
+    ///
+    /// Default: "outlined".
+    pub appearance: Option<WaTimeInputAppearance>,
     /// Draws a pill-style time picker with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
     /// The time picker's label. If you need to display HTML, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The time picker's hint. If you need to display HTML, use the `hint` slot instead.
-    pub hint: String,
+    ///
+    /// Default: "".
+    pub hint: Option<String>,
     /// Forwarded to the hidden form input to enable browser autofill (`on`/`off`/custom tokens).
-    pub autocomplete: String,
+    ///
+    /// Default: "".
+    pub autocomplete: Option<String>,
     /// Shows a clear button when the time picker has a value.
+    ///
+    /// Default: false.
     pub with_clear: bool,
     /// Renders a "Now" button in the popup footer.
+    ///
+    /// Default: false.
     pub with_now: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `label` element.
+    ///
+    /// Default: false.
     pub with_label: bool,
     /// Only required for SSR. Set to `true` if you're slotting in a `hint` element.
+    ///
+    /// Default: false.
     pub with_hint: bool,
     /// The earliest selectable time in wire format. May be later than `max` to represent an overnight range. The picker
     /// delegates reversed-range semantics to the mirrored native `<input type="time">`.
-    pub min: String,
+    ///
+    /// Default: "".
+    pub min: Option<String>,
     /// The latest selectable time in wire format.
-    pub max: String,
+    ///
+    /// Default: "".
+    pub max: Option<String>,
     /// The granularity, in seconds, matching HTML `<input type="time">`. Default `60` hides the seconds segment.
     /// Values below 60 reveal the seconds segment. `'any'` disables `stepMismatch` enforcement.
-    pub step: WaTimeInputStep,
+    ///
+    /// Default: 60.
+    pub step: Option<WaTimeInputStep>,
     /// Whether the UI uses a 12-hour or 24-hour clock. `auto` follows the resolved locale.
-    pub hour_format: WaTimeInputHourFormat,
+    ///
+    /// Default: "auto".
+    pub hour_format: Option<WaTimeInputHourFormat>,
     /// Whether the popup is open.
+    ///
+    /// Default: false.
     pub open: bool,
     /// Preferred popup placement.
-    pub placement: WaTimeInputPlacement,
+    ///
+    /// Default: "bottom-start".
+    pub placement: Option<WaTimeInputPlacement>,
     /// Distance in pixels between the popup and the input.
-    pub distance: f64,
+    ///
+    /// Default: 0.
+    pub distance: Option<f64>,
     pub custom_error: Option<String>,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// The time picker's label. Alternatively, use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Text that describes how to use the time picker. Alternatively, use the `hint` attribute.
     /// Markup that already carries slot="hint".
-    pub hint_slot: Option<String>,
+    pub hint_slot: Option<Html>,
     /// An element placed at the start of the input.
     /// Markup that already carries slot="start".
-    pub start: Option<String>,
+    pub start: Option<Html>,
     /// An element placed at the end of the input.
     /// Markup that already carries slot="end".
-    pub end: Option<String>,
+    pub end: Option<Html>,
     /// An icon to use in lieu of the default clear icon.
     /// Markup that already carries slot="clear-icon".
-    pub clear_icon: Option<String>,
+    pub clear_icon: Option<Html>,
     /// The icon to show on the popup toggle button. Defaults to a clock icon.
     /// Markup that already carries slot="expand-icon".
-    pub expand_icon: Option<String>,
+    pub expand_icon: Option<Html>,
     /// Content shown below the column picker in the popup. Replaces the default Now button when present.
     /// Markup that already carries slot="footer".
-    pub footer: Option<String>,
+    pub footer: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaTimeInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -19348,8 +30318,7 @@ impl core::fmt::Display for WaTimeInput {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -19363,14 +30332,12 @@ impl core::fmt::Display for WaTimeInput {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.appearance;
+        if let Some(value) = &self.appearance {
             f.write_str(" appearance=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -19378,20 +30345,17 @@ impl core::fmt::Display for WaTimeInput {
         if self.pill {
             f.write_str(" pill")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hint;
+        if let Some(value) = &self.hint {
             f.write_str(" hint=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.autocomplete;
+        if let Some(value) = &self.autocomplete {
             f.write_str(" autocomplete=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -19408,26 +30372,22 @@ impl core::fmt::Display for WaTimeInput {
         if self.with_hint {
             f.write_str(" with-hint")?;
         }
-        {
-            let value = &self.min;
+        if let Some(value) = &self.min {
             f.write_str(" min=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.step;
+        if let Some(value) = &self.step {
             f.write_str(" step=\"")?;
             write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hour_format;
+        if let Some(value) = &self.hour_format {
             f.write_str(" hour-format=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -19435,14 +30395,12 @@ impl core::fmt::Display for WaTimeInput {
         if self.open {
             f.write_str(" open")?;
         }
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.distance;
+        if let Some(value) = &self.distance {
             f.write_str(" distance=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -19452,45 +30410,62 @@ impl core::fmt::Display for WaTimeInput {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.hint_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.start {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.end {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.clear_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.expand_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.footer {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-time-input>")
     }
@@ -19771,9 +30746,15 @@ impl WaTimeInput {
 pub enum WaTimeInputPart {
     FormControl,
     FormControlLabel,
+    #[deprecated(
+        note = "Use the `form-control-label` part instead. This part will be removed in a future major version."
+    )]
     Label,
     FormControlInput,
     Hint,
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     TimeInput,
     InputWrapper,
@@ -19792,6 +30773,7 @@ pub enum WaTimeInputPart {
     ColumnItemSelected,
     NowButton,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTimeInputPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -19820,6 +30802,13 @@ impl WaTimeInputPart {
             Self::ColumnItemSelected => "column-item-selected",
             Self::NowButton => "now-button",
         }
+    }
+}
+impl WaTimeInputPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaTimeInput`].
@@ -19860,8 +30849,124 @@ impl WaTimeInputState {
         }
     }
 }
+impl WaTimeInputState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaTimeInput`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaTimeInputStyle(String);
+impl WaTimeInputStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--show-duration`.
+    ///
+    /// The duration of the show animation.
+    ///
+    /// Default: `var(--wa-transition-fast)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn show_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--show-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--hide-duration`.
+    ///
+    /// The duration of the hide animation.
+    ///
+    /// Default: `var(--wa-transition-fast)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn hide_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--hide-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--column-item-height`.
+    ///
+    /// Height of each option inside a popup column.
+    ///
+    /// Default: `2.25em`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn column_item_height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--column-item-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--column-width`.
+    ///
+    /// Width of each popup column.
+    ///
+    /// Default: `3em`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn column_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--column-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaTimeInputStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaTimeInputStyle> for Option<String> {
+    fn from(style: WaTimeInputStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The toast item's variant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaToastItemVariant {
     #[default]
     Brand,
@@ -19869,22 +30974,26 @@ pub enum WaToastItemVariant {
     Warning,
     Danger,
     Neutral,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaToastItemVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Brand => "brand",
             Self::Success => "success",
             Self::Warning => "warning",
             Self::Danger => "danger",
             Self::Neutral => "neutral",
+            Self::Other(value) => value,
         }
     }
 }
 /// The toast item's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaToastItemSize {
     #[default]
     Xs,
@@ -19895,11 +31004,13 @@ pub enum WaToastItemSize {
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaToastItemSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Xs => "xs",
             Self::S => "s",
@@ -19909,46 +31020,116 @@ impl WaToastItemSize {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Toast items are individual notifications displayed within a toast container.
+///
+///
+///
+/// # Slots
+///
+/// - default: The toast item's message content.
+/// - `icon`: An optional icon to show at the start of the toast item.
+///
+/// # Events
+///
+/// - `wa-show`: Emitted when the toast item begins to show.
+/// - `wa-after-show`: Emitted after the toast item has finished showing.
+/// - `wa-hide`: Emitted when the toast item begins to hide.
+/// - `wa-after-hide`: Emitted after the toast item has finished hiding.
+///
+/// # CSS custom properties
+///
+/// - `--accent-width`: The width of the accent line. Defaults to 4px.
+/// - `--padding`: The internal spacing of the toast item. Scales with the `size` attribute.
+/// - `--show-duration`: The animation duration when showing.
+/// - `--hide-duration`: The animation duration when hiding.
+///
+/// # CSS parts
+///
+/// - `toast-item`: The toast item's main container.
+/// - `accent`: The colored accent line on the start side.
+/// - `icon`: The icon container.
+/// - `content`: The message content container.
+/// - `close-button`: The close button element.
+/// - `progress-ring`: The progress ring component.
+/// - `progress-ring__base`: The progress ring's exported base part.
+/// - `progress-ring__label`: The progress ring's exported label part.
+/// - `progress-ring__track`: The progress ring's exported track part.
+/// - `progress-ring__indicator`: The progress ring's exported indicator part.
+/// - `close-icon`: The close icon element.
+/// - `close-icon__svg`: The close icon's exported svg part.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `hide`: Hides the toast item with animation and removes it from the DOM.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaToastItem {
     /// The toast item's variant.
-    pub variant: WaToastItemVariant,
+    ///
+    /// Default: "neutral".
+    pub variant: Option<WaToastItemVariant>,
     /// The toast item's size.
-    pub size: WaToastItemSize,
+    ///
+    /// Default: "m".
+    pub size: Option<WaToastItemSize>,
     /// The length of time in milliseconds before the toast item is automatically dismissed. Set to 0 to keep the toast
     /// item open until the user dismisses it.
-    pub duration: f64,
+    ///
+    /// Default: 5000.
+    pub duration: Option<f64>,
     /// Only required for SSR. Set to `true` if you're slotting in an `icon` element so the server-rendered markup
     /// includes the icon before the component hydrates on the client.
+    ///
+    /// Default: false.
     pub with_icon: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// An optional icon to show at the start of the toast item.
     /// Markup that already carries slot="icon".
-    pub icon: Option<String>,
+    pub icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaToastItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-toast-item")?;
-        {
-            let value = &self.variant;
+        if let Some(value) = &self.variant {
             f.write_str(" variant=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.duration;
+        if let Some(value) = &self.duration {
             f.write_str(" duration=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -19956,28 +31137,48 @@ impl core::fmt::Display for WaToastItem {
         if self.with_icon {
             f.write_str(" with-icon")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-toast-item>")
     }
@@ -20129,6 +31330,13 @@ impl WaToastItemPart {
         }
     }
 }
+impl WaToastItemPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaToastItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaToastItemCssVar {
@@ -20149,8 +31357,113 @@ impl WaToastItemCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaToastItem`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaToastItemStyle(String);
+impl WaToastItemStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--accent-width`.
+    ///
+    /// The width of the accent line. Defaults to 4px.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn accent_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--accent-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--padding`.
+    ///
+    /// The internal spacing of the toast item. Scales with the `size` attribute.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn padding(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--padding: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--show-duration`.
+    ///
+    /// The animation duration when showing.
+    ///
+    /// Default: `var(--wa-transition-normal)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn show_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--show-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--hide-duration`.
+    ///
+    /// The animation duration when hiding.
+    ///
+    /// Default: `var(--wa-transition-normal)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn hide_duration(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--hide-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaToastItemStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaToastItemStyle> for Option<String> {
+    fn from(style: WaToastItemStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The placement of the toast stack on the screen.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaToastPlacement {
     #[default]
     TopStart,
@@ -20159,11 +31472,13 @@ pub enum WaToastPlacement {
     BottomStart,
     BottomCenter,
     BottomEnd,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaToastPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::TopStart => "top-start",
             Self::TopCenter => "top-center",
@@ -20171,47 +31486,111 @@ impl WaToastPlacement {
             Self::BottomStart => "bottom-start",
             Self::BottomCenter => "bottom-center",
             Self::BottomEnd => "bottom-end",
+            Self::Other(value) => value,
         }
     }
 }
+/// Toasts display brief, non-blocking notifications that appear temporarily above the page content.
+///
+///
+///
+/// # Slots
+///
+/// - default: Place `<wa-toast-item>` elements here to show them as notifications.
+///
+/// # CSS custom properties
+///
+/// - `--gap`: The gap between stacked toast items.
+/// - `--width`: The width of the toast stack.
+///
+/// # CSS parts
+///
+/// - `stack`: The container that holds the toast items.
+///
+/// # Methods
+///
+/// - `create`: Creates a toast notification programmatically and adds it to the stack. Returns a reference to the created toast
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaToast {
     /// The placement of the toast stack on the screen.
-    pub placement: WaToastPlacement,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "top-end".
+    pub placement: Option<WaToastPlacement>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaToast {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-toast")?;
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</wa-toast>")
     }
 }
@@ -20287,6 +31666,13 @@ impl WaToastPart {
         }
     }
 }
+impl WaToastPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`WaToast`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaToastCssVar {
@@ -20317,94 +31703,241 @@ impl WaToastState {
         }
     }
 }
+impl WaToastState {
+    /// `host:state(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}:state({})", self.as_str())
+    }
+}
+/// CSS custom properties of [`WaToast`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaToastStyle(String);
+impl WaToastStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--gap`.
+    ///
+    /// The gap between stacked toast items.
+    ///
+    /// Default: `var(--wa-space-s)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn gap(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--gap: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--width`.
+    ///
+    /// The width of the toast stack.
+    ///
+    /// Default: `28rem`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaToastStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaToastStyle> for Option<String> {
+    fn from(style: WaToastStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The selection behavior of the tree. Single selection allows only one node to be selected at a time. Multiple
 /// displays checkboxes and allows more than one node to be selected. Leaf allows only leaf nodes to be selected.
 /// Leaf-multiple allows multiple leaf nodes to be selected while parent nodes only expand and collapse.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaTreeSelection {
     #[default]
     Single,
     Multiple,
     Leaf,
     LeafMultiple,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaTreeSelection {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Single => "single",
             Self::Multiple => "multiple",
             Self::Leaf => "leaf",
             Self::LeafMultiple => "leaf-multiple",
+            Self::Other(value) => value,
         }
     }
 }
+/// Trees allow you to display a hierarchical list of selectable tree items. Items with children can be expanded
+/// and collapsed as desired by the user.
+///
+///
+///
+/// # Slots
+///
+/// - default: The default slot.
+/// - `expand-icon`: The icon to show when the tree item is expanded. Works best with `<wa-icon>`.
+/// - `collapse-icon`: The icon to show when the tree item is collapsed. Works best with `<wa-icon>`.
+///
+/// # Events
+///
+/// - `wa-selection-change`: Emitted when a tree item is selected or deselected.
+///
+/// # CSS custom properties
+///
+/// - `--indent-size`: The size of the indentation for nested items.
+/// - `--indent-guide-color`: The color of the indentation line.
+/// - `--indent-guide-offset`: The amount of vertical spacing to leave between the top and bottom of the indentation line's starting position.
+/// - `--indent-guide-style`: The style of the indentation line, e.g. solid, dotted, dashed.
+/// - `--indent-guide-width`: The width of the indentation line.
+///
+/// # CSS parts
+///
+/// - `base`: Deprecated. Use the `tree` part instead.
+/// - `tree`: The component's outer wrapper.
+///
+/// # Methods
+///
+/// - `handleMouseDown`
+/// - `handleSelectionChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaTree {
     /// The selection behavior of the tree. Single selection allows only one node to be selected at a time. Multiple
     /// displays checkboxes and allows more than one node to be selected. Leaf allows only leaf nodes to be selected.
     /// Leaf-multiple allows multiple leaf nodes to be selected while parent nodes only expand and collapse.
-    pub selection: WaTreeSelection,
-    pub tabindex: f64,
-    pub role: String,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
-    pub children: String,
+    ///
+    /// Default: "single".
+    pub selection: Option<WaTreeSelection>,
+    /// Default: 0.
+    pub tabindex: Option<f64>,
+    /// Default: "tree".
+    pub role: Option<String>,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
+    pub children: Html,
     /// The icon to show when the tree item is expanded. Works best with `<wa-icon>`.
     /// Markup that already carries slot="expand-icon".
-    pub expand_icon: Option<String>,
+    pub expand_icon: Option<Html>,
     /// The icon to show when the tree item is collapsed. Works best with `<wa-icon>`.
     /// Markup that already carries slot="collapse-icon".
-    pub collapse_icon: Option<String>,
+    pub collapse_icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaTree {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tree")?;
-        {
-            let value = &self.selection;
+        if let Some(value) = &self.selection {
             f.write_str(" selection=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.tabindex;
+        if let Some(value) = &self.tabindex {
             f.write_str(" tabindex=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.role;
+        if let Some(value) = &self.role {
             f.write_str(" role=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.expand_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.collapse_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-tree>")
     }
@@ -20503,9 +32036,13 @@ impl WaTree {
 /// Names of [`WaTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTreePart {
+    #[deprecated(
+        note = "Use the part named after the component instead. This part will be removed in a future major version."
+    )]
     Base,
     Tree,
 }
+#[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTreePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -20514,6 +32051,13 @@ impl WaTreePart {
             Self::Base => "base",
             Self::Tree => "tree",
         }
+    }
+}
+impl WaTreePart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 /// Names of [`WaTree`].
@@ -20538,84 +32082,278 @@ impl WaTreeCssVar {
         }
     }
 }
+/// CSS custom properties of [`WaTree`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaTreeStyle(String);
+impl WaTreeStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--indent-size`.
+    ///
+    /// The size of the indentation for nested items.
+    ///
+    /// Default: `var(--wa-space-m)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indent_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indent-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indent-guide-color`.
+    ///
+    /// The color of the indentation line.
+    ///
+    /// Default: `var(--wa-color-surface-border)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indent_guide_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indent-guide-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indent-guide-offset`.
+    ///
+    /// The amount of vertical spacing to leave between the top and bottom of the indentation line's starting position.
+    ///
+    /// Default: `0`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indent_guide_offset(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indent-guide-offset: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indent-guide-style`.
+    ///
+    /// The style of the indentation line, e.g. solid, dotted, dashed.
+    ///
+    /// Default: `solid`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indent_guide_style(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indent-guide-style: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indent-guide-width`.
+    ///
+    /// The width of the indentation line.
+    ///
+    /// Default: `0`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indent_guide_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indent-guide-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for WaTreeStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<WaTreeStyle> for Option<String> {
+    fn from(style: WaTreeStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// Controls iframe loading behavior.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WaZoomableFrameLoading {
     #[default]
     Eager,
     Lazy,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl WaZoomableFrameLoading {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Eager => "eager",
             Self::Lazy => "lazy",
+            Self::Other(value) => value,
         }
     }
 }
+/// Zoomable frames embed iframe content with built-in controls for zooming, panning, and managing interaction.
+///
+///
+///
+/// # Slots
+///
+/// - `zoom-in-icon`: The slot that contains the zoom in icon.
+/// - `zoom-out-icon`: The slot that contains the zoom out icon.
+///
+/// # Events
+///
+/// - `load`: Emitted from the internal iframe when it finishes loading.
+/// - `error`: Emitted from the internal iframe when it fails to load.
+///
+/// # CSS parts
+///
+/// - `iframe`: The internal `<iframe>` element.
+/// - `controls`: The container that surrounds zoom control buttons.
+/// - `zoom-in-button`: The zoom in button.
+/// - `zoom-out-button`: The zoom out button.
+///
+/// # Methods
+///
+/// - `zoomIn`: Zooms in to the next available zoom level.
+/// - `zoomOut`: Zooms out to the previous available zoom level.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaZoomableFrame {
     /// The URL of the content to display.
-    pub src: String,
+    pub src: Option<String>,
     /// Inline HTML to display.
-    pub srcdoc: String,
+    pub srcdoc: Option<String>,
     /// A [Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Permissions_Policy) that controls which
     /// features the embedded content can use, e.g. `clipboard-write; fullscreen`. The browser reads this when the frame
     /// loads, so changing it afterwards has no effect until the frame navigates again.
-    pub allow: String,
+    pub allow: Option<String>,
     /// Allows fullscreen mode.
+    ///
+    /// Default: false.
     pub allowfullscreen: bool,
     /// Controls iframe loading behavior.
-    pub loading: WaZoomableFrameLoading,
+    ///
+    /// Default: "eager".
+    pub loading: Option<WaZoomableFrameLoading>,
     /// The name of the frame, which lets it be targeted by links and forms using the same name.
-    pub name: String,
+    pub name: Option<String>,
     /// Controls referrer information.
-    pub referrerpolicy: String,
+    pub referrerpolicy: Option<String>,
     /// Security restrictions for the iframe. The browser reads this when the frame loads, so changing it afterwards has
     /// no effect until the frame navigates again.
-    pub sandbox: String,
+    pub sandbox: Option<String>,
     /// An accessible name for the frame. Screen readers announce it when moving between frames, so set one that describes
     /// the frame's content.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The current zoom of the frame, e.g. 0 = 0% and 1 = 100%.
-    pub zoom: f64,
+    ///
+    /// Default: 1.
+    pub zoom: Option<f64>,
     /// The zoom levels to step through when using zoom controls. This does not restrict programmatic changes to the zoom.
-    pub zoom_levels: String,
+    ///
+    /// Default: "25% 50% 75% 100% 125% 150% 175% 200%".
+    pub zoom_levels: Option<String>,
     /// Removes the zoom controls.
+    ///
+    /// Default: false.
     pub without_controls: bool,
     /// Disables interaction when present.
+    ///
+    /// Default: false.
     pub without_interaction: bool,
     /// Enables automatic theme syncing (light/dark mode and theme selector classes) from the host document to the iframe.
+    ///
+    /// Default: false.
     pub with_theme_sync: bool,
-    pub dir: String,
-    pub lang: String,
-    pub did_ssr: String,
+    pub dir: Option<String>,
+    pub lang: Option<String>,
+    pub did_ssr: Option<String>,
     /// The slot that contains the zoom in icon.
     /// Markup that already carries slot="zoom-in-icon".
-    pub zoom_in_icon: Option<String>,
+    pub zoom_in_icon: Option<Html>,
     /// The slot that contains the zoom out icon.
     /// Markup that already carries slot="zoom-out-icon".
-    pub zoom_out_icon: Option<String>,
+    pub zoom_out_icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for WaZoomableFrame {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-zoomable-frame")?;
-        {
-            let value = &self.src;
+        if let Some(value) = &self.src {
             f.write_str(" src=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.srcdoc;
+        if let Some(value) = &self.srcdoc {
             f.write_str(" srcdoc=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.allow;
+        if let Some(value) = &self.allow {
             f.write_str(" allow=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -20623,44 +32361,37 @@ impl core::fmt::Display for WaZoomableFrame {
         if self.allowfullscreen {
             f.write_str(" allowfullscreen")?;
         }
-        {
-            let value = &self.loading;
+        if let Some(value) = &self.loading {
             f.write_str(" loading=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.referrerpolicy;
+        if let Some(value) = &self.referrerpolicy {
             f.write_str(" referrerpolicy=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.sandbox;
+        if let Some(value) = &self.sandbox {
             f.write_str(" sandbox=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.zoom;
+        if let Some(value) = &self.zoom {
             f.write_str(" zoom=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.zoom_levels;
+        if let Some(value) = &self.zoom_levels {
             f.write_str(" zoom-levels=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -20674,30 +32405,47 @@ impl core::fmt::Display for WaZoomableFrame {
         if self.with_theme_sync {
             f.write_str(" with-theme-sync")?;
         }
-        {
-            let value = &self.dir;
+        if let Some(value) = &self.dir {
             f.write_str(" dir=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.lang;
+        if let Some(value) = &self.lang {
             f.write_str(" lang=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.did_ssr;
+        if let Some(value) = &self.did_ssr {
             f.write_str(" did-ssr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.zoom_in_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.zoom_out_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</wa-zoomable-frame>")
     }
@@ -20782,6 +32530,13 @@ impl WaZoomableFramePart {
             Self::ZoomInButton => "zoom-in-button",
             Self::ZoomOutButton => "zoom-out-button",
         }
+    }
+}
+impl WaZoomableFramePart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
     }
 }
 impl WaIcon {
@@ -22711,6 +34466,684 @@ impl WaZoomableFrameEvent {
         }
     }
 }
+impl WaIcon {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/icon/icon.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaAccordionItem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/accordion-item/accordion-item.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaSpinner {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/spinner/spinner.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaStep {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/step/step.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon", "wa-spinner"];
+}
+impl WaCheckbox {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/checkbox/checkbox.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaTreeItem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tree-item/tree-item.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-checkbox", "wa-icon", "wa-spinner"];
+}
+impl WaCarouselItem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/carousel-item/carousel-item.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaAccordion {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/accordion/accordion.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-accordion-item"];
+}
+impl WaAnimatedImage {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/animated-image/animated-image.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaAnimation {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/animation/animation.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaAvatar {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/avatar/avatar.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaBadge {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/badge/badge.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaBreadcrumbItem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/breadcrumb-item/breadcrumb-item.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaBreadcrumb {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/breadcrumb/breadcrumb.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/button/button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon", "wa-spinner"];
+}
+impl WaButtonGroup {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/button-group/button-group.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaCallout {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/callout/callout.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaCard {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/card/card.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaCarousel {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/carousel/carousel.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaCheckboxGroup {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/checkbox-group/checkbox-group.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-checkbox"];
+}
+impl WaInput {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/input/input.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaPopup {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/popup/popup.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaColorPicker {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/color-picker/color-picker.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[
+        "wa-button",
+        "wa-button-group",
+        "wa-input",
+        "wa-popup",
+        "wa-visually-hidden",
+    ];
+}
+impl WaComparison {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/comparison/comparison.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaTooltip {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tooltip/tooltip.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-popup"];
+}
+impl WaCopyButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/copy-button/copy-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon", "wa-tooltip"];
+}
+impl WaDetails {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/details/details.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaDialog {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/dialog/dialog.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-button"];
+}
+impl WaDivider {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/divider/divider.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaDrawer {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/drawer/drawer.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-button"];
+}
+impl WaDropdownItem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/dropdown-item/dropdown-item.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaDropdown {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/dropdown/dropdown.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-dropdown-item", "wa-popup"];
+}
+impl WaFormatBytes {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/format-bytes/format-bytes.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaFormatDate {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/format-date/format-date.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaFormatNumber {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/format-number/format-number.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaInclude {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/include/include.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaIntersectionObserver {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/intersection-observer/intersection-observer.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaKnownDate {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/known-date/known-date.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaMarkdown {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/markdown/markdown.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaMutationObserver {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/mutation-observer/mutation-observer.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaNumberInput {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/number-input/number-input.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaTag {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tag/tag.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-button"];
+}
+impl WaSelect {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/select/select.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon", "wa-popup", "wa-tag", "wa-option"];
+}
+impl WaOption {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/option/option.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaOtpInput {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/otp-input/otp-input.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaPage {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/page/page.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaPagination {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/pagination/pagination.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaPopover {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/popover/popover.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-popup"];
+}
+impl WaProgressBar {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/progress-bar/progress-bar.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaProgressRing {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/progress-ring/progress-ring.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaQrCode {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/qr-code/qr-code.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaRadio {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/radio/radio.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaRadioGroup {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/radio-group/radio-group.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-radio"];
+}
+impl WaRandomContent {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/random-content/random-content.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaRating {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/rating/rating.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+impl WaRelativeTime {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/relative-time/relative-time.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaResizeObserver {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/resize-observer/resize-observer.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaScroller {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/scroller/scroller.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaSkeleton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/skeleton/skeleton.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaSlider {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/slider/slider.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-tooltip"];
+}
+impl WaSplitPanel {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/split-panel/split-panel.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaStepper {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/stepper/stepper.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-step"];
+}
+impl WaSwitch {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/switch/switch.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaTabPanel {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tab-panel/tab-panel.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaTab {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tab/tab.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaTabGroup {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tab-group/tab-group.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-button", "wa-tab", "wa-tab-panel"];
+}
+impl WaTagInput {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tag-input/tag-input.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon", "wa-tag"];
+}
+impl WaTextarea {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/textarea/textarea.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl WaTimeInput {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/time-input/time-input.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon", "wa-popup"];
+}
+impl WaToastItem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/toast-item/toast-item.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon", "wa-progress-ring"];
+}
+impl WaToast {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/toast/toast.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-toast-item"];
+}
+impl WaTree {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tree/tree.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-tree-item"];
+}
+impl WaZoomableFrame {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/zoomable-frame/zoomable-frame.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["wa-icon"];
+}
+/// Each tag of the file, then each tag they render that the file
+/// leaves out, with its module and its dependencies.
+const SCRIPTS: &[(&str, &str, &[&str])] = &[
+    ("wa-icon", WaIcon::MODULE, WaIcon::DEPENDENCIES),
+    ("wa-accordion-item", WaAccordionItem::MODULE, WaAccordionItem::DEPENDENCIES),
+    ("wa-spinner", WaSpinner::MODULE, WaSpinner::DEPENDENCIES),
+    ("wa-step", WaStep::MODULE, WaStep::DEPENDENCIES),
+    ("wa-checkbox", WaCheckbox::MODULE, WaCheckbox::DEPENDENCIES),
+    ("wa-tree-item", WaTreeItem::MODULE, WaTreeItem::DEPENDENCIES),
+    ("wa-carousel-item", WaCarouselItem::MODULE, WaCarouselItem::DEPENDENCIES),
+    ("wa-accordion", WaAccordion::MODULE, WaAccordion::DEPENDENCIES),
+    ("wa-animated-image", WaAnimatedImage::MODULE, WaAnimatedImage::DEPENDENCIES),
+    ("wa-animation", WaAnimation::MODULE, WaAnimation::DEPENDENCIES),
+    ("wa-avatar", WaAvatar::MODULE, WaAvatar::DEPENDENCIES),
+    ("wa-badge", WaBadge::MODULE, WaBadge::DEPENDENCIES),
+    ("wa-breadcrumb-item", WaBreadcrumbItem::MODULE, WaBreadcrumbItem::DEPENDENCIES),
+    ("wa-breadcrumb", WaBreadcrumb::MODULE, WaBreadcrumb::DEPENDENCIES),
+    ("wa-button", WaButton::MODULE, WaButton::DEPENDENCIES),
+    ("wa-button-group", WaButtonGroup::MODULE, WaButtonGroup::DEPENDENCIES),
+    ("wa-callout", WaCallout::MODULE, WaCallout::DEPENDENCIES),
+    ("wa-card", WaCard::MODULE, WaCard::DEPENDENCIES),
+    ("wa-carousel", WaCarousel::MODULE, WaCarousel::DEPENDENCIES),
+    ("wa-checkbox-group", WaCheckboxGroup::MODULE, WaCheckboxGroup::DEPENDENCIES),
+    ("wa-input", WaInput::MODULE, WaInput::DEPENDENCIES),
+    ("wa-popup", WaPopup::MODULE, WaPopup::DEPENDENCIES),
+    ("wa-color-picker", WaColorPicker::MODULE, WaColorPicker::DEPENDENCIES),
+    ("wa-comparison", WaComparison::MODULE, WaComparison::DEPENDENCIES),
+    ("wa-tooltip", WaTooltip::MODULE, WaTooltip::DEPENDENCIES),
+    ("wa-copy-button", WaCopyButton::MODULE, WaCopyButton::DEPENDENCIES),
+    ("wa-details", WaDetails::MODULE, WaDetails::DEPENDENCIES),
+    ("wa-dialog", WaDialog::MODULE, WaDialog::DEPENDENCIES),
+    ("wa-divider", WaDivider::MODULE, WaDivider::DEPENDENCIES),
+    ("wa-drawer", WaDrawer::MODULE, WaDrawer::DEPENDENCIES),
+    ("wa-dropdown-item", WaDropdownItem::MODULE, WaDropdownItem::DEPENDENCIES),
+    ("wa-dropdown", WaDropdown::MODULE, WaDropdown::DEPENDENCIES),
+    ("wa-format-bytes", WaFormatBytes::MODULE, WaFormatBytes::DEPENDENCIES),
+    ("wa-format-date", WaFormatDate::MODULE, WaFormatDate::DEPENDENCIES),
+    ("wa-format-number", WaFormatNumber::MODULE, WaFormatNumber::DEPENDENCIES),
+    ("wa-include", WaInclude::MODULE, WaInclude::DEPENDENCIES),
+    (
+        "wa-intersection-observer",
+        WaIntersectionObserver::MODULE,
+        WaIntersectionObserver::DEPENDENCIES,
+    ),
+    ("wa-known-date", WaKnownDate::MODULE, WaKnownDate::DEPENDENCIES),
+    ("wa-markdown", WaMarkdown::MODULE, WaMarkdown::DEPENDENCIES),
+    (
+        "wa-mutation-observer",
+        WaMutationObserver::MODULE,
+        WaMutationObserver::DEPENDENCIES,
+    ),
+    ("wa-number-input", WaNumberInput::MODULE, WaNumberInput::DEPENDENCIES),
+    ("wa-tag", WaTag::MODULE, WaTag::DEPENDENCIES),
+    ("wa-select", WaSelect::MODULE, WaSelect::DEPENDENCIES),
+    ("wa-option", WaOption::MODULE, WaOption::DEPENDENCIES),
+    ("wa-otp-input", WaOtpInput::MODULE, WaOtpInput::DEPENDENCIES),
+    ("wa-page", WaPage::MODULE, WaPage::DEPENDENCIES),
+    ("wa-pagination", WaPagination::MODULE, WaPagination::DEPENDENCIES),
+    ("wa-popover", WaPopover::MODULE, WaPopover::DEPENDENCIES),
+    ("wa-progress-bar", WaProgressBar::MODULE, WaProgressBar::DEPENDENCIES),
+    ("wa-progress-ring", WaProgressRing::MODULE, WaProgressRing::DEPENDENCIES),
+    ("wa-qr-code", WaQrCode::MODULE, WaQrCode::DEPENDENCIES),
+    ("wa-radio", WaRadio::MODULE, WaRadio::DEPENDENCIES),
+    ("wa-radio-group", WaRadioGroup::MODULE, WaRadioGroup::DEPENDENCIES),
+    ("wa-random-content", WaRandomContent::MODULE, WaRandomContent::DEPENDENCIES),
+    ("wa-rating", WaRating::MODULE, WaRating::DEPENDENCIES),
+    ("wa-relative-time", WaRelativeTime::MODULE, WaRelativeTime::DEPENDENCIES),
+    ("wa-resize-observer", WaResizeObserver::MODULE, WaResizeObserver::DEPENDENCIES),
+    ("wa-scroller", WaScroller::MODULE, WaScroller::DEPENDENCIES),
+    ("wa-skeleton", WaSkeleton::MODULE, WaSkeleton::DEPENDENCIES),
+    ("wa-slider", WaSlider::MODULE, WaSlider::DEPENDENCIES),
+    ("wa-split-panel", WaSplitPanel::MODULE, WaSplitPanel::DEPENDENCIES),
+    ("wa-stepper", WaStepper::MODULE, WaStepper::DEPENDENCIES),
+    ("wa-switch", WaSwitch::MODULE, WaSwitch::DEPENDENCIES),
+    ("wa-tab-panel", WaTabPanel::MODULE, WaTabPanel::DEPENDENCIES),
+    ("wa-tab", WaTab::MODULE, WaTab::DEPENDENCIES),
+    ("wa-tab-group", WaTabGroup::MODULE, WaTabGroup::DEPENDENCIES),
+    ("wa-tag-input", WaTagInput::MODULE, WaTagInput::DEPENDENCIES),
+    ("wa-textarea", WaTextarea::MODULE, WaTextarea::DEPENDENCIES),
+    ("wa-time-input", WaTimeInput::MODULE, WaTimeInput::DEPENDENCIES),
+    ("wa-toast-item", WaToastItem::MODULE, WaToastItem::DEPENDENCIES),
+    ("wa-toast", WaToast::MODULE, WaToast::DEPENDENCIES),
+    ("wa-tree", WaTree::MODULE, WaTree::DEPENDENCIES),
+    ("wa-zoomable-frame", WaZoomableFrame::MODULE, WaZoomableFrame::DEPENDENCIES),
+];
+/// The modules that define `tags` and the tags they render,
+/// deduplicated, in first-use order; unknown tags are skipped.
+#[must_use]
+pub fn module_imports(tags: &[&str]) -> Vec<&'static str> {
+    let mut modules: Vec<&'static str> = Vec::new();
+    let mut queue: std::collections::VecDeque<&str> = tags.iter().copied().collect();
+    let mut seen: Vec<&str> = Vec::new();
+    while let Some(tag) = queue.pop_front() {
+        if seen.contains(&tag) {
+            continue;
+        }
+        seen.push(tag);
+        if let Some(&(_, module, dependencies)) = SCRIPTS
+            .iter()
+            .find(|(known, ..)| *known == tag)
+        {
+            if !modules.contains(&module) {
+                modules.push(module);
+            }
+            queue.extend(dependencies);
+        }
+    }
+    modules
+}
+/// One `<script type="module" src="{base}/{module}">` per module of
+/// [`module_imports`], attribute-escaped.
+#[must_use]
+pub fn script_tags(tags: &[&str], base: &str) -> String {
+    let mut html = String::new();
+    for module in module_imports(tags) {
+        html.push_str("<script type=\"module\" src=\"");
+        for c in base.chars().chain(core::iter::once('/')).chain(module.chars()) {
+            match c {
+                '&' => html.push_str("&amp;"),
+                '"' => html.push_str("&quot;"),
+                '<' => html.push_str("&lt;"),
+                '>' => html.push_str("&gt;"),
+                '\'' => html.push_str("&#39;"),
+                c => html.push(c),
+            }
+        }
+        html.push_str("\"></script>");
+    }
+    html
+}
+/// Writes ` name="value"` for each set value, the value escaped.
+fn write_texts(
+    f: &mut core::fmt::Formatter<'_>,
+    attributes: &[(&str, Option<&str>)],
+) -> core::fmt::Result {
+    for (name, value) in attributes {
+        if let Some(value) = value {
+            f.write_str(" ")?;
+            f.write_str(name)?;
+            f.write_str("=\"")?;
+            write_escaped(f, value)?;
+            f.write_str("\"")?;
+        }
+    }
+    Ok(())
+}
+/// Writes `{start}name="value"` for each pair, both escaped.
+fn write_pairs(
+    f: &mut core::fmt::Formatter<'_>,
+    start: &str,
+    pairs: &[(String, String)],
+) -> core::fmt::Result {
+    for (name, value) in pairs {
+        f.write_str(start)?;
+        write_escaped(f, name)?;
+        f.write_str("=\"")?;
+        write_escaped(f, value)?;
+        f.write_str("\"")?;
+    }
+    Ok(())
+}
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {
@@ -22718,6 +35151,7 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
             '"' => f.write_str("&quot;")?,
             '<' => f.write_str("&lt;")?,
             '>' => f.write_str("&gt;")?,
+            '\'' => f.write_str("&#39;")?,
             c => core::fmt::Write::write_char(f, c)?,
         }
     }

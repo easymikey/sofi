@@ -26,6 +26,9 @@ pub struct MdNavigationDrawerModalNavigationDrawerChangedDetail {
 pub struct MdNavigationDrawerNavigationDrawerChangedDetail {
     pub opened: bool,
 }
+/// Buttons help people take action, such as sending an email, sharing a
+/// document, or liking a comment.
+///
 /// __Emphasis:__ Medium emphasis – For important actions that don’t distract
 /// from other onscreen elements.
 ///
@@ -39,14 +42,41 @@ pub struct MdNavigationDrawerNavigationDrawerChangedDetail {
 /// - View all
 /// - Add to cart
 /// - Take out of trash
+///
+/// # Methods
+///
+/// - `focus`
+/// - `blur`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdElevatedButton {
     pub soft_disabled: bool,
-    pub href: String,
-    pub download: String,
-    pub target: String,
+    pub href: Option<String>,
+    pub download: Option<String>,
+    pub target: Option<String>,
     pub trailing_icon: bool,
     pub has_icon: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdElevatedButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -54,20 +84,17 @@ impl core::fmt::Display for MdElevatedButton {
         if self.soft_disabled {
             f.write_str(" soft-disabled")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.download;
+        if let Some(value) = &self.download {
             f.write_str(" download=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -78,10 +105,33 @@ impl core::fmt::Display for MdElevatedButton {
         if self.has_icon {
             f.write_str(" has-icon")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-elevated-button>")
     }
 }
+/// Buttons help people take action, such as sending an email, sharing a
+/// document, or liking a comment.
+///
 /// __Emphasis:__ High emphasis – For the primary, most important, or most common
 /// action on a screen
 ///
@@ -93,14 +143,41 @@ impl core::fmt::Display for MdElevatedButton {
 /// - Save
 /// - Confirm
 /// - Done
+///
+/// # Methods
+///
+/// - `focus`
+/// - `blur`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdFilledButton {
     pub soft_disabled: bool,
-    pub href: String,
-    pub download: String,
-    pub target: String,
+    pub href: Option<String>,
+    pub download: Option<String>,
+    pub target: Option<String>,
     pub trailing_icon: bool,
     pub has_icon: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdFilledButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -108,20 +185,17 @@ impl core::fmt::Display for MdFilledButton {
         if self.soft_disabled {
             f.write_str(" soft-disabled")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.download;
+        if let Some(value) = &self.download {
             f.write_str(" download=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -132,10 +206,33 @@ impl core::fmt::Display for MdFilledButton {
         if self.has_icon {
             f.write_str(" has-icon")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-filled-button>")
     }
 }
+/// Buttons help people take action, such as sending an email, sharing a
+/// document, or liking a comment.
+///
 /// __Emphasis:__ Medium emphasis – For important actions that don’t distract
 /// from other onscreen elements.
 ///
@@ -148,14 +245,41 @@ impl core::fmt::Display for MdFilledButton {
 /// - Save
 /// - Confirm
 /// - Done
+///
+/// # Methods
+///
+/// - `focus`
+/// - `blur`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdFilledTonalButton {
     pub soft_disabled: bool,
-    pub href: String,
-    pub download: String,
-    pub target: String,
+    pub href: Option<String>,
+    pub download: Option<String>,
+    pub target: Option<String>,
     pub trailing_icon: bool,
     pub has_icon: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdFilledTonalButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -163,20 +287,17 @@ impl core::fmt::Display for MdFilledTonalButton {
         if self.soft_disabled {
             f.write_str(" soft-disabled")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.download;
+        if let Some(value) = &self.download {
             f.write_str(" download=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -187,10 +308,33 @@ impl core::fmt::Display for MdFilledTonalButton {
         if self.has_icon {
             f.write_str(" has-icon")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-filled-tonal-button>")
     }
 }
+/// Buttons help people take action, such as sending an email, sharing a
+/// document, or liking a comment.
+///
 /// __Emphasis:__ Medium emphasis – For important actions that don’t distract
 /// from other onscreen elements.
 ///
@@ -204,14 +348,41 @@ impl core::fmt::Display for MdFilledTonalButton {
 /// - View all
 /// - Add to cart
 /// - Take out of trash
+///
+/// # Methods
+///
+/// - `focus`
+/// - `blur`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdOutlinedButton {
     pub soft_disabled: bool,
-    pub href: String,
-    pub download: String,
-    pub target: String,
+    pub href: Option<String>,
+    pub download: Option<String>,
+    pub target: Option<String>,
     pub trailing_icon: bool,
     pub has_icon: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdOutlinedButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -219,20 +390,17 @@ impl core::fmt::Display for MdOutlinedButton {
         if self.soft_disabled {
             f.write_str(" soft-disabled")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.download;
+        if let Some(value) = &self.download {
             f.write_str(" download=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -243,10 +411,33 @@ impl core::fmt::Display for MdOutlinedButton {
         if self.has_icon {
             f.write_str(" has-icon")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-outlined-button>")
     }
 }
+/// Buttons help people take action, such as sending an email, sharing a
+/// document, or liking a comment.
+///
 /// __Emphasis:__ Low emphasis – For optional or supplementary actions with the
 /// least amount of prominence
 ///
@@ -258,14 +449,41 @@ impl core::fmt::Display for MdOutlinedButton {
 /// - View all
 /// - Change account
 /// - Turn on
+///
+/// # Methods
+///
+/// - `focus`
+/// - `blur`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdTextButton {
     pub soft_disabled: bool,
-    pub href: String,
-    pub download: String,
-    pub target: String,
+    pub href: Option<String>,
+    pub download: Option<String>,
+    pub target: Option<String>,
     pub trailing_icon: bool,
     pub has_icon: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdTextButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -273,20 +491,17 @@ impl core::fmt::Display for MdTextButton {
         if self.soft_disabled {
             f.write_str(" soft-disabled")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.download;
+        if let Some(value) = &self.download {
             f.write_str(" download=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -297,20 +512,79 @@ impl core::fmt::Display for MdTextButton {
         if self.has_icon {
             f.write_str(" has-icon")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-text-button>")
     }
 }
+/// Checkboxes allow users to select one or more items from a set.
+/// Checkboxes can turn an option on or off.
+///
 /// Use checkboxes to:
 /// - Select one or more options from a list
 /// - Present a list containing sub-selections
 /// - Turn an item on or off in a desktop environment
+///
+/// # Events
+///
+/// - `change`: The native `change` event on
+/// - `input`: The native `input` event on
+///
+/// # Methods
+///
+/// - `[getFormValue]`
+/// - `[getFormState]`
+/// - `formResetCallback`
+/// - `formStateRestoreCallback`
+/// - `[createValidator]`
+/// - `[getValidityAnchor]`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdCheckbox {
     pub checked: bool,
     pub indeterminate: bool,
     pub required: bool,
-    pub value: String,
+    pub value: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdCheckbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -324,28 +598,77 @@ impl core::fmt::Display for MdCheckbox {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-checkbox>")
     }
 }
 /// TODO(b/243982145): add docs
+///
+/// # Events
+///
+/// - `update-focus`: Dispatched when `disabled` is toggled. --bubbles
+///
+/// # Methods
+///
+/// - `focus`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdAssistChip {
     pub elevated: bool,
-    pub href: String,
-    pub download: String,
-    pub target: String,
+    pub href: Option<String>,
+    pub download: Option<String>,
+    pub target: Option<String>,
     pub disabled: bool,
     pub soft_disabled: bool,
     pub always_focusable: bool,
-    pub label: String,
+    pub label: Option<String>,
     pub has_icon: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdAssistChip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -353,20 +676,17 @@ impl core::fmt::Display for MdAssistChip {
         if self.elevated {
             f.write_str(" elevated")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.download;
+        if let Some(value) = &self.download {
             f.write_str(" download=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -380,8 +700,7 @@ impl core::fmt::Display for MdAssistChip {
         if self.always_focusable {
             f.write_str(" always-focusable")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -389,16 +708,79 @@ impl core::fmt::Display for MdAssistChip {
         if self.has_icon {
             f.write_str(" has-icon")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-assist-chip>")
     }
 }
 /// TODO(b/243982145): add docs
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct MdChipSet;
+pub struct MdChipSet {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for MdChipSet {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-chip-set")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-chip-set>")
     }
@@ -414,6 +796,15 @@ impl MdChipSet {
     ];
 }
 /// TODO(b/243982145): add docs
+///
+/// # Events
+///
+/// - `remove`: Dispatched when the remove button is clicked.
+/// - `update-focus`: Dispatched when `disabled` is toggled. --bubbles
+///
+/// # Methods
+///
+/// - `focus`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdFilterChip {
     pub elevated: bool,
@@ -423,8 +814,30 @@ pub struct MdFilterChip {
     pub disabled: bool,
     pub soft_disabled: bool,
     pub always_focusable: bool,
-    pub label: String,
+    pub label: Option<String>,
     pub has_icon: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdFilterChip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -450,8 +863,7 @@ impl core::fmt::Display for MdFilterChip {
         if self.always_focusable {
             f.write_str(" always-focusable")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -459,6 +871,26 @@ impl core::fmt::Display for MdFilterChip {
         if self.has_icon {
             f.write_str(" has-icon")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-filter-chip>")
     }
@@ -479,18 +911,49 @@ impl MdFilterChip {
     ];
 }
 /// TODO(b/243982145): add docs
+///
+/// # Events
+///
+/// - `remove`: Dispatched when the remove button is clicked.
+/// - `update-focus`: Dispatched when `disabled` is toggled. --bubbles
+///
+/// # Methods
+///
+/// - `focus`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdInputChip {
     pub avatar: bool,
-    pub href: String,
-    pub target: String,
+    pub href: Option<String>,
+    pub target: Option<String>,
     pub remove_only: bool,
     pub selected: bool,
     pub disabled: bool,
     pub soft_disabled: bool,
     pub always_focusable: bool,
-    pub label: String,
+    pub label: Option<String>,
     pub has_icon: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdInputChip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -498,14 +961,12 @@ impl core::fmt::Display for MdInputChip {
         if self.avatar {
             f.write_str(" avatar")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -525,8 +986,7 @@ impl core::fmt::Display for MdInputChip {
         if self.always_focusable {
             f.write_str(" always-focusable")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -534,6 +994,26 @@ impl core::fmt::Display for MdInputChip {
         if self.has_icon {
             f.write_str(" has-icon")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-input-chip>")
     }
@@ -554,17 +1034,47 @@ impl MdInputChip {
     ];
 }
 /// TODO(b/243982145): add docs
+///
+/// # Events
+///
+/// - `update-focus`: Dispatched when `disabled` is toggled. --bubbles
+///
+/// # Methods
+///
+/// - `focus`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdSuggestionChip {
     pub elevated: bool,
-    pub href: String,
-    pub download: String,
-    pub target: String,
+    pub href: Option<String>,
+    pub download: Option<String>,
+    pub target: Option<String>,
     pub disabled: bool,
     pub soft_disabled: bool,
     pub always_focusable: bool,
-    pub label: String,
+    pub label: Option<String>,
     pub has_icon: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdSuggestionChip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -572,20 +1082,17 @@ impl core::fmt::Display for MdSuggestionChip {
         if self.elevated {
             f.write_str(" elevated")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.download;
+        if let Some(value) = &self.download {
             f.write_str(" download=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -599,8 +1106,7 @@ impl core::fmt::Display for MdSuggestionChip {
         if self.always_focusable {
             f.write_str(" always-focusable")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -608,10 +1114,34 @@ impl core::fmt::Display for MdSuggestionChip {
         if self.has_icon {
             f.write_str(" has-icon")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-suggestion-chip>")
     }
 }
+/// Dialogs can require an action, communicate information, or help
+/// users accomplish a task. There are two types of dialogs: basic and
+/// full-screen.
+///
 /// A dialog is a modal window that appears in front of app content to provide
 /// critical information or ask for a decision. Dialogs disable all app
 /// functionality when they appear, and remain on screen until confirmed,
@@ -629,13 +1159,50 @@ impl core::fmt::Display for MdSuggestionChip {
 /// - More complex dialogs may contain actions that require a series of tasks
 /// to complete. One example is creating a calendar entry with the event title,
 /// date, location, and time.
+///
+/// # Events
+///
+/// - `open`: Dispatched when the dialog is opening before any animations.
+/// - `opened`: Dispatched when the dialog has opened after any animations.
+/// - `close`: Dispatched when the dialog is closing before any animations.
+/// - `closed`: Dispatched when the dialog has closed after any animations.
+/// - `cancel`: Dispatched when the dialog has been canceled by clicking
+///
+/// # Methods
+///
+/// - `show`: Opens the dialog and fires a cancelable `open` event. After a dialog's
+/// - `close`: Closes the dialog and fires a cancelable `close` event. After a dialog's
+/// - `connectedCallback`
+/// - `disconnectedCallback`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdDialog {
     pub open: bool,
     pub quick: bool,
-    pub returnvalue: String,
-    pub r#type: String,
+    pub returnvalue: Option<String>,
+    pub r#type: Option<String>,
     pub no_focus_trap: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdDialog {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -646,14 +1213,12 @@ impl core::fmt::Display for MdDialog {
         if self.quick {
             f.write_str(" quick")?;
         }
-        {
-            let value = &self.returnvalue;
+        if let Some(value) = &self.returnvalue {
             f.write_str(" returnvalue=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -661,6 +1226,26 @@ impl core::fmt::Display for MdDialog {
         if self.no_focus_trap {
             f.write_str(" no-focus-trap")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-dialog>")
     }
@@ -680,6 +1265,9 @@ impl MdDialog {
         },
     ];
 }
+/// A divider is a thin line that groups content in lists and
+/// containers.
+///
 /// Dividers can reinforce tapability, such as when used to separate
 /// list items or define tappable regions in an accordion.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -687,6 +1275,28 @@ pub struct MdDivider {
     pub inset: bool,
     pub inset_start: bool,
     pub inset_end: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdDivider {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -700,6 +1310,26 @@ impl core::fmt::Display for MdDivider {
         if self.inset_end {
             f.write_str(" inset-end")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-divider>")
     }
@@ -707,15 +1337,66 @@ impl core::fmt::Display for MdDivider {
 /// The `<md-elevation>` custom element with default styles.
 ///
 /// Elevation is the relative distance between two surfaces along the z-axis.
+///
+/// # Methods
+///
+/// - `connectedCallback`
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct MdElevation;
+pub struct MdElevation {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for MdElevation {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-elevation")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-elevation>")
     }
 }
+/// Floating action buttons (FABs) help people take primary actions.
+/// They’re used to represent the most important action on a screen, such as
+/// Create or Reply.
+///
 /// __Emphasis:__ High emphasis – For the primary, most important, or most common
 /// action on a screen
 ///
@@ -734,30 +1415,53 @@ impl core::fmt::Display for MdElevation {
 ///   - Compose
 ///   - New Thread
 ///   - New File
+///
+/// # Methods
+///
+/// - `getRenderClasses`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdBrandedFab {
-    pub variant: String,
-    pub size: String,
-    pub label: String,
+    pub variant: Option<String>,
+    pub size: Option<String>,
+    pub label: Option<String>,
     pub lowered: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdBrandedFab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-branded-fab")?;
-        {
-            let value = &self.variant;
+        if let Some(value) = &self.variant {
             f.write_str(" variant=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -765,6 +1469,26 @@ impl core::fmt::Display for MdBrandedFab {
         if self.lowered {
             f.write_str(" lowered")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-branded-fab>")
     }
@@ -779,6 +1503,10 @@ impl MdBrandedFab {
         },
     ];
 }
+/// Floating action buttons (FABs) help people take primary actions.
+/// They’re used to represent the most important action on a screen, such as
+/// Create or Reply.
+///
 /// __Emphasis:__ High emphasis – For the primary, most important, or most common
 /// action on a screen
 ///
@@ -798,28 +1526,47 @@ impl MdBrandedFab {
 ///   - New File
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdFab {
-    pub variant: String,
-    pub size: String,
-    pub label: String,
+    pub variant: Option<String>,
+    pub size: Option<String>,
+    pub label: Option<String>,
     pub lowered: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdFab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-fab")?;
-        {
-            let value = &self.variant;
+        if let Some(value) = &self.variant {
             f.write_str(" variant=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -827,27 +1574,74 @@ impl core::fmt::Display for MdFab {
         if self.lowered {
             f.write_str(" lowered")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-fab>")
     }
 }
 /// TODO(b/228525797): add docs
+///
+/// # Methods
+///
+/// - `reannounceError`: Re-announces the field's error supporting text to screen readers.
+/// - `getSurfacePositionClientRect`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdFilledField {
     pub disabled: bool,
     pub error: bool,
     pub focused: bool,
-    pub label: String,
+    pub label: Option<String>,
     pub no_asterisk: bool,
     pub populated: bool,
     pub required: bool,
     pub resizable: bool,
-    pub supporting_text: String,
-    pub error_text: String,
-    pub count: f64,
-    pub max: f64,
+    pub supporting_text: Option<String>,
+    pub error_text: Option<String>,
+    pub count: Option<f64>,
+    pub max: Option<f64>,
     pub has_start: bool,
     pub has_end: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdFilledField {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -861,8 +1655,7 @@ impl core::fmt::Display for MdFilledField {
         if self.focused {
             f.write_str(" focused")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -879,26 +1672,22 @@ impl core::fmt::Display for MdFilledField {
         if self.resizable {
             f.write_str(" resizable")?;
         }
-        {
-            let value = &self.supporting_text;
+        if let Some(value) = &self.supporting_text {
             f.write_str(" supporting-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.error_text;
+        if let Some(value) = &self.error_text {
             f.write_str(" error-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.count;
+        if let Some(value) = &self.count {
             f.write_str(" count=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -909,27 +1698,74 @@ impl core::fmt::Display for MdFilledField {
         if self.has_end {
             f.write_str(" has-end")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-filled-field>")
     }
 }
 /// TODO(b/228525797): add docs
+///
+/// # Methods
+///
+/// - `reannounceError`: Re-announces the field's error supporting text to screen readers.
+/// - `getSurfacePositionClientRect`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdOutlinedField {
     pub disabled: bool,
     pub error: bool,
     pub focused: bool,
-    pub label: String,
+    pub label: Option<String>,
     pub no_asterisk: bool,
     pub populated: bool,
     pub required: bool,
     pub resizable: bool,
-    pub supporting_text: String,
-    pub error_text: String,
-    pub count: f64,
-    pub max: f64,
+    pub supporting_text: Option<String>,
+    pub error_text: Option<String>,
+    pub count: Option<f64>,
+    pub max: Option<f64>,
     pub has_start: bool,
     pub has_end: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdOutlinedField {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -943,8 +1779,7 @@ impl core::fmt::Display for MdOutlinedField {
         if self.focused {
             f.write_str(" focused")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -961,26 +1796,22 @@ impl core::fmt::Display for MdOutlinedField {
         if self.resizable {
             f.write_str(" resizable")?;
         }
-        {
-            let value = &self.supporting_text;
+        if let Some(value) = &self.supporting_text {
             f.write_str(" supporting-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.error_text;
+        if let Some(value) = &self.error_text {
             f.write_str(" error-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.count;
+        if let Some(value) = &self.count {
             f.write_str(" count=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -991,15 +1822,68 @@ impl core::fmt::Display for MdOutlinedField {
         if self.has_end {
             f.write_str(" has-end")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-outlined-field>")
     }
 }
 /// TODO(b/267336424): add docs
+///
+/// # Events
+///
+/// - `visibility-changed`: Fired whenever `visible` changes.
+///
+/// # Methods
+///
+/// - `attach`
+/// - `detach`
+/// - `connectedCallback`
+/// - `update`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdFocusRing {
     pub visible: bool,
     pub inward: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdFocusRing {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1010,6 +1894,26 @@ impl core::fmt::Display for MdFocusRing {
         if self.inward {
             f.write_str(" inward")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-focus-ring>")
     }
@@ -1029,15 +1933,64 @@ impl MdFocusRing {
         },
     ];
 }
+/// # Methods
+///
+/// - `connectedCallback`
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct MdIcon;
+pub struct MdIcon {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for MdIcon {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-icon")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-icon>")
     }
 }
+/// Icon buttons help people take supplementary actions with a single
+/// tap.
+///
 /// __Emphasis:__ Low emphasis – For optional or supplementary actions with the
 /// least amount of prominence.
 ///
@@ -1047,16 +2000,47 @@ impl core::fmt::Display for MdIcon {
 /// __Example usages:__
 /// - Add to Favorites
 /// - Print
+///
+/// # Events
+///
+/// - `input`: Dispatched when a toggle button toggles --bubbles
+/// - `change`: Dispatched when a toggle button toggles --bubbles
+///
+/// # Methods
+///
+/// - `connectedCallback`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdFilledIconButton {
     pub soft_disabled: bool,
     pub flip_icon_in_rtl: bool,
-    pub href: String,
-    pub download: String,
-    pub target: String,
-    pub aria_label_selected: String,
+    pub href: Option<String>,
+    pub download: Option<String>,
+    pub target: Option<String>,
+    pub aria_label_selected: Option<String>,
     pub toggle: bool,
     pub selected: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdFilledIconButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1067,26 +2051,22 @@ impl core::fmt::Display for MdFilledIconButton {
         if self.flip_icon_in_rtl {
             f.write_str(" flip-icon-in-rtl")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.download;
+        if let Some(value) = &self.download {
             f.write_str(" download=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.aria_label_selected;
+        if let Some(value) = &self.aria_label_selected {
             f.write_str(" aria-label-selected=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1097,10 +2077,33 @@ impl core::fmt::Display for MdFilledIconButton {
         if self.selected {
             f.write_str(" selected")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-filled-icon-button>")
     }
 }
+/// Icon buttons help people take supplementary actions with a single
+/// tap.
+///
 /// __Emphasis:__ Low emphasis – For optional or supplementary actions with the
 /// least amount of prominence.
 ///
@@ -1110,16 +2113,47 @@ impl core::fmt::Display for MdFilledIconButton {
 /// __Example usages:__
 /// - Add to Favorites
 /// - Print
+///
+/// # Events
+///
+/// - `input`: Dispatched when a toggle button toggles --bubbles
+/// - `change`: Dispatched when a toggle button toggles --bubbles
+///
+/// # Methods
+///
+/// - `connectedCallback`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdFilledTonalIconButton {
     pub soft_disabled: bool,
     pub flip_icon_in_rtl: bool,
-    pub href: String,
-    pub download: String,
-    pub target: String,
-    pub aria_label_selected: String,
+    pub href: Option<String>,
+    pub download: Option<String>,
+    pub target: Option<String>,
+    pub aria_label_selected: Option<String>,
     pub toggle: bool,
     pub selected: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdFilledTonalIconButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1130,26 +2164,22 @@ impl core::fmt::Display for MdFilledTonalIconButton {
         if self.flip_icon_in_rtl {
             f.write_str(" flip-icon-in-rtl")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.download;
+        if let Some(value) = &self.download {
             f.write_str(" download=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.aria_label_selected;
+        if let Some(value) = &self.aria_label_selected {
             f.write_str(" aria-label-selected=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1160,10 +2190,33 @@ impl core::fmt::Display for MdFilledTonalIconButton {
         if self.selected {
             f.write_str(" selected")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-filled-tonal-icon-button>")
     }
 }
+/// Icon buttons help people take supplementary actions with a single
+/// tap.
+///
 /// __Emphasis:__ Low emphasis – For optional or supplementary actions with the
 /// least amount of prominence.
 ///
@@ -1173,16 +2226,47 @@ impl core::fmt::Display for MdFilledTonalIconButton {
 /// __Example usages:__
 /// - Add to Favorites
 /// - Print
+///
+/// # Events
+///
+/// - `input`: Dispatched when a toggle button toggles --bubbles
+/// - `change`: Dispatched when a toggle button toggles --bubbles
+///
+/// # Methods
+///
+/// - `connectedCallback`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdIconButton {
     pub soft_disabled: bool,
     pub flip_icon_in_rtl: bool,
-    pub href: String,
-    pub download: String,
-    pub target: String,
-    pub aria_label_selected: String,
+    pub href: Option<String>,
+    pub download: Option<String>,
+    pub target: Option<String>,
+    pub aria_label_selected: Option<String>,
     pub toggle: bool,
     pub selected: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdIconButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1193,26 +2277,22 @@ impl core::fmt::Display for MdIconButton {
         if self.flip_icon_in_rtl {
             f.write_str(" flip-icon-in-rtl")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.download;
+        if let Some(value) = &self.download {
             f.write_str(" download=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.aria_label_selected;
+        if let Some(value) = &self.aria_label_selected {
             f.write_str(" aria-label-selected=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1223,10 +2303,33 @@ impl core::fmt::Display for MdIconButton {
         if self.selected {
             f.write_str(" selected")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-icon-button>")
     }
 }
+/// Icon buttons help people take supplementary actions with a single
+/// tap.
+///
 /// __Emphasis:__ Low emphasis – For optional or supplementary actions with the
 /// least amount of prominence.
 ///
@@ -1236,16 +2339,47 @@ impl core::fmt::Display for MdIconButton {
 /// __Example usages:__
 /// - Add to Favorites
 /// - Print
+///
+/// # Events
+///
+/// - `input`: Dispatched when a toggle button toggles --bubbles
+/// - `change`: Dispatched when a toggle button toggles --bubbles
+///
+/// # Methods
+///
+/// - `connectedCallback`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdOutlinedIconButton {
     pub soft_disabled: bool,
     pub flip_icon_in_rtl: bool,
-    pub href: String,
-    pub download: String,
-    pub target: String,
-    pub aria_label_selected: String,
+    pub href: Option<String>,
+    pub download: Option<String>,
+    pub target: Option<String>,
+    pub aria_label_selected: Option<String>,
     pub toggle: bool,
     pub selected: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdOutlinedIconButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1256,26 +2390,22 @@ impl core::fmt::Display for MdOutlinedIconButton {
         if self.flip_icon_in_rtl {
             f.write_str(" flip-icon-in-rtl")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.download;
+        if let Some(value) = &self.download {
             f.write_str(" download=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.aria_label_selected;
+        if let Some(value) = &self.aria_label_selected {
             f.write_str(" aria-label-selected=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1286,50 +2416,240 @@ impl core::fmt::Display for MdOutlinedIconButton {
         if self.selected {
             f.write_str(" selected")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-outlined-icon-button>")
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdBadge {
-    pub value: String,
+    pub value: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdBadge {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-badge")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-badge>")
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct MdElevatedCard;
+pub struct MdElevatedCard {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for MdElevatedCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-elevated-card")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-elevated-card>")
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct MdFilledCard;
+pub struct MdFilledCard {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for MdFilledCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-filled-card")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-filled-card>")
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct MdOutlinedCard;
+pub struct MdOutlinedCard {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for MdOutlinedCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-outlined-card")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-outlined-card>")
     }
@@ -1352,9 +2672,35 @@ impl core::fmt::Display for MdOutlinedCard {
 /// - `end`: Any trailing content, such as icons and buttons.
 /// - `container`: Background container content, intended for adding additional
 ///     styles, such as ripples or focus rings.
+///
+/// # Methods
+///
+/// - `render`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdItem {
     pub multiline: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1362,20 +2708,69 @@ impl core::fmt::Display for MdItem {
         if self.multiline {
             f.write_str(" multiline")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-item>")
     }
 }
+/// # Events
+///
+/// - `navigation-bar-activated`: Dispatched whenever the `activeIndex` changes. --bubbles --composed
+///
+/// # Methods
+///
+/// - `firstUpdated`
+/// - `layout`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdNavigationBar {
-    pub active_index: f64,
+    pub active_index: Option<f64>,
     pub hide_inactive_labels: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdNavigationBar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-navigation-bar")?;
-        {
-            let value = &self.active_index;
+        if let Some(value) = &self.active_index {
             f.write_str(" active-index=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -1383,6 +2778,26 @@ impl core::fmt::Display for MdNavigationBar {
         if self.hide_inactive_labels {
             f.write_str(" hide-inactive-labels")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-navigation-bar>")
     }
@@ -1397,10 +2812,35 @@ impl MdNavigationBar {
         },
     ];
 }
+/// # Events
+///
+/// - `navigation-drawer-changed`: Dispatched whenever the drawer opens or closes --bubbles --composed
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdNavigationDrawerModal {
     pub opened: bool,
-    pub pivot: String,
+    pub pivot: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdNavigationDrawerModal {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1408,20 +2848,64 @@ impl core::fmt::Display for MdNavigationDrawerModal {
         if self.opened {
             f.write_str(" opened")?;
         }
-        {
-            let value = &self.pivot;
+        if let Some(value) = &self.pivot {
             f.write_str(" pivot=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-navigation-drawer-modal>")
     }
 }
+/// # Events
+///
+/// - `navigation-drawer-changed`: Dispatched whenever the drawer opens or closes --bubbles --composed
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdNavigationDrawer {
     pub opened: bool,
-    pub pivot: String,
+    pub pivot: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdNavigationDrawer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1429,24 +2913,76 @@ impl core::fmt::Display for MdNavigationDrawer {
         if self.opened {
             f.write_str(" opened")?;
         }
-        {
-            let value = &self.pivot;
+        if let Some(value) = &self.pivot {
             f.write_str(" pivot=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-navigation-drawer>")
     }
 }
+/// # Events
+///
+/// - `navigation-tab-rendered`: Dispatched when the navigation tab's
+/// - `navigation-tab-interaction`: Dispatched when the navigation tab has been clicked. --bubbles --composed
+///
+/// # Methods
+///
+/// - `firstUpdated`
+/// - `focus`
+/// - `blur`
+/// - `handleClick`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdNavigationTab {
     pub disabled: bool,
     pub active: bool,
     pub hide_inactive_label: bool,
-    pub label: String,
-    pub badge_value: String,
+    pub label: Option<String>,
+    pub badge_value: Option<String>,
     pub show_badge: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdNavigationTab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1460,14 +2996,12 @@ impl core::fmt::Display for MdNavigationTab {
         if self.hide_inactive_label {
             f.write_str(" hide-inactive-label")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.badge_value;
+        if let Some(value) = &self.badge_value {
             f.write_str(" badge-value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1475,6 +3009,26 @@ impl core::fmt::Display for MdNavigationTab {
         if self.show_badge {
             f.write_str(" show-badge")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-navigation-tab>")
     }
@@ -1491,13 +3045,39 @@ impl MdNavigationTab {
 }
 /// MdOutlinedSegmentedButton is the custom element for the Material
 /// Design outlined segmented button component.
+///
+/// # Events
+///
+/// - `segmented-button-interaction`: Dispatched whenever a button is
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdOutlinedSegmentedButton {
     pub disabled: bool,
     pub selected: bool,
-    pub label: String,
+    pub label: Option<String>,
     pub no_checkmark: bool,
     pub has_icon: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdOutlinedSegmentedButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1508,8 +3088,7 @@ impl core::fmt::Display for MdOutlinedSegmentedButton {
         if self.selected {
             f.write_str(" selected")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1520,15 +3099,68 @@ impl core::fmt::Display for MdOutlinedSegmentedButton {
         if self.has_icon {
             f.write_str(" has-icon")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-outlined-segmented-button>")
     }
 }
 /// MdOutlinedSegmentedButtonSet is the custom element for the Material
 /// Design outlined segmented button set component.
+///
+/// # Events
+///
+/// - `segmented-button-set-selection`: Dispatched when a button is selected programattically with the
+///
+/// # Methods
+///
+/// - `getButtonDisabled`
+/// - `setButtonDisabled`
+/// - `getButtonSelected`
+/// - `setButtonSelected`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdOutlinedSegmentedButtonSet {
     pub multiselect: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdOutlinedSegmentedButtonSet {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1536,6 +3168,26 @@ impl core::fmt::Display for MdOutlinedSegmentedButtonSet {
         if self.multiselect {
             f.write_str(" multiselect")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-outlined-segmented-button-set>")
     }
@@ -1550,6 +3202,9 @@ impl MdOutlinedSegmentedButtonSet {
         },
     ];
 }
+/// Lists are continuous, vertical indexes of text or images. Items are placed
+/// inside the list.
+///
 /// Lists consist of one or more list items, and can contain actions represented
 /// by icons and text. List items come in three sizes: one-line, two-line, and
 /// three-line.
@@ -1566,13 +3221,44 @@ impl MdOutlinedSegmentedButtonSet {
 ///
 /// - `img[slot=end]`
 /// - `img[slot=start]`
+///
+/// # Events
+///
+/// - `request-activation`: Requests the list to set `tabindex=0` on
+///
+/// # Methods
+///
+/// - `focus`
+/// - `click`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdListItem {
     pub disabled: bool,
-    pub r#type: String,
+    pub r#type: Option<String>,
     pub md_list_item: bool,
-    pub href: String,
-    pub target: String,
+    pub href: Option<String>,
+    pub target: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdListItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1580,8 +3266,7 @@ impl core::fmt::Display for MdListItem {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1589,22 +3274,42 @@ impl core::fmt::Display for MdListItem {
         if self.md_list_item {
             f.write_str(" md-list-item")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-list-item>")
     }
 }
+/// Lists are continuous, vertical indexes of text or images.
+///
 /// Lists consist of one or more list items, and can contain actions represented
 /// by icons and text. List items come in three sizes: one-line, two-line, and
 /// three-line.
@@ -1616,11 +3321,59 @@ impl core::fmt::Display for MdListItem {
 /// - Lists present content in a way that makes it easy to identify a specific
 ///   item in a collection and act on it.
 /// - Lists should present icons, text, and actions in a consistent format.
+///
+/// # Methods
+///
+/// - `activateNextItem`: Activates the next item in the list. If at the end of the list, the first
+/// - `activatePreviousItem`: Activates the previous item in the list. If at the start of the list, the
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct MdList;
+pub struct MdList {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for MdList {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-list")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-list>")
     }
@@ -1635,6 +3388,8 @@ impl MdList {
         },
     ];
 }
+/// Menus display a list of choices on a temporary surface.
+///
 /// Menu items are the selectable choices within the menu. Menu items must
 /// implement the `MenuItem` interface and also have the `md-menu-item`
 /// attribute. Additionally menu items are list items so they must also have the
@@ -1642,14 +3397,44 @@ impl MdList {
 ///
 /// Menu items can control a menu by selectively firing the `close-menu` and
 /// `deselect-items` events.
+///
+/// # Events
+///
+/// - `close-menu`: Closes the encapsulating menu on closable interaction. --bubbles --composed
+///
+/// # Methods
+///
+/// - `focus`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdMenuItem {
     pub disabled: bool,
-    pub r#type: String,
-    pub href: String,
-    pub target: String,
+    pub r#type: Option<String>,
+    pub href: Option<String>,
+    pub target: Option<String>,
     pub keep_open: bool,
     pub selected: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdMenuItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1657,20 +3442,17 @@ impl core::fmt::Display for MdMenuItem {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1681,6 +3463,26 @@ impl core::fmt::Display for MdMenuItem {
         if self.selected {
             f.write_str(" selected")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-menu-item>")
     }
@@ -1695,6 +3497,8 @@ impl MdMenuItem {
         },
     ];
 }
+/// Menus display a list of choices on a temporary surface.
+///
 /// Menus appear when users interact with a button, action, or other control.
 ///
 /// They can be opened from a variety of elements, most commonly icon buttons,
@@ -1704,37 +3508,77 @@ impl MdMenuItem {
 ///
 /// - `close-menu` closes the menu when dispatched from a child element.
 /// - `deselect-items` deselects all of its immediate menu-item children.
+///
+/// # Events
+///
+/// - `opening`: Fired before the opening animation begins
+/// - `opened`: Fired once the menu is open, after any animations
+/// - `closing`: Fired before the closing animation begins
+/// - `closed`: Fired once the menu is closed, after any animations
+///
+/// # Methods
+///
+/// - `update`
+/// - `connectedCallback`
+/// - `disconnectedCallback`
+/// - `getBoundingClientRect`
+/// - `getClientRects`
+/// - `close`
+/// - `show`
+/// - `activateNextItem`: Activates the next item in the menu. If at the end of the menu, the first
+/// - `activatePreviousItem`: Activates the previous item in the menu. If at the start of the menu, the
+/// - `reposition`: Repositions the menu if it is open.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdMenu {
-    pub anchor: String,
-    pub positioning: String,
+    pub anchor: Option<String>,
+    pub positioning: Option<String>,
     pub quick: bool,
     pub has_overflow: bool,
     pub open: bool,
-    pub x_offset: f64,
-    pub y_offset: f64,
+    pub x_offset: Option<f64>,
+    pub y_offset: Option<f64>,
     pub no_horizontal_flip: bool,
     pub no_vertical_flip: bool,
-    pub typeahead_delay: f64,
-    pub anchor_corner: String,
-    pub menu_corner: String,
+    pub typeahead_delay: Option<f64>,
+    pub anchor_corner: Option<String>,
+    pub menu_corner: Option<String>,
     pub stay_open_on_outside_click: bool,
     pub stay_open_on_focusout: bool,
     pub skip_restore_focus: bool,
-    pub default_focus: String,
+    pub default_focus: Option<String>,
     pub no_navigation_wrap: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdMenu {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-menu")?;
-        {
-            let value = &self.anchor;
+        if let Some(value) = &self.anchor {
             f.write_str(" anchor=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.positioning;
+        if let Some(value) = &self.positioning {
             f.write_str(" positioning=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1748,14 +3592,12 @@ impl core::fmt::Display for MdMenu {
         if self.open {
             f.write_str(" open")?;
         }
-        {
-            let value = &self.x_offset;
+        if let Some(value) = &self.x_offset {
             f.write_str(" x-offset=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.y_offset;
+        if let Some(value) = &self.y_offset {
             f.write_str(" y-offset=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -1766,20 +3608,17 @@ impl core::fmt::Display for MdMenu {
         if self.no_vertical_flip {
             f.write_str(" no-vertical-flip")?;
         }
-        {
-            let value = &self.typeahead_delay;
+        if let Some(value) = &self.typeahead_delay {
             f.write_str(" typeahead-delay=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.anchor_corner;
+        if let Some(value) = &self.anchor_corner {
             f.write_str(" anchor-corner=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.menu_corner;
+        if let Some(value) = &self.menu_corner {
             f.write_str(" menu-corner=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1793,8 +3632,7 @@ impl core::fmt::Display for MdMenu {
         if self.skip_restore_focus {
             f.write_str(" skip-restore-focus")?;
         }
-        {
-            let value = &self.default_focus;
+        if let Some(value) = &self.default_focus {
             f.write_str(" default-focus=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1802,6 +3640,26 @@ impl core::fmt::Display for MdMenu {
         if self.no_navigation_wrap {
             f.write_str(" no-navigation-wrap")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-menu>")
     }
@@ -1831,6 +3689,8 @@ impl MdMenu {
         },
     ];
 }
+/// Menus display a list of choices on a temporary surface.
+///
 /// Menu items are the selectable choices within the menu. Menu items must
 /// implement the `Menu` interface and also have the `md-menu`
 /// attribute. Additionally menu items are list items so they must also have the
@@ -1843,37 +3703,68 @@ impl MdMenu {
 /// Additionally, the containing menu must either have `has-overflow` or
 /// `positioning=fixed` set to `true` in order to display the containing menu
 /// properly.
+///
+/// # Events
+///
+/// - `deactivate-items`: Requests the parent menu to deselect other
+/// - `request-activation`: Requests the parent to make the slotted item
+/// - `deactivate-typeahead`: Requests the parent menu to deactivate
+/// - `activate-typeahead`: Requests the parent menu to activate the
+///
+/// # Methods
+///
+/// - `render`
+/// - `show`: Shows the submenu.
+/// - `close`: Closes the submenu.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdSubMenu {
-    pub anchor_corner: String,
-    pub menu_corner: String,
-    pub hover_open_delay: f64,
-    pub hover_close_delay: f64,
+    pub anchor_corner: Option<String>,
+    pub menu_corner: Option<String>,
+    pub hover_open_delay: Option<f64>,
+    pub hover_close_delay: Option<f64>,
     pub md_sub_menu: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdSubMenu {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-sub-menu")?;
-        {
-            let value = &self.anchor_corner;
+        if let Some(value) = &self.anchor_corner {
             f.write_str(" anchor-corner=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.menu_corner;
+        if let Some(value) = &self.menu_corner {
             f.write_str(" menu-corner=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hover_open_delay;
+        if let Some(value) = &self.hover_open_delay {
             f.write_str(" hover-open-delay=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hover_close_delay;
+        if let Some(value) = &self.hover_close_delay {
             f.write_str(" hover-close-delay=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -1881,6 +3772,26 @@ impl core::fmt::Display for MdSubMenu {
         if self.md_sub_menu {
             f.write_str(" md-sub-menu")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-sub-menu>")
     }
@@ -1900,27 +3811,51 @@ impl MdSubMenu {
         },
     ];
 }
+/// Circular progress indicators display progress by animating along an
+/// invisible circular track in a clockwise direction. They can be applied
+/// directly to a surface, such as a button or card.
+///
 /// Progress indicators inform users about the status of ongoing processes.
 /// - Determinate indicators display how long a process will take.
 /// - Indeterminate indicators express an unspecified amount of wait time.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdCircularProgress {
-    pub value: f64,
-    pub max: f64,
+    pub value: Option<f64>,
+    pub max: Option<f64>,
     pub indeterminate: bool,
     pub four_color: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdCircularProgress {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-circular-progress")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -1931,38 +3866,80 @@ impl core::fmt::Display for MdCircularProgress {
         if self.four_color {
             f.write_str(" four-color")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-circular-progress>")
     }
 }
+/// Linear progress indicators display progress by animating along the
+/// length of a fixed, visible track.
+///
 /// Progress indicators inform users about the status of ongoing processes.
 /// - Determinate indicators display how long a process will take.
 /// - Indeterminate indicators express an unspecified amount of wait time.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdLinearProgress {
-    pub buffer: f64,
-    pub value: f64,
-    pub max: f64,
+    pub buffer: Option<f64>,
+    pub value: Option<f64>,
+    pub max: Option<f64>,
     pub indeterminate: bool,
     pub four_color: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdLinearProgress {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-linear-progress")?;
-        {
-            let value = &self.buffer;
+        if let Some(value) = &self.buffer {
             f.write_str(" buffer=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -1973,10 +3950,32 @@ impl core::fmt::Display for MdLinearProgress {
         if self.four_color {
             f.write_str(" four-color")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-linear-progress>")
     }
 }
+/// Radio buttons allow users to select one option from a set.
+///
 /// Radio buttons are the recommended way to allow users to make a single
 /// selection from a list of options.
 ///
@@ -1985,11 +3984,47 @@ impl core::fmt::Display for MdLinearProgress {
 /// Use radio buttons to:
 /// - Select a single option from a set
 /// - Expose all available options
+///
+/// # Events
+///
+/// - `input`: Dispatched when the value changes from user
+/// - `change`: Dispatched when the value changes from user
+///
+/// # Methods
+///
+/// - `[getFormValue]`
+/// - `[getFormState]`
+/// - `formResetCallback`
+/// - `formStateRestoreCallback`
+/// - `[createValidator]`
+/// - `[getValidityAnchor]`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdRadio {
     pub checked: bool,
     pub required: bool,
-    pub value: String,
+    pub value: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdRadio {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2000,24 +4035,74 @@ impl core::fmt::Display for MdRadio {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-radio>")
     }
 }
+/// Ripples, also known as state layers, are visual indicators used to
+/// communicate the status of a component or interactive element.
+///
 /// A state layer is a semi-transparent covering on an element that
 /// indicates its state. State layers provide a systematic approach to
 /// visualizing states by using opacity. A layer can be applied to an entire
 /// element or in a circular shape and only one state layer can be applied at a
 /// given time.
+///
+/// # Methods
+///
+/// - `attach`
+/// - `detach`
+/// - `connectedCallback`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdRipple {
     pub disabled: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdRipple {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2025,6 +4110,26 @@ impl core::fmt::Display for MdRipple {
         if self.disabled {
             f.write_str(" disabled")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-ripple>")
     }
@@ -2044,27 +4149,76 @@ impl MdRipple {
         },
     ];
 }
+/// Select menus display a list of choices on temporary surfaces and display the
+/// currently selected menu item above the menu.
+///
 /// The select component allows users to choose a value from a fixed list of
 /// available options. Composed of an interactive anchor button and a menu, it is
 /// analogous to the native HTML `<select>` element. This is the "filled"
 /// variant.
+///
+/// # Events
+///
+/// - `change`: The native `change` event on
+/// - `input`: The native `input` event on
+/// - `opening`: Fired when the select's menu is about to open.
+/// - `opened`: Fired when the select's menu has finished animations
+/// - `closing`: Fired when the select's menu is about to close.
+/// - `closed`: Fired when the select's menu has finished animations
+///
+/// # Methods
+///
+/// - `select`: Selects an option given the value of the option, and updates MdSelect's
+/// - `selectIndex`: Selects an option given the index of the option, and updates MdSelect's
+/// - `reset`: Reset the select to its default value.
+/// - `showPicker`: Shows the picker. If it's already open, this is a no-op.
+/// - `[onReportValidity]`
+/// - `getUpdateComplete`
+/// - `[getFormValue]`
+/// - `formResetCallback`
+/// - `formStateRestoreCallback`
+/// - `click`
+/// - `[createValidator]`
+/// - `[getValidityAnchor]`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdFilledSelect {
     pub quick: bool,
     pub required: bool,
-    pub error_text: String,
-    pub label: String,
+    pub error_text: Option<String>,
+    pub label: Option<String>,
     pub no_asterisk: bool,
-    pub supporting_text: String,
+    pub supporting_text: Option<String>,
     pub error: bool,
-    pub menu_positioning: String,
+    pub menu_positioning: Option<String>,
     pub clamp_menu_width: bool,
-    pub typeahead_delay: f64,
+    pub typeahead_delay: Option<f64>,
     pub has_leading_icon: bool,
-    pub display_text: String,
-    pub menu_align: String,
-    pub value: String,
-    pub selected_index: f64,
+    pub display_text: Option<String>,
+    pub menu_align: Option<String>,
+    pub value: Option<String>,
+    pub selected_index: Option<f64>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdFilledSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2075,14 +4229,12 @@ impl core::fmt::Display for MdFilledSelect {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.error_text;
+        if let Some(value) = &self.error_text {
             f.write_str(" error-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2090,8 +4242,7 @@ impl core::fmt::Display for MdFilledSelect {
         if self.no_asterisk {
             f.write_str(" no-asterisk")?;
         }
-        {
-            let value = &self.supporting_text;
+        if let Some(value) = &self.supporting_text {
             f.write_str(" supporting-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2099,8 +4250,7 @@ impl core::fmt::Display for MdFilledSelect {
         if self.error {
             f.write_str(" error")?;
         }
-        {
-            let value = &self.menu_positioning;
+        if let Some(value) = &self.menu_positioning {
             f.write_str(" menu-positioning=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2108,8 +4258,7 @@ impl core::fmt::Display for MdFilledSelect {
         if self.clamp_menu_width {
             f.write_str(" clamp-menu-width")?;
         }
-        {
-            let value = &self.typeahead_delay;
+        if let Some(value) = &self.typeahead_delay {
             f.write_str(" typeahead-delay=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -2117,30 +4266,46 @@ impl core::fmt::Display for MdFilledSelect {
         if self.has_leading_icon {
             f.write_str(" has-leading-icon")?;
         }
-        {
-            let value = &self.display_text;
+        if let Some(value) = &self.display_text {
             f.write_str(" display-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.menu_align;
+        if let Some(value) = &self.menu_align {
             f.write_str(" menu-align=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.selected_index;
+        if let Some(value) = &self.selected_index {
             f.write_str(" selected-index=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-filled-select>")
     }
@@ -2160,27 +4325,76 @@ impl MdFilledSelect {
         },
     ];
 }
+/// Select menus display a list of choices on temporary surfaces and display the
+/// currently selected menu item above the menu.
+///
 /// The select component allows users to choose a value from a fixed list of
 /// available options. Composed of an interactive anchor button and a menu, it is
 /// analogous to the native HTML `<select>` element. This is the "outlined"
 /// variant.
+///
+/// # Events
+///
+/// - `change`: The native `change` event on
+/// - `input`: The native `input` event on
+/// - `opening`: Fired when the select's menu is about to open.
+/// - `opened`: Fired when the select's menu has finished animations
+/// - `closing`: Fired when the select's menu is about to close.
+/// - `closed`: Fired when the select's menu has finished animations
+///
+/// # Methods
+///
+/// - `select`: Selects an option given the value of the option, and updates MdSelect's
+/// - `selectIndex`: Selects an option given the index of the option, and updates MdSelect's
+/// - `reset`: Reset the select to its default value.
+/// - `showPicker`: Shows the picker. If it's already open, this is a no-op.
+/// - `[onReportValidity]`
+/// - `getUpdateComplete`
+/// - `[getFormValue]`
+/// - `formResetCallback`
+/// - `formStateRestoreCallback`
+/// - `click`
+/// - `[createValidator]`
+/// - `[getValidityAnchor]`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdOutlinedSelect {
     pub quick: bool,
     pub required: bool,
-    pub error_text: String,
-    pub label: String,
+    pub error_text: Option<String>,
+    pub label: Option<String>,
     pub no_asterisk: bool,
-    pub supporting_text: String,
+    pub supporting_text: Option<String>,
     pub error: bool,
-    pub menu_positioning: String,
+    pub menu_positioning: Option<String>,
     pub clamp_menu_width: bool,
-    pub typeahead_delay: f64,
+    pub typeahead_delay: Option<f64>,
     pub has_leading_icon: bool,
-    pub display_text: String,
-    pub menu_align: String,
-    pub value: String,
-    pub selected_index: f64,
+    pub display_text: Option<String>,
+    pub menu_align: Option<String>,
+    pub value: Option<String>,
+    pub selected_index: Option<f64>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdOutlinedSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2191,14 +4405,12 @@ impl core::fmt::Display for MdOutlinedSelect {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.error_text;
+        if let Some(value) = &self.error_text {
             f.write_str(" error-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2206,8 +4418,7 @@ impl core::fmt::Display for MdOutlinedSelect {
         if self.no_asterisk {
             f.write_str(" no-asterisk")?;
         }
-        {
-            let value = &self.supporting_text;
+        if let Some(value) = &self.supporting_text {
             f.write_str(" supporting-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2215,8 +4426,7 @@ impl core::fmt::Display for MdOutlinedSelect {
         if self.error {
             f.write_str(" error")?;
         }
-        {
-            let value = &self.menu_positioning;
+        if let Some(value) = &self.menu_positioning {
             f.write_str(" menu-positioning=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2224,8 +4434,7 @@ impl core::fmt::Display for MdOutlinedSelect {
         if self.clamp_menu_width {
             f.write_str(" clamp-menu-width")?;
         }
-        {
-            let value = &self.typeahead_delay;
+        if let Some(value) = &self.typeahead_delay {
             f.write_str(" typeahead-delay=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -2233,30 +4442,46 @@ impl core::fmt::Display for MdOutlinedSelect {
         if self.has_leading_icon {
             f.write_str(" has-leading-icon")?;
         }
-        {
-            let value = &self.display_text;
+        if let Some(value) = &self.display_text {
             f.write_str(" display-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.menu_align;
+        if let Some(value) = &self.menu_align {
             f.write_str(" menu-align=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.selected_index;
+        if let Some(value) = &self.selected_index {
             f.write_str(" selected-index=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-outlined-select>")
     }
@@ -2276,6 +4501,9 @@ impl MdOutlinedSelect {
         },
     ];
 }
+/// Select menus display a list of choices on temporary surfaces and display the
+/// currently selected menu item above the menu.
+///
 /// The select component allows users to choose a value from a fixed list of
 /// available options. Composed of an interactive anchor button and a menu, it is
 /// analogous to the native HTML `<select>` element. This is the option that
@@ -2283,12 +4511,44 @@ impl MdOutlinedSelect {
 ///
 /// This component is a subclass of `md-menu-item` and can accept the same slots,
 /// properties, and events as `md-menu-item`.
+///
+/// # Events
+///
+/// - `close-menu`: Closes the encapsulating menu on closable interaction. --bubbles --composed
+/// - `request-selection`: Requests the parent md-select to select this
+/// - `request-deselection`: Requests the parent md-select to deselect
+///
+/// # Methods
+///
+/// - `focus`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdSelectOption {
     pub disabled: bool,
     pub md_menu_item: bool,
     pub selected: bool,
-    pub value: String,
+    pub value: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdSelectOption {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2302,12 +4562,31 @@ impl core::fmt::Display for MdSelectOption {
         if self.selected {
             f.write_str(" selected")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-select-option>")
     }
@@ -2332,6 +4611,9 @@ impl MdSelectOption {
         },
     ];
 }
+/// Sliders allow users to view and select a value (or range) along
+/// a track.
+///
 /// Changes made with sliders are immediate, allowing the user to make slider
 /// adjustments while determining a selection. Sliders shouldn’t be used to
 /// adjust settings with any delay in providing user feedback. Sliders reflect
@@ -2340,102 +4622,123 @@ impl MdSelectOption {
 /// __Example usages:__
 /// - Sliders are ideal for adjusting settings such as volume and brightness, or
 /// for applying image filters.
+///
+/// # Events
+///
+/// - `change`: The native `change` event on
+/// - `input`: The native `input` event on
+///
+/// # Methods
+///
+/// - `focus`
+/// - `[getFormValue]`
+/// - `formResetCallback`
+/// - `formStateRestoreCallback`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdSlider {
-    pub min: f64,
-    pub max: f64,
-    pub value: f64,
-    pub value_start: f64,
-    pub value_end: f64,
-    pub value_label: String,
-    pub value_label_start: String,
-    pub value_label_end: String,
-    pub aria_label_start: String,
-    pub aria_valuetext_start: String,
-    pub aria_label_end: String,
-    pub aria_valuetext_end: String,
-    pub step: f64,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub value: Option<f64>,
+    pub value_start: Option<f64>,
+    pub value_end: Option<f64>,
+    pub value_label: Option<String>,
+    pub value_label_start: Option<String>,
+    pub value_label_end: Option<String>,
+    pub aria_label_start: Option<String>,
+    pub aria_valuetext_start: Option<String>,
+    pub aria_label_end: Option<String>,
+    pub aria_valuetext_end: Option<String>,
+    pub step: Option<f64>,
     pub ticks: bool,
     pub labeled: bool,
     pub range: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdSlider {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-slider")?;
-        {
-            let value = &self.min;
+        if let Some(value) = &self.min {
             f.write_str(" min=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value_start;
+        if let Some(value) = &self.value_start {
             f.write_str(" value-start=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value_end;
+        if let Some(value) = &self.value_end {
             f.write_str(" value-end=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value_label;
+        if let Some(value) = &self.value_label {
             f.write_str(" value-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value_label_start;
+        if let Some(value) = &self.value_label_start {
             f.write_str(" value-label-start=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value_label_end;
+        if let Some(value) = &self.value_label_end {
             f.write_str(" value-label-end=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.aria_label_start;
+        if let Some(value) = &self.aria_label_start {
             f.write_str(" aria-label-start=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.aria_valuetext_start;
+        if let Some(value) = &self.aria_valuetext_start {
             f.write_str(" aria-valuetext-start=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.aria_label_end;
+        if let Some(value) = &self.aria_label_end {
             f.write_str(" aria-label-end=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.aria_valuetext_end;
+        if let Some(value) = &self.aria_valuetext_end {
             f.write_str(" aria-valuetext-end=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.step;
+        if let Some(value) = &self.step {
             f.write_str(" step=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -2449,6 +4752,26 @@ impl core::fmt::Display for MdSlider {
         if self.range {
             f.write_str(" range")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-slider>")
     }
@@ -2468,15 +4791,53 @@ impl MdSlider {
         },
     ];
 }
+/// Switches toggle the state of a single item on or off.
+///
 /// There's one type of switch in Material. Use this selection control when the
 /// user needs to toggle a single item on or off.
+///
+/// # Events
+///
+/// - `input`: Fired whenever `selected` changes due to user
+/// - `change`: Fired whenever `selected` changes due to user
+///
+/// # Methods
+///
+/// - `[getFormValue]`
+/// - `[getFormState]`
+/// - `formResetCallback`
+/// - `formStateRestoreCallback`
+/// - `[createValidator]`
+/// - `[getValidityAnchor]`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdSwitch {
     pub selected: bool,
     pub icons: bool,
     pub show_only_selected_icon: bool,
     pub required: bool,
-    pub value: String,
+    pub value: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdSwitch {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2493,16 +4854,40 @@ impl core::fmt::Display for MdSwitch {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-switch>")
     }
 }
+/// Tab allow users to display a tab within a Tabs.
+///
+/// # Methods
+///
+/// - `[ANIMATE_INDICATOR]`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdPrimaryTab {
     pub inline_icon: bool,
@@ -2511,6 +4896,28 @@ pub struct MdPrimaryTab {
     pub selected: bool,
     pub has_icon: bool,
     pub icon_only: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdPrimaryTab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2533,10 +4940,35 @@ impl core::fmt::Display for MdPrimaryTab {
         if self.icon_only {
             f.write_str(" icon-only")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-primary-tab>")
     }
 }
+/// Tab allow users to display a tab within a Tabs.
+///
+/// # Methods
+///
+/// - `[ANIMATE_INDICATOR]`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdSecondaryTab {
     pub md_tab: bool,
@@ -2544,6 +4976,28 @@ pub struct MdSecondaryTab {
     pub selected: bool,
     pub has_icon: bool,
     pub icon_only: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdSecondaryTab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2563,20 +5017,70 @@ impl core::fmt::Display for MdSecondaryTab {
         if self.icon_only {
             f.write_str(" icon-only")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-secondary-tab>")
     }
 }
+/// Tabs displays a list of selectable tabs.
+///
+/// # Events
+///
+/// - `change`: Fired when the selected tab changes. The target's
+///
+/// # Methods
+///
+/// - `scrollToTab`: Scrolls the toolbar, if overflowing, to the active tab, or the provided
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdTabs {
-    pub active_tab_index: f64,
+    pub active_tab_index: Option<f64>,
     pub auto_activate: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdTabs {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-tabs")?;
-        {
-            let value = &self.active_tab_index;
+        if let Some(value) = &self.active_tab_index {
             f.write_str(" active-tab-index=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -2584,6 +5088,26 @@ impl core::fmt::Display for MdTabs {
         if self.auto_activate {
             f.write_str(" auto-activate")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-tabs>")
     }
@@ -2604,35 +5128,81 @@ impl MdTabs {
     ];
 }
 /// TODO(b/228525797): Add docs
+///
+/// # Events
+///
+/// - `select`: The native `select` event on
+/// - `change`: The native `change` event on
+/// - `input`: The native `input` event on
+///
+/// # Methods
+///
+/// - `select`: Selects all the text in the text field.
+/// - `setRangeText`
+/// - `setSelectionRange`: Sets the start and end positions of a selection in the text field.
+/// - `showPicker`: Shows the browser picker for an input element of type "date", "time", etc.
+/// - `stepDown`: Decrements the value of a numeric type text field by `step` or `n` `step`
+/// - `stepUp`: Increments the value of a numeric type text field by `step` or `n` `step`
+/// - `reset`: Reset the text field to its default value.
+/// - `attributeChangedCallback`
+/// - `[getFormValue]`
+/// - `formResetCallback`
+/// - `formStateRestoreCallback`
+/// - `focus`
+/// - `[createValidator]`
+/// - `[getValidityAnchor]`
+/// - `[onReportValidity]`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdFilledTextField {
     pub error: bool,
-    pub error_text: String,
-    pub label: String,
+    pub error_text: Option<String>,
+    pub label: Option<String>,
     pub no_asterisk: bool,
     pub required: bool,
-    pub value: String,
-    pub prefix_text: String,
-    pub suffix_text: String,
+    pub value: Option<String>,
+    pub prefix_text: Option<String>,
+    pub suffix_text: Option<String>,
     pub has_leading_icon: bool,
     pub has_trailing_icon: bool,
-    pub supporting_text: String,
-    pub text_direction: String,
-    pub rows: f64,
-    pub cols: f64,
-    pub inputmode: String,
-    pub max: String,
-    pub maxlength: f64,
-    pub min: String,
-    pub minlength: f64,
+    pub supporting_text: Option<String>,
+    pub text_direction: Option<String>,
+    pub rows: Option<f64>,
+    pub cols: Option<f64>,
+    pub inputmode: Option<String>,
+    pub max: Option<String>,
+    pub maxlength: Option<f64>,
+    pub min: Option<String>,
+    pub minlength: Option<f64>,
     pub no_spinner: bool,
-    pub pattern: String,
-    pub placeholder: String,
+    pub pattern: Option<String>,
+    pub placeholder: Option<String>,
     pub readonly: bool,
     pub multiple: bool,
-    pub step: String,
-    pub r#type: String,
-    pub autocomplete: String,
+    pub step: Option<String>,
+    pub r#type: Option<String>,
+    pub autocomplete: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdFilledTextField {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2640,14 +5210,12 @@ impl core::fmt::Display for MdFilledTextField {
         if self.error {
             f.write_str(" error")?;
         }
-        {
-            let value = &self.error_text;
+        if let Some(value) = &self.error_text {
             f.write_str(" error-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2658,20 +5226,17 @@ impl core::fmt::Display for MdFilledTextField {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.prefix_text;
+        if let Some(value) = &self.prefix_text {
             f.write_str(" prefix-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.suffix_text;
+        if let Some(value) = &self.suffix_text {
             f.write_str(" suffix-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2682,56 +5247,47 @@ impl core::fmt::Display for MdFilledTextField {
         if self.has_trailing_icon {
             f.write_str(" has-trailing-icon")?;
         }
-        {
-            let value = &self.supporting_text;
+        if let Some(value) = &self.supporting_text {
             f.write_str(" supporting-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.text_direction;
+        if let Some(value) = &self.text_direction {
             f.write_str(" text-direction=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.rows;
+        if let Some(value) = &self.rows {
             f.write_str(" rows=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.cols;
+        if let Some(value) = &self.cols {
             f.write_str(" cols=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.inputmode;
+        if let Some(value) = &self.inputmode {
             f.write_str(" inputmode=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.maxlength;
+        if let Some(value) = &self.maxlength {
             f.write_str(" maxlength=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.min;
+        if let Some(value) = &self.min {
             f.write_str(" min=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.minlength;
+        if let Some(value) = &self.minlength {
             f.write_str(" minlength=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -2739,14 +5295,12 @@ impl core::fmt::Display for MdFilledTextField {
         if self.no_spinner {
             f.write_str(" no-spinner")?;
         }
-        {
-            let value = &self.pattern;
+        if let Some(value) = &self.pattern {
             f.write_str(" pattern=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2757,24 +5311,41 @@ impl core::fmt::Display for MdFilledTextField {
         if self.multiple {
             f.write_str(" multiple")?;
         }
-        {
-            let value = &self.step;
+        if let Some(value) = &self.step {
             f.write_str(" step=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.autocomplete;
+        if let Some(value) = &self.autocomplete {
             f.write_str(" autocomplete=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-filled-text-field>")
     }
@@ -2820,35 +5391,81 @@ impl MdFilledTextField {
     ];
 }
 /// TODO(b/228525797): Add docs
+///
+/// # Events
+///
+/// - `select`: The native `select` event on
+/// - `change`: The native `change` event on
+/// - `input`: The native `input` event on
+///
+/// # Methods
+///
+/// - `select`: Selects all the text in the text field.
+/// - `setRangeText`
+/// - `setSelectionRange`: Sets the start and end positions of a selection in the text field.
+/// - `showPicker`: Shows the browser picker for an input element of type "date", "time", etc.
+/// - `stepDown`: Decrements the value of a numeric type text field by `step` or `n` `step`
+/// - `stepUp`: Increments the value of a numeric type text field by `step` or `n` `step`
+/// - `reset`: Reset the text field to its default value.
+/// - `attributeChangedCallback`
+/// - `[getFormValue]`
+/// - `formResetCallback`
+/// - `formStateRestoreCallback`
+/// - `focus`
+/// - `[createValidator]`
+/// - `[getValidityAnchor]`
+/// - `[onReportValidity]`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdOutlinedTextField {
     pub error: bool,
-    pub error_text: String,
-    pub label: String,
+    pub error_text: Option<String>,
+    pub label: Option<String>,
     pub no_asterisk: bool,
     pub required: bool,
-    pub value: String,
-    pub prefix_text: String,
-    pub suffix_text: String,
+    pub value: Option<String>,
+    pub prefix_text: Option<String>,
+    pub suffix_text: Option<String>,
     pub has_leading_icon: bool,
     pub has_trailing_icon: bool,
-    pub supporting_text: String,
-    pub text_direction: String,
-    pub rows: f64,
-    pub cols: f64,
-    pub inputmode: String,
-    pub max: String,
-    pub maxlength: f64,
-    pub min: String,
-    pub minlength: f64,
+    pub supporting_text: Option<String>,
+    pub text_direction: Option<String>,
+    pub rows: Option<f64>,
+    pub cols: Option<f64>,
+    pub inputmode: Option<String>,
+    pub max: Option<String>,
+    pub maxlength: Option<f64>,
+    pub min: Option<String>,
+    pub minlength: Option<f64>,
     pub no_spinner: bool,
-    pub pattern: String,
-    pub placeholder: String,
+    pub pattern: Option<String>,
+    pub placeholder: Option<String>,
     pub readonly: bool,
     pub multiple: bool,
-    pub step: String,
-    pub r#type: String,
-    pub autocomplete: String,
+    pub step: Option<String>,
+    pub r#type: Option<String>,
+    pub autocomplete: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for MdOutlinedTextField {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2856,14 +5473,12 @@ impl core::fmt::Display for MdOutlinedTextField {
         if self.error {
             f.write_str(" error")?;
         }
-        {
-            let value = &self.error_text;
+        if let Some(value) = &self.error_text {
             f.write_str(" error-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2874,20 +5489,17 @@ impl core::fmt::Display for MdOutlinedTextField {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.prefix_text;
+        if let Some(value) = &self.prefix_text {
             f.write_str(" prefix-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.suffix_text;
+        if let Some(value) = &self.suffix_text {
             f.write_str(" suffix-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2898,56 +5510,47 @@ impl core::fmt::Display for MdOutlinedTextField {
         if self.has_trailing_icon {
             f.write_str(" has-trailing-icon")?;
         }
-        {
-            let value = &self.supporting_text;
+        if let Some(value) = &self.supporting_text {
             f.write_str(" supporting-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.text_direction;
+        if let Some(value) = &self.text_direction {
             f.write_str(" text-direction=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.rows;
+        if let Some(value) = &self.rows {
             f.write_str(" rows=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.cols;
+        if let Some(value) = &self.cols {
             f.write_str(" cols=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.inputmode;
+        if let Some(value) = &self.inputmode {
             f.write_str(" inputmode=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.maxlength;
+        if let Some(value) = &self.maxlength {
             f.write_str(" maxlength=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.min;
+        if let Some(value) = &self.min {
             f.write_str(" min=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.minlength;
+        if let Some(value) = &self.minlength {
             f.write_str(" minlength=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -2955,14 +5558,12 @@ impl core::fmt::Display for MdOutlinedTextField {
         if self.no_spinner {
             f.write_str(" no-spinner")?;
         }
-        {
-            let value = &self.pattern;
+        if let Some(value) = &self.pattern {
             f.write_str(" pattern=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2973,24 +5574,41 @@ impl core::fmt::Display for MdOutlinedTextField {
         if self.multiple {
             f.write_str(" multiple")?;
         }
-        {
-            let value = &self.step;
+        if let Some(value) = &self.step {
             f.write_str(" step=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.autocomplete;
+        if let Some(value) = &self.autocomplete {
             f.write_str(" autocomplete=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</md-outlined-text-field>")
     }
@@ -4016,6 +6634,558 @@ impl MdOutlinedTextFieldEvent {
         }
     }
 }
+impl MdElevatedButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "button/elevated-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdFilledButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "button/filled-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdFilledTonalButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "button/filled-tonal-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdOutlinedButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "button/outlined-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdTextButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "button/text-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdCheckbox {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "checkbox/checkbox.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdAssistChip {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "chips/assist-chip.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdChipSet {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "chips/chip-set.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdFilterChip {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "chips/filter-chip.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdInputChip {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "chips/input-chip.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdSuggestionChip {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "chips/suggestion-chip.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdDialog {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "dialog/dialog.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdDivider {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "divider/divider.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdElevation {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "elevation/elevation.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdBrandedFab {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "fab/branded-fab.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdFab {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "fab/fab.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdFilledField {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "field/filled-field.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdOutlinedField {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "field/outlined-field.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdFocusRing {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "focus/md-focus-ring.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdIcon {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "icon/icon.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdFilledIconButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "iconbutton/filled-icon-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdFilledTonalIconButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "iconbutton/filled-tonal-icon-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdIconButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "iconbutton/icon-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdOutlinedIconButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "iconbutton/outlined-icon-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdBadge {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "labs/badge/badge.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdElevatedCard {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "labs/card/elevated-card.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdFilledCard {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "labs/card/filled-card.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdOutlinedCard {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "labs/card/outlined-card.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdItem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "labs/item/item.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdNavigationBar {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "labs/navigationbar/navigation-bar.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdNavigationDrawerModal {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "labs/navigationdrawer/navigation-drawer-modal.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdNavigationDrawer {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "labs/navigationdrawer/navigation-drawer.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdNavigationTab {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "labs/navigationtab/navigation-tab.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdOutlinedSegmentedButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "labs/segmentedbutton/outlined-segmented-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdOutlinedSegmentedButtonSet {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "labs/segmentedbuttonset/outlined-segmented-button-set.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdListItem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "list/list-item.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdList {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "list/list.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdMenuItem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "menu/menu-item.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdMenu {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "menu/menu.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdSubMenu {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "menu/sub-menu.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdCircularProgress {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "progress/circular-progress.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdLinearProgress {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "progress/linear-progress.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdRadio {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "radio/radio.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdRipple {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "ripple/ripple.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdFilledSelect {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "select/filled-select.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdOutlinedSelect {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "select/outlined-select.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdSelectOption {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "select/select-option.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdSlider {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "slider/slider.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdSwitch {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "switch/switch.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdPrimaryTab {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "tabs/primary-tab.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdSecondaryTab {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "tabs/secondary-tab.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdTabs {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "tabs/tabs.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdFilledTextField {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "textfield/filled-text-field.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl MdOutlinedTextField {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "textfield/outlined-text-field.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+/// Each tag of the file, then each tag they render that the file
+/// leaves out, with its module and its dependencies.
+const SCRIPTS: &[(&str, &str, &[&str])] = &[
+    ("md-elevated-button", MdElevatedButton::MODULE, MdElevatedButton::DEPENDENCIES),
+    ("md-filled-button", MdFilledButton::MODULE, MdFilledButton::DEPENDENCIES),
+    (
+        "md-filled-tonal-button",
+        MdFilledTonalButton::MODULE,
+        MdFilledTonalButton::DEPENDENCIES,
+    ),
+    ("md-outlined-button", MdOutlinedButton::MODULE, MdOutlinedButton::DEPENDENCIES),
+    ("md-text-button", MdTextButton::MODULE, MdTextButton::DEPENDENCIES),
+    ("md-checkbox", MdCheckbox::MODULE, MdCheckbox::DEPENDENCIES),
+    ("md-assist-chip", MdAssistChip::MODULE, MdAssistChip::DEPENDENCIES),
+    ("md-chip-set", MdChipSet::MODULE, MdChipSet::DEPENDENCIES),
+    ("md-filter-chip", MdFilterChip::MODULE, MdFilterChip::DEPENDENCIES),
+    ("md-input-chip", MdInputChip::MODULE, MdInputChip::DEPENDENCIES),
+    ("md-suggestion-chip", MdSuggestionChip::MODULE, MdSuggestionChip::DEPENDENCIES),
+    ("md-dialog", MdDialog::MODULE, MdDialog::DEPENDENCIES),
+    ("md-divider", MdDivider::MODULE, MdDivider::DEPENDENCIES),
+    ("md-elevation", MdElevation::MODULE, MdElevation::DEPENDENCIES),
+    ("md-branded-fab", MdBrandedFab::MODULE, MdBrandedFab::DEPENDENCIES),
+    ("md-fab", MdFab::MODULE, MdFab::DEPENDENCIES),
+    ("md-filled-field", MdFilledField::MODULE, MdFilledField::DEPENDENCIES),
+    ("md-outlined-field", MdOutlinedField::MODULE, MdOutlinedField::DEPENDENCIES),
+    ("md-focus-ring", MdFocusRing::MODULE, MdFocusRing::DEPENDENCIES),
+    ("md-icon", MdIcon::MODULE, MdIcon::DEPENDENCIES),
+    (
+        "md-filled-icon-button",
+        MdFilledIconButton::MODULE,
+        MdFilledIconButton::DEPENDENCIES,
+    ),
+    (
+        "md-filled-tonal-icon-button",
+        MdFilledTonalIconButton::MODULE,
+        MdFilledTonalIconButton::DEPENDENCIES,
+    ),
+    ("md-icon-button", MdIconButton::MODULE, MdIconButton::DEPENDENCIES),
+    (
+        "md-outlined-icon-button",
+        MdOutlinedIconButton::MODULE,
+        MdOutlinedIconButton::DEPENDENCIES,
+    ),
+    ("md-badge", MdBadge::MODULE, MdBadge::DEPENDENCIES),
+    ("md-elevated-card", MdElevatedCard::MODULE, MdElevatedCard::DEPENDENCIES),
+    ("md-filled-card", MdFilledCard::MODULE, MdFilledCard::DEPENDENCIES),
+    ("md-outlined-card", MdOutlinedCard::MODULE, MdOutlinedCard::DEPENDENCIES),
+    ("md-item", MdItem::MODULE, MdItem::DEPENDENCIES),
+    ("md-navigation-bar", MdNavigationBar::MODULE, MdNavigationBar::DEPENDENCIES),
+    (
+        "md-navigation-drawer-modal",
+        MdNavigationDrawerModal::MODULE,
+        MdNavigationDrawerModal::DEPENDENCIES,
+    ),
+    (
+        "md-navigation-drawer",
+        MdNavigationDrawer::MODULE,
+        MdNavigationDrawer::DEPENDENCIES,
+    ),
+    ("md-navigation-tab", MdNavigationTab::MODULE, MdNavigationTab::DEPENDENCIES),
+    (
+        "md-outlined-segmented-button",
+        MdOutlinedSegmentedButton::MODULE,
+        MdOutlinedSegmentedButton::DEPENDENCIES,
+    ),
+    (
+        "md-outlined-segmented-button-set",
+        MdOutlinedSegmentedButtonSet::MODULE,
+        MdOutlinedSegmentedButtonSet::DEPENDENCIES,
+    ),
+    ("md-list-item", MdListItem::MODULE, MdListItem::DEPENDENCIES),
+    ("md-list", MdList::MODULE, MdList::DEPENDENCIES),
+    ("md-menu-item", MdMenuItem::MODULE, MdMenuItem::DEPENDENCIES),
+    ("md-menu", MdMenu::MODULE, MdMenu::DEPENDENCIES),
+    ("md-sub-menu", MdSubMenu::MODULE, MdSubMenu::DEPENDENCIES),
+    (
+        "md-circular-progress",
+        MdCircularProgress::MODULE,
+        MdCircularProgress::DEPENDENCIES,
+    ),
+    ("md-linear-progress", MdLinearProgress::MODULE, MdLinearProgress::DEPENDENCIES),
+    ("md-radio", MdRadio::MODULE, MdRadio::DEPENDENCIES),
+    ("md-ripple", MdRipple::MODULE, MdRipple::DEPENDENCIES),
+    ("md-filled-select", MdFilledSelect::MODULE, MdFilledSelect::DEPENDENCIES),
+    ("md-outlined-select", MdOutlinedSelect::MODULE, MdOutlinedSelect::DEPENDENCIES),
+    ("md-select-option", MdSelectOption::MODULE, MdSelectOption::DEPENDENCIES),
+    ("md-slider", MdSlider::MODULE, MdSlider::DEPENDENCIES),
+    ("md-switch", MdSwitch::MODULE, MdSwitch::DEPENDENCIES),
+    ("md-primary-tab", MdPrimaryTab::MODULE, MdPrimaryTab::DEPENDENCIES),
+    ("md-secondary-tab", MdSecondaryTab::MODULE, MdSecondaryTab::DEPENDENCIES),
+    ("md-tabs", MdTabs::MODULE, MdTabs::DEPENDENCIES),
+    ("md-filled-text-field", MdFilledTextField::MODULE, MdFilledTextField::DEPENDENCIES),
+    (
+        "md-outlined-text-field",
+        MdOutlinedTextField::MODULE,
+        MdOutlinedTextField::DEPENDENCIES,
+    ),
+];
+/// The modules that define `tags` and the tags they render,
+/// deduplicated, in first-use order; unknown tags are skipped.
+#[must_use]
+pub fn module_imports(tags: &[&str]) -> Vec<&'static str> {
+    let mut modules: Vec<&'static str> = Vec::new();
+    let mut queue: std::collections::VecDeque<&str> = tags.iter().copied().collect();
+    let mut seen: Vec<&str> = Vec::new();
+    while let Some(tag) = queue.pop_front() {
+        if seen.contains(&tag) {
+            continue;
+        }
+        seen.push(tag);
+        if let Some(&(_, module, dependencies)) = SCRIPTS
+            .iter()
+            .find(|(known, ..)| *known == tag)
+        {
+            if !modules.contains(&module) {
+                modules.push(module);
+            }
+            queue.extend(dependencies);
+        }
+    }
+    modules
+}
+/// One `<script type="module" src="{base}/{module}">` per module of
+/// [`module_imports`], attribute-escaped.
+#[must_use]
+pub fn script_tags(tags: &[&str], base: &str) -> String {
+    let mut html = String::new();
+    for module in module_imports(tags) {
+        html.push_str("<script type=\"module\" src=\"");
+        for c in base.chars().chain(core::iter::once('/')).chain(module.chars()) {
+            match c {
+                '&' => html.push_str("&amp;"),
+                '"' => html.push_str("&quot;"),
+                '<' => html.push_str("&lt;"),
+                '>' => html.push_str("&gt;"),
+                '\'' => html.push_str("&#39;"),
+                c => html.push(c),
+            }
+        }
+        html.push_str("\"></script>");
+    }
+    html
+}
+/// Writes ` name="value"` for each set value, the value escaped.
+fn write_texts(
+    f: &mut core::fmt::Formatter<'_>,
+    attributes: &[(&str, Option<&str>)],
+) -> core::fmt::Result {
+    for (name, value) in attributes {
+        if let Some(value) = value {
+            f.write_str(" ")?;
+            f.write_str(name)?;
+            f.write_str("=\"")?;
+            write_escaped(f, value)?;
+            f.write_str("\"")?;
+        }
+    }
+    Ok(())
+}
+/// Writes `{start}name="value"` for each pair, both escaped.
+fn write_pairs(
+    f: &mut core::fmt::Formatter<'_>,
+    start: &str,
+    pairs: &[(String, String)],
+) -> core::fmt::Result {
+    for (name, value) in pairs {
+        f.write_str(start)?;
+        write_escaped(f, name)?;
+        f.write_str("=\"")?;
+        write_escaped(f, value)?;
+        f.write_str("\"")?;
+    }
+    Ok(())
+}
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {
@@ -4023,6 +7193,7 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
             '"' => f.write_str("&quot;")?,
             '<' => f.write_str("&lt;")?,
             '>' => f.write_str("&gt;")?,
+            '\'' => f.write_str("&#39;")?,
             c => core::fmt::Write::write_char(f, c)?,
         }
     }

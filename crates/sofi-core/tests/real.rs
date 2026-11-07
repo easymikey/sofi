@@ -7,6 +7,7 @@
 use std::fmt::Write as _;
 
 #[expect(
+    clippy::cognitive_complexity,
     clippy::doc_lazy_continuation,
     clippy::doc_link_with_quotes,
     clippy::doc_markdown,
@@ -105,4 +106,87 @@ fn type_coverage() -> Result<(), Box<dyn std::error::Error>> {
         insta::assert_snapshot!(format!("coverage_{name}"), report);
     }
     Ok(())
+}
+
+#[test]
+fn default_button_writes_no_attributes() {
+    let button = generated::shoelace::SlButton::default();
+    assert_eq!(button.to_string(), "<sl-button></sl-button>");
+}
+
+#[test]
+fn href_leaves_rel_to_the_element() {
+    let button = generated::shoelace::SlButton {
+        href: Some("/a".to_owned()),
+        ..Default::default()
+    };
+    assert_eq!(button.to_string(), r#"<sl-button href="/a"></sl-button>"#);
+}
+
+#[test]
+fn global_attributes_follow_own_ones() {
+    let button = generated::shoelace::SlButton {
+        href: Some("/a".to_owned()),
+        id: Some("go".to_owned()),
+        class: Some("big \"x\"".to_owned()),
+        hidden: true,
+        aria: vec![("label".to_owned(), "Go".to_owned())],
+        data: vec![("x".to_owned(), "1<2".to_owned())],
+        extra: vec![("hx-get".to_owned(), "/b".to_owned())],
+        ..Default::default()
+    };
+    assert_eq!(
+        button.to_string(),
+        r#"<sl-button href="/a" id="go" class="big &quot;x&quot;" hidden aria-label="Go" data-x="1&lt;2" hx-get="/b"></sl-button>"#
+    );
+}
+
+#[test]
+fn script_tags_pull_in_dependencies() {
+    use generated::shoelace::{module_imports, script_tags};
+    assert_eq!(
+        module_imports(&["sl-dialog", "sl-dialog", "x-unknown"]),
+        [
+            "components/dialog/dialog.js",
+            "components/icon-button/icon-button.js",
+            "components/icon/icon.js",
+        ]
+    );
+    assert_eq!(
+        script_tags(&["sl-icon"], "/a\"b"),
+        r#"<script type="module" src="/a&quot;b/components/icon/icon.js"></script>"#
+    );
+}
+
+#[test]
+fn style_builder_sets_custom_properties_in_call_order() {
+    use generated::shoelace::{SlProgressBar, SlProgressBarStyle};
+    let style = SlProgressBarStyle::new().track_color("red").height("8px");
+    assert_eq!(style.to_string(), "--track-color: red; --height: 8px;");
+    let bar = SlProgressBar {
+        style: style.into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        bar.to_string(),
+        r#"<sl-progress-bar style="--track-color: red; --height: 8px;"></sl-progress-bar>"#
+    );
+}
+
+#[test]
+fn part_selector() {
+    use generated::shoelace::SlButtonPart;
+    assert_eq!(
+        SlButtonPart::Base.selector("sl-button"),
+        "sl-button::part(base)"
+    );
+}
+
+#[test]
+fn style_builder_drops_values_that_would_break_out_of_the_declaration() {
+    use generated::shoelace::SlProgressBarStyle;
+    for bad in ["red; background: url(x)", "red}", "{red", "red\nx"] {
+        let style = SlProgressBarStyle::new().track_color(bad).height("8px");
+        assert_eq!(style.to_string(), "--height: 8px;");
+    }
 }

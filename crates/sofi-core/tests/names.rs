@@ -30,13 +30,13 @@ fn checked_in_file_is_current() {
 #[test]
 fn renders_renamed_fields_under_original_names() {
     let element = XA {
-        r#type: "t".to_owned(),
-        self_: "s".to_owned(),
-        foo_bar_2: 2.0,
-        children_2: "c".to_owned(),
-        children: "<b></b>".to_owned(),
-        mode: XAMode::Empty,
-        level: Level::High,
+        r#type: Some("t".to_owned()),
+        self_: Some("s".to_owned()),
+        foo_bar_2: Some(2.0),
+        children_2: Some("c".to_owned()),
+        children: names::Html::Raw("<b></b>".to_owned()),
+        mode: Some(XAMode::Empty),
+        level: Some(Level::High),
         ..XA::default()
     };
     let html = element.to_string();
@@ -57,8 +57,8 @@ fn renders_renamed_fields_under_original_names() {
 
 #[test]
 fn same_alias_name_with_different_definitions_stays_apart() {
-    assert_eq!(XAB::default().size, Size2::Tiny);
-    assert_eq!(XD::default().size, Size::Small);
+    assert_eq!(XAB::default().size.unwrap_or_default(), Size2::Tiny);
+    assert_eq!(XD::default().size.unwrap_or_default(), Size::Small);
 }
 
 /// Names of the structs and enums at the top level of `source`.

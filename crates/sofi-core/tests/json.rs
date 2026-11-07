@@ -30,14 +30,14 @@ fn checked_in_file_is_current() {
 #[test]
 fn renders_json_attributes() {
     let data = XData {
-        tags: vec!["a\"b".to_owned(), "<&>\\".to_owned()],
-        pair: ("x".to_owned(), 2.0),
+        tags: Some(vec!["a\"b".to_owned(), "<&>\\".to_owned()]),
+        pair: Some(("x".to_owned(), 2.0)),
         point: Some(XDataPoint {
             x: f64::NAN,
             label: None,
         }),
-        value: XDataValue::Many(vec!["m".to_owned()]),
-        items: vec![
+        value: Some(XDataValue::Many(vec!["m".to_owned()])),
+        items: Some(vec![
             XDataItems {
                 id: "1".to_owned(),
                 tags: Some(vec![XDataItemsTags::A, XDataItemsTags::B]),
@@ -46,14 +46,15 @@ fn renders_json_attributes() {
                 id: "2".to_owned(),
                 tags: None,
             },
-        ],
-        nodes: String::new(),
-        range: (1.0, None, Some("z".to_owned())),
-        list: XDataList {
+        ]),
+        nodes: Some(String::new()),
+        range: Some((1.0, None, Some("z".to_owned()))),
+        list: Some(XDataList {
             first: "a".to_owned(),
             rest: vec![1.0, 2.0],
-        },
-        job: XDataJob::default(),
+        }),
+        job: Some(XDataJob::default()),
+        ..Default::default()
     };
     assert_eq!(
         data.to_string(),
@@ -70,13 +71,10 @@ fn renders_json_attributes() {
             x: 1.5,
             label: Some("l".to_owned()),
         }),
-        value: XDataValue::One("o".to_owned()),
+        value: Some(XDataValue::One("o".to_owned())),
         ..XData::default()
     };
-    assert!(
-        one.to_string()
-            .contains("range=\"[0]\" list=\"[&quot;&quot;]\"")
-    );
+    assert!(!one.to_string().contains("range="));
     assert!(one.to_string().contains(
         "point=\"{&quot;x&quot;:1.5,&quot;label&quot;:&quot;l&quot;}\" value=\"&quot;o&quot;\""
     ));

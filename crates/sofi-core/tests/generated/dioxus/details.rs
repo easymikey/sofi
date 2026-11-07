@@ -105,19 +105,23 @@ impl XDetailsXNestedDetail {
         Self::from_js(&event.detail())
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum XDetailsXModeDetailMode {
     #[default]
     On,
     Off,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl XDetailsXModeDetailMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::On => "on",
             Self::Off => "off",
+            Self::Other(value) => value,
         }
     }
 }
@@ -131,22 +135,29 @@ impl XDetailsXModeDetailMode {
         if value.as_string().as_deref() == Some("off") {
             return Some(Self::Off);
         }
+        if let Some(text) = value.as_string().or_else(|| value.as_f64().map(js_number)) {
+            return Some(Self::Other(text));
+        }
         None
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum XDetailsXModeDetailLevel {
     #[default]
     V1,
     V2_5,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl XDetailsXModeDetailLevel {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::V1 => "1",
             Self::V2_5 => "2.5",
+            Self::Other(value) => value,
         }
     }
 }
@@ -159,6 +170,9 @@ impl XDetailsXModeDetailLevel {
         }
         if value.as_f64().map(js_number).as_deref() == Some("2.5") {
             return Some(Self::V2_5);
+        }
+        if let Some(text) = value.as_string().or_else(|| value.as_f64().map(js_number)) {
+            return Some(Self::Other(text));
         }
         None
     }
@@ -448,19 +462,72 @@ pub fn x_details_x_map_detail_from_event(
         })
         .collect::<Option<std::collections::BTreeMap<_, _>>>()
 }
+/// # Events
+///
+/// - `x-nested`
+/// - `x-mode`
+/// - `x-record`
+/// - `x-text`
+/// - `x-number`
+/// - `x-list`
+/// - `x-pair`
+/// - `x-pick`
+/// - `x-choice`
+/// - `x-map`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct XDetails {
-    pub label: String,
+    pub label: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for XDetails {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-details")?;
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</x-details>")
     }
@@ -660,6 +727,37 @@ pub mod components {
         }
     }
 }
+/// Writes ` name="value"` for each set value, the value escaped.
+fn write_texts(
+    f: &mut core::fmt::Formatter<'_>,
+    attributes: &[(&str, Option<&str>)],
+) -> core::fmt::Result {
+    for (name, value) in attributes {
+        if let Some(value) = value {
+            f.write_str(" ")?;
+            f.write_str(name)?;
+            f.write_str("=\"")?;
+            write_escaped(f, value)?;
+            f.write_str("\"")?;
+        }
+    }
+    Ok(())
+}
+/// Writes `{start}name="value"` for each pair, both escaped.
+fn write_pairs(
+    f: &mut core::fmt::Formatter<'_>,
+    start: &str,
+    pairs: &[(String, String)],
+) -> core::fmt::Result {
+    for (name, value) in pairs {
+        f.write_str(start)?;
+        write_escaped(f, name)?;
+        f.write_str("=\"")?;
+        write_escaped(f, value)?;
+        f.write_str("\"")?;
+    }
+    Ok(())
+}
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {
@@ -667,6 +765,7 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
             '"' => f.write_str("&quot;")?,
             '<' => f.write_str("&lt;")?,
             '>' => f.write_str("&gt;")?,
+            '\'' => f.write_str("&#39;")?,
             c => core::fmt::Write::write_char(f, c)?,
         }
     }

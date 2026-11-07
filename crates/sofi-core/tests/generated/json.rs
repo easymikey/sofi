@@ -61,27 +61,34 @@ impl XDataValue {
         }
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum XDataItemsTags {
     #[default]
     A,
     B,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl XDataItemsTags {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::A => "a",
             Self::B => "b",
+            Self::Other(value) => value,
         }
     }
 }
 impl XDataItemsTags {
-    fn write_json(self, out: &mut String) {
+    fn write_json(&self, out: &mut String) {
         match self {
             Self::A => out.push_str("\"a\""),
             Self::B => out.push_str("\"b\""),
+            Self::Other(value) => {
+                write_json_str(out, value);
+            }
         }
     }
 }
@@ -165,22 +172,43 @@ impl XDataJob {
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct XData {
-    pub tags: Vec<String>,
-    pub pair: (String, f64),
+    pub tags: Option<Vec<String>>,
+    pub pair: Option<(String, f64)>,
     pub point: Option<XDataPoint>,
-    pub value: XDataValue,
-    pub items: Vec<XDataItems>,
+    pub value: Option<XDataValue>,
+    pub items: Option<Vec<XDataItems>>,
     /// Manifest type: `Element[]`.
-    pub nodes: String,
-    pub range: (f64, Option<f64>, Option<String>),
-    pub list: XDataList,
-    pub job: XDataJob,
+    pub nodes: Option<String>,
+    pub range: Option<(f64, Option<f64>, Option<String>)>,
+    pub list: Option<XDataList>,
+    pub job: Option<XDataJob>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for XData {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-data")?;
-        {
-            let value = &self.tags;
+        if let Some(value) = &self.tags {
             f.write_str(" tags=\"")?;
             let out = &mut String::new();
             out.push('[');
@@ -194,8 +222,7 @@ impl core::fmt::Display for XData {
             write_escaped(f, out)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.pair;
+        if let Some(value) = &self.pair {
             f.write_str(" pair=\"")?;
             let out = &mut String::new();
             out.push('[');
@@ -224,16 +251,14 @@ impl core::fmt::Display for XData {
             write_escaped(f, out)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             let out = &mut String::new();
             value.write_json(out);
             write_escaped(f, out)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.items;
+        if let Some(value) = &self.items {
             f.write_str(" items=\"")?;
             let out = &mut String::new();
             out.push('[');
@@ -247,14 +272,12 @@ impl core::fmt::Display for XData {
             write_escaped(f, out)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.nodes;
+        if let Some(value) = &self.nodes {
             f.write_str(" nodes=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.range;
+        if let Some(value) = &self.range {
             f.write_str(" range=\"")?;
             let out = &mut String::new();
             out.push('[');
@@ -292,25 +315,100 @@ impl core::fmt::Display for XData {
             write_escaped(f, out)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.list;
+        if let Some(value) = &self.list {
             f.write_str(" list=\"")?;
             let out = &mut String::new();
             value.write_json(out);
             write_escaped(f, out)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.job;
+        if let Some(value) = &self.job {
             f.write_str(" job=\"")?;
             let out = &mut String::new();
             value.write_json(out);
             write_escaped(f, out)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</x-data>")
     }
+}
+impl XData {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "src/data.ts";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+/// Each tag of the file, then each tag they render that the file
+/// leaves out, with its module and its dependencies.
+const SCRIPTS: &[(&str, &str, &[&str])] = &[
+    ("x-data", XData::MODULE, XData::DEPENDENCIES),
+];
+/// The modules that define `tags` and the tags they render,
+/// deduplicated, in first-use order; unknown tags are skipped.
+#[must_use]
+pub fn module_imports(tags: &[&str]) -> Vec<&'static str> {
+    let mut modules: Vec<&'static str> = Vec::new();
+    let mut queue: std::collections::VecDeque<&str> = tags.iter().copied().collect();
+    let mut seen: Vec<&str> = Vec::new();
+    while let Some(tag) = queue.pop_front() {
+        if seen.contains(&tag) {
+            continue;
+        }
+        seen.push(tag);
+        if let Some(&(_, module, dependencies)) = SCRIPTS
+            .iter()
+            .find(|(known, ..)| *known == tag)
+        {
+            if !modules.contains(&module) {
+                modules.push(module);
+            }
+            queue.extend(dependencies);
+        }
+    }
+    modules
+}
+/// One `<script type="module" src="{base}/{module}">` per module of
+/// [`module_imports`], attribute-escaped.
+#[must_use]
+pub fn script_tags(tags: &[&str], base: &str) -> String {
+    let mut html = String::new();
+    for module in module_imports(tags) {
+        html.push_str("<script type=\"module\" src=\"");
+        for c in base.chars().chain(core::iter::once('/')).chain(module.chars()) {
+            match c {
+                '&' => html.push_str("&amp;"),
+                '"' => html.push_str("&quot;"),
+                '<' => html.push_str("&lt;"),
+                '>' => html.push_str("&gt;"),
+                '\'' => html.push_str("&#39;"),
+                c => html.push(c),
+            }
+        }
+        html.push_str("\"></script>");
+    }
+    html
 }
 fn write_json_str(out: &mut String, value: &str) {
     out.push('"');
@@ -333,6 +431,37 @@ fn write_json_str(out: &mut String, value: &str) {
     }
     out.push('"');
 }
+/// Writes ` name="value"` for each set value, the value escaped.
+fn write_texts(
+    f: &mut core::fmt::Formatter<'_>,
+    attributes: &[(&str, Option<&str>)],
+) -> core::fmt::Result {
+    for (name, value) in attributes {
+        if let Some(value) = value {
+            f.write_str(" ")?;
+            f.write_str(name)?;
+            f.write_str("=\"")?;
+            write_escaped(f, value)?;
+            f.write_str("\"")?;
+        }
+    }
+    Ok(())
+}
+/// Writes `{start}name="value"` for each pair, both escaped.
+fn write_pairs(
+    f: &mut core::fmt::Formatter<'_>,
+    start: &str,
+    pairs: &[(String, String)],
+) -> core::fmt::Result {
+    for (name, value) in pairs {
+        f.write_str(start)?;
+        write_escaped(f, name)?;
+        f.write_str("=\"")?;
+        write_escaped(f, value)?;
+        f.write_str("\"")?;
+    }
+    Ok(())
+}
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {
@@ -340,6 +469,7 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
             '"' => f.write_str("&quot;")?,
             '<' => f.write_str("&lt;")?,
             '>' => f.write_str("&gt;")?,
+            '\'' => f.write_str("&#39;")?,
             c => core::fmt::Write::write_char(f, c)?,
         }
     }

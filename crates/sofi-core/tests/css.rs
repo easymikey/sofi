@@ -75,3 +75,8 @@ fn lists_own_then_inherited_names() {
     );
     assert_eq!(XCssState::Loading.as_str(), "loading");
 }
+
+#[test]
+fn state_selector() {
+    assert_eq!(XCssState::Loading.selector("x-css"), "x-css:state(loading)");
+}

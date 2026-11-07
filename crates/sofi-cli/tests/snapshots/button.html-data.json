@@ -1,0 +1,99 @@
+{
+  "version": 1.1,
+  "tags": [
+    {
+      "name": "sl-button",
+      "description": "A button.",
+      "attributes": [
+        {
+          "name": "label",
+          "description": "Accessible label.",
+          "values": []
+        },
+        {
+          "name": "tab-index",
+          "description": "",
+          "values": []
+        },
+        {
+          "name": "disabled",
+          "description": "Disables the button.",
+          "values": []
+        },
+        {
+          "name": "variant",
+          "description": "Visual style.",
+          "values": [
+            {
+              "name": "primary"
+            },
+            {
+              "name": "danger"
+            },
+            {
+              "name": "2x"
+            }
+          ]
+        },
+        {
+          "name": "href",
+          "description": "",
+          "values": []
+        },
+        {
+          "name": "form",
+          "description": "",
+          "values": []
+        },
+        {
+          "name": "type",
+          "description": "",
+          "values": [
+            {
+              "name": "button"
+            },
+            {
+              "name": "submit"
+            }
+          ]
+        },
+        {
+          "name": "target",
+          "description": "",
+          "values": [
+            {
+              "name": "_self"
+            },
+            {
+              "name": "\"top\""
+            }
+          ]
+        },
+        {
+          "name": "size",
+          "description": "",
+          "values": [
+            {
+              "name": "1"
+            },
+            {
+              "name": "2.5"
+            },
+            {
+              "name": "-3"
+            }
+          ]
+        },
+        {
+          "name": "step",
+          "description": "",
+          "values": [
+            {
+              "name": "any"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

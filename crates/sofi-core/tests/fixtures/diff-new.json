@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "src/a.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "XButton",
+          "customElement": true,
+          "tagName": "x-button",
+          "attributes": [
+            { "name": "size", "type": { "text": "string" } },
+            { "name": "variant", "type": { "text": "'primary' | 'neutral'" } },
+            { "name": "pill", "type": { "text": "boolean" } }
+          ],
+          "events": [{ "name": "x-click", "type": { "text": "CustomEvent<number>" } }],
+          "slots": [{ "name": "" }, { "name": "suffix" }]
+        },
+        {
+          "kind": "class",
+          "name": "XNew",
+          "customElement": true,
+          "tagName": "x-new"
+        }
+      ]
+    }
+  ]
+}

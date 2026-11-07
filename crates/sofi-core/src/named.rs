@@ -195,6 +195,19 @@ impl Package {
             .map(oxc_resolver::Resolution::into_path_buf)
     }
 
+    /// Every existing file looked up so far, sorted.
+    pub(crate) fn read_files(&self) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = self
+            .modules
+            .borrow()
+            .keys()
+            .filter(|file| file.is_file())
+            .cloned()
+            .collect();
+        files.sort();
+        files
+    }
+
     fn module(&self, file: &Path) -> Rc<Module> {
         if let Some(module) = self.modules.borrow().get(file) {
             return Rc::clone(module);
@@ -531,6 +544,22 @@ mod tests {
             "{found:?}"
         );
         assert!(package.lookup(file, "Choice", &[]).is_none());
+    }
+
+    /// A parenthesised union and a union default flatten into one union.
+    #[test]
+    fn nested_unions_flatten() {
+        let package = Package::new(Path::new("tests/fixtures/named"));
+        let file = Path::new("tests/fixtures/named/components/a.d.ts");
+        for name in ["Nested", "UnionDefault"] {
+            let found = package.lookup(file, name, &[]);
+            assert!(
+                found.as_ref().is_some_and(
+                    |(_, ty)| matches!(&ty.kind, Kind::Union(members) if members.len() == 3)
+                ),
+                "{name}: {found:?}"
+            );
+        }
     }
 
     #[test]

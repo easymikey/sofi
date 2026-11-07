@@ -17,5 +17,8 @@ fn checked_in_file_is_current() {
 
 #[test]
 fn renders_html() {
-    assert_eq!(bare::XDivider.to_string(), "<x-divider></x-divider>");
+    assert_eq!(
+        bare::XDivider::default().to_string(),
+        "<x-divider></x-divider>"
+    );
 }

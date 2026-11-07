@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "src/a.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "XButton",
+          "customElement": true,
+          "tagName": "x-button",
+          "attributes": [
+            { "name": "label", "type": { "text": "string" } },
+            { "name": "size", "type": { "text": "number" } },
+            { "name": "variant", "type": { "text": "'primary' | 'danger'" } }
+          ],
+          "events": [{ "name": "x-click", "type": { "text": "CustomEvent<number>" } }],
+          "slots": [{ "name": "" }, { "name": "prefix" }]
+        },
+        {
+          "kind": "class",
+          "name": "XOld",
+          "customElement": true,
+          "tagName": "x-old"
+        }
+      ]
+    }
+  ]
+}

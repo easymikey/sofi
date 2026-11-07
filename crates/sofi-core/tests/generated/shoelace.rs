@@ -9,6 +9,36 @@ pub struct Property {
     pub ty: &'static str,
     pub readonly: bool,
 }
+/// Element or slot content: `Text` is escaped on output, `Raw` is
+/// written as is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Html {
+    Text(String),
+    Raw(String),
+}
+impl Default for Html {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
+impl From<&str> for Html {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_owned())
+    }
+}
+impl From<String> for Html {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+impl core::fmt::Display for Html {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Text(text) => write_escaped(f, text),
+            Self::Raw(html) => f.write_str(html),
+        }
+    }
+}
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -99,21 +129,25 @@ impl SlSelectValue {
         }
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlDialogSlRequestCloseDetailSource {
     #[default]
     CloseButton,
     Keyboard,
     Overlay,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlDialogSlRequestCloseDetailSource {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::CloseButton => "close-button",
             Self::Keyboard => "keyboard",
             Self::Overlay => "overlay",
+            Self::Other(value) => value,
         }
     }
 }
@@ -121,21 +155,25 @@ impl SlDialogSlRequestCloseDetailSource {
 pub struct SlDialogSlRequestCloseDetail {
     pub source: SlDialogSlRequestCloseDetailSource,
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlDrawerSlRequestCloseDetailSource {
     #[default]
     CloseButton,
     Keyboard,
     Overlay,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlDrawerSlRequestCloseDetailSource {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::CloseButton => "close-button",
             Self::Keyboard => "keyboard",
             Self::Overlay => "overlay",
+            Self::Other(value) => value,
         }
     }
 }
@@ -147,21 +185,25 @@ pub struct SlDrawerSlRequestCloseDetail {
 pub struct SlIncludeSlErrorDetail {
     pub status: f64,
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlRatingSlHoverDetailPhase {
     #[default]
     Start,
     Move,
     End,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlRatingSlHoverDetailPhase {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Start => "start",
             Self::Move => "move",
             Self::End => "end",
+            Self::Other(value) => value,
         }
     }
 }
@@ -179,7 +221,8 @@ pub struct SlTabGroupSlTabHideDetail {
     pub name: String,
 }
 /// The alert's theme variant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlAlertVariant {
     #[default]
     Primary,
@@ -187,58 +230,126 @@ pub enum SlAlertVariant {
     Neutral,
     Warning,
     Danger,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlAlertVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Primary => "primary",
             Self::Success => "success",
             Self::Neutral => "neutral",
             Self::Warning => "warning",
             Self::Danger => "danger",
+            Self::Other(value) => value,
         }
     }
 }
 /// Enables a countdown that indicates the remaining time the alert will be displayed.
 /// Typically used to indicate the remaining time before a whole app refresh.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlAlertCountdown {
     #[default]
     Rtl,
     Ltr,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlAlertCountdown {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Rtl => "rtl",
             Self::Ltr => "ltr",
+            Self::Other(value) => value,
         }
     }
 }
+/// Alerts are used to display important messages inline or as toast notifications.
+///
+///
+///
+/// # Slots
+///
+/// - default: The alert's main content.
+/// - `icon`: An icon to show in the alert. Works best with `<sl-icon>`.
+///
+/// # Events
+///
+/// - `sl-show`: Emitted when the alert opens.
+/// - `sl-after-show`: Emitted after the alert opens and all animations are complete.
+/// - `sl-hide`: Emitted when the alert closes.
+/// - `sl-after-hide`: Emitted after the alert closes and all animations are complete.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `icon`: The container that wraps the optional icon.
+/// - `message`: The container that wraps the alert's main content.
+/// - `close-button`: The close button, an `<sl-icon-button>`.
+/// - `close-button__base`: The close button's exported `base` part.
+///
+/// # Methods
+///
+/// - `handleOpenChange`
+/// - `handleDurationChange`
+/// - `show`: Shows the alert.
+/// - `hide`: Hides the alert
+/// - `toast`: Displays the alert as a toast notification. This will move the alert out of its position in the DOM and, when
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlAlert {
     /// Indicates whether or not the alert is open. You can toggle this attribute to show and hide the alert, or you can
     /// use the `show()` and `hide()` methods and this attribute will reflect the alert's open state.
+    ///
+    /// Default: false.
     pub open: bool,
     /// Enables a close button that allows the user to dismiss the alert.
+    ///
+    /// Default: false.
     pub closable: bool,
     /// The alert's theme variant.
-    pub variant: SlAlertVariant,
+    ///
+    /// Default: "primary".
+    pub variant: Option<SlAlertVariant>,
     /// The length of time, in milliseconds, the alert will show before closing itself. If the user interacts with
     /// the alert before it closes (e.g. moves the mouse over it), the timer will restart. Defaults to `Infinity`, meaning
     /// the alert will not close on its own.
-    pub duration: String,
+    ///
+    /// Default: Infinity.
+    pub duration: Option<String>,
     /// Enables a countdown that indicates the remaining time the alert will be displayed.
     /// Typically used to indicate the remaining time before a whole app refresh.
     pub countdown: Option<SlAlertCountdown>,
-    pub children: String,
+    pub children: Html,
     /// An icon to show in the alert. Works best with `<sl-icon>`.
     /// Markup that already carries slot="icon".
-    pub icon: Option<String>,
+    pub icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlAlert {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -249,14 +360,12 @@ impl core::fmt::Display for SlAlert {
         if self.closable {
             f.write_str(" closable")?;
         }
-        {
-            let value = &self.variant;
+        if let Some(value) = &self.variant {
             f.write_str(" variant=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.duration;
+        if let Some(value) = &self.duration {
             f.write_str(" duration=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -266,10 +375,33 @@ impl core::fmt::Display for SlAlert {
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-alert>")
     }
@@ -347,32 +479,86 @@ impl SlAlertPart {
         }
     }
 }
+impl SlAlertPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
+/// A component for displaying animated GIFs and WEBPs that play and pause on interaction.
+///
+///
+///
+/// # Slots
+///
+/// - `play-icon`: Optional play icon to use instead of the default. Works best with `<sl-icon>`.
+/// - `pause-icon`: Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
+///
+/// # Events
+///
+/// - `sl-load`: Emitted when the image loads successfully.
+/// - `sl-error`: Emitted when the image fails to load.
+///
+/// # CSS custom properties
+///
+/// - `--control-box-size`: The size of the icon box.
+/// - `--icon-size`: The size of the play/pause icons.
+///
+/// # CSS parts
+///
+/// - `control-box`: The container that surrounds the pause/play icons and provides their background.
+///
+/// # Methods
+///
+/// - `handlePlayChange`
+/// - `handleSrcChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlAnimatedImage {
     /// The path to the image to load.
-    pub src: String,
+    pub src: Option<String>,
     /// A description of the image used by assistive devices.
-    pub alt: String,
+    pub alt: Option<String>,
     /// Plays the animation. When this attribute is remove, the animation will pause.
     pub play: bool,
     /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
     /// Markup that already carries slot="play-icon".
-    pub play_icon: Option<String>,
+    pub play_icon: Option<Html>,
     /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
     /// Markup that already carries slot="pause-icon".
-    pub pause_icon: Option<String>,
+    pub pause_icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlAnimatedImage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-animated-image")?;
-        {
-            let value = &self.src;
+        if let Some(value) = &self.src {
             f.write_str(" src=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.alt;
+        if let Some(value) = &self.alt {
             f.write_str(" alt=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -380,12 +566,32 @@ impl core::fmt::Display for SlAnimatedImage {
         if self.play {
             f.write_str(" play")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.play_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.pause_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-animated-image>")
     }
@@ -459,6 +665,13 @@ impl SlAnimatedImagePart {
         }
     }
 }
+impl SlAnimatedImagePart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAnimatedImageCssVar {
@@ -475,44 +688,168 @@ impl SlAnimatedImageCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlAnimatedImage`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlAnimatedImageStyle(String);
+impl SlAnimatedImageStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--control-box-size`.
+    ///
+    /// The size of the icon box.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn control_box_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--control-box-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--icon-size`.
+    ///
+    /// The size of the play/pause icons.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn icon_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--icon-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlAnimatedImageStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlAnimatedImageStyle> for Option<String> {
+    fn from(style: SlAnimatedImageStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Animate elements declaratively with nearly 100 baked-in presets, or roll your own with custom keyframes. Powered by the [Web Animations API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Animations_API).
+///
+///
+///
+/// # Slots
+///
+/// - default: The element to animate. Avoid slotting in more than one element, as subsequent ones will be ignored. To animate multiple elements, either wrap them in a single container or use multiple `<sl-animation>` elements.
+///
+/// # Events
+///
+/// - `sl-cancel`: Emitted when the animation is canceled.
+/// - `sl-finish`: Emitted when the animation finishes.
+/// - `sl-start`: Emitted when the animation starts or restarts.
+///
+/// # Methods
+///
+/// - `handleAnimationChange`
+/// - `handlePlayChange`
+/// - `handlePlaybackRateChange`
+/// - `cancel`: Clears all keyframe effects caused by this animation and aborts its playback.
+/// - `finish`: Sets the playback time to the end of the animation corresponding to the current playback direction.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlAnimation {
     /// The name of the built-in animation to use. For custom animations, use the `keyframes` prop.
-    pub name: String,
+    ///
+    /// Default: "none".
+    pub name: Option<String>,
     /// Plays the animation. When omitted, the animation will be paused. This attribute will be automatically removed when
     /// the animation finishes or gets canceled.
+    ///
+    /// Default: false.
     pub play: bool,
     /// The number of milliseconds to delay the start of the animation.
-    pub delay: f64,
+    ///
+    /// Default: 0.
+    pub delay: Option<f64>,
     /// Determines the direction of playback as well as the behavior when reaching the end of an iteration.
     /// [Learn more](https://developer.mozilla.org/en-US/docs/Web/CSS/animation-direction)
     /// Manifest type: `PlaybackDirection`.
-    pub direction: String,
+    ///
+    /// Default: "normal".
+    pub direction: Option<String>,
     /// The number of milliseconds each iteration of the animation takes to complete.
-    pub duration: f64,
+    ///
+    /// Default: 1000.
+    pub duration: Option<f64>,
     /// The easing function to use for the animation. This can be a Shoelace easing function or a custom easing function
     /// such as `cubic-bezier(0, 1, .76, 1.14)`.
-    pub easing: String,
+    ///
+    /// Default: "linear".
+    pub easing: Option<String>,
     /// The number of milliseconds to delay after the active period of an animation sequence.
-    pub end_delay: f64,
+    ///
+    /// Default: 0.
+    pub end_delay: Option<f64>,
     /// Sets how the animation applies styles to its target before and after its execution.
     /// Manifest type: `FillMode`.
-    pub fill: String,
+    ///
+    /// Default: "auto".
+    pub fill: Option<String>,
     /// The number of iterations to run before the animation completes. Defaults to `Infinity`, which loops.
-    pub iterations: String,
+    ///
+    /// Default: Infinity.
+    pub iterations: Option<String>,
     /// The offset at which to start the animation, usually between 0 (start) and 1 (end).
-    pub iteration_start: f64,
+    ///
+    /// Default: 0.
+    pub iteration_start: Option<f64>,
     /// Sets the animation's playback rate. The default is `1`, which plays the animation at a normal speed. Setting this
     /// to `2`, for example, will double the animation's speed. A negative value can be used to reverse the animation. This
     /// value can be changed without causing the animation to restart.
-    pub playback_rate: f64,
-    pub children: String,
+    ///
+    /// Default: 1.
+    pub playback_rate: Option<f64>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlAnimation {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-animation")?;
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -520,62 +857,76 @@ impl core::fmt::Display for SlAnimation {
         if self.play {
             f.write_str(" play")?;
         }
-        {
-            let value = &self.delay;
+        if let Some(value) = &self.delay {
             f.write_str(" delay=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.direction;
+        if let Some(value) = &self.direction {
             f.write_str(" direction=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.duration;
+        if let Some(value) = &self.duration {
             f.write_str(" duration=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.easing;
+        if let Some(value) = &self.easing {
             f.write_str(" easing=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.end_delay;
+        if let Some(value) = &self.end_delay {
             f.write_str(" end-delay=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.fill;
+        if let Some(value) = &self.fill {
             f.write_str(" fill=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.iterations;
+        if let Some(value) = &self.iterations {
             f.write_str(" iterations=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.iteration_start;
+        if let Some(value) = &self.iteration_start {
             f.write_str(" iteration-start=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.playback_rate;
+        if let Some(value) = &self.playback_rate {
             f.write_str(" playback-rate=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-animation>")
     }
 }
@@ -609,93 +960,174 @@ impl SlAnimation {
     ];
 }
 /// Indicates how the browser should load the image.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlAvatarLoading {
     #[default]
     Eager,
     Lazy,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlAvatarLoading {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Eager => "eager",
             Self::Lazy => "lazy",
+            Self::Other(value) => value,
         }
     }
 }
 /// The shape of the avatar.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlAvatarShape {
     #[default]
     Circle,
     Square,
     Rounded,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlAvatarShape {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Circle => "circle",
             Self::Square => "square",
             Self::Rounded => "rounded",
+            Self::Other(value) => value,
         }
     }
 }
+/// Avatars are used to represent a person or object.
+///
+///
+///
+/// # Slots
+///
+/// - `icon`: The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
+///
+/// # Events
+///
+/// - `sl-error`: The image could not be loaded. This may because of an invalid URL, a temporary network condition, or some unknown cause.
+///
+/// # CSS custom properties
+///
+/// - `--size`: The size of the avatar.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `icon`: The container that wraps the avatar's icon.
+/// - `initials`: The container that wraps the avatar's initials.
+/// - `image`: The avatar image. Only shown when the `image` attribute is set.
+///
+/// # Methods
+///
+/// - `handleImageChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlAvatar {
     /// The image source to use for the avatar.
-    pub image: String,
+    ///
+    /// Default: "".
+    pub image: Option<String>,
     /// A label to use to describe the avatar to assistive devices.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// Initials to use as a fallback when no image is available (1-2 characters max recommended).
-    pub initials: String,
+    ///
+    /// Default: "".
+    pub initials: Option<String>,
     /// Indicates how the browser should load the image.
-    pub loading: SlAvatarLoading,
+    ///
+    /// Default: "eager".
+    pub loading: Option<SlAvatarLoading>,
     /// The shape of the avatar.
-    pub shape: SlAvatarShape,
+    ///
+    /// Default: "circle".
+    pub shape: Option<SlAvatarShape>,
     /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
     /// Markup that already carries slot="icon".
-    pub icon: Option<String>,
+    pub icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlAvatar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-avatar")?;
-        {
-            let value = &self.image;
+        if let Some(value) = &self.image {
             f.write_str(" image=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.initials;
+        if let Some(value) = &self.initials {
             f.write_str(" initials=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.loading;
+        if let Some(value) = &self.loading {
             f.write_str(" loading=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.shape;
+        if let Some(value) = &self.shape {
             f.write_str(" shape=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-avatar>")
     }
@@ -757,6 +1189,13 @@ impl SlAvatarPart {
         }
     }
 }
+impl SlAvatarPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAvatarCssVar {
@@ -771,8 +1210,49 @@ impl SlAvatarCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlAvatar`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlAvatarStyle(String);
+impl SlAvatarStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--size`.
+    ///
+    /// The size of the avatar.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlAvatarStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlAvatarStyle> for Option<String> {
+    fn from(style: SlAvatarStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The badge's theme variant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlBadgeVariant {
     #[default]
     Primary,
@@ -780,35 +1260,76 @@ pub enum SlBadgeVariant {
     Neutral,
     Warning,
     Danger,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlBadgeVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Primary => "primary",
             Self::Success => "success",
             Self::Neutral => "neutral",
             Self::Warning => "warning",
             Self::Danger => "danger",
+            Self::Other(value) => value,
         }
     }
 }
+/// Badges are used to draw attention and display statuses or counts.
+///
+///
+///
+/// # Slots
+///
+/// - default: The badge's content.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlBadge {
     /// The badge's theme variant.
-    pub variant: SlBadgeVariant,
+    ///
+    /// Default: "primary".
+    pub variant: Option<SlBadgeVariant>,
     /// Draws a pill-style badge with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
     /// Makes the badge pulsate to draw attention.
+    ///
+    /// Default: false.
     pub pulse: bool,
-    pub children: String,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlBadge {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-badge")?;
-        {
-            let value = &self.variant;
+        if let Some(value) = &self.variant {
             f.write_str(" variant=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -819,8 +1340,31 @@ impl core::fmt::Display for SlBadge {
         if self.pulse {
             f.write_str(" pulse")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-badge>")
     }
 }
@@ -854,29 +1398,94 @@ impl SlBadgePart {
         }
     }
 }
+impl SlBadgePart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
+/// Breadcrumbs provide a group of links so users can easily navigate a website's hierarchy.
+///
+///
+///
+/// # Slots
+///
+/// - default: One or more breadcrumb items to display.
+/// - `separator`: The separator to use between breadcrumb items. Works best with `<sl-icon>`.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlBreadcrumb {
     /// The label to use for the breadcrumb control. This will not be shown on the screen, but it will be announced by
     /// screen readers and other assistive devices to provide more context for users.
-    pub label: String,
-    pub children: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
+    pub children: Html,
     /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
     /// Markup that already carries slot="separator".
-    pub separator: Option<String>,
+    pub separator: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlBreadcrumb {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-breadcrumb")?;
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.separator {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-breadcrumb>")
     }
@@ -930,8 +1539,16 @@ impl SlBreadcrumbPart {
         }
     }
 }
+impl SlBreadcrumbPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The button's theme variant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlButtonVariant {
     #[default]
     Default,
@@ -941,11 +1558,13 @@ pub enum SlButtonVariant {
     Warning,
     Danger,
     Text,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlButtonVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Default => "default",
             Self::Primary => "primary",
@@ -954,102 +1573,123 @@ impl SlButtonVariant {
             Self::Warning => "warning",
             Self::Danger => "danger",
             Self::Text => "text",
+            Self::Other(value) => value,
         }
     }
 }
 /// The button's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlButtonSize {
     #[default]
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlButtonSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
 /// The type of button. Note that the default value is `button` instead of `submit`, which is opposite of how native
 /// `<button>` elements behave. When the type is `submit`, the button will submit the surrounding form.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlButtonType {
     #[default]
     Button,
     Submit,
     Reset,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlButtonType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Button => "button",
             Self::Submit => "submit",
             Self::Reset => "reset",
+            Self::Other(value) => value,
         }
     }
 }
 /// Tells the browser where to open the link. Only used when `href` is present.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlButtonTarget {
     #[default]
     Blank,
     Parent,
     SelfValue,
     Top,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlButtonTarget {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Blank => "_blank",
             Self::Parent => "_parent",
             Self::SelfValue => "_self",
             Self::Top => "_top",
+            Self::Other(value) => value,
         }
     }
 }
 /// Used to override the form owner's `enctype` attribute.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlButtonFormenctype {
     #[default]
     ApplicationXWwwFormUrlencoded,
     MultipartFormData,
     TextPlain,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlButtonFormenctype {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::ApplicationXWwwFormUrlencoded => "application/x-www-form-urlencoded",
             Self::MultipartFormData => "multipart/form-data",
             Self::TextPlain => "text/plain",
+            Self::Other(value) => value,
         }
     }
 }
 /// Used to override the form owner's `method` attribute.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlButtonFormmethod {
     #[default]
     Post,
     Get,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlButtonFormmethod {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Post => "post",
             Self::Get => "get",
+            Self::Other(value) => value,
         }
     }
 }
@@ -1075,84 +1715,163 @@ impl core::fmt::Display for SlButtonFormtarget {
         }
     }
 }
+/// Buttons represent actions that are available to the user.
+///
+///
+///
+/// # Slots
+///
+/// - default: The button's label.
+/// - `prefix`: A presentational prefix icon or similar element.
+/// - `suffix`: A presentational suffix icon or similar element.
+///
+/// # Events
+///
+/// - `sl-blur`: Emitted when the button loses focus.
+/// - `sl-focus`: Emitted when the button gains focus.
+/// - `sl-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `prefix`: The container that wraps the prefix.
+/// - `label`: The button's label.
+/// - `suffix`: The container that wraps the suffix.
+/// - `caret`: The button's caret icon, an `<sl-icon>` element.
+/// - `spinner`: The spinner that shows when the button is in the loading state.
+///
+/// # Methods
+///
+/// - `handleDisabledChange`
+/// - `click`: Simulates a click on the button.
+/// - `focus`: Sets focus on the button.
+/// - `blur`: Removes focus from the button.
+/// - `checkValidity`: Checks for validity but does not show a validation message. Returns `true` when valid and `false` when invalid.
+/// - `getForm`: Gets the associated form, if one exists.
+/// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
+/// - `setCustomValidity`: Sets a custom validation message. Pass an empty string to restore validity.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlButton {
-    pub title: String,
+    /// Default: "".
+    pub title: Option<String>,
     /// The button's theme variant.
-    pub variant: SlButtonVariant,
+    ///
+    /// Default: "default".
+    pub variant: Option<SlButtonVariant>,
     /// The button's size.
-    pub size: SlButtonSize,
+    ///
+    /// Default: "medium".
+    pub size: Option<SlButtonSize>,
     /// Draws the button with a caret. Used to indicate that the button triggers a dropdown menu or similar behavior.
+    ///
+    /// Default: false.
     pub caret: bool,
     /// Disables the button.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Draws the button in a loading state.
+    ///
+    /// Default: false.
     pub loading: bool,
     /// Draws an outlined button.
+    ///
+    /// Default: false.
     pub outline: bool,
     /// Draws a pill-style button with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
     /// Draws a circular icon button. When this attribute is present, the button expects a single `<sl-icon>` in the
     /// default slot.
+    ///
+    /// Default: false.
     pub circle: bool,
     /// The type of button. Note that the default value is `button` instead of `submit`, which is opposite of how native
     /// `<button>` elements behave. When the type is `submit`, the button will submit the surrounding form.
-    pub r#type: SlButtonType,
+    ///
+    /// Default: "button".
+    pub r#type: Option<SlButtonType>,
     /// The name of the button, submitted as a name/value pair with form data, but only when this button is the submitter.
     /// This attribute is ignored when `href` is present.
-    pub name: String,
+    ///
+    /// Default: "".
+    pub name: Option<String>,
     /// The value of the button, submitted as a pair with the button's name as part of the form data, but only when this
     /// button is the submitter. This attribute is ignored when `href` is present.
-    pub value: String,
+    ///
+    /// Default: "".
+    pub value: Option<String>,
     /// When set, the underlying button will be rendered as an `<a>` with this `href` instead of a `<button>`.
-    pub href: String,
+    ///
+    /// Default: "".
+    pub href: Option<String>,
     /// Tells the browser where to open the link. Only used when `href` is present.
-    pub target: SlButtonTarget,
+    pub target: Option<SlButtonTarget>,
     /// When using `href`, this attribute will map to the underlying link's `rel` attribute. Unlike regular links, the
     /// default is `noreferrer noopener` to prevent security exploits. However, if you're using `target` to point to a
     /// specific tab/window, this will prevent that from working correctly. You can remove or change the default value by
     /// setting the attribute to an empty string or a value of your choice, respectively.
-    pub rel: String,
+    ///
+    /// Default: "noreferrer noopener".
+    pub rel: Option<String>,
     /// Tells the browser to download the linked file as this filename. Only used when `href` is present.
     pub download: Option<String>,
     /// The "form owner" to associate the button with. If omitted, the closest containing form will be used instead. The
     /// value of this attribute must be an id of a form in the same document or shadow root as the button.
-    pub form: String,
+    pub form: Option<String>,
     /// Used to override the form owner's `action` attribute.
-    pub formaction: String,
+    pub formaction: Option<String>,
     /// Used to override the form owner's `enctype` attribute.
-    pub formenctype: SlButtonFormenctype,
+    pub formenctype: Option<SlButtonFormenctype>,
     /// Used to override the form owner's `method` attribute.
-    pub formmethod: SlButtonFormmethod,
+    pub formmethod: Option<SlButtonFormmethod>,
     /// Used to override the form owner's `novalidate` attribute.
     pub formnovalidate: bool,
     /// Used to override the form owner's `target` attribute.
-    pub formtarget: SlButtonFormtarget,
-    pub children: String,
+    pub formtarget: Option<SlButtonFormtarget>,
+    pub children: Html,
     /// A presentational prefix icon or similar element.
     /// Markup that already carries slot="prefix".
-    pub prefix: Option<String>,
+    pub prefix: Option<Html>,
     /// A presentational suffix icon or similar element.
     /// Markup that already carries slot="suffix".
-    pub suffix: Option<String>,
+    pub suffix: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-button")?;
-        {
-            let value = &self.title;
+        if let Some(value) = &self.title {
             f.write_str(" title=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.variant;
+        if let Some(value) = &self.variant {
             f.write_str(" variant=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -1175,38 +1894,32 @@ impl core::fmt::Display for SlButton {
         if self.circle {
             f.write_str(" circle")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.href;
+        if let Some(value) = &self.href {
             f.write_str(" href=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.target;
+        if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.rel;
+        if let Some(value) = &self.rel {
             f.write_str(" rel=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -1216,26 +1929,22 @@ impl core::fmt::Display for SlButton {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.form;
+        if let Some(value) = &self.form {
             f.write_str(" form=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.formaction;
+        if let Some(value) = &self.formaction {
             f.write_str(" formaction=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.formenctype;
+        if let Some(value) = &self.formenctype {
             f.write_str(" formenctype=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.formmethod;
+        if let Some(value) = &self.formmethod {
             f.write_str(" formmethod=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -1243,19 +1952,40 @@ impl core::fmt::Display for SlButton {
         if self.formnovalidate {
             f.write_str(" formnovalidate")?;
         }
-        {
-            let value = &self.formtarget;
+        if let Some(value) = &self.formtarget {
             f.write_str(" formtarget=\"")?;
             write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.prefix {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.suffix {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-button>")
     }
@@ -1353,27 +2083,61 @@ impl SlButtonPart {
         }
     }
 }
+impl SlButtonPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Tells the browser where to open the link. Only used when `href` is set.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlBreadcrumbItemTarget {
     #[default]
     Blank,
     Parent,
     SelfValue,
     Top,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlBreadcrumbItemTarget {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Blank => "_blank",
             Self::Parent => "_parent",
             Self::SelfValue => "_self",
             Self::Top => "_top",
+            Self::Other(value) => value,
         }
     }
 }
+/// Breadcrumb Items are used inside [breadcrumbs](/components/breadcrumb) to represent different links.
+///
+///
+///
+/// # Slots
+///
+/// - default: The breadcrumb item's label.
+/// - `prefix`: An optional prefix, usually an icon or icon button.
+/// - `suffix`: An optional suffix, usually an icon or icon button.
+/// - `separator`: The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `label`: The breadcrumb item's label.
+/// - `prefix`: The container that wraps the prefix.
+/// - `suffix`: The container that wraps the suffix.
+/// - `separator`: The container that wraps the separator.
+///
+/// # Methods
+///
+/// - `hrefChanged`
+/// - `handleSlotChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlBreadcrumbItem {
     /// Optional URL to direct the user to when the breadcrumb item is activated. When set, a link will be rendered
@@ -1382,17 +2146,41 @@ pub struct SlBreadcrumbItem {
     /// Tells the browser where to open the link. Only used when `href` is set.
     pub target: Option<SlBreadcrumbItemTarget>,
     /// The `rel` attribute to use on the link. Only used when `href` is set.
-    pub rel: String,
-    pub children: String,
+    ///
+    /// Default: "noreferrer noopener".
+    pub rel: Option<String>,
+    pub children: Html,
     /// An optional prefix, usually an icon or icon button.
     /// Markup that already carries slot="prefix".
-    pub prefix: Option<String>,
+    pub prefix: Option<Html>,
     /// An optional suffix, usually an icon or icon button.
     /// Markup that already carries slot="suffix".
-    pub suffix: Option<String>,
+    pub suffix: Option<Html>,
     /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
     /// Markup that already carries slot="separator".
-    pub separator: Option<String>,
+    pub separator: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlBreadcrumbItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1407,22 +2195,44 @@ impl core::fmt::Display for SlBreadcrumbItem {
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.rel;
+        if let Some(value) = &self.rel {
             f.write_str(" rel=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.prefix {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.suffix {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.separator {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-breadcrumb-item>")
     }
@@ -1503,24 +2313,88 @@ impl SlBreadcrumbItemPart {
         }
     }
 }
+impl SlBreadcrumbItemPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
+/// Button groups can be used to group related buttons into sections.
+///
+///
+///
+/// # Slots
+///
+/// - default: One or more `<sl-button>` elements to display in the button group.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlButtonGroup {
     /// A label to use for the button group. This won't be displayed on the screen, but it will be announced by assistive
     /// devices when interacting with the control and is strongly recommended.
-    pub label: String,
-    pub children: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlButtonGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-button-group")?;
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-button-group>")
     }
 }
@@ -1569,32 +2443,109 @@ impl SlButtonGroupPart {
         }
     }
 }
+impl SlButtonGroupPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
+/// Cards can be used to group related subjects in a container.
+///
+///
+///
+/// # Slots
+///
+/// - default: The card's main content.
+/// - `header`: An optional header for the card.
+/// - `footer`: An optional footer for the card.
+/// - `image`: An optional image to render at the start of the card.
+///
+/// # CSS custom properties
+///
+/// - `--border-color`: The card's border color, including borders that occur inside the card.
+/// - `--border-radius`: The border radius for the card's edges.
+/// - `--border-width`: The width of the card's borders.
+/// - `--padding`: The padding to use for the card's sections.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `image`: The container that wraps the card's image.
+/// - `header`: The container that wraps the card's header.
+/// - `body`: The container that wraps the card's main content.
+/// - `footer`: The container that wraps the card's footer.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlCard {
-    pub children: String,
+    pub children: Html,
     /// An optional header for the card.
     /// Markup that already carries slot="header".
-    pub header: Option<String>,
+    pub header: Option<Html>,
     /// An optional footer for the card.
     /// Markup that already carries slot="footer".
-    pub footer: Option<String>,
+    pub footer: Option<Html>,
     /// An optional image to render at the start of the card.
     /// Markup that already carries slot="image".
-    pub image: Option<String>,
+    pub image: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-card")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.header {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.footer {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.image {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-card>")
     }
@@ -1692,6 +2643,13 @@ impl SlCardPart {
         }
     }
 }
+impl SlCardPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlCard`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCardCssVar {
@@ -1712,51 +2670,236 @@ impl SlCardCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlCard`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlCardStyle(String);
+impl SlCardStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--border-color`.
+    ///
+    /// The card's border color, including borders that occur inside the card.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn border_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--border-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--border-radius`.
+    ///
+    /// The border radius for the card's edges.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn border_radius(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--border-radius: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--border-width`.
+    ///
+    /// The width of the card's borders.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn border_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--border-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--padding`.
+    ///
+    /// The padding to use for the card's sections.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn padding(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--padding: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlCardStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlCardStyle> for Option<String> {
+    fn from(style: SlCardStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// Specifies the orientation in which the carousel will lay out.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlCarouselOrientation {
     #[default]
     Horizontal,
     Vertical,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlCarouselOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Horizontal => "horizontal",
             Self::Vertical => "vertical",
+            Self::Other(value) => value,
         }
     }
 }
+/// Carousels display an arbitrary number of content slides along a horizontal or vertical axis.
+///
+///
+///
+/// # Slots
+///
+/// - default: The carousel's main content, one or more `<sl-carousel-item>` elements.
+/// - `next-icon`: Optional next icon to use instead of the default. Works best with `<sl-icon>`.
+/// - `previous-icon`: Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
+///
+/// # Events
+///
+/// - `sl-slide-change`: Emitted when the active slide changes.
+///
+/// # CSS custom properties
+///
+/// - `--slide-gap`: The space between each slide.
+/// - `--aspect-ratio`: The aspect ratio of each slide.
+/// - `--scroll-hint`: The amount of padding to apply to the scroll area, allowing adjacent slides to become partially visible as a scroll hint.
+///
+/// # CSS parts
+///
+/// - `base`: The carousel's internal wrapper.
+/// - `scroll-container`: The scroll container that wraps the slides.
+/// - `pagination`: The pagination indicators wrapper.
+/// - `pagination-item`: The pagination indicator.
+/// - `pagination-item--active`: Applied when the item is active.
+/// - `navigation`: The navigation wrapper.
+/// - `navigation-button`: The navigation button.
+/// - `navigation-button--previous`: Applied to the previous button.
+/// - `navigation-button--next`: Applied to the next button.
+///
+/// # Methods
+///
+/// - `initializeSlides`
+/// - `handleSlideChange`
+/// - `updateSlidesSnap`
+/// - `handleAutoplayChange`
+/// - `previous`: Move the carousel backward by `slides-per-move` slides.
+/// - `next`: Move the carousel forward by `slides-per-move` slides.
+/// - `goToSlide`: Scrolls the carousel to the slide specified by `index`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlCarousel {
     /// When set, allows the user to navigate the carousel in the same direction indefinitely.
+    ///
+    /// Default: false.
     pub r#loop: bool,
     /// When set, show the carousel's navigation.
+    ///
+    /// Default: false.
     pub navigation: bool,
     /// When set, show the carousel's pagination indicators.
+    ///
+    /// Default: false.
     pub pagination: bool,
     /// When set, the slides will scroll automatically when the user is not interacting with them.
+    ///
+    /// Default: false.
     pub autoplay: bool,
     /// Specifies the amount of time, in milliseconds, between each automatic scroll.
-    pub autoplay_interval: f64,
+    ///
+    /// Default: 3000.
+    pub autoplay_interval: Option<f64>,
     /// Specifies how many slides should be shown at a given time.
-    pub slides_per_page: f64,
+    ///
+    /// Default: 1.
+    pub slides_per_page: Option<f64>,
     /// Specifies the number of slides the carousel will advance when scrolling, useful when specifying a `slides-per-page`
     /// greater than one. It can't be higher than `slides-per-page`.
-    pub slides_per_move: f64,
+    ///
+    /// Default: 1.
+    pub slides_per_move: Option<f64>,
     /// Specifies the orientation in which the carousel will lay out.
-    pub orientation: SlCarouselOrientation,
+    ///
+    /// Default: "horizontal".
+    pub orientation: Option<SlCarouselOrientation>,
     /// When set, it is possible to scroll through the slides by dragging them with the mouse.
+    ///
+    /// Default: false.
     pub mouse_dragging: bool,
-    pub children: String,
+    pub children: Html,
     /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
     /// Markup that already carries slot="next-icon".
-    pub next_icon: Option<String>,
+    pub next_icon: Option<Html>,
     /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
     /// Markup that already carries slot="previous-icon".
-    pub previous_icon: Option<String>,
+    pub previous_icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlCarousel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1773,26 +2916,22 @@ impl core::fmt::Display for SlCarousel {
         if self.autoplay {
             f.write_str(" autoplay")?;
         }
-        {
-            let value = &self.autoplay_interval;
+        if let Some(value) = &self.autoplay_interval {
             f.write_str(" autoplay-interval=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.slides_per_page;
+        if let Some(value) = &self.slides_per_page {
             f.write_str(" slides-per-page=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.slides_per_move;
+        if let Some(value) = &self.slides_per_move {
             f.write_str(" slides-per-move=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.orientation;
+        if let Some(value) = &self.orientation {
             f.write_str(" orientation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -1800,13 +2939,36 @@ impl core::fmt::Display for SlCarousel {
         if self.mouse_dragging {
             f.write_str(" mouse-dragging")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.next_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.previous_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-carousel>")
     }
@@ -1948,6 +3110,13 @@ impl SlCarouselPart {
         }
     }
 }
+impl SlCarouselPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCarouselCssVar {
@@ -1966,15 +3135,153 @@ impl SlCarouselCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlCarousel`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlCarouselStyle(String);
+impl SlCarouselStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--slide-gap`.
+    ///
+    /// The space between each slide.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn slide_gap(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--slide-gap: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--aspect-ratio`.
+    ///
+    /// The aspect ratio of each slide.
+    ///
+    /// Default: `16/9`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn aspect_ratio(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--aspect-ratio: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--scroll-hint`.
+    ///
+    /// The amount of padding to apply to the scroll area, allowing adjacent slides to become partially visible as a scroll hint.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn scroll_hint(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--scroll-hint: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlCarouselStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlCarouselStyle> for Option<String> {
+    fn from(style: SlCarouselStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// A carousel item represent a slide within a [carousel](/components/carousel).
+///
+///
+///
+/// # Slots
+///
+/// - default: The carousel item's content..
+///
+/// # CSS custom properties
+///
+/// - `--aspect-ratio`: The slide's aspect ratio. Inherited from the carousel by default.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlCarouselItem {
-    pub children: String,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlCarouselItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-carousel-item")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-carousel-item>")
     }
 }
@@ -2010,77 +3317,193 @@ impl SlCarouselItemCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlCarouselItem`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlCarouselItemStyle(String);
+impl SlCarouselItemStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--aspect-ratio`.
+    ///
+    /// The slide's aspect ratio. Inherited from the carousel by default.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn aspect_ratio(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--aspect-ratio: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlCarouselItemStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlCarouselItemStyle> for Option<String> {
+    fn from(style: SlCarouselItemStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The checkbox's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlCheckboxSize {
     #[default]
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlCheckboxSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Checkboxes allow the user to toggle an option on or off.
+///
+///
+///
+/// # Slots
+///
+/// - default: The checkbox's label.
+/// - `help-text`: Text that describes how to use the checkbox. Alternatively, you can use the `help-text` attribute.
+///
+/// # Events
+///
+/// - `sl-blur`: Emitted when the checkbox loses focus.
+/// - `sl-change`: Emitted when the checked state changes.
+/// - `sl-focus`: Emitted when the checkbox gains focus.
+/// - `sl-input`: Emitted when the checkbox receives input.
+/// - `sl-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `control`: The square container that wraps the checkbox's checked state.
+/// - `control--checked`: Matches the control part when the checkbox is checked.
+/// - `control--indeterminate`: Matches the control part when the checkbox is indeterminate.
+/// - `checked-icon`: The checked icon, an `<sl-icon>` element.
+/// - `indeterminate-icon`: The indeterminate icon, an `<sl-icon>` element.
+/// - `label`: The container that wraps the checkbox's label.
+/// - `form-control-help-text`: The help text's wrapper.
+///
+/// # Methods
+///
+/// - `handleDisabledChange`
+/// - `handleStateChange`
+/// - `click`: Simulates a click on the checkbox.
+/// - `focus`: Sets focus on the checkbox.
+/// - `blur`: Removes focus from the checkbox.
+/// - `checkValidity`: Checks for validity but does not show a validation message. Returns `true` when valid and `false` when invalid.
+/// - `getForm`: Gets the associated form, if one exists.
+/// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
+/// - `setCustomValidity`: Sets a custom validation message. The value provided will be shown to the user when the form is submitted. To clear
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlCheckbox {
-    pub title: String,
+    /// Default: "".
+    pub title: Option<String>,
     /// The name of the checkbox, submitted as a name/value pair with form data.
-    pub name: String,
+    ///
+    /// Default: "".
+    pub name: Option<String>,
     /// The current value of the checkbox, submitted as a name/value pair with form data.
-    pub value: String,
+    pub value: Option<String>,
     /// The checkbox's size.
-    pub size: SlCheckboxSize,
+    ///
+    /// Default: "medium".
+    pub size: Option<SlCheckboxSize>,
     /// Disables the checkbox.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Draws the checkbox in a checked state.
+    ///
+    /// Default: false.
     pub checked: bool,
     /// Draws the checkbox in an indeterminate state. This is usually applied to checkboxes that represents a "select
     /// all/none" behavior when associated checkboxes have a mix of checked and unchecked states.
+    ///
+    /// Default: false.
     pub indeterminate: bool,
     /// By default, form controls are associated with the nearest containing `<form>` element. This attribute allows you
     /// to place the form control outside of a form and associate it with the form that has this `id`. The form must be in
     /// the same document or shadow root for this to work.
-    pub form: String,
+    ///
+    /// Default: "".
+    pub form: Option<String>,
     /// Makes the checkbox a required field.
+    ///
+    /// Default: false.
     pub required: bool,
     /// The checkbox's help text. If you need to display HTML, use the `help-text` slot instead.
-    pub help_text: String,
-    pub children: String,
+    ///
+    /// Default: "".
+    pub help_text: Option<String>,
+    pub children: Html,
     /// Text that describes how to use the checkbox. Alternatively, you can use the `help-text` attribute.
     /// Markup that already carries slot="help-text".
-    pub help_text_slot: Option<String>,
+    pub help_text_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlCheckbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-checkbox")?;
-        {
-            let value = &self.title;
+        if let Some(value) = &self.title {
             f.write_str(" title=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -2094,8 +3517,7 @@ impl core::fmt::Display for SlCheckbox {
         if self.indeterminate {
             f.write_str(" indeterminate")?;
         }
-        {
-            let value = &self.form;
+        if let Some(value) = &self.form {
             f.write_str(" form=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2103,16 +3525,37 @@ impl core::fmt::Display for SlCheckbox {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.help_text;
+        if let Some(value) = &self.help_text {
             f.write_str(" help-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.help_text_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-checkbox>")
     }
@@ -2218,107 +3661,235 @@ impl SlCheckboxPart {
         }
     }
 }
+impl SlCheckboxPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The format to use. If opacity is enabled, these will translate to HEXA, RGBA, HSLA, and HSVA respectively. The color
 /// picker will accept user input in any format (including CSS color names) and convert it to the desired format.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlColorPickerFormat {
     #[default]
     Hex,
     Rgb,
     Hsl,
     Hsv,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlColorPickerFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Hex => "hex",
             Self::Rgb => "rgb",
             Self::Hsl => "hsl",
             Self::Hsv => "hsv",
+            Self::Other(value) => value,
         }
     }
 }
 /// Determines the size of the color picker's trigger. This has no effect on inline color pickers.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlColorPickerSize {
     #[default]
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlColorPickerSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Color pickers allow the user to select a color.
+///
+///
+///
+/// # Slots
+///
+/// - `label`: The color picker's form label. Alternatively, you can use the `label` attribute.
+///
+/// # Events
+///
+/// - `sl-blur`: Emitted when the color picker loses focus.
+/// - `sl-change`: Emitted when the color picker's value changes.
+/// - `sl-focus`: Emitted when the color picker receives focus.
+/// - `sl-input`: Emitted when the color picker receives input.
+/// - `sl-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS custom properties
+///
+/// - `--grid-width`: The width of the color grid.
+/// - `--grid-height`: The height of the color grid.
+/// - `--grid-handle-size`: The size of the color grid's handle.
+/// - `--slider-height`: The height of the hue and alpha sliders.
+/// - `--slider-handle-size`: The diameter of the slider's handle.
+/// - `--swatch-size`: The size of each predefined color swatch.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `trigger`: The color picker's dropdown trigger.
+/// - `swatches`: The container that holds the swatches.
+/// - `swatch`: Each individual swatch.
+/// - `grid`: The color grid.
+/// - `grid-handle`: The color grid's handle.
+/// - `slider`: Hue and opacity sliders.
+/// - `slider-handle`: Hue and opacity slider handles.
+/// - `hue-slider`: The hue slider.
+/// - `hue-slider-handle`: The hue slider's handle.
+/// - `opacity-slider`: The opacity slider.
+/// - `opacity-slider-handle`: The opacity slider's handle.
+/// - `preview`: The preview color.
+/// - `input`: The text input.
+/// - `eye-dropper-button`: The eye dropper button.
+/// - `eye-dropper-button__base`: The eye dropper button's exported `button` part.
+/// - `eye-dropper-button__prefix`: The eye dropper button's exported `prefix` part.
+/// - `eye-dropper-button__label`: The eye dropper button's exported `label` part.
+/// - `eye-dropper-button__suffix`: The eye dropper button's exported `suffix` part.
+/// - `eye-dropper-button__caret`: The eye dropper button's exported `caret` part.
+/// - `format-button`: The format button.
+/// - `format-button__base`: The format button's exported `button` part.
+/// - `format-button__prefix`: The format button's exported `prefix` part.
+/// - `format-button__label`: The format button's exported `label` part.
+/// - `format-button__suffix`: The format button's exported `suffix` part.
+/// - `format-button__caret`: The format button's exported `caret` part.
+///
+/// # Methods
+///
+/// - `handleFormatChange`
+/// - `handleOpacityChange`
+/// - `handleValueChange`
+/// - `focus`: Sets focus on the color picker.
+/// - `blur`: Removes focus from the color picker.
+/// - `getFormattedValue`: Returns the current value as a string in the specified format.
+/// - `checkValidity`: Checks for validity but does not show a validation message. Returns `true` when valid and `false` when invalid.
+/// - `getForm`: Gets the associated form, if one exists.
+/// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
+/// - `setCustomValidity`: Sets a custom validation message. Pass an empty string to restore validity.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlColorPicker {
     /// The current value of the color picker. The value's format will vary based the `format` attribute. To get the value
     /// in a specific format, use the `getFormattedValue()` method. The value is submitted as a name/value pair with form
     /// data.
-    pub value: String,
+    ///
+    /// Default: "".
+    pub value: Option<String>,
     /// The color picker's label. This will not be displayed, but it will be announced by assistive devices. If you need to
     /// display HTML, you can use the `label` slot` instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The format to use. If opacity is enabled, these will translate to HEXA, RGBA, HSLA, and HSVA respectively. The color
     /// picker will accept user input in any format (including CSS color names) and convert it to the desired format.
-    pub format: SlColorPickerFormat,
+    ///
+    /// Default: "hex".
+    pub format: Option<SlColorPickerFormat>,
     /// Renders the color picker inline rather than in a dropdown.
+    ///
+    /// Default: false.
     pub inline: bool,
     /// Determines the size of the color picker's trigger. This has no effect on inline color pickers.
-    pub size: SlColorPickerSize,
+    ///
+    /// Default: "medium".
+    pub size: Option<SlColorPickerSize>,
     /// Removes the button that lets users toggle between format.
+    ///
+    /// Default: false.
     pub no_format_toggle: bool,
     /// The name of the form control, submitted as a name/value pair with form data.
-    pub name: String,
+    ///
+    /// Default: "".
+    pub name: Option<String>,
     /// Disables the color picker.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Enable this option to prevent the panel from being clipped when the component is placed inside a container with
     /// `overflow: auto|scroll`. Hoisting uses a fixed positioning strategy that works in many, but not all, scenarios.
+    ///
+    /// Default: false.
     pub hoist: bool,
     /// Shows the opacity slider. Enabling this will cause the formatted value to be HEXA, RGBA, or HSLA.
+    ///
+    /// Default: false.
     pub opacity: bool,
     /// By default, values are lowercase. With this attribute, values will be uppercase instead.
+    ///
+    /// Default: false.
     pub uppercase: bool,
     /// One or more predefined color swatches to display as presets in the color picker. Can include any format the color
     /// picker can parse, including HEX(A), RGB(A), HSL(A), HSV(A), and CSS color names. Each color must be separated by a
     /// semicolon (`;`). Alternatively, you can pass an array of color values to this property using JavaScript.
-    pub swatches: SlColorPickerSwatches,
+    ///
+    /// Default: "".
+    pub swatches: Option<SlColorPickerSwatches>,
     /// By default, form controls are associated with the nearest containing `<form>` element. This attribute allows you
     /// to place the form control outside of a form and associate it with the form that has this `id`. The form must be in
     /// the same document or shadow root for this to work.
-    pub form: String,
+    ///
+    /// Default: "".
+    pub form: Option<String>,
     /// Makes the color picker a required field.
+    ///
+    /// Default: false.
     pub required: bool,
     /// The color picker's form label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlColorPicker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-color-picker")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.format;
+        if let Some(value) = &self.format {
             f.write_str(" format=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -2326,8 +3897,7 @@ impl core::fmt::Display for SlColorPicker {
         if self.inline {
             f.write_str(" inline")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -2335,8 +3905,7 @@ impl core::fmt::Display for SlColorPicker {
         if self.no_format_toggle {
             f.write_str(" no-format-toggle")?;
         }
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2353,16 +3922,14 @@ impl core::fmt::Display for SlColorPicker {
         if self.uppercase {
             f.write_str(" uppercase")?;
         }
-        {
-            let value = &self.swatches;
+        if let Some(value) = &self.swatches {
             f.write_str(" swatches=\"")?;
             let out = &mut String::new();
             value.write_json(out);
             write_escaped(f, out)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.form;
+        if let Some(value) = &self.form {
             f.write_str(" form=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2370,9 +3937,29 @@ impl core::fmt::Display for SlColorPicker {
         if self.required {
             f.write_str(" required")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-color-picker>")
     }
@@ -2641,6 +4228,13 @@ impl SlColorPickerPart {
         }
     }
 }
+impl SlColorPickerPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlColorPickerCssVar {
@@ -2665,73 +4259,285 @@ impl SlColorPickerCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlColorPicker`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlColorPickerStyle(String);
+impl SlColorPickerStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--grid-width`.
+    ///
+    /// The width of the color grid.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn grid_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--grid-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--grid-height`.
+    ///
+    /// The height of the color grid.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn grid_height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--grid-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--grid-handle-size`.
+    ///
+    /// The size of the color grid's handle.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn grid_handle_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--grid-handle-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--slider-height`.
+    ///
+    /// The height of the hue and alpha sliders.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn slider_height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--slider-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--slider-handle-size`.
+    ///
+    /// The diameter of the slider's handle.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn slider_handle_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--slider-handle-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--swatch-size`.
+    ///
+    /// The size of each predefined color swatch.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn swatch_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--swatch-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlColorPickerStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlColorPickerStyle> for Option<String> {
+    fn from(style: SlColorPickerStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The preferred placement of the tooltip.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlCopyButtonTooltipPlacement {
     #[default]
     Top,
     Right,
     Bottom,
     Left,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlCopyButtonTooltipPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::Right => "right",
             Self::Bottom => "bottom",
             Self::Left => "left",
+            Self::Other(value) => value,
         }
     }
 }
+/// Copies text data to the clipboard when the user clicks the trigger.
+///
+///
+///
+/// # Slots
+///
+/// - `copy-icon`: The icon to show in the default copy state. Works best with `<sl-icon>`.
+/// - `success-icon`: The icon to show when the content is copied. Works best with `<sl-icon>`.
+/// - `error-icon`: The icon to show when a copy error occurs. Works best with `<sl-icon>`.
+///
+/// # Events
+///
+/// - `sl-copy`: Emitted when the data has been copied.
+/// - `sl-error`: Emitted when the data could not be copied.
+///
+/// # CSS custom properties
+///
+/// - `--success-color`: The color to use for success feedback.
+/// - `--error-color`: The color to use for error feedback.
+///
+/// # CSS parts
+///
+/// - `button`: The internal `<button>` element.
+/// - `copy-icon`: The container that holds the copy icon.
+/// - `success-icon`: The container that holds the success icon.
+/// - `error-icon`: The container that holds the error icon.
+/// - `tooltip__base`: The tooltip's exported `base` part.
+/// - `tooltip__base__popup`: The tooltip's exported `popup` part.
+/// - `tooltip__base__arrow`: The tooltip's exported `arrow` part.
+/// - `tooltip__body`: The tooltip's exported `body` part.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlCopyButton {
     /// The text value to copy.
-    pub value: String,
+    ///
+    /// Default: "".
+    pub value: Option<String>,
     /// An id that references an element in the same document from which data will be copied. If both this and `value` are
     /// present, this value will take precedence. By default, the target element's `textContent` will be copied. To copy an
     /// attribute, append the attribute name wrapped in square brackets, e.g. `from="el[value]"`. To copy a property,
     /// append a dot and the property name, e.g. `from="el.value"`.
-    pub from: String,
+    ///
+    /// Default: "".
+    pub from: Option<String>,
     /// Disables the copy button.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// A custom label to show in the tooltip.
-    pub copy_label: String,
+    ///
+    /// Default: "".
+    pub copy_label: Option<String>,
     /// A custom label to show in the tooltip after copying.
-    pub success_label: String,
+    ///
+    /// Default: "".
+    pub success_label: Option<String>,
     /// A custom label to show in the tooltip when a copy error occurs.
-    pub error_label: String,
+    ///
+    /// Default: "".
+    pub error_label: Option<String>,
     /// The length of time to show feedback before restoring the default trigger.
-    pub feedback_duration: f64,
+    ///
+    /// Default: 1000.
+    pub feedback_duration: Option<f64>,
     /// The preferred placement of the tooltip.
-    pub tooltip_placement: SlCopyButtonTooltipPlacement,
+    ///
+    /// Default: "top".
+    pub tooltip_placement: Option<SlCopyButtonTooltipPlacement>,
     /// Enable this option to prevent the tooltip from being clipped when the component is placed inside a container with
     /// `overflow: auto|hidden|scroll`. Hoisting uses a fixed positioning strategy that works in many, but not all,
     /// scenarios.
+    ///
+    /// Default: false.
     pub hoist: bool,
     /// The icon to show in the default copy state. Works best with `<sl-icon>`.
     /// Markup that already carries slot="copy-icon".
-    pub copy_icon: Option<String>,
+    pub copy_icon: Option<Html>,
     /// The icon to show when the content is copied. Works best with `<sl-icon>`.
     /// Markup that already carries slot="success-icon".
-    pub success_icon: Option<String>,
+    pub success_icon: Option<Html>,
     /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
     /// Markup that already carries slot="error-icon".
-    pub error_icon: Option<String>,
+    pub error_icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlCopyButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-copy-button")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.from;
+        if let Some(value) = &self.from {
             f.write_str(" from=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2739,32 +4545,27 @@ impl core::fmt::Display for SlCopyButton {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.copy_label;
+        if let Some(value) = &self.copy_label {
             f.write_str(" copy-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.success_label;
+        if let Some(value) = &self.success_label {
             f.write_str(" success-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.error_label;
+        if let Some(value) = &self.error_label {
             f.write_str(" error-label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.feedback_duration;
+        if let Some(value) = &self.feedback_duration {
             f.write_str(" feedback-duration=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.tooltip_placement;
+        if let Some(value) = &self.tooltip_placement {
             f.write_str(" tooltip-placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -2772,15 +4573,35 @@ impl core::fmt::Display for SlCopyButton {
         if self.hoist {
             f.write_str(" hoist")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.copy_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.success_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.error_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-copy-button>")
     }
@@ -2915,6 +4736,13 @@ impl SlCopyButtonPart {
         }
     }
 }
+impl SlCopyButtonPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlCopyButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCopyButtonCssVar {
@@ -2931,25 +4759,142 @@ impl SlCopyButtonCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlCopyButton`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlCopyButtonStyle(String);
+impl SlCopyButtonStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--success-color`.
+    ///
+    /// The color to use for success feedback.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn success_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--success-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--error-color`.
+    ///
+    /// The color to use for error feedback.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn error_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--error-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlCopyButtonStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlCopyButtonStyle> for Option<String> {
+    fn from(style: SlCopyButtonStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Details show a brief summary and expand to show additional content.
+///
+///
+///
+/// # Slots
+///
+/// - default: The details' main content.
+/// - `summary`: The details' summary. Alternatively, you can use the `summary` attribute.
+/// - `expand-icon`: Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
+/// - `collapse-icon`: Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
+///
+/// # Events
+///
+/// - `sl-show`: Emitted when the details opens.
+/// - `sl-after-show`: Emitted after the details opens and all animations are complete.
+/// - `sl-hide`: Emitted when the details closes.
+/// - `sl-after-hide`: Emitted after the details closes and all animations are complete.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `header`: The header that wraps both the summary and the expand/collapse icon.
+/// - `summary`: The container that wraps the summary.
+/// - `summary-icon`: The container that wraps the expand/collapse icons.
+/// - `content`: The details content.
+///
+/// # Methods
+///
+/// - `handleOpenChange`
+/// - `show`: Shows the details.
+/// - `hide`: Hides the details
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlDetails {
     /// Indicates whether or not the details is open. You can toggle this attribute to show and hide the details, or you
     /// can use the `show()` and `hide()` methods and this attribute will reflect the details' open state.
+    ///
+    /// Default: false.
     pub open: bool,
     /// The summary to show in the header. If you need to display HTML, use the `summary` slot instead.
-    pub summary: String,
+    pub summary: Option<String>,
     /// Disables the details so it can't be toggled.
+    ///
+    /// Default: false.
     pub disabled: bool,
-    pub children: String,
+    pub children: Html,
     /// The details' summary. Alternatively, you can use the `summary` attribute.
     /// Markup that already carries slot="summary".
-    pub summary_slot: Option<String>,
+    pub summary_slot: Option<Html>,
     /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
     /// Markup that already carries slot="expand-icon".
-    pub expand_icon: Option<String>,
+    pub expand_icon: Option<Html>,
     /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
     /// Markup that already carries slot="collapse-icon".
-    pub collapse_icon: Option<String>,
+    pub collapse_icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlDetails {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2957,8 +4902,7 @@ impl core::fmt::Display for SlDetails {
         if self.open {
             f.write_str(" open")?;
         }
-        {
-            let value = &self.summary;
+        if let Some(value) = &self.summary {
             f.write_str(" summary=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -2966,16 +4910,39 @@ impl core::fmt::Display for SlDetails {
         if self.disabled {
             f.write_str(" disabled")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.summary_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.expand_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.collapse_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-details>")
     }
@@ -3076,27 +5043,107 @@ impl SlDetailsPart {
         }
     }
 }
+impl SlDetailsPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
+/// Dialogs, sometimes called "modals", appear above the page and require the user's immediate attention.
+///
+///
+///
+/// # Slots
+///
+/// - default: The dialog's main content.
+/// - `label`: The dialog's label. Alternatively, you can use the `label` attribute.
+/// - `header-actions`: Optional actions to add to the header. Works best with `<sl-icon-button>`.
+/// - `footer`: The dialog's footer, usually one or more buttons representing various options.
+///
+/// # Events
+///
+/// - `sl-show`: Emitted when the dialog opens.
+/// - `sl-after-show`: Emitted after the dialog opens and all animations are complete.
+/// - `sl-hide`: Emitted when the dialog closes.
+/// - `sl-after-hide`: Emitted after the dialog closes and all animations are complete.
+/// - `sl-initial-focus`: Emitted when the dialog opens and is ready to receive focus. Calling `event.preventDefault()` will prevent focusing and allow you to set it on a different element, such as an input.
+/// - `sl-request-close`: Emitted when the user attempts to close the dialog by clicking the close button, clicking the overlay, or pressing escape. Calling `event.preventDefault()` will keep the dialog open. Avoid using this unless closing the dialog will result in destructive behavior such as data loss.
+///
+/// # CSS custom properties
+///
+/// - `--width`: The preferred width of the dialog. Note that the dialog will shrink to accommodate smaller screens.
+/// - `--header-spacing`: The amount of padding to use for the header.
+/// - `--body-spacing`: The amount of padding to use for the body.
+/// - `--footer-spacing`: The amount of padding to use for the footer.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `overlay`: The overlay that covers the screen behind the dialog.
+/// - `panel`: The dialog's panel (where the dialog and its content are rendered).
+/// - `header`: The dialog's header. This element wraps the title and header actions.
+/// - `header-actions`: Optional actions to add to the header. Works best with `<sl-icon-button>`.
+/// - `title`: The dialog's title.
+/// - `close-button`: The close button, an `<sl-icon-button>`.
+/// - `close-button__base`: The close button's exported `base` part.
+/// - `body`: The dialog's body.
+/// - `footer`: The dialog's footer.
+///
+/// # Methods
+///
+/// - `handleOpenChange`
+/// - `show`: Shows the dialog.
+/// - `hide`: Hides the dialog
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlDialog {
     /// Indicates whether or not the dialog is open. You can toggle this attribute to show and hide the dialog, or you can
     /// use the `show()` and `hide()` methods and this attribute will reflect the dialog's open state.
+    ///
+    /// Default: false.
     pub open: bool,
     /// The dialog's label as displayed in the header. You should always include a relevant label even when using
     /// `no-header`, as it is required for proper accessibility. If you need to display HTML, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// Disables the header. This will also remove the default close button, so please ensure you provide an easy,
     /// accessible way for users to dismiss the dialog.
+    ///
+    /// Default: false.
     pub no_header: bool,
-    pub children: String,
+    pub children: Html,
     /// The dialog's label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
     /// Markup that already carries slot="header-actions".
-    pub header_actions: Option<String>,
+    pub header_actions: Option<Html>,
     /// The dialog's footer, usually one or more buttons representing various options.
     /// Markup that already carries slot="footer".
-    pub footer: Option<String>,
+    pub footer: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlDialog {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -3104,8 +5151,7 @@ impl core::fmt::Display for SlDialog {
         if self.open {
             f.write_str(" open")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -3113,16 +5159,39 @@ impl core::fmt::Display for SlDialog {
         if self.no_header {
             f.write_str(" no-header")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.header_actions {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.footer {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-dialog>")
     }
@@ -3275,6 +5344,13 @@ impl SlDialogPart {
         }
     }
 }
+impl SlDialogPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDialogCssVar {
@@ -3295,10 +5371,147 @@ impl SlDialogCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlDialog`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlDialogStyle(String);
+impl SlDialogStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--width`.
+    ///
+    /// The preferred width of the dialog. Note that the dialog will shrink to accommodate smaller screens.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--header-spacing`.
+    ///
+    /// The amount of padding to use for the header.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn header_spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--header-spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--body-spacing`.
+    ///
+    /// The amount of padding to use for the body.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn body_spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--body-spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--footer-spacing`.
+    ///
+    /// The amount of padding to use for the footer.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn footer_spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--footer-spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlDialogStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlDialogStyle> for Option<String> {
+    fn from(style: SlDialogStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Dividers are used to visually separate or group elements.
+///
+///
+///
+/// # CSS custom properties
+///
+/// - `--color`: The color of the divider.
+/// - `--width`: The width of the divider.
+/// - `--spacing`: The spacing of the divider.
+///
+/// # Methods
+///
+/// - `handleVerticalChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlDivider {
     /// Draws the divider in a vertical orientation.
+    ///
+    /// Default: false.
     pub vertical: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlDivider {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -3306,6 +5519,26 @@ impl core::fmt::Display for SlDivider {
         if self.vertical {
             f.write_str(" vertical")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</sl-divider>")
     }
@@ -3351,53 +5584,215 @@ impl SlDividerCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlDivider`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlDividerStyle(String);
+impl SlDividerStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--color`.
+    ///
+    /// The color of the divider.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--width`.
+    ///
+    /// The width of the divider.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--spacing`.
+    ///
+    /// The spacing of the divider.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlDividerStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlDividerStyle> for Option<String> {
+    fn from(style: SlDividerStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The direction from which the drawer will open.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlDrawerPlacement {
     #[default]
     Top,
     End,
     Bottom,
     Start,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlDrawerPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::End => "end",
             Self::Bottom => "bottom",
             Self::Start => "start",
+            Self::Other(value) => value,
         }
     }
 }
+/// Drawers slide in from a container to expose additional options and information.
+///
+///
+///
+/// # Slots
+///
+/// - default: The drawer's main content.
+/// - `label`: The drawer's label. Alternatively, you can use the `label` attribute.
+/// - `header-actions`: Optional actions to add to the header. Works best with `<sl-icon-button>`.
+/// - `footer`: The drawer's footer, usually one or more buttons representing various options.
+///
+/// # Events
+///
+/// - `sl-show`: Emitted when the drawer opens.
+/// - `sl-after-show`: Emitted after the drawer opens and all animations are complete.
+/// - `sl-hide`: Emitted when the drawer closes.
+/// - `sl-after-hide`: Emitted after the drawer closes and all animations are complete.
+/// - `sl-initial-focus`: Emitted when the drawer opens and is ready to receive focus. Calling `event.preventDefault()` will prevent focusing and allow you to set it on a different element, such as an input.
+/// - `sl-request-close`: Emitted when the user attempts to close the drawer by clicking the close button, clicking the overlay, or pressing escape. Calling `event.preventDefault()` will keep the drawer open. Avoid using this unless closing the drawer will result in destructive behavior such as data loss.
+///
+/// # CSS custom properties
+///
+/// - `--size`: The preferred size of the drawer. This will be applied to the drawer's width or height depending on its `placement`. Note that the drawer will shrink to accommodate smaller screens.
+/// - `--header-spacing`: The amount of padding to use for the header.
+/// - `--body-spacing`: The amount of padding to use for the body.
+/// - `--footer-spacing`: The amount of padding to use for the footer.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `overlay`: The overlay that covers the screen behind the drawer.
+/// - `panel`: The drawer's panel (where the drawer and its content are rendered).
+/// - `header`: The drawer's header. This element wraps the title and header actions.
+/// - `header-actions`: Optional actions to add to the header. Works best with `<sl-icon-button>`.
+/// - `title`: The drawer's title.
+/// - `close-button`: The close button, an `<sl-icon-button>`.
+/// - `close-button__base`: The close button's exported `base` part.
+/// - `body`: The drawer's body.
+/// - `footer`: The drawer's footer.
+///
+/// # Methods
+///
+/// - `handleOpenChange`
+/// - `handleNoModalChange`
+/// - `show`: Shows the drawer.
+/// - `hide`: Hides the drawer
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlDrawer {
     /// Indicates whether or not the drawer is open. You can toggle this attribute to show and hide the drawer, or you can
     /// use the `show()` and `hide()` methods and this attribute will reflect the drawer's open state.
+    ///
+    /// Default: false.
     pub open: bool,
     /// The drawer's label as displayed in the header. You should always include a relevant label even when using
     /// `no-header`, as it is required for proper accessibility. If you need to display HTML, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The direction from which the drawer will open.
-    pub placement: SlDrawerPlacement,
+    ///
+    /// Default: "end".
+    pub placement: Option<SlDrawerPlacement>,
     /// By default, the drawer slides out of its containing block (usually the viewport). To make the drawer slide out of
     /// its parent element, set this attribute and add `position: relative` to the parent.
+    ///
+    /// Default: false.
     pub contained: bool,
     /// Removes the header. This will also remove the default close button, so please ensure you provide an easy,
     /// accessible way for users to dismiss the drawer.
+    ///
+    /// Default: false.
     pub no_header: bool,
-    pub children: String,
+    pub children: Html,
     /// The drawer's label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
     /// Markup that already carries slot="header-actions".
-    pub header_actions: Option<String>,
+    pub header_actions: Option<Html>,
     /// The drawer's footer, usually one or more buttons representing various options.
     /// Markup that already carries slot="footer".
-    pub footer: Option<String>,
+    pub footer: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlDrawer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -3405,14 +5800,12 @@ impl core::fmt::Display for SlDrawer {
         if self.open {
             f.write_str(" open")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -3423,16 +5816,39 @@ impl core::fmt::Display for SlDrawer {
         if self.no_header {
             f.write_str(" no-header")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.header_actions {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.footer {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-drawer>")
     }
@@ -3585,6 +6001,13 @@ impl SlDrawerPart {
         }
     }
 }
+impl SlDrawerPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDrawerCssVar {
@@ -3605,9 +6028,110 @@ impl SlDrawerCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlDrawer`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlDrawerStyle(String);
+impl SlDrawerStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--size`.
+    ///
+    /// The preferred size of the drawer. This will be applied to the drawer's width or height depending on its `placement`. Note that the drawer will shrink to accommodate smaller screens.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--header-spacing`.
+    ///
+    /// The amount of padding to use for the header.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn header_spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--header-spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--body-spacing`.
+    ///
+    /// The amount of padding to use for the body.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn body_spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--body-spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--footer-spacing`.
+    ///
+    /// The amount of padding to use for the footer.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn footer_spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--footer-spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlDrawerStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlDrawerStyle> for Option<String> {
+    fn from(style: SlDrawerStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The preferred placement of the dropdown panel. Note that the actual placement may vary as needed to keep the panel
 /// inside of the viewport.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlDropdownPlacement {
     #[default]
     Top,
@@ -3622,11 +6146,13 @@ pub enum SlDropdownPlacement {
     Left,
     LeftStart,
     LeftEnd,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlDropdownPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::TopStart => "top-start",
@@ -3640,54 +6166,133 @@ impl SlDropdownPlacement {
             Self::Left => "left",
             Self::LeftStart => "left-start",
             Self::LeftEnd => "left-end",
+            Self::Other(value) => value,
         }
     }
 }
 /// Syncs the popup width or height to that of the trigger element.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlDropdownSync {
     #[default]
     Width,
     Height,
     Both,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlDropdownSync {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Width => "width",
             Self::Height => "height",
             Self::Both => "both",
+            Self::Other(value) => value,
         }
     }
 }
+/// Dropdowns expose additional content that "drops down" in a panel.
+///
+///
+///
+/// # Slots
+///
+/// - default: The dropdown's main content.
+/// - `trigger`: The dropdown's trigger, usually a `<sl-button>` element.
+///
+/// # Events
+///
+/// - `sl-show`: Emitted when the dropdown opens.
+/// - `sl-after-show`: Emitted after the dropdown opens and all animations are complete.
+/// - `sl-hide`: Emitted when the dropdown closes.
+/// - `sl-after-hide`: Emitted after the dropdown closes and all animations are complete.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper, an `<sl-popup>` element.
+/// - `base__popup`: The popup's exported `popup` part. Use this to target the tooltip's popup container.
+/// - `trigger`: The container that wraps the trigger.
+/// - `panel`: The panel that gets shown when the dropdown is open.
+///
+/// # Methods
+///
+/// - `focusOnTrigger`
+/// - `getMenu`
+/// - `handleTriggerClick`
+/// - `handleTriggerKeyDown`
+/// - `handleTriggerKeyUp`
+/// - `handleTriggerSlotChange`
+/// - `updateAccessibleTrigger`
+/// - `show`: Shows the dropdown panel.
+/// - `hide`: Hides the dropdown panel
+/// - `reposition`: Instructs the dropdown menu to reposition. Useful when the position or size of the trigger changes when the menu
+/// - `addOpenListeners`
+/// - `removeOpenListeners`
+/// - `handleOpenChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlDropdown {
     /// Indicates whether or not the dropdown is open. You can toggle this attribute to show and hide the dropdown, or you
     /// can use the `show()` and `hide()` methods and this attribute will reflect the dropdown's open state.
+    ///
+    /// Default: false.
     pub open: bool,
     /// The preferred placement of the dropdown panel. Note that the actual placement may vary as needed to keep the panel
     /// inside of the viewport.
-    pub placement: SlDropdownPlacement,
+    ///
+    /// Default: "bottom-start".
+    pub placement: Option<SlDropdownPlacement>,
     /// Disables the dropdown so the panel will not open.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// By default, the dropdown is closed when an item is selected. This attribute will keep it open instead. Useful for
     /// dropdowns that allow for multiple interactions.
+    ///
+    /// Default: false.
     pub stay_open_on_select: bool,
     /// The distance in pixels from which to offset the panel away from its trigger.
-    pub distance: f64,
+    ///
+    /// Default: 0.
+    pub distance: Option<f64>,
     /// The distance in pixels from which to offset the panel along its trigger.
-    pub skidding: f64,
+    ///
+    /// Default: 0.
+    pub skidding: Option<f64>,
     /// Enable this option to prevent the panel from being clipped when the component is placed inside a container with
     /// `overflow: auto|scroll`. Hoisting uses a fixed positioning strategy that works in many, but not all, scenarios.
+    ///
+    /// Default: false.
     pub hoist: bool,
     /// Syncs the popup width or height to that of the trigger element.
     pub sync: Option<SlDropdownSync>,
-    pub children: String,
+    pub children: Html,
     /// The dropdown's trigger, usually a `<sl-button>` element.
     /// Markup that already carries slot="trigger".
-    pub trigger: Option<String>,
+    pub trigger: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -3695,8 +6300,7 @@ impl core::fmt::Display for SlDropdown {
         if self.open {
             f.write_str(" open")?;
         }
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -3707,14 +6311,12 @@ impl core::fmt::Display for SlDropdown {
         if self.stay_open_on_select {
             f.write_str(" stay-open-on-select")?;
         }
-        {
-            let value = &self.distance;
+        if let Some(value) = &self.distance {
             f.write_str(" distance=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.skidding;
+        if let Some(value) = &self.skidding {
             f.write_str(" skidding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -3727,10 +6329,33 @@ impl core::fmt::Display for SlDropdown {
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.trigger {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-dropdown>")
     }
@@ -3812,133 +6437,208 @@ impl SlDropdownPart {
         }
     }
 }
+impl SlDropdownPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The type of unit to display.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlFormatBytesUnit {
     #[default]
     Byte,
     Bit,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlFormatBytesUnit {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Byte => "byte",
             Self::Bit => "bit",
+            Self::Other(value) => value,
         }
     }
 }
 /// Determines how to display the result, e.g. "100 bytes", "100 b", or "100b".
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlFormatBytesDisplay {
     #[default]
     Long,
     Short,
     Narrow,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlFormatBytesDisplay {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Long => "long",
             Self::Short => "short",
             Self::Narrow => "narrow",
+            Self::Other(value) => value,
         }
     }
 }
+/// Formats a number as a human readable bytes value.
+///
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlFormatBytes {
     /// The number to format in bytes.
-    pub value: f64,
+    ///
+    /// Default: 0.
+    pub value: Option<f64>,
     /// The type of unit to display.
-    pub unit: SlFormatBytesUnit,
+    ///
+    /// Default: "byte".
+    pub unit: Option<SlFormatBytesUnit>,
     /// Determines how to display the result, e.g. "100 bytes", "100 b", or "100b".
-    pub display: SlFormatBytesDisplay,
+    ///
+    /// Default: "short".
+    pub display: Option<SlFormatBytesDisplay>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlFormatBytes {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-format-bytes")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.unit;
+        if let Some(value) = &self.unit {
             f.write_str(" unit=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.display;
+        if let Some(value) = &self.display {
             f.write_str(" display=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</sl-format-bytes>")
     }
 }
 /// The format for displaying the weekday.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlFormatDateWeekday {
     #[default]
     Narrow,
     Short,
     Long,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlFormatDateWeekday {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Narrow => "narrow",
             Self::Short => "short",
             Self::Long => "long",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the era.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlFormatDateEra {
     #[default]
     Narrow,
     Short,
     Long,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlFormatDateEra {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Narrow => "narrow",
             Self::Short => "short",
             Self::Long => "long",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the year.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlFormatDateYear {
     #[default]
     Numeric,
     V2Digit,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlFormatDateYear {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Numeric => "numeric",
             Self::V2Digit => "2-digit",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the month.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlFormatDateMonth {
     #[default]
     Numeric,
@@ -3946,307 +6646,410 @@ pub enum SlFormatDateMonth {
     Narrow,
     Short,
     Long,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlFormatDateMonth {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Numeric => "numeric",
             Self::V2Digit => "2-digit",
             Self::Narrow => "narrow",
             Self::Short => "short",
             Self::Long => "long",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the day.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlFormatDateDay {
     #[default]
     Numeric,
     V2Digit,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlFormatDateDay {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Numeric => "numeric",
             Self::V2Digit => "2-digit",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the hour.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlFormatDateHour {
     #[default]
     Numeric,
     V2Digit,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlFormatDateHour {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Numeric => "numeric",
             Self::V2Digit => "2-digit",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the minute.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlFormatDateMinute {
     #[default]
     Numeric,
     V2Digit,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlFormatDateMinute {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Numeric => "numeric",
             Self::V2Digit => "2-digit",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the second.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlFormatDateSecond {
     #[default]
     Numeric,
     V2Digit,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlFormatDateSecond {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Numeric => "numeric",
             Self::V2Digit => "2-digit",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the time.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlFormatDateTimeZoneName {
     #[default]
     Short,
     Long,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlFormatDateTimeZoneName {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Short => "short",
             Self::Long => "long",
+            Self::Other(value) => value,
         }
     }
 }
 /// The format for displaying the hour.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlFormatDateHourFormat {
     #[default]
     Auto,
     V12,
     V24,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlFormatDateHourFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Auto => "auto",
             Self::V12 => "12",
             Self::V24 => "24",
+            Self::Other(value) => value,
         }
     }
 }
+/// Formats a date/time using the specified locale and options.
+///
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlFormatDate {
     /// The date/time to format. If not set, the current date and time will be used. When passing a string, it's strongly
     /// recommended to use the ISO 8601 format to ensure timezones are handled correctly. To convert a date to this format
     /// in JavaScript, use [`date.toISOString()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString).
+    ///
+    /// Default: new Date().
     /// Not rendered: `Date` exists only in JS.
-    pub date: String,
+    pub date: Option<String>,
     /// The format for displaying the weekday.
-    pub weekday: SlFormatDateWeekday,
+    pub weekday: Option<SlFormatDateWeekday>,
     /// The format for displaying the era.
-    pub era: SlFormatDateEra,
+    pub era: Option<SlFormatDateEra>,
     /// The format for displaying the year.
-    pub year: SlFormatDateYear,
+    pub year: Option<SlFormatDateYear>,
     /// The format for displaying the month.
-    pub month: SlFormatDateMonth,
+    pub month: Option<SlFormatDateMonth>,
     /// The format for displaying the day.
-    pub day: SlFormatDateDay,
+    pub day: Option<SlFormatDateDay>,
     /// The format for displaying the hour.
-    pub hour: SlFormatDateHour,
+    pub hour: Option<SlFormatDateHour>,
     /// The format for displaying the minute.
-    pub minute: SlFormatDateMinute,
+    pub minute: Option<SlFormatDateMinute>,
     /// The format for displaying the second.
-    pub second: SlFormatDateSecond,
+    pub second: Option<SlFormatDateSecond>,
     /// The format for displaying the time.
-    pub time_zone_name: SlFormatDateTimeZoneName,
+    pub time_zone_name: Option<SlFormatDateTimeZoneName>,
     /// The time zone to express the time in.
-    pub time_zone: String,
+    pub time_zone: Option<String>,
     /// The format for displaying the hour.
-    pub hour_format: SlFormatDateHourFormat,
+    ///
+    /// Default: "auto".
+    pub hour_format: Option<SlFormatDateHourFormat>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlFormatDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-format-date")?;
-        {
-            let value = &self.date;
+        if let Some(value) = &self.date {
             f.write_str(" date=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.weekday;
+        if let Some(value) = &self.weekday {
             f.write_str(" weekday=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.era;
+        if let Some(value) = &self.era {
             f.write_str(" era=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.year;
+        if let Some(value) = &self.year {
             f.write_str(" year=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.month;
+        if let Some(value) = &self.month {
             f.write_str(" month=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.day;
+        if let Some(value) = &self.day {
             f.write_str(" day=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hour;
+        if let Some(value) = &self.hour {
             f.write_str(" hour=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.minute;
+        if let Some(value) = &self.minute {
             f.write_str(" minute=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.second;
+        if let Some(value) = &self.second {
             f.write_str(" second=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.time_zone_name;
+        if let Some(value) = &self.time_zone_name {
             f.write_str(" time-zone-name=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.time_zone;
+        if let Some(value) = &self.time_zone {
             f.write_str(" time-zone=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.hour_format;
+        if let Some(value) = &self.hour_format {
             f.write_str(" hour-format=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</sl-format-date>")
     }
 }
 /// The formatting style to use.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlFormatNumberType {
     #[default]
     Currency,
     Decimal,
     Percent,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlFormatNumberType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Currency => "currency",
             Self::Decimal => "decimal",
             Self::Percent => "percent",
+            Self::Other(value) => value,
         }
     }
 }
 /// How to display the currency.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlFormatNumberCurrencyDisplay {
     #[default]
     Symbol,
     NarrowSymbol,
     Code,
     Name,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlFormatNumberCurrencyDisplay {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Symbol => "symbol",
             Self::NarrowSymbol => "narrowSymbol",
             Self::Code => "code",
             Self::Name => "name",
+            Self::Other(value) => value,
         }
     }
 }
+/// Formats a number using the specified locale and options.
+///
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlFormatNumber {
     /// The number to format.
-    pub value: f64,
+    ///
+    /// Default: 0.
+    pub value: Option<f64>,
     /// The formatting style to use.
-    pub r#type: SlFormatNumberType,
+    ///
+    /// Default: "decimal".
+    pub r#type: Option<SlFormatNumberType>,
     /// Turns off grouping separators.
+    ///
+    /// Default: false.
     pub no_grouping: bool,
     /// The [ISO 4217](https://en.wikipedia.org/wiki/ISO_4217) currency code to use when formatting.
-    pub currency: String,
+    ///
+    /// Default: "USD".
+    pub currency: Option<String>,
     /// How to display the currency.
-    pub currency_display: SlFormatNumberCurrencyDisplay,
+    ///
+    /// Default: "symbol".
+    pub currency_display: Option<SlFormatNumberCurrencyDisplay>,
     /// The minimum number of integer digits to use. Possible values are 1-21.
-    pub minimum_integer_digits: f64,
+    pub minimum_integer_digits: Option<f64>,
     /// The minimum number of fraction digits to use. Possible values are 0-20.
-    pub minimum_fraction_digits: f64,
+    pub minimum_fraction_digits: Option<f64>,
     /// The maximum number of fraction digits to use. Possible values are 0-0.
-    pub maximum_fraction_digits: f64,
+    pub maximum_fraction_digits: Option<f64>,
     /// The minimum number of significant digits to use. Possible values are 1-21.
-    pub minimum_significant_digits: f64,
+    pub minimum_significant_digits: Option<f64>,
     /// The maximum number of significant digits to use,. Possible values are 1-21.
-    pub maximum_significant_digits: f64,
+    pub maximum_significant_digits: Option<f64>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlFormatNumber {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-format-number")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -4254,52 +7057,83 @@ impl core::fmt::Display for SlFormatNumber {
         if self.no_grouping {
             f.write_str(" no-grouping")?;
         }
-        {
-            let value = &self.currency;
+        if let Some(value) = &self.currency {
             f.write_str(" currency=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.currency_display;
+        if let Some(value) = &self.currency_display {
             f.write_str(" currency-display=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.minimum_integer_digits;
+        if let Some(value) = &self.minimum_integer_digits {
             f.write_str(" minimum-integer-digits=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.minimum_fraction_digits;
+        if let Some(value) = &self.minimum_fraction_digits {
             f.write_str(" minimum-fraction-digits=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.maximum_fraction_digits;
+        if let Some(value) = &self.maximum_fraction_digits {
             f.write_str(" maximum-fraction-digits=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.minimum_significant_digits;
+        if let Some(value) = &self.minimum_significant_digits {
             f.write_str(" minimum-significant-digits=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.maximum_significant_digits;
+        if let Some(value) = &self.maximum_significant_digits {
             f.write_str(" maximum-significant-digits=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</sl-format-number>")
     }
 }
+/// Icons are symbols that can be used to represent various options within an application.
+///
+///
+///
+/// # Events
+///
+/// - `sl-load`: Emitted when the icon has loaded. When using `spriteSheet: true` this will not emit.
+/// - `sl-error`: Emitted when the icon fails to load due to an error. When using `spriteSheet: true` this will not emit.
+///
+/// # CSS parts
+///
+/// - `svg`: The internal SVG element.
+/// - `use`: The <use> element generated when using `spriteSheet: true`
+///
+/// # Methods
+///
+/// - `handleLabelChange`
+/// - `setIcon`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlIcon {
     /// The name of the icon to draw. Available names depend on the icon library being used.
@@ -4309,9 +7143,35 @@ pub struct SlIcon {
     pub src: Option<String>,
     /// An alternate description to use for assistive devices. If omitted, the icon will be considered presentational and
     /// ignored by assistive devices.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The name of a registered custom icon library.
-    pub library: String,
+    ///
+    /// Default: "default".
+    pub library: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlIcon {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -4326,18 +7186,36 @@ impl core::fmt::Display for SlIcon {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.library;
+        if let Some(value) = &self.library {
             f.write_str(" library=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</sl-icon>")
     }
@@ -4371,47 +7249,94 @@ impl SlIconPart {
         }
     }
 }
+impl SlIconPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The fetch mode to use.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlIncludeMode {
     #[default]
     Cors,
     NoCors,
     SameOrigin,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlIncludeMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Cors => "cors",
             Self::NoCors => "no-cors",
             Self::SameOrigin => "same-origin",
+            Self::Other(value) => value,
         }
     }
 }
+/// Includes give you the power to embed external HTML files into the page.
+///
+///
+///
+/// # Events
+///
+/// - `sl-load`: Emitted when the included file is loaded.
+/// - `sl-error`: Emitted when the included file fails to load due to an error.
+///
+/// # Methods
+///
+/// - `handleSrcChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlInclude {
     /// The location of the HTML file to include. Be sure you trust the content you are including as it will be executed as
     /// code and can result in XSS attacks.
-    pub src: String,
+    pub src: Option<String>,
     /// The fetch mode to use.
-    pub mode: SlIncludeMode,
+    ///
+    /// Default: "cors".
+    pub mode: Option<SlIncludeMode>,
     /// Allows included scripts to be executed. Be sure you trust the content you are including as it will be executed as
     /// code and can result in XSS attacks.
+    ///
+    /// Default: false.
     pub allow_scripts: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlInclude {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-include")?;
-        {
-            let value = &self.src;
+        if let Some(value) = &self.src {
             f.write_str(" src=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.mode;
+        if let Some(value) = &self.mode {
             f.write_str(" mode=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -4419,31 +7344,73 @@ impl core::fmt::Display for SlInclude {
         if self.allow_scripts {
             f.write_str(" allow-scripts")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</sl-include>")
     }
 }
 /// Tells the browser where to open the link. Only used when `href` is set.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlIconButtonTarget {
     #[default]
     Blank,
     Parent,
     SelfValue,
     Top,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlIconButtonTarget {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Blank => "_blank",
             Self::Parent => "_parent",
             Self::SelfValue => "_self",
             Self::Top => "_top",
+            Self::Other(value) => value,
         }
     }
 }
+/// Icons buttons are simple, icon-only buttons that can be used for actions and in toolbars.
+///
+///
+///
+/// # Events
+///
+/// - `sl-blur`: Emitted when the icon button loses focus.
+/// - `sl-focus`: Emitted when the icon button gains focus.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+///
+/// # Methods
+///
+/// - `click`: Simulates a click on the icon button.
+/// - `focus`: Sets focus on the icon button.
+/// - `blur`: Removes focus from the icon button.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlIconButton {
     /// The name of the icon to draw. Available names depend on the icon library being used.
@@ -4461,9 +7428,35 @@ pub struct SlIconButton {
     pub download: Option<String>,
     /// A description that gets read by assistive devices. For optimal accessibility, you should always include a label
     /// that describes what the icon button does.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// Disables the button.
+    ///
+    /// Default: false.
     pub disabled: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlIconButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -4498,8 +7491,7 @@ impl core::fmt::Display for SlIconButton {
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -4507,6 +7499,26 @@ impl core::fmt::Display for SlIconButton {
         if self.disabled {
             f.write_str(" disabled")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</sl-icon-button>")
     }
@@ -4544,38 +7556,118 @@ impl SlIconButtonPart {
         }
     }
 }
+impl SlIconButtonPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
+/// Compare visual differences between similar photos with a sliding panel.
+///
+///
+///
+/// # Slots
+///
+/// - `before`: The before image, an `<img>` or `<svg>` element.
+/// - `after`: The after image, an `<img>` or `<svg>` element.
+/// - `handle`: The icon used inside the handle.
+///
+/// # Events
+///
+/// - `sl-change`: Emitted when the position changes.
+///
+/// # CSS custom properties
+///
+/// - `--divider-width`: The width of the dividing line.
+/// - `--handle-size`: The size of the compare handle.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `before`: The container that wraps the before image.
+/// - `after`: The container that wraps the after image.
+/// - `divider`: The divider that separates the images.
+/// - `handle`: The handle that the user drags to expose the after image.
+///
+/// # Methods
+///
+/// - `handlePositionChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlImageComparer {
     /// The position of the divider as a percentage.
-    pub position: f64,
+    ///
+    /// Default: 50.
+    pub position: Option<f64>,
     /// The before image, an `<img>` or `<svg>` element.
     /// Markup that already carries slot="before".
-    pub before: Option<String>,
+    pub before: Option<Html>,
     /// The after image, an `<img>` or `<svg>` element.
     /// Markup that already carries slot="after".
-    pub after: Option<String>,
+    pub after: Option<Html>,
     /// The icon used inside the handle.
     /// Markup that already carries slot="handle".
-    pub handle: Option<String>,
+    pub handle: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlImageComparer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-image-comparer")?;
-        {
-            let value = &self.position;
+        if let Some(value) = &self.position {
             f.write_str(" position=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.before {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.after {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.handle {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-image-comparer>")
     }
@@ -4672,6 +7764,13 @@ impl SlImageComparerPart {
         }
     }
 }
+impl SlImageComparerPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlImageComparer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlImageComparerCssVar {
@@ -4688,9 +7787,70 @@ impl SlImageComparerCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlImageComparer`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlImageComparerStyle(String);
+impl SlImageComparerStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--divider-width`.
+    ///
+    /// The width of the dividing line.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn divider_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--divider-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--handle-size`.
+    ///
+    /// The size of the compare handle.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn handle_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--handle-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlImageComparerStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlImageComparerStyle> for Option<String> {
+    fn from(style: SlImageComparerStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The type of input. Works the same as a native `<input>` element, but only a subset of types are supported. Defaults
 /// to `text`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlInputType {
     #[default]
     Date,
@@ -4703,11 +7863,13 @@ pub enum SlInputType {
     Text,
     Time,
     Url,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlInputType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Date => "date",
             Self::DatetimeLocal => "datetime-local",
@@ -4719,25 +7881,30 @@ impl SlInputType {
             Self::Text => "text",
             Self::Time => "time",
             Self::Url => "url",
+            Self::Other(value) => value,
         }
     }
 }
 /// The input's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlInputSize {
     #[default]
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlInputSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
@@ -4803,7 +7970,8 @@ impl core::fmt::Display for SlInputStep {
     }
 }
 /// Controls whether and how text input is automatically capitalized as it is entered by the user.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlInputAutocapitalize {
     #[default]
     Off,
@@ -4812,11 +7980,13 @@ pub enum SlInputAutocapitalize {
     Sentences,
     Words,
     Characters,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlInputAutocapitalize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Off => "off",
             Self::None => "none",
@@ -4824,28 +7994,34 @@ impl SlInputAutocapitalize {
             Self::Sentences => "sentences",
             Self::Words => "words",
             Self::Characters => "characters",
+            Self::Other(value) => value,
         }
     }
 }
 /// Indicates whether the browser's autocorrect feature is on or off.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlInputAutocorrect {
     #[default]
     Off,
     On,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlInputAutocorrect {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Off => "off",
             Self::On => "on",
+            Self::Other(value) => value,
         }
     }
 }
 /// Used to customize the label or icon of the Enter key on virtual keyboards.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlInputEnterkeyhint {
     #[default]
     Enter,
@@ -4855,11 +8031,13 @@ pub enum SlInputEnterkeyhint {
     Previous,
     Search,
     Send,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlInputEnterkeyhint {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Enter => "enter",
             Self::Done => "done",
@@ -4868,12 +8046,14 @@ impl SlInputEnterkeyhint {
             Self::Previous => "previous",
             Self::Search => "search",
             Self::Send => "send",
+            Self::Other(value) => value,
         }
     }
 }
 /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
 /// keyboard on supportive devices.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlInputInputmode {
     #[default]
     None,
@@ -4884,11 +8064,13 @@ pub enum SlInputInputmode {
     Search,
     Email,
     Url,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlInputInputmode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::None => "none",
             Self::Text => "text",
@@ -4898,129 +8080,235 @@ impl SlInputInputmode {
             Self::Search => "search",
             Self::Email => "email",
             Self::Url => "url",
+            Self::Other(value) => value,
         }
     }
 }
+/// Inputs collect data from the user.
+///
+///
+///
+/// # Slots
+///
+/// - `label`: The input's label. Alternatively, you can use the `label` attribute.
+/// - `prefix`: Used to prepend a presentational icon or similar element to the input.
+/// - `suffix`: Used to append a presentational icon or similar element to the input.
+/// - `clear-icon`: An icon to use in lieu of the default clear icon.
+/// - `show-password-icon`: An icon to use in lieu of the default show password icon.
+/// - `hide-password-icon`: An icon to use in lieu of the default hide password icon.
+/// - `help-text`: Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+///
+/// # Events
+///
+/// - `sl-blur`: Emitted when the control loses focus.
+/// - `sl-change`: Emitted when an alteration to the control's value is committed by the user.
+/// - `sl-clear`: Emitted when the clear button is activated.
+/// - `sl-focus`: Emitted when the control gains focus.
+/// - `sl-input`: Emitted when the control receives input.
+/// - `sl-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS parts
+///
+/// - `form-control`: The form control that wraps the label, input, and help text.
+/// - `form-control-label`: The label's wrapper.
+/// - `form-control-input`: The input's wrapper.
+/// - `form-control-help-text`: The help text's wrapper.
+/// - `base`: The component's base wrapper.
+/// - `input`: The internal `<input>` control.
+/// - `prefix`: The container that wraps the prefix.
+/// - `clear-button`: The clear button.
+/// - `password-toggle-button`: The password toggle button.
+/// - `suffix`: The container that wraps the suffix.
+///
+/// # Methods
+///
+/// - `handleDisabledChange`
+/// - `handleStepChange`
+/// - `handleValueChange`
+/// - `focus`: Sets focus on the input.
+/// - `blur`: Removes focus from the input.
+/// - `select`: Selects all the text in the input.
+/// - `setSelectionRange`: Sets the start and end positions of the text selection (0-based).
+/// - `setRangeText`: Replaces a range of text with a new string.
+/// - `showPicker`: Displays the browser picker for an input element (only works if the browser supports it for the input type).
+/// - `stepUp`: Increments the value of a numeric input type by the value of the step attribute.
+/// - `stepDown`: Decrements the value of a numeric input type by the value of the step attribute.
+/// - `checkValidity`: Checks for validity but does not show a validation message. Returns `true` when valid and `false` when invalid.
+/// - `getForm`: Gets the associated form, if one exists.
+/// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
+/// - `setCustomValidity`: Sets a custom validation message. Pass an empty string to restore validity.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlInput {
-    pub title: String,
+    /// Default: "".
+    pub title: Option<String>,
     /// The type of input. Works the same as a native `<input>` element, but only a subset of types are supported. Defaults
     /// to `text`.
-    pub r#type: SlInputType,
+    ///
+    /// Default: "text".
+    pub r#type: Option<SlInputType>,
     /// The name of the input, submitted as a name/value pair with form data.
-    pub name: String,
+    ///
+    /// Default: "".
+    pub name: Option<String>,
     /// The current value of the input, submitted as a name/value pair with form data.
-    pub value: String,
+    ///
+    /// Default: "".
+    pub value: Option<String>,
     /// The input's size.
-    pub size: SlInputSize,
+    ///
+    /// Default: "medium".
+    pub size: Option<SlInputSize>,
     /// Draws a filled input.
+    ///
+    /// Default: false.
     pub filled: bool,
     /// Draws a pill-style input with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
     /// The input's label. If you need to display HTML, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The input's help text. If you need to display HTML, use the `help-text` slot instead.
-    pub help_text: String,
+    ///
+    /// Default: "".
+    pub help_text: Option<String>,
     /// Adds a clear button when the input is not empty.
+    ///
+    /// Default: false.
     pub clearable: bool,
     /// Disables the input.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Placeholder text to show as a hint when the input is empty.
-    pub placeholder: String,
+    ///
+    /// Default: "".
+    pub placeholder: Option<String>,
     /// Makes the input readonly.
+    ///
+    /// Default: false.
     pub readonly: bool,
     /// Adds a button to toggle the password's visibility. Only applies to password types.
+    ///
+    /// Default: false.
     pub password_toggle: bool,
     /// Determines whether or not the password is currently visible. Only applies to password input types.
+    ///
+    /// Default: false.
     pub password_visible: bool,
     /// Hides the browser's built-in increment/decrement spin buttons for number inputs.
+    ///
+    /// Default: false.
     pub no_spin_buttons: bool,
     /// By default, form controls are associated with the nearest containing `<form>` element. This attribute allows you
     /// to place the form control outside of a form and associate it with the form that has this `id`. The form must be in
     /// the same document or shadow root for this to work.
-    pub form: String,
+    ///
+    /// Default: "".
+    pub form: Option<String>,
     /// Makes the input a required field.
+    ///
+    /// Default: false.
     pub required: bool,
     /// A regular expression pattern to validate input against.
-    pub pattern: String,
+    pub pattern: Option<String>,
     /// The minimum length of input that will be considered valid.
-    pub minlength: f64,
+    pub minlength: Option<f64>,
     /// The maximum length of input that will be considered valid.
-    pub maxlength: f64,
+    pub maxlength: Option<f64>,
     /// The input's minimum value. Only applies to date and number input types.
-    pub min: SlInputMin,
+    pub min: Option<SlInputMin>,
     /// The input's maximum value. Only applies to date and number input types.
-    pub max: SlInputMax,
+    pub max: Option<SlInputMax>,
     /// Specifies the granularity that the value must adhere to, or the special value `any` which means no stepping is
     /// implied, allowing any numeric value. Only applies to date and number input types.
-    pub step: SlInputStep,
+    pub step: Option<SlInputStep>,
     /// Controls whether and how text input is automatically capitalized as it is entered by the user.
-    pub autocapitalize: SlInputAutocapitalize,
+    pub autocapitalize: Option<SlInputAutocapitalize>,
     /// Indicates whether the browser's autocorrect feature is on or off.
-    pub autocorrect: SlInputAutocorrect,
+    pub autocorrect: Option<SlInputAutocorrect>,
     /// Specifies what permission the browser has to provide assistance in filling out form field values. Refer to
     /// [this page on MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/autocomplete) for available values.
-    pub autocomplete: String,
+    pub autocomplete: Option<String>,
     /// Indicates that the input should receive focus on page load.
     pub autofocus: bool,
     /// Used to customize the label or icon of the Enter key on virtual keyboards.
-    pub enterkeyhint: SlInputEnterkeyhint,
+    pub enterkeyhint: Option<SlInputEnterkeyhint>,
     /// Enables spell checking on the input.
+    ///
+    /// Default: true.
     pub spellcheck: bool,
     /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
     /// keyboard on supportive devices.
-    pub inputmode: SlInputInputmode,
+    pub inputmode: Option<SlInputInputmode>,
     /// The input's label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Used to prepend a presentational icon or similar element to the input.
     /// Markup that already carries slot="prefix".
-    pub prefix: Option<String>,
+    pub prefix: Option<Html>,
     /// Used to append a presentational icon or similar element to the input.
     /// Markup that already carries slot="suffix".
-    pub suffix: Option<String>,
+    pub suffix: Option<Html>,
     /// An icon to use in lieu of the default clear icon.
     /// Markup that already carries slot="clear-icon".
-    pub clear_icon: Option<String>,
+    pub clear_icon: Option<Html>,
     /// An icon to use in lieu of the default show password icon.
     /// Markup that already carries slot="show-password-icon".
-    pub show_password_icon: Option<String>,
+    pub show_password_icon: Option<Html>,
     /// An icon to use in lieu of the default hide password icon.
     /// Markup that already carries slot="hide-password-icon".
-    pub hide_password_icon: Option<String>,
+    pub hide_password_icon: Option<Html>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
     /// Markup that already carries slot="help-text".
-    pub help_text_slot: Option<String>,
+    pub help_text_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-input")?;
-        {
-            let value = &self.title;
+        if let Some(value) = &self.title {
             f.write_str(" title=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -5031,14 +8319,12 @@ impl core::fmt::Display for SlInput {
         if self.pill {
             f.write_str(" pill")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.help_text;
+        if let Some(value) = &self.help_text {
             f.write_str(" help-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -5049,8 +8335,7 @@ impl core::fmt::Display for SlInput {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -5067,8 +8352,7 @@ impl core::fmt::Display for SlInput {
         if self.no_spin_buttons {
             f.write_str(" no-spin-buttons")?;
         }
-        {
-            let value = &self.form;
+        if let Some(value) = &self.form {
             f.write_str(" form=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -5076,56 +8360,47 @@ impl core::fmt::Display for SlInput {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.pattern;
+        if let Some(value) = &self.pattern {
             f.write_str(" pattern=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.minlength;
+        if let Some(value) = &self.minlength {
             f.write_str(" minlength=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.maxlength;
+        if let Some(value) = &self.maxlength {
             f.write_str(" maxlength=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.min;
+        if let Some(value) = &self.min {
             f.write_str(" min=\"")?;
             write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.step;
+        if let Some(value) = &self.step {
             f.write_str(" step=\"")?;
             write_escaped(f, &value.to_string())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.autocapitalize;
+        if let Some(value) = &self.autocapitalize {
             f.write_str(" autocapitalize=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.autocorrect;
+        if let Some(value) = &self.autocorrect {
             f.write_str(" autocorrect=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.autocomplete;
+        if let Some(value) = &self.autocomplete {
             f.write_str(" autocomplete=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -5133,8 +8408,7 @@ impl core::fmt::Display for SlInput {
         if self.autofocus {
             f.write_str(" autofocus")?;
         }
-        {
-            let value = &self.enterkeyhint;
+        if let Some(value) = &self.enterkeyhint {
             f.write_str(" enterkeyhint=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -5142,33 +8416,51 @@ impl core::fmt::Display for SlInput {
         if self.spellcheck {
             f.write_str(" spellcheck")?;
         }
-        {
-            let value = &self.inputmode;
+        if let Some(value) = &self.inputmode {
             f.write_str(" inputmode=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.prefix {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.suffix {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.clear_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.show_password_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.hide_password_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.help_text_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-input>")
     }
@@ -5316,15 +8608,78 @@ impl SlInputPart {
         }
     }
 }
+impl SlInputPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
+/// Menus provide a list of options for the user to choose from.
+///
+///
+///
+/// # Slots
+///
+/// - default: The menu's content, including menu items, menu labels, and dividers.
+///
+/// # Events
+///
+/// - `sl-select`: Emitted when a menu item is selected.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlMenu {
-    pub children: String,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlMenu {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-menu")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-menu>")
     }
 }
@@ -5347,15 +8702,71 @@ impl SlMenu {
         },
     ];
 }
+/// Menu labels are used to describe a group of menu items.
+///
+///
+///
+/// # Slots
+///
+/// - default: The menu label's content.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlMenuLabel {
-    pub children: String,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlMenuLabel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-menu-label")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-menu-label>")
     }
 }
@@ -5389,28 +8800,82 @@ impl SlMenuLabelPart {
         }
     }
 }
+impl SlMenuLabelPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
+/// The Mutation Observer component offers a thin, declarative interface to the [`MutationObserver API`](https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver).
+///
+///
+///
+/// # Slots
+///
+/// - default: The content to watch for mutations.
+///
+/// # Events
+///
+/// - `sl-mutation`: Emitted when a mutation occurs.
+///
+/// # Methods
+///
+/// - `handleDisabledChange`
+/// - `handleChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlMutationObserver {
     /// Watches for changes to attributes. To watch only specific attributes, separate them by a space, e.g.
     /// `attr="class id title"`. To watch all attributes, use `*`.
-    pub attr: String,
+    pub attr: Option<String>,
     /// Indicates whether or not the attribute's previous value should be recorded when monitoring changes.
+    ///
+    /// Default: false.
     pub attr_old_value: bool,
     /// Watches for changes to the character data contained within the node.
+    ///
+    /// Default: false.
     pub char_data: bool,
     /// Indicates whether or not the previous value of the node's text should be recorded.
+    ///
+    /// Default: false.
     pub char_data_old_value: bool,
     /// Watches for the addition or removal of new child nodes.
+    ///
+    /// Default: false.
     pub child_list: bool,
     /// Disables the observer.
+    ///
+    /// Default: false.
     pub disabled: bool,
-    pub children: String,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlMutationObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-mutation-observer")?;
-        {
-            let value = &self.attr;
+        if let Some(value) = &self.attr {
             f.write_str(" attr=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -5430,8 +8895,31 @@ impl core::fmt::Display for SlMutationObserver {
         if self.disabled {
             f.write_str(" disabled")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-mutation-observer>")
     }
 }
@@ -5445,50 +8933,118 @@ impl SlMutationObserver {
     ];
 }
 /// The type of menu item to render. To use `checked`, this value must be set to `checkbox`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlMenuItemType {
     #[default]
     Normal,
     Checkbox,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlMenuItemType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Normal => "normal",
             Self::Checkbox => "checkbox",
+            Self::Other(value) => value,
         }
     }
 }
+/// Menu items provide options for the user to pick from in a menu.
+///
+///
+///
+/// # Slots
+///
+/// - default: The menu item's label.
+/// - `prefix`: Used to prepend an icon or similar element to the menu item.
+/// - `suffix`: Used to append an icon or similar element to the menu item.
+/// - `submenu`: Used to denote a nested menu.
+///
+/// # CSS custom properties
+///
+/// - `--submenu-offset`: The distance submenus shift to overlap the parent menu.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `checked-icon`: The checked icon, which is only visible when the menu item is checked.
+/// - `prefix`: The prefix container.
+/// - `label`: The menu item label.
+/// - `suffix`: The suffix container.
+/// - `spinner`: The spinner that shows when the menu item is in the loading state.
+/// - `spinner__base`: The spinner's base part.
+/// - `submenu-icon`: The submenu icon, visible only when the menu item has a submenu (not yet implemented).
+///
+/// # Methods
+///
+/// - `handleCheckedChange`
+/// - `handleDisabledChange`
+/// - `handleTypeChange`
+/// - `getTextLabel`: Returns a text label based on the contents of the menu item's default slot.
+/// - `isSubmenu`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlMenuItem {
     /// The type of menu item to render. To use `checked`, this value must be set to `checkbox`.
-    pub r#type: SlMenuItemType,
+    ///
+    /// Default: "normal".
+    pub r#type: Option<SlMenuItemType>,
     /// Draws the item in a checked state.
+    ///
+    /// Default: false.
     pub checked: bool,
     /// A unique value to store in the menu item. This can be used as a way to identify menu items when selected.
-    pub value: String,
+    ///
+    /// Default: "".
+    pub value: Option<String>,
     /// Draws the menu item in a loading state.
+    ///
+    /// Default: false.
     pub loading: bool,
     /// Draws the menu item in a disabled state, preventing selection.
+    ///
+    /// Default: false.
     pub disabled: bool,
-    pub children: String,
+    pub children: Html,
     /// Used to prepend an icon or similar element to the menu item.
     /// Markup that already carries slot="prefix".
-    pub prefix: Option<String>,
+    pub prefix: Option<Html>,
     /// Used to append an icon or similar element to the menu item.
     /// Markup that already carries slot="suffix".
-    pub suffix: Option<String>,
+    pub suffix: Option<Html>,
     /// Used to denote a nested menu.
     /// Markup that already carries slot="submenu".
-    pub submenu: Option<String>,
+    pub submenu: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlMenuItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-menu-item")?;
-        {
-            let value = &self.r#type;
+        if let Some(value) = &self.r#type {
             f.write_str(" type=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -5496,8 +9052,7 @@ impl core::fmt::Display for SlMenuItem {
         if self.checked {
             f.write_str(" checked")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -5508,16 +9063,39 @@ impl core::fmt::Display for SlMenuItem {
         if self.disabled {
             f.write_str(" disabled")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.prefix {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.suffix {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.submenu {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-menu-item>")
     }
@@ -5630,6 +9208,13 @@ impl SlMenuItemPart {
         }
     }
 }
+impl SlMenuItemPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlMenuItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlMenuItemCssVar {
@@ -5644,27 +9229,118 @@ impl SlMenuItemCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlMenuItem`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlMenuItemStyle(String);
+impl SlMenuItemStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--submenu-offset`.
+    ///
+    /// The distance submenus shift to overlap the parent menu.
+    ///
+    /// Default: `-2px`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn submenu_offset(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--submenu-offset: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlMenuItemStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlMenuItemStyle> for Option<String> {
+    fn from(style: SlMenuItemStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Options define the selectable items within various form controls such as [select](/components/select).
+///
+///
+///
+/// # Slots
+///
+/// - default: The option's label.
+/// - `prefix`: Used to prepend an icon or similar element to the menu item.
+/// - `suffix`: Used to append an icon or similar element to the menu item.
+///
+/// # CSS parts
+///
+/// - `checked-icon`: The checked icon, an `<sl-icon>` element.
+/// - `base`: The component's base wrapper.
+/// - `label`: The option's label.
+/// - `prefix`: The container that wraps the prefix.
+/// - `suffix`: The container that wraps the suffix.
+///
+/// # Methods
+///
+/// - `handleDisabledChange`
+/// - `handleSelectedChange`
+/// - `handleValueChange`
+/// - `getTextLabel`: Returns a plain text label based on the option's content.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlOption {
     /// The option's value. When selected, the containing form control will receive this value. The value must be unique
     /// from other options in the same group. Values may not contain spaces, as spaces are used as delimiters when listing
     /// multiple values.
-    pub value: String,
+    ///
+    /// Default: "".
+    pub value: Option<String>,
     /// Draws the option in a disabled state, preventing selection.
+    ///
+    /// Default: false.
     pub disabled: bool,
-    pub children: String,
+    pub children: Html,
     /// Used to prepend an icon or similar element to the menu item.
     /// Markup that already carries slot="prefix".
-    pub prefix: Option<String>,
+    pub prefix: Option<Html>,
     /// Used to append an icon or similar element to the menu item.
     /// Markup that already carries slot="suffix".
-    pub suffix: Option<String>,
+    pub suffix: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlOption {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-option")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -5672,13 +9348,36 @@ impl core::fmt::Display for SlOption {
         if self.disabled {
             f.write_str(" disabled")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.prefix {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.suffix {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-option>")
     }
@@ -5770,9 +9469,17 @@ impl SlOptionPart {
         }
     }
 }
+impl SlOptionPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The preferred placement of the popup. Note that the actual placement will vary as configured to keep the
 /// panel inside of the viewport.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlPopupPlacement {
     #[default]
     Top,
@@ -5787,11 +9494,13 @@ pub enum SlPopupPlacement {
     Left,
     LeftStart,
     LeftEnd,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlPopupPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::TopStart => "top-start",
@@ -5805,191 +9514,294 @@ impl SlPopupPlacement {
             Self::Left => "left",
             Self::LeftStart => "left-start",
             Self::LeftEnd => "left-end",
+            Self::Other(value) => value,
         }
     }
 }
 /// Determines how the popup is positioned. The `absolute` strategy works well in most cases, but if overflow is
 /// clipped, using a `fixed` position strategy can often workaround it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlPopupStrategy {
     #[default]
     Absolute,
     Fixed,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlPopupStrategy {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Absolute => "absolute",
             Self::Fixed => "fixed",
+            Self::Other(value) => value,
         }
     }
 }
 /// The placement of the arrow. The default is `anchor`, which will align the arrow as close to the center of the
 /// anchor as possible, considering available space and `arrow-padding`. A value of `start`, `end`, or `center` will
 /// align the arrow to the start, end, or center of the popover instead.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlPopupArrowPlacement {
     #[default]
     Start,
     End,
     Center,
     Anchor,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlPopupArrowPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Start => "start",
             Self::End => "end",
             Self::Center => "center",
             Self::Anchor => "anchor",
+            Self::Other(value) => value,
         }
     }
 }
 /// When neither the preferred placement nor the fallback placements fit, this value will be used to determine whether
 /// the popup should be positioned using the best available fit based on available space or as it was initially
 /// preferred.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlPopupFlipFallbackStrategy {
     #[default]
     BestFit,
     Initial,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlPopupFlipFallbackStrategy {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::BestFit => "best-fit",
             Self::Initial => "initial",
+            Self::Other(value) => value,
         }
     }
 }
 /// When set, this will cause the popup to automatically resize itself to prevent it from overflowing.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlPopupAutoSize {
     #[default]
     Horizontal,
     Vertical,
     Both,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlPopupAutoSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Horizontal => "horizontal",
             Self::Vertical => "vertical",
             Self::Both => "both",
+            Self::Other(value) => value,
         }
     }
 }
 /// Syncs the popup's width or height to that of the anchor element.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlPopupSync {
     #[default]
     Width,
     Height,
     Both,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlPopupSync {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Width => "width",
             Self::Height => "height",
             Self::Both => "both",
+            Self::Other(value) => value,
         }
     }
 }
+/// Popup is a utility that lets you declaratively anchor "popup" containers to another element.
+///
+///
+///
+/// # Slots
+///
+/// - default: The popup's content.
+/// - `anchor`: The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
+///
+/// # Events
+///
+/// - `sl-reposition`: Emitted when the popup is repositioned. This event can fire a lot, so avoid putting expensive operations in your listener or consider debouncing it.
+///
+/// # CSS custom properties
+///
+/// - `--arrow-size`: The size of the arrow. Note that an arrow won't be shown unless the `arrow` attribute is used.
+/// - `--arrow-color`: The color of the arrow.
+/// - `--auto-size-available-width`: A read-only custom property that determines the amount of width the popup can be before overflowing. Useful for positioning child elements that need to overflow. This property is only available when using `auto-size`.
+/// - `--auto-size-available-height`: A read-only custom property that determines the amount of height the popup can be before overflowing. Useful for positioning child elements that need to overflow. This property is only available when using `auto-size`.
+///
+/// # CSS parts
+///
+/// - `arrow`: The arrow's container. Avoid setting `top|bottom|left|right` properties, as these values are assigned dynamically as the popup moves. This is most useful for applying a background color to match the popup, and maybe a border or box shadow.
+/// - `popup`: The popup's container. Useful for setting a background color, box shadow, etc.
+/// - `hover-bridge`: The hover bridge element. Only available when the `hover-bridge` option is enabled.
+///
+/// # Methods
+///
+/// - `reposition`: Forces the popup to recalculate and reposition itself.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlPopup {
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can provide the anchor
     /// element `id`, a DOM element reference, or a `VirtualElement`. If the anchor lives inside the popup, use the
     /// `anchor` slot instead.
     /// Manifest type: `Element | string | VirtualElement`.
-    pub anchor: String,
+    pub anchor: Option<String>,
     /// Activates the positioning logic and shows the popup. When this attribute is removed, the positioning logic is torn
     /// down and the popup will be hidden.
+    ///
+    /// Default: false.
     pub active: bool,
     /// The preferred placement of the popup. Note that the actual placement will vary as configured to keep the
     /// panel inside of the viewport.
-    pub placement: SlPopupPlacement,
+    ///
+    /// Default: "top".
+    pub placement: Option<SlPopupPlacement>,
     /// Determines how the popup is positioned. The `absolute` strategy works well in most cases, but if overflow is
     /// clipped, using a `fixed` position strategy can often workaround it.
-    pub strategy: SlPopupStrategy,
+    ///
+    /// Default: "absolute".
+    pub strategy: Option<SlPopupStrategy>,
     /// The distance in pixels from which to offset the panel away from its anchor.
-    pub distance: f64,
+    ///
+    /// Default: 0.
+    pub distance: Option<f64>,
     /// The distance in pixels from which to offset the panel along its anchor.
-    pub skidding: f64,
+    ///
+    /// Default: 0.
+    pub skidding: Option<f64>,
     /// Attaches an arrow to the popup. The arrow's size and color can be customized using the `--arrow-size` and
     /// `--arrow-color` custom properties. For additional customizations, you can also target the arrow using
     /// `::part(arrow)` in your stylesheet.
+    ///
+    /// Default: false.
     pub arrow: bool,
     /// The placement of the arrow. The default is `anchor`, which will align the arrow as close to the center of the
     /// anchor as possible, considering available space and `arrow-padding`. A value of `start`, `end`, or `center` will
     /// align the arrow to the start, end, or center of the popover instead.
-    pub arrow_placement: SlPopupArrowPlacement,
+    ///
+    /// Default: "anchor".
+    pub arrow_placement: Option<SlPopupArrowPlacement>,
     /// The amount of padding between the arrow and the edges of the popup. If the popup has a border-radius, for example,
     /// this will prevent it from overflowing the corners.
-    pub arrow_padding: f64,
+    ///
+    /// Default: 10.
+    pub arrow_padding: Option<f64>,
     /// When set, placement of the popup will flip to the opposite site to keep it in view. You can use
     /// `flipFallbackPlacements` to further configure how the fallback placement is determined.
+    ///
+    /// Default: false.
     pub flip: bool,
     /// If the preferred placement doesn't fit, popup will be tested in these fallback placements until one fits. Must be a
     /// string of any number of placements separated by a space, e.g. "top bottom left". If no placement fits, the flip
     /// fallback strategy will be used instead.
-    pub flip_fallback_placements: String,
+    ///
+    /// Default: "".
+    pub flip_fallback_placements: Option<String>,
     /// When neither the preferred placement nor the fallback placements fit, this value will be used to determine whether
     /// the popup should be positioned using the best available fit based on available space or as it was initially
     /// preferred.
-    pub flip_fallback_strategy: SlPopupFlipFallbackStrategy,
+    ///
+    /// Default: "best-fit".
+    pub flip_fallback_strategy: Option<SlPopupFlipFallbackStrategy>,
     /// The flip boundary describes clipping element(s) that overflow will be checked relative to when flipping. By
     /// default, the boundary includes overflow ancestors that will cause the element to be clipped. If needed, you can
     /// change the boundary by passing a reference to one or more elements to this property.
     /// Manifest type: `Element | Element[]`.
-    pub flip_boundary: String,
+    pub flip_boundary: Option<String>,
     /// The amount of padding, in pixels, to exceed before the flip behavior will occur.
-    pub flip_padding: f64,
+    ///
+    /// Default: 0.
+    pub flip_padding: Option<f64>,
     /// Moves the popup along the axis to keep it in view when clipped.
+    ///
+    /// Default: false.
     pub shift: bool,
     /// The shift boundary describes clipping element(s) that overflow will be checked relative to when shifting. By
     /// default, the boundary includes overflow ancestors that will cause the element to be clipped. If needed, you can
     /// change the boundary by passing a reference to one or more elements to this property.
     /// Manifest type: `Element | Element[]`.
-    pub shift_boundary: String,
+    pub shift_boundary: Option<String>,
     /// The amount of padding, in pixels, to exceed before the shift behavior will occur.
-    pub shift_padding: f64,
+    ///
+    /// Default: 0.
+    pub shift_padding: Option<f64>,
     /// When set, this will cause the popup to automatically resize itself to prevent it from overflowing.
-    pub auto_size: SlPopupAutoSize,
+    pub auto_size: Option<SlPopupAutoSize>,
     /// Syncs the popup's width or height to that of the anchor element.
-    pub sync: SlPopupSync,
+    pub sync: Option<SlPopupSync>,
     /// The auto-size boundary describes clipping element(s) that overflow will be checked relative to when resizing. By
     /// default, the boundary includes overflow ancestors that will cause the element to be clipped. If needed, you can
     /// change the boundary by passing a reference to one or more elements to this property.
     /// Manifest type: `Element | Element[]`.
-    pub auto_size_boundary: String,
+    pub auto_size_boundary: Option<String>,
     /// The amount of padding, in pixels, to exceed before the auto-size behavior will occur.
-    pub auto_size_padding: f64,
+    ///
+    /// Default: 0.
+    pub auto_size_padding: Option<f64>,
     /// When a gap exists between the anchor and the popup element, this option will add a "hover bridge" that fills the
     /// gap using an invisible element. This makes listening for events such as `mouseenter` and `mouseleave` more sane
     /// because the pointer never technically leaves the element. The hover bridge will only be drawn when the popover is
     /// active.
+    ///
+    /// Default: false.
     pub hover_bridge: bool,
-    pub children: String,
+    pub children: Html,
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
     /// Markup that already carries slot="anchor".
-    pub anchor_slot: Option<String>,
+    pub anchor_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlPopup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-popup")?;
-        {
-            let value = &self.anchor;
+        if let Some(value) = &self.anchor {
             f.write_str(" anchor=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -5997,26 +9809,22 @@ impl core::fmt::Display for SlPopup {
         if self.active {
             f.write_str(" active")?;
         }
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.strategy;
+        if let Some(value) = &self.strategy {
             f.write_str(" strategy=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.distance;
+        if let Some(value) = &self.distance {
             f.write_str(" distance=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.skidding;
+        if let Some(value) = &self.skidding {
             f.write_str(" skidding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -6024,14 +9832,12 @@ impl core::fmt::Display for SlPopup {
         if self.arrow {
             f.write_str(" arrow")?;
         }
-        {
-            let value = &self.arrow_placement;
+        if let Some(value) = &self.arrow_placement {
             f.write_str(" arrow-placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.arrow_padding;
+        if let Some(value) = &self.arrow_padding {
             f.write_str(" arrow-padding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -6039,26 +9845,22 @@ impl core::fmt::Display for SlPopup {
         if self.flip {
             f.write_str(" flip")?;
         }
-        {
-            let value = &self.flip_fallback_placements;
+        if let Some(value) = &self.flip_fallback_placements {
             f.write_str(" flip-fallback-placements=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.flip_fallback_strategy;
+        if let Some(value) = &self.flip_fallback_strategy {
             f.write_str(" flip-fallback-strategy=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.flip_boundary;
+        if let Some(value) = &self.flip_boundary {
             f.write_str(" flipBoundary=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.flip_padding;
+        if let Some(value) = &self.flip_padding {
             f.write_str(" flip-padding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -6066,38 +9868,32 @@ impl core::fmt::Display for SlPopup {
         if self.shift {
             f.write_str(" shift")?;
         }
-        {
-            let value = &self.shift_boundary;
+        if let Some(value) = &self.shift_boundary {
             f.write_str(" shiftBoundary=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.shift_padding;
+        if let Some(value) = &self.shift_padding {
             f.write_str(" shift-padding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.auto_size;
+        if let Some(value) = &self.auto_size {
             f.write_str(" auto-size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.sync;
+        if let Some(value) = &self.sync {
             f.write_str(" sync=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.auto_size_boundary;
+        if let Some(value) = &self.auto_size_boundary {
             f.write_str(" autoSizeBoundary=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.auto_size_padding;
+        if let Some(value) = &self.auto_size_padding {
             f.write_str(" auto-size-padding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -6105,10 +9901,33 @@ impl core::fmt::Display for SlPopup {
         if self.hover_bridge {
             f.write_str(" hover-bridge")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.anchor_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-popup>")
     }
@@ -6196,6 +10015,13 @@ impl SlPopupPart {
         }
     }
 }
+impl SlPopupPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlPopupCssVar {
@@ -6216,21 +10042,178 @@ impl SlPopupCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlPopup`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlPopupStyle(String);
+impl SlPopupStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--arrow-size`.
+    ///
+    /// The size of the arrow. Note that an arrow won't be shown unless the `arrow` attribute is used.
+    ///
+    /// Default: `6px`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn arrow_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--arrow-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--arrow-color`.
+    ///
+    /// The color of the arrow.
+    ///
+    /// Default: `var(--sl-color-neutral-0)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn arrow_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--arrow-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--auto-size-available-width`.
+    ///
+    /// A read-only custom property that determines the amount of width the popup can be before overflowing. Useful for positioning child elements that need to overflow. This property is only available when using `auto-size`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn auto_size_available_width(
+        mut self,
+        value: impl ::core::fmt::Display,
+    ) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--auto-size-available-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--auto-size-available-height`.
+    ///
+    /// A read-only custom property that determines the amount of height the popup can be before overflowing. Useful for positioning child elements that need to overflow. This property is only available when using `auto-size`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn auto_size_available_height(
+        mut self,
+        value: impl ::core::fmt::Display,
+    ) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--auto-size-available-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlPopupStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlPopupStyle> for Option<String> {
+    fn from(style: SlPopupStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Progress bars are used to show the status of an ongoing operation.
+///
+///
+///
+/// # Slots
+///
+/// - default: A label to show inside the progress indicator.
+///
+/// # CSS custom properties
+///
+/// - `--height`: The progress bar's height.
+/// - `--track-color`: The color of the track.
+/// - `--indicator-color`: The color of the indicator.
+/// - `--label-color`: The color of the label.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `indicator`: The progress bar's indicator.
+/// - `label`: The progress bar's label.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlProgressBar {
     /// The current progress as a percentage, 0 to 100.
-    pub value: f64,
+    ///
+    /// Default: 0.
+    pub value: Option<f64>,
     /// When true, percentage is ignored, the label is hidden, and the progress bar is drawn in an indeterminate state.
+    ///
+    /// Default: false.
     pub indeterminate: bool,
     /// A custom label for assistive devices.
-    pub label: String,
-    pub children: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlProgressBar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-progress-bar")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -6238,14 +10221,36 @@ impl core::fmt::Display for SlProgressBar {
         if self.indeterminate {
             f.write_str(" indeterminate")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-progress-bar>")
     }
 }
@@ -6318,6 +10323,13 @@ impl SlProgressBarPart {
         }
     }
 }
+impl SlProgressBarPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlProgressBar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlProgressBarCssVar {
@@ -6338,31 +10350,199 @@ impl SlProgressBarCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlProgressBar`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlProgressBarStyle(String);
+impl SlProgressBarStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--height`.
+    ///
+    /// The progress bar's height.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-color`.
+    ///
+    /// The color of the track.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indicator-color`.
+    ///
+    /// The color of the indicator.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indicator_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indicator-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--label-color`.
+    ///
+    /// The color of the label.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn label_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--label-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlProgressBarStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlProgressBarStyle> for Option<String> {
+    fn from(style: SlProgressBarStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Progress rings are used to show the progress of a determinate operation in a circular fashion.
+///
+///
+///
+/// # Slots
+///
+/// - default: A label to show inside the ring.
+///
+/// # CSS custom properties
+///
+/// - `--size`: The diameter of the progress ring (cannot be a percentage).
+/// - `--track-width`: The width of the track.
+/// - `--track-color`: The color of the track.
+/// - `--indicator-width`: The width of the indicator. Defaults to the track width.
+/// - `--indicator-color`: The color of the indicator.
+/// - `--indicator-transition-duration`: The duration of the indicator's transition when the value changes.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `label`: The progress ring label.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlProgressRing {
     /// The current progress as a percentage, 0 to 100.
-    pub value: f64,
+    ///
+    /// Default: 0.
+    pub value: Option<f64>,
     /// A custom label for assistive devices.
-    pub label: String,
-    pub children: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlProgressRing {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-progress-ring")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-progress-ring>")
     }
 }
@@ -6456,6 +10636,13 @@ impl SlProgressRingPart {
         }
     }
 }
+impl SlProgressRingPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlProgressRing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlProgressRingCssVar {
@@ -6480,48 +10667,244 @@ impl SlProgressRingCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlProgressRing`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlProgressRingStyle(String);
+impl SlProgressRingStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--size`.
+    ///
+    /// The diameter of the progress ring (cannot be a percentage).
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-width`.
+    ///
+    /// The width of the track.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-color`.
+    ///
+    /// The color of the track.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indicator-width`.
+    ///
+    /// The width of the indicator. Defaults to the track width.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indicator_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indicator-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indicator-color`.
+    ///
+    /// The color of the indicator.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indicator_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indicator-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indicator-transition-duration`.
+    ///
+    /// The duration of the indicator's transition when the value changes.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indicator_transition_duration(
+        mut self,
+        value: impl ::core::fmt::Display,
+    ) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indicator-transition-duration: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlProgressRingStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlProgressRingStyle> for Option<String> {
+    fn from(style: SlProgressRingStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The radio's size. When used inside a radio group, the size will be determined by the radio group's size so this
 /// attribute can typically be omitted.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlRadioSize {
     #[default]
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlRadioSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Radios allow the user to select a single option from a group.
+///
+///
+///
+/// # Slots
+///
+/// - default: The radio's label.
+///
+/// # Events
+///
+/// - `sl-blur`: Emitted when the control loses focus.
+/// - `sl-focus`: Emitted when the control gains focus.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `control`: The circular container that wraps the radio's checked state.
+/// - `control--checked`: The radio control when the radio is checked.
+/// - `checked-icon`: The checked icon, an `<sl-icon>` element.
+/// - `label`: The container that wraps the radio's label.
+///
+/// # Methods
+///
+/// - `handleCheckedChange`
+/// - `handleDisabledChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlRadio {
     /// The radio's value. When selected, the radio group will receive this value.
-    pub value: String,
+    pub value: Option<String>,
     /// The radio's size. When used inside a radio group, the size will be determined by the radio group's size so this
     /// attribute can typically be omitted.
-    pub size: SlRadioSize,
+    ///
+    /// Default: "medium".
+    pub size: Option<SlRadioSize>,
     /// Disables the radio.
+    ///
+    /// Default: false.
     pub disabled: bool,
-    pub children: String,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlRadio {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-radio")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -6529,8 +10912,31 @@ impl core::fmt::Display for SlRadio {
         if self.disabled {
             f.write_str(" disabled")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-radio>")
     }
 }
@@ -6598,89 +11004,160 @@ impl SlRadioPart {
         }
     }
 }
+impl SlRadioPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The level of error correction to use. [Learn more](https://www.qrcode.com/en/about/error_correction.html)
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlQrCodeErrorCorrection {
     #[default]
     L,
     M,
     Q,
     H,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlQrCodeErrorCorrection {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::L => "L",
             Self::M => "M",
             Self::Q => "Q",
             Self::H => "H",
+            Self::Other(value) => value,
         }
     }
 }
+/// Generates a [QR code](https://www.qrcode.com/) and renders it using the [Canvas API](https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API).
+///
+///
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+///
+/// # Methods
+///
+/// - `generate`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlQrCode {
     /// The QR code's value.
-    pub value: String,
+    ///
+    /// Default: "".
+    pub value: Option<String>,
     /// The label for assistive devices to announce. If unspecified, the value will be used instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The size of the QR code, in pixels.
-    pub size: f64,
+    ///
+    /// Default: 128.
+    pub size: Option<f64>,
     /// The fill color. This can be any valid CSS color, but not a CSS custom property.
-    pub fill: String,
+    ///
+    /// Default: "black".
+    pub fill: Option<String>,
     /// The background color. This can be any valid CSS color or `transparent`. It cannot be a CSS custom property.
-    pub background: String,
+    ///
+    /// Default: "white".
+    pub background: Option<String>,
     /// The edge radius of each module. Must be between 0 and 0.5.
-    pub radius: f64,
+    ///
+    /// Default: 0.
+    pub radius: Option<f64>,
     /// The level of error correction to use. [Learn more](https://www.qrcode.com/en/about/error_correction.html)
-    pub error_correction: SlQrCodeErrorCorrection,
+    ///
+    /// Default: "H".
+    pub error_correction: Option<SlQrCodeErrorCorrection>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlQrCode {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-qr-code")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.fill;
+        if let Some(value) = &self.fill {
             f.write_str(" fill=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.background;
+        if let Some(value) = &self.background {
             f.write_str(" background=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.radius;
+        if let Some(value) = &self.radius {
             f.write_str(" radius=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.error_correction;
+        if let Some(value) = &self.error_correction {
             f.write_str(" error-correction=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</sl-qr-code>")
     }
@@ -6718,50 +11195,117 @@ impl SlQrCodePart {
         }
     }
 }
+impl SlQrCodePart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The radio button's size. When used inside a radio group, the size will be determined by the radio group's size so
 /// this attribute can typically be omitted.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlRadioButtonSize {
     #[default]
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlRadioButtonSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Radios buttons allow the user to select a single option from a group using a button-like control.
+///
+///
+///
+/// # Slots
+///
+/// - default: The radio button's label.
+/// - `prefix`: A presentational prefix icon or similar element.
+/// - `suffix`: A presentational suffix icon or similar element.
+///
+/// # Events
+///
+/// - `sl-blur`: Emitted when the button loses focus.
+/// - `sl-focus`: Emitted when the button gains focus.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `button`: The internal `<button>` element.
+/// - `button--checked`: The internal button element when the radio button is checked.
+/// - `prefix`: The container that wraps the prefix.
+/// - `label`: The container that wraps the radio button's label.
+/// - `suffix`: The container that wraps the suffix.
+///
+/// # Methods
+///
+/// - `handleDisabledChange`
+/// - `focus`: Sets focus on the radio button.
+/// - `blur`: Removes focus from the radio button.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlRadioButton {
     /// The radio's value. When selected, the radio group will receive this value.
-    pub value: String,
+    pub value: Option<String>,
     /// Disables the radio button.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// The radio button's size. When used inside a radio group, the size will be determined by the radio group's size so
     /// this attribute can typically be omitted.
-    pub size: SlRadioButtonSize,
+    ///
+    /// Default: "medium".
+    pub size: Option<SlRadioButtonSize>,
     /// Draws a pill-style radio button with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
-    pub children: String,
+    pub children: Html,
     /// A presentational prefix icon or similar element.
     /// Markup that already carries slot="prefix".
-    pub prefix: Option<String>,
+    pub prefix: Option<Html>,
     /// A presentational suffix icon or similar element.
     /// Markup that already carries slot="suffix".
-    pub suffix: Option<String>,
+    pub suffix: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlRadioButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-radio-button")?;
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -6769,8 +11313,7 @@ impl core::fmt::Display for SlRadioButton {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -6778,13 +11321,36 @@ impl core::fmt::Display for SlRadioButton {
         if self.pill {
             f.write_str(" pill")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.prefix {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.suffix {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-radio-button>")
     }
@@ -6872,87 +11438,162 @@ impl SlRadioButtonPart {
         }
     }
 }
+impl SlRadioButtonPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The radio group's size. This size will be applied to all child radios and radio buttons.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlRadioGroupSize {
     #[default]
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlRadioGroupSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Radio groups are used to group multiple [radios](/components/radio) or [radio buttons](/components/radio-button) so they function as a single form control.
+///
+///
+///
+/// # Slots
+///
+/// - default: The default slot where `<sl-radio>` or `<sl-radio-button>` elements are placed.
+/// - `label`: The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
+/// - `help-text`: Text that describes how to use the radio group. Alternatively, you can use the `help-text` attribute.
+///
+/// # Events
+///
+/// - `sl-change`: Emitted when the radio group's selected value changes.
+/// - `sl-input`: Emitted when the radio group receives user input.
+/// - `sl-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS parts
+///
+/// - `form-control`: The form control that wraps the label, input, and help text.
+/// - `form-control-label`: The label's wrapper.
+/// - `form-control-input`: The input's wrapper.
+/// - `form-control-help-text`: The help text's wrapper.
+/// - `button-group`: The button group that wraps radio buttons.
+/// - `button-group__base`: The button group's `base` part.
+///
+/// # Methods
+///
+/// - `handleSizeChange`
+/// - `handleValueChange`
+/// - `checkValidity`: Checks for validity but does not show a validation message. Returns `true` when valid and `false` when invalid.
+/// - `getForm`: Gets the associated form, if one exists.
+/// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
+/// - `setCustomValidity`: Sets a custom validation message. Pass an empty string to restore validity.
+/// - `focus`: Sets focus on the radio-group.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlRadioGroup {
     /// The radio group's label. Required for proper accessibility. If you need to display HTML, use the `label` slot
     /// instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The radio groups's help text. If you need to display HTML, use the `help-text` slot instead.
-    pub help_text: String,
+    ///
+    /// Default: "".
+    pub help_text: Option<String>,
     /// The name of the radio group, submitted as a name/value pair with form data.
-    pub name: String,
+    ///
+    /// Default: "option".
+    pub name: Option<String>,
     /// The current value of the radio group, submitted as a name/value pair with form data.
-    pub value: String,
+    ///
+    /// Default: "".
+    pub value: Option<String>,
     /// The radio group's size. This size will be applied to all child radios and radio buttons.
-    pub size: SlRadioGroupSize,
+    ///
+    /// Default: "medium".
+    pub size: Option<SlRadioGroupSize>,
     /// By default, form controls are associated with the nearest containing `<form>` element. This attribute allows you
     /// to place the form control outside of a form and associate it with the form that has this `id`. The form must be in
     /// the same document or shadow root for this to work.
-    pub form: String,
+    ///
+    /// Default: "".
+    pub form: Option<String>,
     /// Ensures a child radio is checked before allowing the containing form to submit.
+    ///
+    /// Default: false.
     pub required: bool,
-    pub children: String,
+    pub children: Html,
     /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Text that describes how to use the radio group. Alternatively, you can use the `help-text` attribute.
     /// Markup that already carries slot="help-text".
-    pub help_text_slot: Option<String>,
+    pub help_text_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlRadioGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-radio-group")?;
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.help_text;
+        if let Some(value) = &self.help_text {
             f.write_str(" help-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.form;
+        if let Some(value) = &self.form {
             f.write_str(" form=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -6960,13 +11601,36 @@ impl core::fmt::Display for SlRadioGroup {
         if self.required {
             f.write_str(" required")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.help_text_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-radio-group>")
     }
@@ -7069,86 +11733,182 @@ impl SlRadioGroupPart {
         }
     }
 }
+impl SlRadioGroupPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The preferred placement of the range's tooltip.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlRangeTooltip {
     #[default]
     Top,
     Bottom,
     None,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlRangeTooltip {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::Bottom => "bottom",
             Self::None => "none",
+            Self::Other(value) => value,
         }
     }
 }
+/// Ranges allow the user to select a single value within a given range using a slider.
+///
+///
+///
+/// # Slots
+///
+/// - `label`: The range's label. Alternatively, you can use the `label` attribute.
+/// - `help-text`: Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+///
+/// # Events
+///
+/// - `sl-blur`: Emitted when the control loses focus.
+/// - `sl-change`: Emitted when an alteration to the control's value is committed by the user.
+/// - `sl-focus`: Emitted when the control gains focus.
+/// - `sl-input`: Emitted when the control receives input.
+/// - `sl-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS custom properties
+///
+/// - `--thumb-size`: The size of the thumb.
+/// - `--tooltip-offset`: The vertical distance the tooltip is offset from the track.
+/// - `--track-color-active`: The color of the portion of the track that represents the current value.
+/// - `--track-color-inactive`: The of the portion of the track that represents the remaining value.
+/// - `--track-height`: The height of the track.
+/// - `--track-active-offset`: The point of origin of the active track.
+///
+/// # CSS parts
+///
+/// - `form-control`: The form control that wraps the label, input, and help text.
+/// - `form-control-label`: The label's wrapper.
+/// - `form-control-input`: The range's wrapper.
+/// - `form-control-help-text`: The help text's wrapper.
+/// - `base`: The component's base wrapper.
+/// - `input`: The internal `<input>` element.
+/// - `tooltip`: The range's tooltip.
+///
+/// # Methods
+///
+/// - `handleValueChange`
+/// - `handleDisabledChange`
+/// - `syncRange`
+/// - `focus`: Sets focus on the range.
+/// - `blur`: Removes focus from the range.
+/// - `stepUp`: Increments the value of the range by the value of the step attribute.
+/// - `stepDown`: Decrements the value of the range by the value of the step attribute.
+/// - `checkValidity`: Checks for validity but does not show a validation message. Returns `true` when valid and `false` when invalid.
+/// - `getForm`: Gets the associated form, if one exists.
+/// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
+/// - `setCustomValidity`: Sets a custom validation message. Pass an empty string to restore validity.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlRange {
-    pub title: String,
+    /// Default: "".
+    pub title: Option<String>,
     /// The name of the range, submitted as a name/value pair with form data.
-    pub name: String,
+    ///
+    /// Default: "".
+    pub name: Option<String>,
     /// The current value of the range, submitted as a name/value pair with form data.
-    pub value: f64,
+    ///
+    /// Default: 0.
+    pub value: Option<f64>,
     /// The range's label. If you need to display HTML, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The range's help text. If you need to display HTML, use the help-text slot instead.
-    pub help_text: String,
+    ///
+    /// Default: "".
+    pub help_text: Option<String>,
     /// Disables the range.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// The minimum acceptable value of the range.
-    pub min: f64,
+    ///
+    /// Default: 0.
+    pub min: Option<f64>,
     /// The maximum acceptable value of the range.
-    pub max: f64,
+    ///
+    /// Default: 100.
+    pub max: Option<f64>,
     /// The interval at which the range will increase and decrease.
-    pub step: f64,
+    ///
+    /// Default: 1.
+    pub step: Option<f64>,
     /// The preferred placement of the range's tooltip.
-    pub tooltip: SlRangeTooltip,
+    ///
+    /// Default: "top".
+    pub tooltip: Option<SlRangeTooltip>,
     /// By default, form controls are associated with the nearest containing `<form>` element. This attribute allows you
     /// to place the form control outside of a form and associate it with the form that has this `id`. The form must be in
     /// the same document or shadow root for this to work.
-    pub form: String,
+    ///
+    /// Default: "".
+    pub form: Option<String>,
     /// The range's label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
     /// Markup that already carries slot="help-text".
-    pub help_text_slot: Option<String>,
+    pub help_text_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlRange {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-range")?;
-        {
-            let value = &self.title;
+        if let Some(value) = &self.title {
             f.write_str(" title=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.help_text;
+        if let Some(value) = &self.help_text {
             f.write_str(" help-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -7156,42 +11916,56 @@ impl core::fmt::Display for SlRange {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.min;
+        if let Some(value) = &self.min {
             f.write_str(" min=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.step;
+        if let Some(value) = &self.step {
             f.write_str(" step=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.tooltip;
+        if let Some(value) = &self.tooltip {
             f.write_str(" tooltip=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.form;
+        if let Some(value) = &self.form {
             f.write_str(" form=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.help_text_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-range>")
     }
@@ -7340,6 +12114,13 @@ impl SlRangePart {
         }
     }
 }
+impl SlRangePart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlRange`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRangeCssVar {
@@ -7364,50 +12145,246 @@ impl SlRangeCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlRange`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlRangeStyle(String);
+impl SlRangeStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--thumb-size`.
+    ///
+    /// The size of the thumb.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn thumb_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--thumb-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--tooltip-offset`.
+    ///
+    /// The vertical distance the tooltip is offset from the track.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn tooltip_offset(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--tooltip-offset: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-color-active`.
+    ///
+    /// The color of the portion of the track that represents the current value.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_color_active(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-color-active: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-color-inactive`.
+    ///
+    /// The of the portion of the track that represents the remaining value.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_color_inactive(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-color-inactive: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-height`.
+    ///
+    /// The height of the track.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-active-offset`.
+    ///
+    /// The point of origin of the active track.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_active_offset(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-active-offset: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlRangeStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlRangeStyle> for Option<String> {
+    fn from(style: SlRangeStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Ratings give users a way to quickly view and provide feedback.
+///
+///
+///
+/// # Events
+///
+/// - `sl-change`: Emitted when the rating's value changes.
+/// - `sl-hover`: Emitted when the user hovers over a value. The `phase` property indicates when hovering starts, moves to a new value, or ends. The `value` property tells what the rating's value would be if the user were to commit to the hovered value.
+///
+/// # CSS custom properties
+///
+/// - `--symbol-color`: The inactive color for symbols.
+/// - `--symbol-color-active`: The active color for symbols.
+/// - `--symbol-size`: The size of symbols.
+/// - `--symbol-spacing`: The spacing to use around symbols.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+///
+/// # Methods
+///
+/// - `handleHoverValueChange`
+/// - `handleIsHoveringChange`
+/// - `focus`: Sets focus on the rating.
+/// - `blur`: Removes focus from the rating.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlRating {
     /// A label that describes the rating to assistive devices.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The current rating.
-    pub value: f64,
+    ///
+    /// Default: 0.
+    pub value: Option<f64>,
     /// The highest rating to show.
-    pub max: f64,
+    ///
+    /// Default: 5.
+    pub max: Option<f64>,
     /// The precision at which the rating will increase and decrease. For example, to allow half-star ratings, set this
     /// attribute to `0.5`.
-    pub precision: f64,
+    ///
+    /// Default: 1.
+    pub precision: Option<f64>,
     /// Makes the rating readonly.
+    ///
+    /// Default: false.
     pub readonly: bool,
     /// Disables the rating.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// A function that customizes the symbol to be rendered. The first and only argument is the rating's current value.
     /// The function should return a string containing trusted HTML of the symbol to render at the specified value. Works
     /// well with `<sl-icon>` elements.
     /// Manifest type: `(value: number) => string`.
-    pub get_symbol: String,
+    pub get_symbol: Option<String>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlRating {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-rating")?;
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.max;
+        if let Some(value) = &self.max {
             f.write_str(" max=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.precision;
+        if let Some(value) = &self.precision {
             f.write_str(" precision=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -7418,12 +12395,31 @@ impl core::fmt::Display for SlRating {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.get_symbol;
+        if let Some(value) = &self.get_symbol {
             f.write_str(" getSymbol=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</sl-rating>")
     }
@@ -7488,6 +12484,13 @@ impl SlRatingPart {
         }
     }
 }
+impl SlRatingPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRatingCssVar {
@@ -7508,75 +12511,212 @@ impl SlRatingCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlRating`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlRatingStyle(String);
+impl SlRatingStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--symbol-color`.
+    ///
+    /// The inactive color for symbols.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn symbol_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--symbol-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--symbol-color-active`.
+    ///
+    /// The active color for symbols.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn symbol_color_active(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--symbol-color-active: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--symbol-size`.
+    ///
+    /// The size of symbols.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn symbol_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--symbol-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--symbol-spacing`.
+    ///
+    /// The spacing to use around symbols.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn symbol_spacing(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--symbol-spacing: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlRatingStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlRatingStyle> for Option<String> {
+    fn from(style: SlRatingStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The formatting style to use.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlRelativeTimeFormat {
     #[default]
     Long,
     Short,
     Narrow,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlRelativeTimeFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Long => "long",
             Self::Short => "short",
             Self::Narrow => "narrow",
+            Self::Other(value) => value,
         }
     }
 }
 /// When `auto`, values such as "yesterday" and "tomorrow" will be shown when possible. When `always`, values such as
 /// "1 day ago" and "in 1 day" will be shown.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlRelativeTimeNumeric {
     #[default]
     Always,
     Auto,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlRelativeTimeNumeric {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Always => "always",
             Self::Auto => "auto",
+            Self::Other(value) => value,
         }
     }
 }
+/// Outputs a localized time phrase relative to the current date and time.
+///
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlRelativeTime {
     /// The date from which to calculate time from. If not set, the current date and time will be used. When passing a
     /// string, it's strongly recommended to use the ISO 8601 format to ensure timezones are handled correctly. To convert
     /// a date to this format in JavaScript, use [`date.toISOString()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString).
+    ///
+    /// Default: new Date().
     /// Not rendered: `Date` exists only in JS.
-    pub date: String,
+    pub date: Option<String>,
     /// The formatting style to use.
-    pub format: SlRelativeTimeFormat,
+    ///
+    /// Default: "long".
+    pub format: Option<SlRelativeTimeFormat>,
     /// When `auto`, values such as "yesterday" and "tomorrow" will be shown when possible. When `always`, values such as
     /// "1 day ago" and "in 1 day" will be shown.
-    pub numeric: SlRelativeTimeNumeric,
+    ///
+    /// Default: "auto".
+    pub numeric: Option<SlRelativeTimeNumeric>,
     /// Keep the displayed value up to date as time passes.
+    ///
+    /// Default: false.
     pub sync: bool,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlRelativeTime {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-relative-time")?;
-        {
-            let value = &self.date;
+        if let Some(value) = &self.date {
             f.write_str(" date=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.format;
+        if let Some(value) = &self.format {
             f.write_str(" format=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.numeric;
+        if let Some(value) = &self.numeric {
             f.write_str(" numeric=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -7584,15 +12724,74 @@ impl core::fmt::Display for SlRelativeTime {
         if self.sync {
             f.write_str(" sync")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</sl-relative-time>")
     }
 }
+/// The Resize Observer component offers a thin, declarative interface to the [`ResizeObserver API`](https://developer.mozilla.org/en-US/docs/Web/API/ResizeObserver).
+///
+///
+///
+/// # Slots
+///
+/// - default: One or more elements to watch for resizing.
+///
+/// # Events
+///
+/// - `sl-resize`: Emitted when the element is resized.
+///
+/// # Methods
+///
+/// - `handleDisabledChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlResizeObserver {
     /// Disables the observer.
+    ///
+    /// Default: false.
     pub disabled: bool,
-    pub children: String,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlResizeObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -7600,8 +12799,31 @@ impl core::fmt::Display for SlResizeObserver {
         if self.disabled {
             f.write_str(" disabled")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-resize-observer>")
     }
 }
@@ -7615,38 +12837,99 @@ impl SlResizeObserver {
     ];
 }
 /// Determines which effect the skeleton will use.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlSkeletonEffect {
     #[default]
     Pulse,
     Sheen,
     None,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlSkeletonEffect {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Pulse => "pulse",
             Self::Sheen => "sheen",
             Self::None => "none",
+            Self::Other(value) => value,
         }
     }
 }
+/// Skeletons are used to provide a visual representation of where content will eventually be drawn.
+///
+///
+///
+/// # CSS custom properties
+///
+/// - `--border-radius`: The skeleton's border radius.
+/// - `--color`: The color of the skeleton.
+/// - `--sheen-color`: The sheen color when the skeleton is in its loading state.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `indicator`: The skeleton's indicator which is responsible for its color and animation.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlSkeleton {
     /// Determines which effect the skeleton will use.
-    pub effect: SlSkeletonEffect,
+    ///
+    /// Default: "none".
+    pub effect: Option<SlSkeletonEffect>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlSkeleton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-skeleton")?;
-        {
-            let value = &self.effect;
+        if let Some(value) = &self.effect {
             f.write_str(" effect=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</sl-skeleton>")
     }
@@ -7701,6 +12984,13 @@ impl SlSkeletonPart {
         }
     }
 }
+impl SlSkeletonPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlSkeleton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSkeletonCssVar {
@@ -7719,135 +13009,336 @@ impl SlSkeletonCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlSkeleton`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlSkeletonStyle(String);
+impl SlSkeletonStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--border-radius`.
+    ///
+    /// The skeleton's border radius.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn border_radius(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--border-radius: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--color`.
+    ///
+    /// The color of the skeleton.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--sheen-color`.
+    ///
+    /// The sheen color when the skeleton is in its loading state.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn sheen_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--sheen-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlSkeletonStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlSkeletonStyle> for Option<String> {
+    fn from(style: SlSkeletonStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The select's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlSelectSize {
     #[default]
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlSelectSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
 /// The preferred placement of the select's menu. Note that the actual placement may vary as needed to keep the listbox
 /// inside of the viewport.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlSelectPlacement {
     #[default]
     Top,
     Bottom,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlSelectPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::Bottom => "bottom",
+            Self::Other(value) => value,
         }
     }
 }
+/// Selects allow you to choose items from a menu of predefined options.
+///
+///
+///
+/// # Slots
+///
+/// - default: The listbox options. Must be `<sl-option>` elements. You can use `<sl-divider>` to group items visually.
+/// - `label`: The input's label. Alternatively, you can use the `label` attribute.
+/// - `prefix`: Used to prepend a presentational icon or similar element to the combobox.
+/// - `suffix`: Used to append a presentational icon or similar element to the combobox.
+/// - `clear-icon`: An icon to use in lieu of the default clear icon.
+/// - `expand-icon`: The icon to show when the control is expanded and collapsed. Rotates on open and close.
+/// - `help-text`: Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+///
+/// # Events
+///
+/// - `sl-change`: Emitted when the control's value changes.
+/// - `sl-clear`: Emitted when the control's value is cleared.
+/// - `sl-input`: Emitted when the control receives input.
+/// - `sl-focus`: Emitted when the control gains focus.
+/// - `sl-blur`: Emitted when the control loses focus.
+/// - `sl-show`: Emitted when the select's menu opens.
+/// - `sl-after-show`: Emitted after the select's menu opens and all animations are complete.
+/// - `sl-hide`: Emitted when the select's menu closes.
+/// - `sl-after-hide`: Emitted after the select's menu closes and all animations are complete.
+/// - `sl-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS parts
+///
+/// - `form-control`: The form control that wraps the label, input, and help text.
+/// - `form-control-label`: The label's wrapper.
+/// - `form-control-input`: The select's wrapper.
+/// - `form-control-help-text`: The help text's wrapper.
+/// - `combobox`: The container the wraps the prefix, suffix, combobox, clear icon, and expand button.
+/// - `prefix`: The container that wraps the prefix slot.
+/// - `suffix`: The container that wraps the suffix slot.
+/// - `display-input`: The element that displays the selected option's label, an `<input>` element.
+/// - `listbox`: The listbox container where options are slotted.
+/// - `tags`: The container that houses option tags when `multiselect` is used.
+/// - `tag`: The individual tags that represent each multiselect option.
+/// - `tag__base`: The tag's base part.
+/// - `tag__content`: The tag's content part.
+/// - `tag__remove-button`: The tag's remove button.
+/// - `tag__remove-button__base`: The tag's remove button base part.
+/// - `clear-button`: The clear button.
+/// - `expand-icon`: The container that wraps the expand icon.
+///
+/// # Methods
+///
+/// - `handleDefaultSlotChange`
+/// - `handleDisabledChange`
+/// - `handleValueChange`
+/// - `handleOpenChange`
+/// - `show`: Shows the listbox.
+/// - `hide`: Hides the listbox.
+/// - `checkValidity`: Checks for validity but does not show a validation message. Returns `true` when valid and `false` when invalid.
+/// - `getForm`: Gets the associated form, if one exists.
+/// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
+/// - `setCustomValidity`: Sets a custom validation message. Pass an empty string to restore validity.
+/// - `focus`: Sets focus on the control.
+/// - `blur`: Removes focus from the control.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlSelect {
     /// The name of the select, submitted as a name/value pair with form data.
-    pub name: String,
+    ///
+    /// Default: "".
+    pub name: Option<String>,
     /// The default value of the form control. Primarily used for resetting the form control.
-    pub value: SlSelectValue,
+    ///
+    /// Default: "".
+    pub value: Option<SlSelectValue>,
     /// The select's size.
-    pub size: SlSelectSize,
+    ///
+    /// Default: "medium".
+    pub size: Option<SlSelectSize>,
     /// Placeholder text to show as a hint when the select is empty.
-    pub placeholder: String,
+    ///
+    /// Default: "".
+    pub placeholder: Option<String>,
     /// Allows more than one option to be selected.
+    ///
+    /// Default: false.
     pub multiple: bool,
     /// The maximum number of selected options to show when `multiple` is true. After the maximum, "+n" will be shown to
     /// indicate the number of additional items that are selected. Set to 0 to remove the limit.
-    pub max_options_visible: f64,
+    ///
+    /// Default: 3.
+    pub max_options_visible: Option<f64>,
     /// Disables the select control.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Adds a clear button when the select is not empty.
+    ///
+    /// Default: false.
     pub clearable: bool,
     /// Indicates whether or not the select is open. You can toggle this attribute to show and hide the menu, or you can
     /// use the `show()` and `hide()` methods and this attribute will reflect the select's open state.
+    ///
+    /// Default: false.
     pub open: bool,
     /// Enable this option to prevent the listbox from being clipped when the component is placed inside a container with
     /// `overflow: auto|scroll`. Hoisting uses a fixed positioning strategy that works in many, but not all, scenarios.
+    ///
+    /// Default: false.
     pub hoist: bool,
     /// Draws a filled select.
+    ///
+    /// Default: false.
     pub filled: bool,
     /// Draws a pill-style select with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
     /// The select's label. If you need to display HTML, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The preferred placement of the select's menu. Note that the actual placement may vary as needed to keep the listbox
     /// inside of the viewport.
-    pub placement: SlSelectPlacement,
+    ///
+    /// Default: "bottom".
+    pub placement: Option<SlSelectPlacement>,
     /// The select's help text. If you need to display HTML, use the `help-text` slot instead.
-    pub help_text: String,
+    ///
+    /// Default: "".
+    pub help_text: Option<String>,
     /// By default, form controls are associated with the nearest containing `<form>` element. This attribute allows you
     /// to place the form control outside of a form and associate it with the form that has this `id`. The form must be in
     /// the same document or shadow root for this to work.
-    pub form: String,
+    ///
+    /// Default: "".
+    pub form: Option<String>,
     /// The select's required attribute.
+    ///
+    /// Default: false.
     pub required: bool,
     /// A function that customizes the tags to be rendered when multiple=true. The first argument is the option, the second
     /// is the current tag's index.  The function should return either a Lit TemplateResult or a string containing trusted HTML of the symbol to render at
     /// the specified value.
     /// Manifest type: `(option: SlOption, index: number) => TemplateResult | string | HTMLElement`.
-    pub get_tag: String,
-    pub children: String,
+    pub get_tag: Option<String>,
+    pub children: Html,
     /// The input's label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Used to prepend a presentational icon or similar element to the combobox.
     /// Markup that already carries slot="prefix".
-    pub prefix: Option<String>,
+    pub prefix: Option<Html>,
     /// Used to append a presentational icon or similar element to the combobox.
     /// Markup that already carries slot="suffix".
-    pub suffix: Option<String>,
+    pub suffix: Option<Html>,
     /// An icon to use in lieu of the default clear icon.
     /// Markup that already carries slot="clear-icon".
-    pub clear_icon: Option<String>,
+    pub clear_icon: Option<Html>,
     /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
     /// Markup that already carries slot="expand-icon".
-    pub expand_icon: Option<String>,
+    pub expand_icon: Option<Html>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
     /// Markup that already carries slot="help-text".
-    pub help_text_slot: Option<String>,
+    pub help_text_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-select")?;
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             let out = &mut String::new();
             value.write_json(out);
             write_escaped(f, out)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -7855,8 +13346,7 @@ impl core::fmt::Display for SlSelect {
         if self.multiple {
             f.write_str(" multiple")?;
         }
-        {
-            let value = &self.max_options_visible;
+        if let Some(value) = &self.max_options_visible {
             f.write_str(" max-options-visible=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -7879,26 +13369,22 @@ impl core::fmt::Display for SlSelect {
         if self.pill {
             f.write_str(" pill")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.help_text;
+        if let Some(value) = &self.help_text {
             f.write_str(" help-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.form;
+        if let Some(value) = &self.form {
             f.write_str(" form=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -7906,31 +13392,53 @@ impl core::fmt::Display for SlSelect {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.get_tag;
+        if let Some(value) = &self.get_tag {
             f.write_str(" getTag=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.prefix {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.suffix {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.clear_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.expand_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.help_text_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-select>")
     }
@@ -8145,11 +13653,75 @@ impl SlSelectPart {
         }
     }
 }
+impl SlSelectPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
+/// Spinners are used to show the progress of an indeterminate operation.
+///
+///
+///
+/// # CSS custom properties
+///
+/// - `--track-width`: The width of the track.
+/// - `--track-color`: The color of the track.
+/// - `--indicator-color`: The color of the spinner's indicator.
+/// - `--speed`: The time it takes for the spinner to complete one animation cycle.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct SlSpinner;
+pub struct SlSpinner {
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
+}
 impl core::fmt::Display for SlSpinner {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-spinner")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         f.write_str("</sl-spinner>")
     }
@@ -8204,6 +13776,13 @@ impl SlSpinnerPart {
         }
     }
 }
+impl SlSpinnerPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlSpinner`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSpinnerCssVar {
@@ -8224,74 +13803,251 @@ impl SlSpinnerCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlSpinner`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlSpinnerStyle(String);
+impl SlSpinnerStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--track-width`.
+    ///
+    /// The width of the track.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-color`.
+    ///
+    /// The color of the track.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indicator-color`.
+    ///
+    /// The color of the spinner's indicator.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indicator_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indicator-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--speed`.
+    ///
+    /// The time it takes for the spinner to complete one animation cycle.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn speed(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--speed: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlSpinnerStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlSpinnerStyle> for Option<String> {
+    fn from(style: SlSpinnerStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The switch's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlSwitchSize {
     #[default]
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlSwitchSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Switches allow the user to toggle an option on or off.
+///
+///
+///
+/// # Slots
+///
+/// - default: The switch's label.
+/// - `help-text`: Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
+///
+/// # Events
+///
+/// - `sl-blur`: Emitted when the control loses focus.
+/// - `sl-change`: Emitted when the control's checked state changes.
+/// - `sl-input`: Emitted when the control receives input.
+/// - `sl-focus`: Emitted when the control gains focus.
+/// - `sl-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS custom properties
+///
+/// - `--width`: The width of the switch.
+/// - `--height`: The height of the switch.
+/// - `--thumb-size`: The size of the thumb.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `control`: The control that houses the switch's thumb.
+/// - `thumb`: The switch's thumb.
+/// - `label`: The switch's label.
+/// - `form-control-help-text`: The help text's wrapper.
+///
+/// # Methods
+///
+/// - `handleCheckedChange`
+/// - `handleDisabledChange`
+/// - `click`: Simulates a click on the switch.
+/// - `focus`: Sets focus on the switch.
+/// - `blur`: Removes focus from the switch.
+/// - `checkValidity`: Checks for validity but does not show a validation message. Returns `true` when valid and `false` when invalid.
+/// - `getForm`: Gets the associated form, if one exists.
+/// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
+/// - `setCustomValidity`: Sets a custom validation message. Pass an empty string to restore validity.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlSwitch {
-    pub title: String,
+    /// Default: "".
+    pub title: Option<String>,
     /// The name of the switch, submitted as a name/value pair with form data.
-    pub name: String,
+    ///
+    /// Default: "".
+    pub name: Option<String>,
     /// The current value of the switch, submitted as a name/value pair with form data.
-    pub value: String,
+    pub value: Option<String>,
     /// The switch's size.
-    pub size: SlSwitchSize,
+    ///
+    /// Default: "medium".
+    pub size: Option<SlSwitchSize>,
     /// Disables the switch.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Draws the switch in a checked state.
+    ///
+    /// Default: false.
     pub checked: bool,
     /// By default, form controls are associated with the nearest containing `<form>` element. This attribute allows you
     /// to place the form control outside of a form and associate it with the form that has this `id`. The form must be in
     /// the same document or shadow root for this to work.
-    pub form: String,
+    ///
+    /// Default: "".
+    pub form: Option<String>,
     /// Makes the switch a required field.
+    ///
+    /// Default: false.
     pub required: bool,
     /// The switch's help text. If you need to display HTML, use the `help-text` slot instead.
-    pub help_text: String,
-    pub children: String,
+    ///
+    /// Default: "".
+    pub help_text: Option<String>,
+    pub children: Html,
     /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
     /// Markup that already carries slot="help-text".
-    pub help_text_slot: Option<String>,
+    pub help_text_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlSwitch {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-switch")?;
-        {
-            let value = &self.title;
+        if let Some(value) = &self.title {
             f.write_str(" title=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -8302,8 +14058,7 @@ impl core::fmt::Display for SlSwitch {
         if self.checked {
             f.write_str(" checked")?;
         }
-        {
-            let value = &self.form;
+        if let Some(value) = &self.form {
             f.write_str(" form=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -8311,16 +14066,37 @@ impl core::fmt::Display for SlSwitch {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.help_text;
+        if let Some(value) = &self.help_text {
             f.write_str(" help-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.help_text_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-switch>")
     }
@@ -8429,6 +14205,13 @@ impl SlSwitchPart {
         }
     }
 }
+impl SlSwitchPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSwitchCssVar {
@@ -8447,35 +14230,158 @@ impl SlSwitchCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlSwitch`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlSwitchStyle(String);
+impl SlSwitchStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--width`.
+    ///
+    /// The width of the switch.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--height`.
+    ///
+    /// The height of the switch.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn height(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--height: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--thumb-size`.
+    ///
+    /// The size of the thumb.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn thumb_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--thumb-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlSwitchStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlSwitchStyle> for Option<String> {
+    fn from(style: SlSwitchStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// If no primary panel is designated, both panels will resize proportionally when the host element is resized. If a
 /// primary panel is designated, it will maintain its size and the other panel will grow or shrink as needed when the
 /// host element is resized.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlSplitPanelPrimary {
     #[default]
     Start,
     End,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlSplitPanelPrimary {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Start => "start",
             Self::End => "end",
+            Self::Other(value) => value,
         }
     }
 }
+/// Split panels display two adjacent panels, allowing the user to reposition them.
+///
+///
+///
+/// # Slots
+///
+/// - `start`: Content to place in the start panel.
+/// - `end`: Content to place in the end panel.
+/// - `divider`: The divider. Useful for slotting in a custom icon that renders as a handle.
+///
+/// # Events
+///
+/// - `sl-reposition`: Emitted when the divider's position changes.
+///
+/// # CSS custom properties
+///
+/// - `--divider-width`: The width of the visible divider.
+/// - `--divider-hit-area`: The invisible region around the divider where dragging can occur. This is usually wider than the divider to facilitate easier dragging.
+/// - `--min`: The minimum allowed size of the primary panel.
+/// - `--max`: The maximum allowed size of the primary panel.
+///
+/// # CSS parts
+///
+/// - `start`: The start panel.
+/// - `end`: The end panel.
+/// - `panel`: Targets both the start and end panels.
+/// - `divider`: The divider that separates the start and end panels.
+///
+/// # Methods
+///
+/// - `handlePositionChange`
+/// - `handlePositionInPixelsChange`
+/// - `handleVerticalChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlSplitPanel {
     /// The current position of the divider from the primary panel's edge as a percentage 0-100. Defaults to 50% of the
     /// container's initial size.
-    pub position: f64,
+    ///
+    /// Default: 50.
+    pub position: Option<f64>,
     /// The current position of the divider from the primary panel's edge in pixels.
-    pub position_in_pixels: f64,
+    pub position_in_pixels: Option<f64>,
     /// Draws the split panel in a vertical orientation with the start and end panels stacked.
+    ///
+    /// Default: false.
     pub vertical: bool,
     /// Disables resizing. Note that the position may still change as a result of resizing the host element.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// If no primary panel is designated, both panels will resize proportionally when the host element is resized. If a
     /// primary panel is designated, it will maintain its size and the other panel will grow or shrink as needed when the
@@ -8484,30 +14390,52 @@ pub struct SlSplitPanel {
     /// Either one or more space-separated values at which the divider should snap, in pixels, percentages, or repeat expressions e.g. `'100px 50% 500px' or `repeat(50%) 10px`,
     /// or a function which takes in a `SnapFunctionParams`, and returns a position to snap to, e.g. `({ pos }) => Math.round(pos / 8) * 8`.
     /// Manifest type: `string | SnapFunction`.
-    pub snap: String,
+    pub snap: Option<String>,
     /// How close the divider must be to a snap point until snapping occurs.
-    pub snap_threshold: f64,
+    ///
+    /// Default: 12.
+    pub snap_threshold: Option<f64>,
     /// Content to place in the start panel.
     /// Markup that already carries slot="start".
-    pub start: Option<String>,
+    pub start: Option<Html>,
     /// Content to place in the end panel.
     /// Markup that already carries slot="end".
-    pub end: Option<String>,
+    pub end: Option<Html>,
     /// The divider. Useful for slotting in a custom icon that renders as a handle.
     /// Markup that already carries slot="divider".
-    pub divider: Option<String>,
+    pub divider: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlSplitPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-split-panel")?;
-        {
-            let value = &self.position;
+        if let Some(value) = &self.position {
             f.write_str(" position=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.position_in_pixels;
+        if let Some(value) = &self.position_in_pixels {
             f.write_str(" position-in-pixels=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -8523,27 +14451,45 @@ impl core::fmt::Display for SlSplitPanel {
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.snap;
+        if let Some(value) = &self.snap {
             f.write_str(" snap=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.snap_threshold;
+        if let Some(value) = &self.snap_threshold {
             f.write_str(" snap-threshold=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.start {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.end {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.divider {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-split-panel>")
     }
@@ -8641,6 +14587,13 @@ impl SlSplitPanelPart {
         }
     }
 }
+impl SlSplitPanelPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSplitPanelCssVar {
@@ -8661,72 +14614,253 @@ impl SlSplitPanelCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlSplitPanel`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlSplitPanelStyle(String);
+impl SlSplitPanelStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--divider-width`.
+    ///
+    /// The width of the visible divider.
+    ///
+    /// Default: `4px`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn divider_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--divider-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--divider-hit-area`.
+    ///
+    /// The invisible region around the divider where dragging can occur. This is usually wider than the divider to facilitate easier dragging.
+    ///
+    /// Default: `12px`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn divider_hit_area(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--divider-hit-area: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--min`.
+    ///
+    /// The minimum allowed size of the primary panel.
+    ///
+    /// Default: `0`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn min(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--min: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--max`.
+    ///
+    /// The maximum allowed size of the primary panel.
+    ///
+    /// Default: `100%`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn max(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--max: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlSplitPanelStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlSplitPanelStyle> for Option<String> {
+    fn from(style: SlSplitPanelStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The placement of the tabs.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlTabGroupPlacement {
     #[default]
     Top,
     Bottom,
     Start,
     End,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlTabGroupPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::Bottom => "bottom",
             Self::Start => "start",
             Self::End => "end",
+            Self::Other(value) => value,
         }
     }
 }
 /// When set to auto, navigating tabs with the arrow keys will instantly show the corresponding tab panel. When set to
 /// manual, the tab will receive focus but will not show until the user presses spacebar or enter.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlTabGroupActivation {
     #[default]
     Auto,
     Manual,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlTabGroupActivation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Auto => "auto",
             Self::Manual => "manual",
+            Self::Other(value) => value,
         }
     }
 }
+/// Tab groups organize content into a container that shows one section at a time.
+///
+///
+///
+/// # Slots
+///
+/// - default: Used for grouping tab panels in the tab group. Must be `<sl-tab-panel>` elements.
+/// - `nav`: Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
+///
+/// # Events
+///
+/// - `sl-tab-show`: Emitted when a tab is shown.
+/// - `sl-tab-hide`: Emitted when a tab is hidden.
+///
+/// # CSS custom properties
+///
+/// - `--indicator-color`: The color of the active tab indicator.
+/// - `--track-color`: The color of the indicator's track (the line that separates tabs from panels).
+/// - `--track-width`: The width of the indicator's track (the line that separates tabs from panels).
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `nav`: The tab group's navigation container where tabs are slotted in.
+/// - `tabs`: The container that wraps the tabs.
+/// - `active-tab-indicator`: The line that highlights the currently selected tab.
+/// - `body`: The tab group's body where tab panels are slotted in.
+/// - `scroll-button`: The previous/next scroll buttons that show when tabs are scrollable, an `<sl-icon-button>`.
+/// - `scroll-button--start`: The starting scroll button.
+/// - `scroll-button--end`: The ending scroll button.
+/// - `scroll-button__base`: The scroll button's exported `base` part.
+///
+/// # Methods
+///
+/// - `updateScrollControls`
+/// - `syncIndicator`
+/// - `show`: Shows the specified tab panel.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlTabGroup {
     /// The placement of the tabs.
-    pub placement: SlTabGroupPlacement,
+    ///
+    /// Default: "top".
+    pub placement: Option<SlTabGroupPlacement>,
     /// When set to auto, navigating tabs with the arrow keys will instantly show the corresponding tab panel. When set to
     /// manual, the tab will receive focus but will not show until the user presses spacebar or enter.
-    pub activation: SlTabGroupActivation,
+    ///
+    /// Default: "auto".
+    pub activation: Option<SlTabGroupActivation>,
     /// Disables the scroll arrows that appear when tabs overflow.
+    ///
+    /// Default: false.
     pub no_scroll_controls: bool,
     /// Prevent scroll buttons from being hidden when inactive.
+    ///
+    /// Default: false.
     pub fixed_scroll_controls: bool,
-    pub children: String,
+    pub children: Html,
     /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
     /// Markup that already carries slot="nav".
-    pub nav: Option<String>,
+    pub nav: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlTabGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tab-group")?;
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.activation;
+        if let Some(value) = &self.activation {
             f.write_str(" activation=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -8737,10 +14871,33 @@ impl core::fmt::Display for SlTabGroup {
         if self.fixed_scroll_controls {
             f.write_str(" fixed-scroll-controls")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.nav {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-tab-group>")
     }
@@ -8873,6 +15030,13 @@ impl SlTabGroupPart {
         }
     }
 }
+impl SlTabGroupPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabGroupCssVar {
@@ -8891,23 +15055,154 @@ impl SlTabGroupCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlTabGroup`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlTabGroupStyle(String);
+impl SlTabGroupStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--indicator-color`.
+    ///
+    /// The color of the active tab indicator.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indicator_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indicator-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-color`.
+    ///
+    /// The color of the indicator's track (the line that separates tabs from panels).
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--track-width`.
+    ///
+    /// The width of the indicator's track (the line that separates tabs from panels).
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn track_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--track-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlTabGroupStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlTabGroupStyle> for Option<String> {
+    fn from(style: SlTabGroupStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// Tabs are used inside [tab groups](/components/tab-group) to represent and activate [tab panels](/components/tab-panel).
+///
+///
+///
+/// # Slots
+///
+/// - default: The tab's label.
+///
+/// # Events
+///
+/// - `sl-close`: Emitted when the tab is closable and the close button is activated.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `close-button`: The close button, an `<sl-icon-button>`.
+/// - `close-button__base`: The close button's exported `base` part.
+///
+/// # Methods
+///
+/// - `handleActiveChange`
+/// - `handleDisabledChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlTab {
     /// The name of the tab panel this tab is associated with. The panel must be located in the same tab group.
-    pub panel: String,
+    ///
+    /// Default: "".
+    pub panel: Option<String>,
     /// Draws the tab in an active state.
+    ///
+    /// Default: false.
     pub active: bool,
     /// Makes the tab closable and shows a close button.
+    ///
+    /// Default: false.
     pub closable: bool,
     /// Disables the tab and prevents selection.
+    ///
+    /// Default: false.
     pub disabled: bool,
-    pub children: String,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlTab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tab")?;
-        {
-            let value = &self.panel;
+        if let Some(value) = &self.panel {
             f.write_str(" panel=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -8921,8 +15216,31 @@ impl core::fmt::Display for SlTab {
         if self.disabled {
             f.write_str(" disabled")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-tab>")
     }
 }
@@ -8978,19 +15296,70 @@ impl SlTabPart {
         }
     }
 }
+impl SlTabPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
+/// Tab panels are used inside [tab groups](/components/tab-group) to display tabbed content.
+///
+///
+///
+/// # Slots
+///
+/// - default: The tab panel's content.
+///
+/// # CSS custom properties
+///
+/// - `--padding`: The tab panel's padding.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+///
+/// # Methods
+///
+/// - `handleActiveChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlTabPanel {
     /// The tab panel's name.
-    pub name: String,
+    ///
+    /// Default: "".
+    pub name: Option<String>,
     /// When true, the tab panel will be shown.
+    ///
+    /// Default: false.
     pub active: bool,
-    pub children: String,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlTabPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tab-panel")?;
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -8998,8 +15367,31 @@ impl core::fmt::Display for SlTabPanel {
         if self.active {
             f.write_str(" active")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-tab-panel>")
     }
 }
@@ -9042,6 +15434,13 @@ impl SlTabPanelPart {
         }
     }
 }
+impl SlTabPanelPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlTabPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabPanelCssVar {
@@ -9056,46 +15455,95 @@ impl SlTabPanelCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlTabPanel`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlTabPanelStyle(String);
+impl SlTabPanelStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--padding`.
+    ///
+    /// The tab panel's padding.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn padding(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--padding: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlTabPanelStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlTabPanelStyle> for Option<String> {
+    fn from(style: SlTabPanelStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The textarea's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlTextareaSize {
     #[default]
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlTextareaSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
 /// Controls how the textarea can be resized.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlTextareaResize {
     #[default]
     None,
     Vertical,
     Auto,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlTextareaResize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::None => "none",
             Self::Vertical => "vertical",
             Self::Auto => "auto",
+            Self::Other(value) => value,
         }
     }
 }
 /// Controls whether and how text input is automatically capitalized as it is entered by the user.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlTextareaAutocapitalize {
     #[default]
     Off,
@@ -9104,11 +15552,13 @@ pub enum SlTextareaAutocapitalize {
     Sentences,
     Words,
     Characters,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlTextareaAutocapitalize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Off => "off",
             Self::None => "none",
@@ -9116,11 +15566,13 @@ impl SlTextareaAutocapitalize {
             Self::Sentences => "sentences",
             Self::Words => "words",
             Self::Characters => "characters",
+            Self::Other(value) => value,
         }
     }
 }
 /// Used to customize the label or icon of the Enter key on virtual keyboards.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlTextareaEnterkeyhint {
     #[default]
     Enter,
@@ -9130,11 +15582,13 @@ pub enum SlTextareaEnterkeyhint {
     Previous,
     Search,
     Send,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlTextareaEnterkeyhint {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Enter => "enter",
             Self::Done => "done",
@@ -9143,12 +15597,14 @@ impl SlTextareaEnterkeyhint {
             Self::Previous => "previous",
             Self::Search => "search",
             Self::Send => "send",
+            Self::Other(value) => value,
         }
     }
 }
 /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
 /// keyboard on supportive devices.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlTextareaInputmode {
     #[default]
     None,
@@ -9159,11 +15615,13 @@ pub enum SlTextareaInputmode {
     Search,
     Email,
     Url,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlTextareaInputmode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::None => "none",
             Self::Text => "text",
@@ -9173,90 +15631,177 @@ impl SlTextareaInputmode {
             Self::Search => "search",
             Self::Email => "email",
             Self::Url => "url",
+            Self::Other(value) => value,
         }
     }
 }
+/// Textareas collect data from the user and allow multiple lines of text.
+///
+///
+///
+/// # Slots
+///
+/// - `label`: The textarea's label. Alternatively, you can use the `label` attribute.
+/// - `help-text`: Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+///
+/// # Events
+///
+/// - `sl-blur`: Emitted when the control loses focus.
+/// - `sl-change`: Emitted when an alteration to the control's value is committed by the user.
+/// - `sl-focus`: Emitted when the control gains focus.
+/// - `sl-input`: Emitted when the control receives input.
+/// - `sl-invalid`: Emitted when the form control has been checked for validity and its constraints aren't satisfied.
+///
+/// # CSS parts
+///
+/// - `form-control`: The form control that wraps the label, input, and help text.
+/// - `form-control-label`: The label's wrapper.
+/// - `form-control-input`: The input's wrapper.
+/// - `form-control-help-text`: The help text's wrapper.
+/// - `base`: The component's base wrapper.
+/// - `textarea`: The internal `<textarea>` control.
+///
+/// # Methods
+///
+/// - `handleDisabledChange`
+/// - `handleRowsChange`
+/// - `handleValueChange`
+/// - `focus`: Sets focus on the textarea.
+/// - `blur`: Removes focus from the textarea.
+/// - `select`: Selects all the text in the textarea.
+/// - `scrollPosition`: Gets or sets the textarea's scroll position.
+/// - `setSelectionRange`: Sets the start and end positions of the text selection (0-based).
+/// - `setRangeText`: Replaces a range of text with a new string.
+/// - `checkValidity`: Checks for validity but does not show a validation message. Returns `true` when valid and `false` when invalid.
+/// - `getForm`: Gets the associated form, if one exists.
+/// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
+/// - `setCustomValidity`: Sets a custom validation message. Pass an empty string to restore validity.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlTextarea {
-    pub title: String,
+    /// Default: "".
+    pub title: Option<String>,
     /// The name of the textarea, submitted as a name/value pair with form data.
-    pub name: String,
+    ///
+    /// Default: "".
+    pub name: Option<String>,
     /// The current value of the textarea, submitted as a name/value pair with form data.
-    pub value: String,
+    ///
+    /// Default: "".
+    pub value: Option<String>,
     /// The textarea's size.
-    pub size: SlTextareaSize,
+    ///
+    /// Default: "medium".
+    pub size: Option<SlTextareaSize>,
     /// Draws a filled textarea.
+    ///
+    /// Default: false.
     pub filled: bool,
     /// The textarea's label. If you need to display HTML, use the `label` slot instead.
-    pub label: String,
+    ///
+    /// Default: "".
+    pub label: Option<String>,
     /// The textarea's help text. If you need to display HTML, use the `help-text` slot instead.
-    pub help_text: String,
+    ///
+    /// Default: "".
+    pub help_text: Option<String>,
     /// Placeholder text to show as a hint when the input is empty.
-    pub placeholder: String,
+    ///
+    /// Default: "".
+    pub placeholder: Option<String>,
     /// The number of rows to display by default.
-    pub rows: f64,
+    ///
+    /// Default: 4.
+    pub rows: Option<f64>,
     /// Controls how the textarea can be resized.
-    pub resize: SlTextareaResize,
+    ///
+    /// Default: "vertical".
+    pub resize: Option<SlTextareaResize>,
     /// Disables the textarea.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Makes the textarea readonly.
+    ///
+    /// Default: false.
     pub readonly: bool,
     /// By default, form controls are associated with the nearest containing `<form>` element. This attribute allows you
     /// to place the form control outside of a form and associate it with the form that has this `id`. The form must be in
     /// the same document or shadow root for this to work.
-    pub form: String,
+    ///
+    /// Default: "".
+    pub form: Option<String>,
     /// Makes the textarea a required field.
+    ///
+    /// Default: false.
     pub required: bool,
     /// The minimum length of input that will be considered valid.
-    pub minlength: f64,
+    pub minlength: Option<f64>,
     /// The maximum length of input that will be considered valid.
-    pub maxlength: f64,
+    pub maxlength: Option<f64>,
     /// Controls whether and how text input is automatically capitalized as it is entered by the user.
-    pub autocapitalize: SlTextareaAutocapitalize,
+    pub autocapitalize: Option<SlTextareaAutocapitalize>,
     /// Indicates whether the browser's autocorrect feature is on or off.
-    pub autocorrect: String,
+    pub autocorrect: Option<String>,
     /// Specifies what permission the browser has to provide assistance in filling out form field values. Refer to
     /// [this page on MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/autocomplete) for available values.
-    pub autocomplete: String,
+    pub autocomplete: Option<String>,
     /// Indicates that the input should receive focus on page load.
     pub autofocus: bool,
     /// Used to customize the label or icon of the Enter key on virtual keyboards.
-    pub enterkeyhint: SlTextareaEnterkeyhint,
+    pub enterkeyhint: Option<SlTextareaEnterkeyhint>,
     /// Enables spell checking on the textarea.
+    ///
+    /// Default: true.
     pub spellcheck: bool,
     /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
     /// keyboard on supportive devices.
-    pub inputmode: SlTextareaInputmode,
+    pub inputmode: Option<SlTextareaInputmode>,
     /// The textarea's label. Alternatively, you can use the `label` attribute.
     /// Markup that already carries slot="label".
-    pub label_slot: Option<String>,
+    pub label_slot: Option<Html>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
     /// Markup that already carries slot="help-text".
-    pub help_text_slot: Option<String>,
+    pub help_text_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlTextarea {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-textarea")?;
-        {
-            let value = &self.title;
+        if let Some(value) = &self.title {
             f.write_str(" title=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.name;
+        if let Some(value) = &self.name {
             f.write_str(" name=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.value;
+        if let Some(value) = &self.value {
             f.write_str(" value=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -9264,32 +15809,27 @@ impl core::fmt::Display for SlTextarea {
         if self.filled {
             f.write_str(" filled")?;
         }
-        {
-            let value = &self.label;
+        if let Some(value) = &self.label {
             f.write_str(" label=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.help_text;
+        if let Some(value) = &self.help_text {
             f.write_str(" help-text=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placeholder;
+        if let Some(value) = &self.placeholder {
             f.write_str(" placeholder=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.rows;
+        if let Some(value) = &self.rows {
             f.write_str(" rows=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.resize;
+        if let Some(value) = &self.resize {
             f.write_str(" resize=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -9300,8 +15840,7 @@ impl core::fmt::Display for SlTextarea {
         if self.readonly {
             f.write_str(" readonly")?;
         }
-        {
-            let value = &self.form;
+        if let Some(value) = &self.form {
             f.write_str(" form=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -9309,32 +15848,27 @@ impl core::fmt::Display for SlTextarea {
         if self.required {
             f.write_str(" required")?;
         }
-        {
-            let value = &self.minlength;
+        if let Some(value) = &self.minlength {
             f.write_str(" minlength=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.maxlength;
+        if let Some(value) = &self.maxlength {
             f.write_str(" maxlength=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.autocapitalize;
+        if let Some(value) = &self.autocapitalize {
             f.write_str(" autocapitalize=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.autocorrect;
+        if let Some(value) = &self.autocorrect {
             f.write_str(" autocorrect=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.autocomplete;
+        if let Some(value) = &self.autocomplete {
             f.write_str(" autocomplete=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -9342,8 +15876,7 @@ impl core::fmt::Display for SlTextarea {
         if self.autofocus {
             f.write_str(" autofocus")?;
         }
-        {
-            let value = &self.enterkeyhint;
+        if let Some(value) = &self.enterkeyhint {
             f.write_str(" enterkeyhint=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -9351,18 +15884,36 @@ impl core::fmt::Display for SlTextarea {
         if self.spellcheck {
             f.write_str(" spellcheck")?;
         }
-        {
-            let value = &self.inputmode;
+        if let Some(value) = &self.inputmode {
             f.write_str(" inputmode=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.help_text_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-textarea>")
     }
@@ -9461,8 +16012,16 @@ impl SlTextareaPart {
         }
     }
 }
+impl SlTextareaPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The tag's theme variant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlTagVariant {
     #[default]
     Primary,
@@ -9471,11 +16030,13 @@ pub enum SlTagVariant {
     Warning,
     Danger,
     Text,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlTagVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Primary => "primary",
             Self::Success => "success",
@@ -9483,51 +16044,102 @@ impl SlTagVariant {
             Self::Warning => "warning",
             Self::Danger => "danger",
             Self::Text => "text",
+            Self::Other(value) => value,
         }
     }
 }
 /// The tag's size.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlTagSize {
     #[default]
     Small,
     Medium,
     Large,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlTagSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Other(value) => value,
         }
     }
 }
+/// Tags are used as labels to organize things or to indicate a selection.
+///
+///
+///
+/// # Slots
+///
+/// - default: The tag's content.
+///
+/// # Events
+///
+/// - `sl-remove`: Emitted when the remove button is activated.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `content`: The tag's content.
+/// - `remove-button`: The tag's remove button, an `<sl-icon-button>`.
+/// - `remove-button__base`: The remove button's exported `base` part.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlTag {
     /// The tag's theme variant.
-    pub variant: SlTagVariant,
+    ///
+    /// Default: "neutral".
+    pub variant: Option<SlTagVariant>,
     /// The tag's size.
-    pub size: SlTagSize,
+    ///
+    /// Default: "medium".
+    pub size: Option<SlTagSize>,
     /// Draws a pill-style tag with rounded edges.
+    ///
+    /// Default: false.
     pub pill: bool,
     /// Makes the tag removable and shows a remove button.
+    ///
+    /// Default: false.
     pub removable: bool,
-    pub children: String,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlTag {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tag")?;
-        {
-            let value = &self.variant;
+        if let Some(value) = &self.variant {
             f.write_str(" variant=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.size;
+        if let Some(value) = &self.size {
             f.write_str(" size=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -9538,8 +16150,31 @@ impl core::fmt::Display for SlTag {
         if self.removable {
             f.write_str(" removable")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-tag>")
     }
 }
@@ -9591,9 +16226,17 @@ impl SlTagPart {
         }
     }
 }
+impl SlTagPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// The preferred placement of the tooltip. Note that the actual placement may vary as needed to keep the tooltip
 /// inside of the viewport.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlTooltipPlacement {
     #[default]
     Top,
@@ -9608,11 +16251,13 @@ pub enum SlTooltipPlacement {
     Left,
     LeftStart,
     LeftEnd,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlTooltipPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Top => "top",
             Self::TopStart => "top-start",
@@ -9626,48 +16271,121 @@ impl SlTooltipPlacement {
             Self::Left => "left",
             Self::LeftStart => "left-start",
             Self::LeftEnd => "left-end",
+            Self::Other(value) => value,
         }
     }
 }
+/// Tooltips display additional information based on a specific action.
+///
+///
+///
+/// # Slots
+///
+/// - default: The tooltip's target element. Avoid slotting in more than one element, as subsequent ones will be ignored.
+/// - `content`: The content to render in the tooltip. Alternatively, you can use the `content` attribute.
+///
+/// # Events
+///
+/// - `sl-show`: Emitted when the tooltip begins to show.
+/// - `sl-after-show`: Emitted after the tooltip has shown and all animations are complete.
+/// - `sl-hide`: Emitted when the tooltip begins to hide.
+/// - `sl-after-hide`: Emitted after the tooltip has hidden and all animations are complete.
+///
+/// # CSS custom properties
+///
+/// - `--max-width`: The maximum width of the tooltip before its content will wrap.
+/// - `--hide-delay`: The amount of time to wait before hiding the tooltip when hovering.
+/// - `--show-delay`: The amount of time to wait before showing the tooltip when hovering.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper, an `<sl-popup>` element.
+/// - `base__popup`: The popup's exported `popup` part. Use this to target the tooltip's popup container.
+/// - `base__arrow`: The popup's exported `arrow` part. Use this to target the tooltip's arrow.
+/// - `body`: The tooltip's body where its content is rendered.
+///
+/// # Methods
+///
+/// - `handleOpenChange`
+/// - `handleOptionsChange`
+/// - `handleDisabledChange`
+/// - `show`: Shows the tooltip.
+/// - `hide`: Hides the tooltip
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlTooltip {
     /// The tooltip's content. If you need to display HTML, use the `content` slot instead.
-    pub content: String,
+    ///
+    /// Default: "".
+    pub content: Option<String>,
     /// The preferred placement of the tooltip. Note that the actual placement may vary as needed to keep the tooltip
     /// inside of the viewport.
-    pub placement: SlTooltipPlacement,
+    ///
+    /// Default: "top".
+    pub placement: Option<SlTooltipPlacement>,
     /// Disables the tooltip so it won't show when triggered.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// The distance in pixels from which to offset the tooltip away from its target.
-    pub distance: f64,
+    ///
+    /// Default: 8.
+    pub distance: Option<f64>,
     /// Indicates whether or not the tooltip is open. You can use this in lieu of the show/hide methods.
+    ///
+    /// Default: false.
     pub open: bool,
     /// The distance in pixels from which to offset the tooltip along its target.
-    pub skidding: f64,
+    ///
+    /// Default: 0.
+    pub skidding: Option<f64>,
     /// Controls how the tooltip is activated. Possible options include `click`, `hover`, `focus`, and `manual`. Multiple
     /// options can be passed by separating them with a space. When manual is used, the tooltip must be activated
     /// programmatically.
-    pub trigger: String,
+    ///
+    /// Default: "hover focus".
+    pub trigger: Option<String>,
     /// Enable this option to prevent the tooltip from being clipped when the component is placed inside a container with
     /// `overflow: auto|hidden|scroll`. Hoisting uses a fixed positioning strategy that works in many, but not all,
     /// scenarios.
+    ///
+    /// Default: false.
     pub hoist: bool,
-    pub children: String,
+    pub children: Html,
     /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
     /// Markup that already carries slot="content".
-    pub content_slot: Option<String>,
+    pub content_slot: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlTooltip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tooltip")?;
-        {
-            let value = &self.content;
+        if let Some(value) = &self.content {
             f.write_str(" content=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.placement;
+        if let Some(value) = &self.placement {
             f.write_str(" placement=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
@@ -9675,8 +16393,7 @@ impl core::fmt::Display for SlTooltip {
         if self.disabled {
             f.write_str(" disabled")?;
         }
-        {
-            let value = &self.distance;
+        if let Some(value) = &self.distance {
             f.write_str(" distance=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
@@ -9684,14 +16401,12 @@ impl core::fmt::Display for SlTooltip {
         if self.open {
             f.write_str(" open")?;
         }
-        {
-            let value = &self.skidding;
+        if let Some(value) = &self.skidding {
             f.write_str(" skidding=\"")?;
             f.write_str(&js_number(*value))?;
             f.write_str("\"")?;
         }
-        {
-            let value = &self.trigger;
+        if let Some(value) = &self.trigger {
             f.write_str(" trigger=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
@@ -9699,10 +16414,33 @@ impl core::fmt::Display for SlTooltip {
         if self.hoist {
             f.write_str(" hoist")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.content_slot {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-tooltip>")
     }
@@ -9800,6 +16538,13 @@ impl SlTooltipPart {
         }
     }
 }
+impl SlTooltipPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTooltipCssVar {
@@ -9818,55 +16563,215 @@ impl SlTooltipCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlTooltip`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlTooltipStyle(String);
+impl SlTooltipStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--max-width`.
+    ///
+    /// The maximum width of the tooltip before its content will wrap.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn max_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--max-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--hide-delay`.
+    ///
+    /// The amount of time to wait before hiding the tooltip when hovering.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn hide_delay(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--hide-delay: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--show-delay`.
+    ///
+    /// The amount of time to wait before showing the tooltip when hovering.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn show_delay(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--show-delay: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlTooltipStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlTooltipStyle> for Option<String> {
+    fn from(style: SlTooltipStyle) -> Self {
+        Some(style.0)
+    }
+}
 /// The selection behavior of the tree. Single selection allows only one node to be selected at a time. Multiple
 /// displays checkboxes and allows more than one node to be selected. Leaf allows only leaf nodes to be selected.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SlTreeSelection {
     #[default]
     Single,
     Multiple,
     Leaf,
+    /// A value this version does not know, kept verbatim.
+    Other(String),
 }
 impl SlTreeSelection {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Single => "single",
             Self::Multiple => "multiple",
             Self::Leaf => "leaf",
+            Self::Other(value) => value,
         }
     }
 }
+/// Trees allow you to display a hierarchical list of selectable [tree items](/components/tree-item). Items with children can be expanded and collapsed as desired by the user.
+///
+///
+///
+/// # Slots
+///
+/// - default: The default slot.
+/// - `expand-icon`: The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
+/// - `collapse-icon`: The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
+///
+/// # Events
+///
+/// - `sl-selection-change`: Emitted when a tree item is selected or deselected.
+///
+/// # CSS custom properties
+///
+/// - `--indent-size`: The size of the indentation for nested items.
+/// - `--indent-guide-color`: The color of the indentation line.
+/// - `--indent-guide-offset`: The amount of vertical spacing to leave between the top and bottom of the indentation line's starting position.
+/// - `--indent-guide-style`: The style of the indentation line, e.g. solid, dotted, dashed.
+/// - `--indent-guide-width`: The width of the indentation line.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+///
+/// # Methods
+///
+/// - `handleMouseDown`
+/// - `handleSelectionChange`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlTree {
     /// The selection behavior of the tree. Single selection allows only one node to be selected at a time. Multiple
     /// displays checkboxes and allows more than one node to be selected. Leaf allows only leaf nodes to be selected.
-    pub selection: SlTreeSelection,
-    pub children: String,
+    ///
+    /// Default: "single".
+    pub selection: Option<SlTreeSelection>,
+    pub children: Html,
     /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
     /// Markup that already carries slot="expand-icon".
-    pub expand_icon: Option<String>,
+    pub expand_icon: Option<Html>,
     /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
     /// Markup that already carries slot="collapse-icon".
-    pub collapse_icon: Option<String>,
+    pub collapse_icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlTree {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tree")?;
-        {
-            let value = &self.selection;
+        if let Some(value) = &self.selection {
             f.write_str(" selection=\"")?;
             write_escaped(f, value.as_str())?;
             f.write_str("\"")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.expand_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.collapse_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-tree>")
     }
@@ -9962,6 +16867,13 @@ impl SlTreePart {
         }
     }
 }
+impl SlTreePart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
 /// Names of [`SlTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTreeCssVar {
@@ -9984,23 +16896,234 @@ impl SlTreeCssVar {
         }
     }
 }
+/// CSS custom properties of [`SlTree`] for its `style` attribute, in call order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlTreeStyle(String);
+impl SlTreeStyle {
+    /// No declarations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets `--indent-size`.
+    ///
+    /// The size of the indentation for nested items.
+    ///
+    /// Default: `var(--sl-spacing-medium)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indent_size(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indent-size: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indent-guide-color`.
+    ///
+    /// The color of the indentation line.
+    ///
+    /// Default: `var(--sl-color-neutral-200)`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indent_guide_color(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indent-guide-color: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indent-guide-offset`.
+    ///
+    /// The amount of vertical spacing to leave between the top and bottom of the indentation line's starting position.
+    ///
+    /// Default: `0`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indent_guide_offset(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indent-guide-offset: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indent-guide-style`.
+    ///
+    /// The style of the indentation line, e.g. solid, dotted, dashed.
+    ///
+    /// Default: `solid`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indent_guide_style(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indent-guide-style: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+    /// Sets `--indent-guide-width`.
+    ///
+    /// The width of the indentation line.
+    ///
+    /// Default: `0`.
+    ///
+    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// cannot add declarations of its own.
+    #[must_use]
+    pub fn indent_guide_width(mut self, value: impl ::core::fmt::Display) -> Self {
+        let value = value.to_string();
+        if value.contains([';', '{', '}', '\n', '\r']) {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        self.0.push_str("--indent-guide-width: ");
+        self.0.push_str(&value);
+        self.0.push(';');
+        self
+    }
+}
+impl ::core::fmt::Display for SlTreeStyle {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<SlTreeStyle> for Option<String> {
+    fn from(style: SlTreeStyle) -> Self {
+        Some(style.0)
+    }
+}
+/// A tree item serves as a hierarchical node that lives inside a [tree](/components/tree).
+///
+///
+///
+/// # Slots
+///
+/// - default: The default slot.
+/// - `expand-icon`: The icon to show when the tree item is expanded.
+/// - `collapse-icon`: The icon to show when the tree item is collapsed.
+///
+/// # Events
+///
+/// - `sl-expand`: Emitted when the tree item expands.
+/// - `sl-after-expand`: Emitted after the tree item expands and all animations are complete.
+/// - `sl-collapse`: Emitted when the tree item collapses.
+/// - `sl-after-collapse`: Emitted after the tree item collapses and all animations are complete.
+/// - `sl-lazy-change`: Emitted when the tree item's lazy state changes.
+/// - `sl-lazy-load`: Emitted when a lazy item is selected. Use this event to asynchronously load data and append items to the tree before expanding. After appending new items, remove the `lazy` attribute to remove the loading state and update the tree.
+///
+/// # CSS parts
+///
+/// - `base`: The component's base wrapper.
+/// - `item`: The tree item's container. This element wraps everything except slotted tree item children.
+/// - `item--disabled`: Applied when the tree item is disabled.
+/// - `item--expanded`: Applied when the tree item is expanded.
+/// - `item--indeterminate`: Applied when the selection is indeterminate.
+/// - `item--selected`: Applied when the tree item is selected.
+/// - `indentation`: The tree item's indentation container.
+/// - `expand-button`: The container that wraps the tree item's expand button and spinner.
+/// - `spinner`: The spinner that shows when a lazy tree item is in the loading state.
+/// - `spinner__base`: The spinner's base part.
+/// - `label`: The tree item's label.
+/// - `children`: The container that wraps the tree item's nested children.
+/// - `checkbox`: The checkbox that shows when using multiselect.
+/// - `checkbox__base`: The checkbox's exported `base` part.
+/// - `checkbox__control`: The checkbox's exported `control` part.
+/// - `checkbox__control--checked`: The checkbox's exported `control--checked` part.
+/// - `checkbox__control--indeterminate`: The checkbox's exported `control--indeterminate` part.
+/// - `checkbox__checked-icon`: The checkbox's exported `checked-icon` part.
+/// - `checkbox__indeterminate-icon`: The checkbox's exported `indeterminate-icon` part.
+/// - `checkbox__label`: The checkbox's exported `label` part.
+///
+/// # Methods
+///
+/// - `handleLoadingChange`
+/// - `handleDisabledChange`
+/// - `handleSelectedChange`
+/// - `handleExpandedChange`
+/// - `handleExpandAnimation`
+/// - `handleLazyChange`
+/// - `getChildrenItems`: Gets all the nested tree items in this node.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlTreeItem {
     /// Expands the tree item.
+    ///
+    /// Default: false.
     pub expanded: bool,
     /// Draws the tree item in a selected state.
+    ///
+    /// Default: false.
     pub selected: bool,
     /// Disables the tree item.
+    ///
+    /// Default: false.
     pub disabled: bool,
     /// Enables lazy loading behavior.
+    ///
+    /// Default: false.
     pub lazy: bool,
-    pub children: String,
+    pub children: Html,
     /// The icon to show when the tree item is expanded.
     /// Markup that already carries slot="expand-icon".
-    pub expand_icon: Option<String>,
+    pub expand_icon: Option<Html>,
     /// The icon to show when the tree item is collapsed.
     /// Markup that already carries slot="collapse-icon".
-    pub collapse_icon: Option<String>,
+    pub collapse_icon: Option<Html>,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlTreeItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -10017,13 +17140,36 @@ impl core::fmt::Display for SlTreeItem {
         if self.lazy {
             f.write_str(" lazy")?;
         }
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         if let Some(value) = &self.expand_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.collapse_icon {
-            f.write_str(value)?;
+            core::fmt::Display::fmt(value, f)?;
         }
         f.write_str("</sl-tree-item>")
     }
@@ -10230,15 +17376,74 @@ impl SlTreeItemPart {
         }
     }
 }
+impl SlTreeItemPart {
+    /// `host::part(name)`.
+    #[must_use]
+    pub fn selector(self, host: &str) -> String {
+        format!("{host}::part({})", self.as_str())
+    }
+}
+/// The visually hidden utility makes content accessible to assistive devices without displaying it on the screen.
+///
+///
+///
+/// # Slots
+///
+/// - default: The content to be visually hidden.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlVisuallyHidden {
-    pub children: String,
+    pub children: Html,
+    /// The global `id` attribute.
+    pub id: Option<String>,
+    /// The global `class` attribute.
+    pub class: Option<String>,
+    /// The global `style` attribute.
+    pub style: Option<String>,
+    /// The global `slot` attribute.
+    pub slot: Option<String>,
+    /// The global `role` attribute.
+    pub role: Option<String>,
+    /// The global `title` attribute.
+    pub title: Option<String>,
+    /// The global `hidden` attribute.
+    pub hidden: bool,
+    /// The global `inert` attribute.
+    pub inert: bool,
+    /// `aria-*` attributes: names without the prefix.
+    pub aria: Vec<(String, String)>,
+    /// `data-*` attributes: names without the prefix.
+    pub data: Vec<(String, String)>,
+    /// Other attributes, written as given after all the rest.
+    pub extra: Vec<(String, String)>,
 }
 impl core::fmt::Display for SlVisuallyHidden {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-visually-hidden")?;
+        write_texts(
+            f,
+            &[
+                ("id", self.id.as_deref()),
+                ("class", self.class.as_deref()),
+                ("style", self.style.as_deref()),
+                ("slot", self.slot.as_deref()),
+                ("role", self.role.as_deref()),
+                ("title", self.title.as_deref()),
+            ],
+        )?;
+        if self.hidden {
+            f.write_str(" hidden")?;
+        }
+        if self.inert {
+            f.write_str(" inert")?;
+        }
+        write_pairs(f, " aria-", &self.aria)?;
+        write_pairs(f, " data-", &self.data)?;
+        write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        f.write_str(&self.children)?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-visually-hidden>")
     }
 }
@@ -11677,6 +18882,529 @@ impl SlTreeItemEvent {
         }
     }
 }
+impl SlAlert {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/alert/alert.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon-button"];
+}
+impl SlAnimatedImage {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/animated-image/animated-image.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon"];
+}
+impl SlAnimation {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/animation/animation.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlAvatar {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/avatar/avatar.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon"];
+}
+impl SlBadge {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/badge/badge.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlBreadcrumb {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/breadcrumb/breadcrumb.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon"];
+}
+impl SlButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/button/button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon", "sl-spinner"];
+}
+impl SlBreadcrumbItem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/breadcrumb-item/breadcrumb-item.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlButtonGroup {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/button-group/button-group.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlCard {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/card/card.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlCarousel {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/carousel/carousel.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon"];
+}
+impl SlCarouselItem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/carousel-item/carousel-item.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlCheckbox {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/checkbox/checkbox.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon"];
+}
+impl SlColorPicker {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/color-picker/color-picker.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[
+        "sl-button",
+        "sl-button-group",
+        "sl-dropdown",
+        "sl-input",
+        "sl-visually-hidden",
+    ];
+}
+impl SlCopyButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/copy-button/copy-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon", "sl-tooltip"];
+}
+impl SlDetails {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/details/details.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon"];
+}
+impl SlDialog {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/dialog/dialog.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon-button"];
+}
+impl SlDivider {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/divider/divider.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlDrawer {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/drawer/drawer.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon-button"];
+}
+impl SlDropdown {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/dropdown/dropdown.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-popup"];
+}
+impl SlFormatBytes {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/format-bytes/format-bytes.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlFormatDate {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/format-date/format-date.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlFormatNumber {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/format-number/format-number.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlIcon {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/icon/icon.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlInclude {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/include/include.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlIconButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/icon-button/icon-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon"];
+}
+impl SlImageComparer {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/image-comparer/image-comparer.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon"];
+}
+impl SlInput {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/input/input.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon"];
+}
+impl SlMenu {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/menu/menu.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlMenuLabel {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/menu-label/menu-label.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlMutationObserver {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/mutation-observer/mutation-observer.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlMenuItem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/menu-item/menu-item.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon", "sl-popup", "sl-spinner"];
+}
+impl SlOption {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/option/option.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon"];
+}
+impl SlPopup {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/popup/popup.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlProgressBar {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/progress-bar/progress-bar.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlProgressRing {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/progress-ring/progress-ring.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlRadio {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/radio/radio.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon"];
+}
+impl SlQrCode {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/qr-code/qr-code.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlRadioButton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/radio-button/radio-button.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlRadioGroup {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/radio-group/radio-group.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-button-group"];
+}
+impl SlRange {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/range/range.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlRating {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/rating/rating.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon"];
+}
+impl SlRelativeTime {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/relative-time/relative-time.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlResizeObserver {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/resize-observer/resize-observer.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlSkeleton {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/skeleton/skeleton.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlSelect {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/select/select.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon", "sl-popup", "sl-tag"];
+}
+impl SlSpinner {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/spinner/spinner.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlSwitch {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/switch/switch.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlSplitPanel {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/split-panel/split-panel.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlTabGroup {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tab-group/tab-group.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon-button"];
+}
+impl SlTab {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tab/tab.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon-button"];
+}
+impl SlTabPanel {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tab-panel/tab-panel.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlTextarea {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/textarea/textarea.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlTag {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tag/tag.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-icon-button"];
+}
+impl SlTooltip {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tooltip/tooltip.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-popup"];
+}
+impl SlTree {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tree/tree.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+impl SlTreeItem {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/tree-item/tree-item.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &["sl-checkbox", "sl-icon", "sl-spinner"];
+}
+impl SlVisuallyHidden {
+    /// The import specifier of the module that defines the tag.
+    pub const MODULE: &str = "components/visually-hidden/visually-hidden.js";
+    /// Tags the element renders internally, best effort: the
+    /// manifest's `dependencies` field when present.
+    pub const DEPENDENCIES: &[&str] = &[];
+}
+/// Each tag of the file, then each tag they render that the file
+/// leaves out, with its module and its dependencies.
+const SCRIPTS: &[(&str, &str, &[&str])] = &[
+    ("sl-alert", SlAlert::MODULE, SlAlert::DEPENDENCIES),
+    ("sl-animated-image", SlAnimatedImage::MODULE, SlAnimatedImage::DEPENDENCIES),
+    ("sl-animation", SlAnimation::MODULE, SlAnimation::DEPENDENCIES),
+    ("sl-avatar", SlAvatar::MODULE, SlAvatar::DEPENDENCIES),
+    ("sl-badge", SlBadge::MODULE, SlBadge::DEPENDENCIES),
+    ("sl-breadcrumb", SlBreadcrumb::MODULE, SlBreadcrumb::DEPENDENCIES),
+    ("sl-button", SlButton::MODULE, SlButton::DEPENDENCIES),
+    ("sl-breadcrumb-item", SlBreadcrumbItem::MODULE, SlBreadcrumbItem::DEPENDENCIES),
+    ("sl-button-group", SlButtonGroup::MODULE, SlButtonGroup::DEPENDENCIES),
+    ("sl-card", SlCard::MODULE, SlCard::DEPENDENCIES),
+    ("sl-carousel", SlCarousel::MODULE, SlCarousel::DEPENDENCIES),
+    ("sl-carousel-item", SlCarouselItem::MODULE, SlCarouselItem::DEPENDENCIES),
+    ("sl-checkbox", SlCheckbox::MODULE, SlCheckbox::DEPENDENCIES),
+    ("sl-color-picker", SlColorPicker::MODULE, SlColorPicker::DEPENDENCIES),
+    ("sl-copy-button", SlCopyButton::MODULE, SlCopyButton::DEPENDENCIES),
+    ("sl-details", SlDetails::MODULE, SlDetails::DEPENDENCIES),
+    ("sl-dialog", SlDialog::MODULE, SlDialog::DEPENDENCIES),
+    ("sl-divider", SlDivider::MODULE, SlDivider::DEPENDENCIES),
+    ("sl-drawer", SlDrawer::MODULE, SlDrawer::DEPENDENCIES),
+    ("sl-dropdown", SlDropdown::MODULE, SlDropdown::DEPENDENCIES),
+    ("sl-format-bytes", SlFormatBytes::MODULE, SlFormatBytes::DEPENDENCIES),
+    ("sl-format-date", SlFormatDate::MODULE, SlFormatDate::DEPENDENCIES),
+    ("sl-format-number", SlFormatNumber::MODULE, SlFormatNumber::DEPENDENCIES),
+    ("sl-icon", SlIcon::MODULE, SlIcon::DEPENDENCIES),
+    ("sl-include", SlInclude::MODULE, SlInclude::DEPENDENCIES),
+    ("sl-icon-button", SlIconButton::MODULE, SlIconButton::DEPENDENCIES),
+    ("sl-image-comparer", SlImageComparer::MODULE, SlImageComparer::DEPENDENCIES),
+    ("sl-input", SlInput::MODULE, SlInput::DEPENDENCIES),
+    ("sl-menu", SlMenu::MODULE, SlMenu::DEPENDENCIES),
+    ("sl-menu-label", SlMenuLabel::MODULE, SlMenuLabel::DEPENDENCIES),
+    (
+        "sl-mutation-observer",
+        SlMutationObserver::MODULE,
+        SlMutationObserver::DEPENDENCIES,
+    ),
+    ("sl-menu-item", SlMenuItem::MODULE, SlMenuItem::DEPENDENCIES),
+    ("sl-option", SlOption::MODULE, SlOption::DEPENDENCIES),
+    ("sl-popup", SlPopup::MODULE, SlPopup::DEPENDENCIES),
+    ("sl-progress-bar", SlProgressBar::MODULE, SlProgressBar::DEPENDENCIES),
+    ("sl-progress-ring", SlProgressRing::MODULE, SlProgressRing::DEPENDENCIES),
+    ("sl-radio", SlRadio::MODULE, SlRadio::DEPENDENCIES),
+    ("sl-qr-code", SlQrCode::MODULE, SlQrCode::DEPENDENCIES),
+    ("sl-radio-button", SlRadioButton::MODULE, SlRadioButton::DEPENDENCIES),
+    ("sl-radio-group", SlRadioGroup::MODULE, SlRadioGroup::DEPENDENCIES),
+    ("sl-range", SlRange::MODULE, SlRange::DEPENDENCIES),
+    ("sl-rating", SlRating::MODULE, SlRating::DEPENDENCIES),
+    ("sl-relative-time", SlRelativeTime::MODULE, SlRelativeTime::DEPENDENCIES),
+    ("sl-resize-observer", SlResizeObserver::MODULE, SlResizeObserver::DEPENDENCIES),
+    ("sl-skeleton", SlSkeleton::MODULE, SlSkeleton::DEPENDENCIES),
+    ("sl-select", SlSelect::MODULE, SlSelect::DEPENDENCIES),
+    ("sl-spinner", SlSpinner::MODULE, SlSpinner::DEPENDENCIES),
+    ("sl-switch", SlSwitch::MODULE, SlSwitch::DEPENDENCIES),
+    ("sl-split-panel", SlSplitPanel::MODULE, SlSplitPanel::DEPENDENCIES),
+    ("sl-tab-group", SlTabGroup::MODULE, SlTabGroup::DEPENDENCIES),
+    ("sl-tab", SlTab::MODULE, SlTab::DEPENDENCIES),
+    ("sl-tab-panel", SlTabPanel::MODULE, SlTabPanel::DEPENDENCIES),
+    ("sl-textarea", SlTextarea::MODULE, SlTextarea::DEPENDENCIES),
+    ("sl-tag", SlTag::MODULE, SlTag::DEPENDENCIES),
+    ("sl-tooltip", SlTooltip::MODULE, SlTooltip::DEPENDENCIES),
+    ("sl-tree", SlTree::MODULE, SlTree::DEPENDENCIES),
+    ("sl-tree-item", SlTreeItem::MODULE, SlTreeItem::DEPENDENCIES),
+    ("sl-visually-hidden", SlVisuallyHidden::MODULE, SlVisuallyHidden::DEPENDENCIES),
+];
+/// The modules that define `tags` and the tags they render,
+/// deduplicated, in first-use order; unknown tags are skipped.
+#[must_use]
+pub fn module_imports(tags: &[&str]) -> Vec<&'static str> {
+    let mut modules: Vec<&'static str> = Vec::new();
+    let mut queue: std::collections::VecDeque<&str> = tags.iter().copied().collect();
+    let mut seen: Vec<&str> = Vec::new();
+    while let Some(tag) = queue.pop_front() {
+        if seen.contains(&tag) {
+            continue;
+        }
+        seen.push(tag);
+        if let Some(&(_, module, dependencies)) = SCRIPTS
+            .iter()
+            .find(|(known, ..)| *known == tag)
+        {
+            if !modules.contains(&module) {
+                modules.push(module);
+            }
+            queue.extend(dependencies);
+        }
+    }
+    modules
+}
+/// One `<script type="module" src="{base}/{module}">` per module of
+/// [`module_imports`], attribute-escaped.
+#[must_use]
+pub fn script_tags(tags: &[&str], base: &str) -> String {
+    let mut html = String::new();
+    for module in module_imports(tags) {
+        html.push_str("<script type=\"module\" src=\"");
+        for c in base.chars().chain(core::iter::once('/')).chain(module.chars()) {
+            match c {
+                '&' => html.push_str("&amp;"),
+                '"' => html.push_str("&quot;"),
+                '<' => html.push_str("&lt;"),
+                '>' => html.push_str("&gt;"),
+                '\'' => html.push_str("&#39;"),
+                c => html.push(c),
+            }
+        }
+        html.push_str("\"></script>");
+    }
+    html
+}
 fn write_json_str(out: &mut String, value: &str) {
     out.push('"');
     for c in value.chars() {
@@ -11698,6 +19426,37 @@ fn write_json_str(out: &mut String, value: &str) {
     }
     out.push('"');
 }
+/// Writes ` name="value"` for each set value, the value escaped.
+fn write_texts(
+    f: &mut core::fmt::Formatter<'_>,
+    attributes: &[(&str, Option<&str>)],
+) -> core::fmt::Result {
+    for (name, value) in attributes {
+        if let Some(value) = value {
+            f.write_str(" ")?;
+            f.write_str(name)?;
+            f.write_str("=\"")?;
+            write_escaped(f, value)?;
+            f.write_str("\"")?;
+        }
+    }
+    Ok(())
+}
+/// Writes `{start}name="value"` for each pair, both escaped.
+fn write_pairs(
+    f: &mut core::fmt::Formatter<'_>,
+    start: &str,
+    pairs: &[(String, String)],
+) -> core::fmt::Result {
+    for (name, value) in pairs {
+        f.write_str(start)?;
+        write_escaped(f, name)?;
+        f.write_str("=\"")?;
+        write_escaped(f, value)?;
+        f.write_str("\"")?;
+    }
+    Ok(())
+}
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {
@@ -11705,6 +19464,7 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
             '"' => f.write_str("&quot;")?,
             '<' => f.write_str("&lt;")?,
             '>' => f.write_str("&gt;")?,
+            '\'' => f.write_str("&#39;")?,
             c => core::fmt::Write::write_char(f, c)?,
         }
     }

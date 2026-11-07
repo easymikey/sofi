@@ -6,3 +6,5 @@ type Back = Loop;
 export interface Box<T> { value: T; label?: string }
 export type Choice<T> = T | 'auto';
 export type Defaulted<T = 'on'> = T | 'auto';
+export type Nested = ('a' | 'b') | 'auto';
+export type UnionDefault<T = 'a' | 'b'> = T | 'auto';

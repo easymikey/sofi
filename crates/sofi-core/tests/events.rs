@@ -61,7 +61,8 @@ fn lists_events_and_detail_types() {
     assert_eq!(XEventsEvent::ChangeValue.as_str(), "change:value");
     assert_eq!(XEventsEvent::SlAfterShow.as_str(), "sl-after-show");
     let element = XEvents {
-        label: "a&b".to_owned(),
+        label: Some("a&b".to_owned()),
+        ..Default::default()
     };
     assert_eq!(
         element.to_string(),

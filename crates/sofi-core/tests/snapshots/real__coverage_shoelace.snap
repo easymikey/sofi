@@ -1,6 +1,5 @@
 ---
 source: crates/sofi-core/tests/real.rs
-assertion_line: 101
 expression: report
 ---
 attributes: 357

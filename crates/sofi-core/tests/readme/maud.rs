@@ -1,4 +1,5 @@
 #[expect(
+    clippy::cognitive_complexity,
     clippy::doc_markdown,
     clippy::struct_excessive_bools,
     clippy::too_many_lines,
@@ -14,8 +15,8 @@ fn ready() -> maud::Markup {
     maud::html! {
         p { "Ready?" }
         (SlButton {
-            variant: SlButtonVariant::Danger,
-            children: "Go".to_owned(),
+            variant: Some(SlButtonVariant::Danger),
+            children: maud::html! { "Go" },
             ..Default::default()
         })
     }
@@ -24,9 +25,8 @@ fn ready() -> maud::Markup {
 #[test]
 fn renders_the_markup() {
     let html = ready().into_string();
-    assert!(
-        html.starts_with(r#"<p>Ready?</p><sl-button title="" variant="danger""#),
-        "{html}"
+    assert_eq!(
+        html,
+        r#"<p>Ready?</p><sl-button variant="danger">Go</sl-button>"#
     );
-    assert!(html.ends_with(">Go</sl-button>"), "{html}");
 }

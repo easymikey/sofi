@@ -251,7 +251,7 @@ fn value(attribute: &Attribute, field: &Ident, json: &mut Json) -> TokenStream {
             quote! { #field.as_ref().map(ToString::to_string) }
         }
         Kind::Union(_) | Kind::Named { .. } => {
-            quote! { #field.map(|value| value.as_str()) }
+            quote! { #field.as_ref().map(|value| value.as_str().to_owned()) }
         }
     }
 }

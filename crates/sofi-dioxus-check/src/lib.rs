@@ -5,6 +5,8 @@
 pub mod details;
 #[path = "../../sofi-core/tests/generated/dioxus/button.rs"]
 pub mod button;
+#[path = "../../sofi-core/tests/generated/dioxus/button_acme.rs"]
+pub mod button_acme;
 #[path = "../../sofi-core/tests/generated/dioxus/shoelace.rs"]
 pub mod shoelace;
 

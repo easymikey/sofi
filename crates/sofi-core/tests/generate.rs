@@ -7,6 +7,7 @@
 #[path = "generated/button.rs"] pub mod button;
 
 use button::{
+    Html,
     SlButton,
     SlButtonSize,
     SlButtonStep,
@@ -36,18 +37,19 @@ fn checked_in_file_is_current() {
 #[test]
 fn renders_html() {
     let button = SlButton {
-        label: "Say \"hi\" & <go>".to_owned(),
-        tab_index: 2.0,
+        label: Some("Say \"hi\" & <go>".to_owned()),
+        tab_index: Some(2.0),
         disabled: true,
-        variant: SlButtonVariant::Danger,
+        variant: Some(SlButtonVariant::Danger),
         href: None,
         form: Some("f1".to_owned()),
-        r#type: SlButtonType::Submit,
+        r#type: Some(SlButtonType::Submit),
         target: Some(SlButtonTarget::String("a\"b".to_owned())),
-        size: SlButtonSize::V2_5,
-        step: SlButtonStep::Number(0.5),
-        children: "<b>Go</b>".to_owned(),
-        prefix: Some("<i slot=\"prefix\"></i>".to_owned()),
+        size: Some(SlButtonSize::V2_5),
+        step: Some(SlButtonStep::Number(0.5)),
+        children: Html::Raw("<b>Go</b>".to_owned()),
+        prefix: Some(Html::Raw("<i slot=\"prefix\"></i>".to_owned())),
+        ..Default::default()
     };
     assert_eq!(
         button.to_string(),
@@ -57,11 +59,7 @@ fn renders_html() {
          slot=\"prefix\"></i></sl-button>"
     );
     let default = SlButton::default().to_string();
-    assert_eq!(
-        default,
-        "<sl-button label=\"\" tab-index=\"0\" variant=\"primary\" \
-         type=\"button\" size=\"1\" step=\"0\"></sl-button>"
-    );
+    assert_eq!(default, "<sl-button></sl-button>");
     assert_eq!(SlButtonVariant::V2x.as_str(), "2x");
     assert_eq!(SlButtonTarget::Top.to_string(), "\"top\"");
     assert_eq!(SlButtonStep::Any.to_string(), "any");
@@ -75,4 +73,22 @@ fn renders_html() {
         SlButtonStep::Number(f64::NEG_INFINITY).to_string(),
         "-Infinity"
     );
+}
+
+#[test]
+fn escapes_children_unless_raw() {
+    let text = SlButton {
+        children: "<script>".into(),
+        prefix: Some(Html::Text("'&'".to_owned())),
+        ..Default::default()
+    };
+    assert_eq!(
+        text.to_string(),
+        "<sl-button>&lt;script&gt;&#39;&amp;&#39;</sl-button>"
+    );
+    let raw = SlButton {
+        children: Html::Raw("<b>Go</b>".to_owned()),
+        ..Default::default()
+    };
+    assert_eq!(raw.to_string(), "<sl-button><b>Go</b></sl-button>");
 }

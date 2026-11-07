@@ -1,0 +1,40 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "src/old.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "XOld",
+          "customElement": true,
+          "tagName": "x-old",
+          "deprecated": "Use x-new.",
+          "attributes": [
+            { "name": "size", "type": { "text": "'s' | 'm'" }, "deprecated": true },
+            { "name": "label", "type": { "text": "string" } }
+          ],
+          "events": [{ "name": "x-gone", "deprecated": "No longer fired." }],
+          "slots": [{ "name": "icon", "deprecated": true }],
+          "cssParts": [{ "name": "base", "deprecated": true }],
+          "cssProperties": [{ "name": "--x-old-color", "deprecated": true }],
+          "cssStates": [{ "name": "busy", "deprecated": true }]
+        },
+        {
+          "kind": "class",
+          "name": "XNew",
+          "customElement": true,
+          "tagName": "x-new",
+          "attributes": [
+            { "name": "tone", "type": { "text": "'a' | 'b'" }, "deprecated": "Use variant." },
+            { "name": "variant", "type": { "text": "'a' | 'b'" } }
+          ],
+          "events": [{ "name": "x-old-change", "deprecated": true }],
+          "slots": [{ "name": "", "deprecated": "Use the label attribute." }],
+          "cssParts": [{ "name": "base" }, { "name": "inner", "deprecated": "Use base." }]
+        }
+      ]
+    }
+  ]
+}
