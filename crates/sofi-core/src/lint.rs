@@ -320,32 +320,10 @@ fn closest<'a>(
     candidates: impl Iterator<Item = &'a String>,
 ) -> Option<String> {
     candidates
-        .map(|candidate| (distance(name, candidate), candidate))
+        .map(|candidate| (strsim::levenshtein(name, candidate), candidate))
         .filter(|(d, _)| *d <= 2)
         .min()
         .map(|(_, candidate)| candidate.clone())
-}
-
-/// Levenshtein distance.
-fn distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
-        let mut previous = row.first().copied().unwrap_or_default();
-        let mut next = vec![i + 1];
-        for (j, cb) in b.iter().enumerate() {
-            let above = row.get(j + 1).copied().unwrap_or_default();
-            let left = next.last().copied().unwrap_or_default();
-            next.push(
-                (previous + usize::from(ca != *cb))
-                    .min(above + 1)
-                    .min(left + 1),
-            );
-            previous = above;
-        }
-        row = next;
-    }
-    row.last().copied().unwrap_or_default()
 }
 
 /// An element start in markup.

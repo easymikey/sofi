@@ -11,7 +11,13 @@
           "customElement": true,
           "tagName": "x-tabs",
           "description": "Tabs with an attribute named like `Default::default`.",
-          "attributes": [{ "name": "default", "type": { "text": "string" } }]
+          "attributes": [
+            { "name": "default", "type": { "text": "string" } },
+            { "name": "new", "type": { "text": "string" } },
+            { "name": "clone", "type": { "text": "string" } },
+            { "name": "into", "type": { "text": "string" } },
+            { "name": "to-string", "type": { "text": "string" } }
+          ]
         }
       ]
     }

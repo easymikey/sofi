@@ -266,7 +266,6 @@ pub struct XA {
     pub r#async: Option<String>,
     pub r#gen: Option<String>,
     pub v1st: Option<String>,
-    pub empty: Option<String>,
     pub naive: Option<String>,
     pub children_2: Option<String>,
     pub mode: Option<XAMode>,
@@ -380,12 +379,6 @@ impl XA {
     pub fn v1st(self, v1st: impl Into<String>) -> Self {
         Self {
             v1st: Some(v1st.into()),
-            ..self
-        }
-    }
-    pub fn empty(self, empty: impl Into<String>) -> Self {
-        Self {
-            empty: Some(empty.into()),
             ..self
         }
     }
@@ -509,11 +502,6 @@ impl core::fmt::Display for XA {
         }
         if let Some(value) = &self.v1st {
             f.write_str(" 1st=\"")?;
-            write_escaped(f, value)?;
-            f.write_str("\"")?;
-        }
-        if let Some(value) = &self.empty {
-            f.write_str(" =\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
@@ -1078,31 +1066,30 @@ impl Tag {
 /// deduplicated, in first-use order.
 #[must_use]
 pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
-    fn walk(
-        queue: &[Tag],
-        seen: &[Tag],
-        modules: Vec<&'static str>,
-    ) -> Vec<&'static str> {
-        match queue.split_first() {
-            None => modules,
-            Some((tag, rest)) if seen.contains(tag) => walk(rest, seen, modules),
-            Some((tag, rest)) => {
-                let visited: Vec<Tag> = seen.iter().copied().chain([*tag]).collect();
-                let loaded = if modules.contains(&tag.module()) {
-                    modules
-                } else {
-                    modules.into_iter().chain([tag.module()]).collect()
-                };
-                let pending: Vec<Tag> = rest
-                    .iter()
-                    .chain(tag.dependencies())
-                    .copied()
-                    .collect();
-                walk(&pending, &visited, loaded)
-            }
-        }
-    }
-    walk(tags, &[], Vec::new())
+    core::iter::successors(
+            Some((tags.to_vec(), Vec::<Tag>::new(), Vec::<&'static str>::new())),
+            |(queue, seen, modules)| {
+                let (tag, rest) = queue.split_first()?;
+                Some(
+                    if seen.contains(tag) {
+                        (rest.to_vec(), seen.clone(), modules.clone())
+                    } else {
+                        let loaded = if modules.contains(&tag.module()) {
+                            modules.clone()
+                        } else {
+                            modules.iter().copied().chain([tag.module()]).collect()
+                        };
+                        (
+                            rest.iter().chain(tag.dependencies()).copied().collect(),
+                            seen.iter().copied().chain([*tag]).collect(),
+                            loaded,
+                        )
+                    },
+                )
+            },
+        )
+        .last()
+        .map_or_else(Vec::new, |(_, _, modules)| modules)
 }
 /// One `<script type="module" src="{base}/{module}">` per module of
 /// [`module_imports`], attribute-escaped.
@@ -1165,13 +1152,22 @@ fn write_texts(
     }
     Ok(())
 }
-/// Writes `{start}name="value"` for each pair, both escaped.
+/// Whether `name` can sit in markup as an attribute name: not empty, no
+/// whitespace or control character, none of `"'<>/=`.
+fn is_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name
+            .chars()
+            .any(|c| { c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c) })
+}
+/// Writes `{start}name="value"` for each pair with a valid name, both
+/// escaped.
 fn write_pairs(
     f: &mut core::fmt::Formatter<'_>,
     start: &str,
     pairs: &[(String, String)],
 ) -> core::fmt::Result {
-    for (name, value) in pairs {
+    for (name, value) in pairs.iter().filter(|(name, _)| is_name(name)) {
         f.write_str(start)?;
         write_escaped(f, name)?;
         f.write_str("=\"")?;

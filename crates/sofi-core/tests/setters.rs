@@ -11,26 +11,6 @@
 
 use button::{Html, SlButton, SlButtonVariant};
 
-const RESERVED: &str = r#"{
-  "schemaVersion": "1.0.0",
-  "modules": [{
-    "kind": "javascript-module",
-    "path": "x.js",
-    "declarations": [{
-      "kind": "class",
-      "name": "XA",
-      "customElement": true,
-      "tagName": "x-a",
-      "attributes": [
-        { "name": "new", "type": { "text": "string" } },
-        { "name": "clone", "type": { "text": "string" } },
-        { "name": "into", "type": { "text": "string" } },
-        { "name": "to-string", "type": { "text": "string" } }
-      ]
-    }]
-  }]
-}"#;
-
 #[test]
 fn setters_chain_into_markup() {
     let busy = true;
@@ -79,15 +59,15 @@ fn pair_setters_append_and_slots_set() {
 
 #[test]
 fn reserved_names_take_a_suffix() {
-    let code =
-        sofi_core::generate(RESERVED, "x.json", None).unwrap_or_else(|e| e.to_string());
-    for setter in ["new_2", "clone_2", "into_2", "to_string_2"] {
-        assert!(
-            code.contains(&format!("pub fn {setter}(")),
-            "no setter {setter} in:\n{code}"
-        );
-    }
-    assert!(code.contains("pub fn new() -> Self"), "no constructor");
+    let tabs = reserved::XTabs::new()
+        .new_2("a")
+        .clone_2("b")
+        .into_2("c")
+        .to_string_2("d");
+    assert_eq!(
+        tabs.to_string(),
+        r#"<x-tabs new="a" clone="b" into="c" to-string="d"></x-tabs>"#
+    );
 }
 
 #[test]
@@ -118,4 +98,14 @@ fn no_parts_is_the_default_content() {
 fn an_attribute_named_default_gets_a_numbered_setter() {
     let tabs = reserved::XTabs::new().default_2("a");
     assert_eq!(tabs.to_string(), r#"<x-tabs default="a"></x-tabs>"#);
+}
+
+#[test]
+fn pair_names_that_inject_attributes_are_not_written() {
+    let button = SlButton::new()
+        .data("x onfocus", "alert(1)")
+        .aria("a\"b", "c")
+        .extra("x><img", "d")
+        .data("id", "7");
+    assert_eq!(button.to_string(), r#"<sl-button data-id="7"></sl-button>"#);
 }

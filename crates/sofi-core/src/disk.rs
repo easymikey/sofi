@@ -1,9 +1,11 @@
 //! The shell: every read and write of the files sofi touches. The pure core
 //! gets text in and gives text out; see `plan.rs` for the effects this module
 //! carries out.
+#![expect(clippy::disallowed_methods, reason = "the imperative shell")]
 use std::{
     collections::{BTreeSet, HashMap},
     io::ErrorKind,
+    ops::ControlFlow,
     path::{Path, PathBuf},
 };
 
@@ -88,15 +90,34 @@ pub(crate) fn declarations(
     )
 }
 
+/// Modules by file; `None` for a file that could not be read.
+type Loaded = HashMap<PathBuf, Option<Module>>;
+
 /// `known` and the modules of `frontier` and, round by round, of the files
 /// they link to. `None` marks a file that was tried and could not be read.
 fn closure(
     resolver: &oxc_resolver::Resolver,
-    known: HashMap<PathBuf, Option<Module>>,
+    known: Loaded,
     frontier: BTreeSet<PathBuf>,
-) -> HashMap<PathBuf, Option<Module>> {
+) -> Loaded {
+    let done = std::iter::repeat(()).try_fold((known, frontier), |state, ()| {
+        round(resolver, state.0, state.1)
+    });
+    match done {
+        ControlFlow::Break(all) | ControlFlow::Continue((all, _)) => all,
+    }
+}
+
+/// One round of [`closure`]: breaks with the result once `frontier` is empty,
+/// else continues with the files the round links to. Iterative, so a long
+/// chain of imports cannot overflow the stack.
+fn round(
+    resolver: &oxc_resolver::Resolver,
+    mut known: Loaded,
+    frontier: BTreeSet<PathBuf>,
+) -> ControlFlow<Loaded, (Loaded, BTreeSet<PathBuf>)> {
     if frontier.is_empty() {
-        return known;
+        return ControlFlow::Break(known);
     }
     let round: Vec<(PathBuf, Option<Module>)> = frontier
         .into_iter()
@@ -111,12 +132,12 @@ fn closure(
         .flat_map(Module::links)
         .cloned()
         .collect();
-    let known: HashMap<_, _> = known.into_iter().chain(round).collect();
+    known.extend(round);
     let next = links
         .into_iter()
         .filter(|file| !known.contains_key(file))
         .collect();
-    closure(resolver, known, next)
+    ControlFlow::Continue((known, next))
 }
 
 /// The names `file` declares, with its specifiers resolved.
@@ -215,7 +236,10 @@ pub(crate) fn apply(effects: &[Effect]) -> Result<(), Error> {
                 source,
             })
         }
-        Effect::Keep { .. } | Effect::Warn { .. } | Effect::Features { .. } => Ok(()),
+        Effect::Input { .. }
+        | Effect::Keep { .. }
+        | Effect::Warn { .. }
+        | Effect::Features { .. } => Ok(()),
     })
 }
 

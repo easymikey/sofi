@@ -176,15 +176,6 @@ impl Plan {
         self.stage(|_| Link::Mod).resolve(Ok(root))
     }
 
-    /// Every file a run reads: the manifests, also of a placement that
-    /// failed, and the package.json and `.d.ts` files generation read. A
-    /// watcher reruns when one of them changes; the reads are the ones
-    /// `run`, `write_to` and `check` do anyway, nothing is written.
-    #[must_use]
-    pub fn inputs(&self) -> BTreeSet<PathBuf> {
-        self.stage(|_| Link::Mod).inputs()
-    }
-
     /// Checks the placements and generates every one, whatever else failed;
     /// `link` says how `mod.rs` reaches the files of a module directory, given
     /// the directory.
@@ -222,7 +213,15 @@ impl<const N: usize> From<[Plan; N]> for Plan {
 /// A record of one effect done or due.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Effect {
+    /// A file the run read: a manifest, its package.json or a `.d.ts` file,
+    /// each once. A watcher reruns when one of them changes. Reported by
+    /// every successful run; a run that fails reports only its errors.
+    Input {
+        /// The file, as given or found.
+        path: PathBuf,
+    },
     /// A file that is created or changed; by `check`, that would be.
     Write {
         /// The file, under the output root.
@@ -301,21 +300,6 @@ pub(crate) struct Staged {
 }
 
 impl Staged {
-    /// The manifests and every file generation read, each once.
-    pub(crate) fn inputs(&self) -> BTreeSet<PathBuf> {
-        self.manifests
-            .iter()
-            .map(PathBuf::as_path)
-            .chain(self.generated().flat_map(Placed::watched))
-            .map(Path::to_path_buf)
-            .collect()
-    }
-
-    /// The placements that generated.
-    pub(crate) fn generated(&self) -> impl Iterator<Item = &Placed> {
-        self.placed.iter().filter_map(|placed| placed.as_ref().ok())
-    }
-
     /// The effects that bring the target under `root` to what the placements
     /// say, or every error together: of the placements, of generation, of
     /// `root` itself, of reading the target, and a file that exists without
@@ -415,9 +399,9 @@ impl Placed {
         self.files.iter().map(|(path, _)| root.join(path))
     }
 
-    /// The files whose change makes cargo run the build script again, besides
-    /// the manifest: the package.json and the `.d.ts` files that were read.
-    pub(crate) fn watched(&self) -> impl Iterator<Item = &Path> {
+    /// The files generation read besides the manifest: the package.json and
+    /// the `.d.ts` files.
+    fn read(&self) -> impl Iterator<Item = &Path> {
         self.generated
             .parts
             .package_json
@@ -489,13 +473,21 @@ impl FromIterator<(PathBuf, String)> for OnDisk {
     }
 }
 
-/// The effects that bring the target `disk` to the state `placed` describes,
-/// placement by placement: warnings, writes of the files that differ, stale
-/// and kept files of module directories, the feature table.
+/// The effects that bring the target `disk` to the state `placed` describes:
+/// first the files read, each once, then placement by placement warnings,
+/// writes of the files that differ, stale and kept files of module
+/// directories, the feature table.
 pub(crate) fn effects(root: &Path, placed: &[Placed], disk: &OnDisk) -> Vec<Effect> {
-    placed
+    let inputs: BTreeSet<&Path> = placed
         .iter()
-        .flat_map(|placed| placed.effects(root, disk))
+        .flat_map(|placed| once(placed.manifest.as_path()).chain(placed.read()))
+        .collect();
+    inputs
+        .into_iter()
+        .map(|path| Effect::Input {
+            path: path.to_path_buf(),
+        })
+        .chain(placed.iter().flat_map(|placed| placed.effects(root, disk)))
         .collect()
 }
 

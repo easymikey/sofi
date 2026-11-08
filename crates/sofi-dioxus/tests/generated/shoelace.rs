@@ -22228,13 +22228,22 @@ fn write_texts(
     }
     Ok(())
 }
-/// Writes `{start}name="value"` for each pair, both escaped.
+/// Whether `name` can sit in markup as an attribute name: not empty, no
+/// whitespace or control character, none of `"'<>/=`.
+fn is_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name
+            .chars()
+            .any(|c| { c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c) })
+}
+/// Writes `{start}name="value"` for each pair with a valid name, both
+/// escaped.
 fn write_pairs(
     f: &mut core::fmt::Formatter<'_>,
     start: &str,
     pairs: &[(String, String)],
 ) -> core::fmt::Result {
-    for (name, value) in pairs {
+    for (name, value) in pairs.iter().filter(|(name, _)| is_name(name)) {
         f.write_str(start)?;
         write_escaped(f, name)?;
         f.write_str("=\"")?;

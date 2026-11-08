@@ -1,5 +1,6 @@
 //! The leptos backend: checked-in files are current. `just check-leptos`
 //! compiles them against `leptos`.
+#![expect(clippy::disallowed_methods, reason = "the test sets up files on disk")]
 
 mod common;
 
@@ -41,6 +42,14 @@ fn checked_in_renamed_file_is_current() {
     );
 }
 
+/// Fixture name (in `tests/fixtures`), checked-in backend file.
+#[rstest]
+#[case::clash("clash", include_str!("generated/clash.rs"))]
+#[case::raw("raw", include_str!("generated/raw.rs"))]
+fn checked_in_own_file_is_current(#[case] name: &str, #[case] checked_in: &str) {
+    assert!(code(name) == checked_in, "stale generated file for {name}");
+}
+
 /// This crate's fixture `name` (without `.json`).
 fn fixture(name: &str) -> Elements {
     Elements::new(format!("tests/fixtures/{name}.json"))
@@ -51,19 +60,24 @@ fn code(name: &str) -> String {
     common::code(&fixture(name))
 }
 
+/// The message of an unsupported tag, else why the tag did not parse.
+fn unsupported_tag_message() -> Result<String, String> {
+    let tag = "x-0b2".parse().map_err(|error| format!("{error:?}"))?;
+    Ok(Diagnostic::Unsupported {
+        backend: <Leptos as Backend>::NAME,
+        tag,
+        what: Unsupported::Tag,
+    }
+    .to_string())
+}
+
 #[test]
-#[expect(
-    clippy::unwrap_used,
-    reason = "a failed setup step should fail the test"
-)]
 fn names_itself_leptos() {
     assert_eq!(<Leptos as Backend>::NAME, "leptos");
-    let diagnostic = Diagnostic::Unsupported {
-        backend: <Leptos as Backend>::NAME,
-        tag: "x-\"c".parse().unwrap(),
-        what: Unsupported::Tag,
-    };
-    assert!(diagnostic.to_string().contains("Leptos"), "{diagnostic}");
+    assert_eq!(
+        unsupported_tag_message(),
+        Ok("<x-0b2> is not a valid Leptos tag, no component markup".to_owned())
+    );
 }
 
 #[test]
@@ -83,9 +97,10 @@ fn components(text: &str) -> Option<&str> {
     Some(inside)
 }
 
-/// Whether the `components` of the shoelace modules layout are the ones of the
-/// one-file module, with their `view!` bodies on many lines, else why not.
-fn modules_keep_bodies() -> Result<(), String> {
+/// The `components` of the one-file module and of the modules layout
+/// `mod.rs` of shoelace, else why not.
+fn one_file_and_modules_components() -> Result<(Option<String>, Option<String>), String>
+{
     let manifest = format!(
         "{}/../sofi-core/tests/fixtures/shoelace-2.20.1.json",
         env!("CARGO_MANIFEST_DIR")
@@ -98,32 +113,29 @@ fn modules_keep_bodies() -> Result<(), String> {
     let effects = Plan::modules("elements", Elements::new(&manifest))
         .check(&root)
         .map_err(|errors| errors.to_string())?;
-    let mod_rs = effects
-        .into_iter()
-        .find_map(|effect| match effect {
-            Effect::Write { path, new, .. } if path.ends_with("elements/mod.rs") => {
-                Some(new)
-            }
-            Effect::Write { .. }
-            | Effect::Remove { .. }
-            | Effect::Keep { .. }
-            | Effect::Warn { .. }
-            | Effect::Features { .. } => None,
-        })
-        .ok_or("no mod.rs")?;
-    let block = components(&mod_rs).ok_or("no components in mod.rs")?;
-    if !one.contains(block) {
-        return Err("the components of mod.rs differ from the one-file ones".to_owned());
-    }
-    block
-        .contains("view! {\n            <sl-button\n")
-        .then_some(())
-        .ok_or_else(|| "the view! bodies are not formatted".to_owned())
+    let mod_rs = effects.into_iter().find(|effect| {
+        matches!(effect, Effect::Write { path, .. } if path.ends_with("elements/mod.rs"))
+    });
+    let Some(Effect::Write { new, .. }) = mod_rs else {
+        return Err("no write of elements/mod.rs".to_owned());
+    };
+    Ok((
+        components(&one).map(str::to_owned),
+        components(&new).map(str::to_owned),
+    ))
 }
 
+/// Both layouts have the components of the checked-in `shoelace_split`, with
+/// their `view!` bodies on many lines.
 #[test]
 fn modules_layout_keeps_formatted_view_bodies() {
-    assert_eq!(modules_keep_bodies(), Ok(()));
+    let checked_in =
+        components(include_str!("generated/shoelace_split/mod.rs")).map(str::to_owned);
+    assert!(checked_in.is_some());
+    assert_eq!(
+        one_file_and_modules_components(),
+        Ok((checked_in.clone(), checked_in))
+    );
 }
 
 #[test]
@@ -159,27 +171,54 @@ fn reports_skipped_names_and_invalid_tags() {
     assert_eq!(
         messages,
         Ok(vec![
-            "<x-a> foo.bar is not a leptos markup name, no prop".to_owned(),
-            "<x-\"c> is not a valid Leptos tag, no component markup".to_owned(),
+            "<x-a> \"foo.bar\" is not a leptos markup name, no prop".to_owned(),
+            "<x-0b2> is not a valid Leptos tag, no component markup".to_owned(),
         ])
     );
 }
 
 #[test]
-fn reserved_names_do_not_clash() {
-    let code = code("clash");
-    assert!(!code.contains("pub struct XAProps {"), "{code}");
-}
-
-#[test]
-fn passes_raw_values() {
-    let code = code("raw");
-    assert!(!code.contains("a&amp;"), "{code}");
+fn tags_that_splice_code_are_invalid_and_get_no_component() {
+    let generated = fixture("injected-tag")
+        .generate()
+        .map_err(|errors| errors.to_string());
+    let invalid = |tag: &str| Diagnostic::InvalidTag {
+        tag: tag.to_owned(),
+        module: "x.js".to_owned(),
+    };
+    assert_eq!(
+        generated
+            .as_ref()
+            .map(|generated| generated.diagnostics.clone()),
+        Ok(vec![
+            invalid("x-{include_str!(\"/etc/passwd\")}"),
+            invalid("x-a!env!(\"home\")"),
+        ])
+    );
+    let code = generated.map(|generated| generated.to_string());
+    assert!(
+        code.as_ref()
+            .is_ok_and(|code| !code.contains("include_str") && !code.contains("env!")),
+        "{code:?}"
+    );
 }
 
 #[test]
 fn element_structs_have_no_setters() {
     let button = include_str!("generated/button.rs");
-    assert!(!button.contains("pub fn new"), "{button}");
-    assert!(!button.contains("__sofi_globals"), "{button}");
+    let public_fns = button
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| line.starts_with("pub fn "))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        public_fns,
+        [
+            "pub fn as_str(&self) -> &str {",
+            "pub fn as_str(&self) -> &str {",
+            "pub fn as_str(&self) -> &str {",
+            "pub fn SlButton(",
+        ]
+    );
+    assert_eq!(button.matches("__sofi_").count(), 0);
 }

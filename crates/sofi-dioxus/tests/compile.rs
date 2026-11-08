@@ -18,6 +18,14 @@ pub mod button;
 pub mod button_acme;
 #[expect(
     missing_docs,
+    clippy::allow_attributes,
+    clippy::same_name_method,
+    reason = "generated code is not yet held to the workspace lints"
+)]
+#[path = "generated/clash.rs"]
+pub mod clash;
+#[expect(
+    missing_docs,
     unused_qualifications,
     clippy::allow_attributes,
     clippy::clone_on_ref_ptr,
@@ -30,6 +38,26 @@ pub mod button_acme;
 )]
 #[path = "generated/details.rs"]
 pub mod details;
+#[expect(
+    missing_docs,
+    unused_qualifications,
+    clippy::allow_attributes,
+    clippy::let_underscore_must_use,
+    clippy::let_underscore_untyped,
+    clippy::redundant_clone,
+    clippy::same_name_method,
+    reason = "generated code is not yet held to the workspace lints"
+)]
+#[path = "generated/property.rs"]
+pub mod property;
+#[expect(
+    missing_docs,
+    clippy::allow_attributes,
+    clippy::same_name_method,
+    reason = "generated code is not yet held to the workspace lints"
+)]
+#[path = "generated/raw.rs"]
+pub mod raw;
 #[expect(
     missing_docs,
     unused_qualifications,
@@ -72,6 +100,18 @@ pub mod shoelace;
 )]
 #[path = "generated/shoelace_split/mod.rs"]
 pub mod shoelace_split;
+#[expect(
+    missing_docs,
+    unused_qualifications,
+    clippy::allow_attributes,
+    clippy::let_underscore_must_use,
+    clippy::let_underscore_untyped,
+    clippy::redundant_clone,
+    clippy::same_name_method,
+    reason = "generated code is not yet held to the workspace lints"
+)]
+#[path = "generated/slot_and_property.rs"]
+pub mod slot_and_property;
 
 /// The readme example.
 #[rustfmt::skip] // keeps the example verbatim with the readme
@@ -107,5 +147,59 @@ pub fn property_example(invalid: bool) -> Element {
 pub fn modules_example() -> Element {
     rsx! {
         shoelace_split::components::SlButton { variant: shoelace_split::SlButtonVariant::Danger, "Go" }
+    }
+}
+
+/// `x-a` has a `key` attribute and `x-a-props` the component `XAProps2`
+/// beside the `XAProps` that `#[component]` makes for `XA`.
+///
+/// # Errors
+///
+/// Never; `rsx!` builds the element.
+pub fn clash_example() -> Element {
+    rsx! {
+        clash::components::XA { key_2: "k".to_owned() }
+        clash::components::XAProps2 {}
+    }
+}
+
+/// `x-s` has a slot and a read-write property both named `trigger`: the
+/// component prop is the property, the struct field the slot.
+///
+/// # Errors
+///
+/// Never; `rsx!` builds the element.
+pub fn slot_and_property_example() -> Element {
+    rsx! {
+        slot_and_property::components::XS { trigger: "open".to_owned() }
+    }
+}
+
+#[test]
+fn a_property_named_like_a_slot_keeps_the_slot_field() {
+    let element = slot_and_property::XS {
+        trigger: Some("t".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        element.to_string(),
+        r#"<x-s><span slot="trigger" style="display:contents">t</span></x-s>"#
+    );
+}
+
+/// A literal union with characters HTML would escape.
+#[test]
+fn passes_raw_values() {
+    assert_eq!(raw::XAMode::AB.as_str(), "a&<>\"b");
+}
+
+/// `x-p` with a read-write property.
+///
+/// # Errors
+///
+/// Never; `rsx!` builds the element.
+pub fn read_write_property_example() -> Element {
+    rsx! {
+        property::components::XP { value: "v".to_owned() }
     }
 }

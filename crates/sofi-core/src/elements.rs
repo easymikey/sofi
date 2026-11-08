@@ -21,6 +21,7 @@ use crate::{
     disk,
     error::{all, both},
     ir,
+    tag::is_tag_char,
 };
 
 /// What to generate: the manifest, which elements to keep, how to rename
@@ -245,9 +246,13 @@ impl Selection {
         self.only
             .iter()
             .chain(&self.except)
-            .filter(move |glob| !tags.clone().any(|tag| glob.matches(tag)))
-            .map(|glob| Diagnostic::UnusedGlob {
+            .filter({
+                let tags = tags.clone();
+                move |glob| !tags.clone().any(|tag| glob.matches(tag))
+            })
+            .map(move |glob| Diagnostic::UnusedGlob {
                 glob: glob.text.clone(),
+                closest: glob.closest(tags.clone()),
             })
     }
 }
@@ -259,9 +264,19 @@ struct Glob {
 }
 
 impl Glob {
+    /// The tag of `tags` within edit distance 2 of the glob text without its
+    /// `*`s, the nearest first.
+    fn closest<'tag>(&self, tags: impl Iterator<Item = &'tag str>) -> Option<TagName> {
+        let text = self.text.replace('*', "");
+        tags.map(|tag| (strsim::levenshtein(&text, tag), tag))
+            .filter(|(d, _)| *d <= 2)
+            .min()
+            .and_then(|(_, tag)| tag.parse().ok())
+    }
+
     fn parse(text: &str) -> Result<Self, Error> {
         text.chars()
-            .find(|c| c.is_uppercase() || c.is_whitespace())
+            .find(|&c| c != '*' && !is_tag_char(c))
             .map(GlobProblem::Character)
             .or_else(|| text.is_empty().then_some(GlobProblem::Empty))
             .map_or_else(
@@ -571,6 +586,7 @@ mod tests {
     #[test]
     fn glob_rejects_what_no_tag_has() {
         assert!(Glob::parse("X Y").is_err());
+        assert!(Glob::parse("x-\"*").is_err());
         assert!(Glob::parse("").is_err());
         assert!(Glob::parse("*").is_ok());
     }

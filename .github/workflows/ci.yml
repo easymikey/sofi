@@ -13,7 +13,7 @@ env:
   CARGO_TERM_COLOR: always
 jobs:
   gate:
-    name: fmt, typos, clippy, nextest
+    name: fmt, typos, deny, clippy, nextest
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

@@ -199,6 +199,7 @@ fn gen_command(args: &Gen) -> ExitCode {
     loop {
         std::thread::sleep(std::time::Duration::from_millis(500));
         if mtimes(&inputs) != seen {
+            print(&report::regenerated(args.format));
             let next = run(args);
             print(&next.report);
             inputs = next.inputs;
@@ -229,7 +230,7 @@ struct Run {
     report: Report,
     /// The worst of its jobs.
     outcome: Outcome,
-    /// With `--watch`, the files the run read, or tried to.
+    /// The files the run read, or tried to.
     inputs: Vec<PathBuf>,
 }
 
@@ -325,7 +326,7 @@ fn run_job(job: &Job, flags: &Gen, view: View) -> Run {
         Mode::Check => plan.check(root),
         Mode::Write => plan.write_to(root),
     };
-    let (said, outcome) = match result {
+    let (said, outcome, read) = match result {
         Ok(effects) => {
             let editor = match view.mode {
                 Mode::Write => write_editor_data(flags, job),
@@ -347,6 +348,16 @@ fn run_job(job: &Job, flags: &Gen, view: View) -> Run {
                     (true, true) => Outcome::Drift,
                     (true, false) => Outcome::Clean,
                 },
+                effects
+                    .into_iter()
+                    .filter_map(|effect| {
+                        if let Effect::Input { path } = effect {
+                            Some(path)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect::<Vec<_>>(),
             )
         }
         Err(errors) => (
@@ -355,21 +366,20 @@ fn run_job(job: &Job, flags: &Gen, view: View) -> Run {
                 view.format,
             ),
             Outcome::Failed,
+            Vec::new(),
         ),
     };
-    // Only a watcher needs the inputs; finding them generates the job again.
+    // A run that failed read what it could not name: the manifests and their
+    // package.json are watched, so fixing them reruns it.
     Run {
         report: said,
         outcome,
-        inputs: if flags.watch {
-            job.manifests()
-                .iter()
-                .flat_map(|manifest| [manifest.clone(), sibling_package_json(manifest)])
-                .chain(plan.inputs())
-                .collect()
-        } else {
-            Vec::new()
-        },
+        inputs: job
+            .manifests()
+            .iter()
+            .flat_map(|manifest| [manifest.clone(), sibling_package_json(manifest)])
+            .chain(read)
+            .collect(),
     }
 }
 

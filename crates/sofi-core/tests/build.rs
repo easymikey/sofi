@@ -4,28 +4,13 @@
 //! `OUT_DIR` is read from the environment, which a test cannot set safely, so
 //! the build scripts below are `#[ignore]`d tests that the real tests run as
 //! child processes with `OUT_DIR` set.
-#![expect(
-    clippy::panic_in_result_fn,
-    reason = "tests assert and use `?` for setup"
-)]
-use std::{
-    error::Error,
-    path::{Path, PathBuf},
-    process::Command,
-    time::SystemTime,
-};
+#![expect(clippy::disallowed_methods, reason = "the test sets up files on disk")]
+#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
+use std::{error::Error, path::Path, process::Command, time::SystemTime};
 
 use sofi_core::{Effect, Errors, Plan, html::Elements};
 
 type Test = Result<(), Box<dyn Error>>;
-
-/// A new empty directory for `name`.
-fn scratch(name: &str) -> Result<PathBuf, std::io::Error> {
-    let dir =
-        std::env::temp_dir().join(format!("sofi-build-{}-{name}", std::process::id()));
-    drop(std::fs::remove_dir_all(&dir));
-    std::fs::create_dir_all(&dir).map(|()| dir)
-}
 
 /// What the child printed, and whether it succeeded.
 struct Ran {
@@ -54,25 +39,32 @@ fn run(out: &Path, build_script: &str) -> Result<Ran, Box<dyn Error>> {
     })
 }
 
-/// The paths of the `Write` effects.
-fn written(effects: &[Effect]) -> Vec<&Path> {
-    effects
-        .iter()
-        .filter_map(|effect| match effect {
-            Effect::Write { path, .. } => Some(path.as_path()),
-            Effect::Remove { .. }
-            | Effect::Keep { .. }
-            | Effect::Warn { .. }
-            | Effect::Features { .. } => None,
-        })
-        .collect()
+/// The path of a `Write` effect.
+fn write_path(effect: &Effect) -> Option<&Path> {
+    let Effect::Write { path, .. } = effect else {
+        return None;
+    };
+    Some(path.as_path())
 }
 
-/// `effects` without the warnings.
+/// The table of a `Features` effect.
+fn features_table(effect: Effect) -> Option<String> {
+    let Effect::Features { table, .. } = effect else {
+        return None;
+    };
+    Some(table.to_string())
+}
+
+/// The paths of the `Write` effects.
+fn written(effects: &[Effect]) -> Vec<&Path> {
+    effects.iter().filter_map(write_path).collect()
+}
+
+/// `effects` without the warnings and the inputs.
 fn without_warnings(effects: Vec<Effect>) -> Vec<Effect> {
     effects
         .into_iter()
-        .filter(|effect| !matches!(effect, Effect::Warn { .. }))
+        .filter(|effect| !matches!(effect, Effect::Warn { .. } | Effect::Input { .. }))
         .collect()
 }
 
@@ -139,15 +131,16 @@ fn components_script() -> Result<(), Errors> {
 
 #[test]
 fn two_libraries_in_one_crate() -> Test {
-    let out = scratch("two")?;
-    let ran = run(&out, "two_libraries_script")?;
+    let tmp = tempfile::tempdir()?;
+    let out = tmp.path();
+    let ran = run(out, "two_libraries_script")?;
     assert!(ran.success, "{}", ran.output);
     assert_eq!(
         ran.cargo,
         [
             "cargo::rerun-if-changed=tests/fixtures/button.json",
             "cargo::rerun-if-changed=tests/fixtures/css.json",
-            "cargo::warning=tests/fixtures/button.json: 1 attributes and properties typed Unknown",
+            "cargo::warning=tests/fixtures/button.json: <sl-button> form typed Unknown",
         ]
     );
     assert!(
@@ -162,8 +155,9 @@ fn two_libraries_in_one_crate() -> Test {
 
 #[test]
 fn build_writes_elements_rs() -> Test {
-    let out = scratch("one")?;
-    let ran = run(&out, "build_script")?;
+    let tmp = tempfile::tempdir()?;
+    let out = tmp.path();
+    let ran = run(out, "build_script")?;
     assert!(ran.success, "{}", ran.output);
     assert!(
         ran.cargo
@@ -186,8 +180,9 @@ fn build_writes_elements_rs() -> Test {
 
 #[test]
 fn a_failed_build_still_watches_the_manifest() -> Test {
-    let out = scratch("failed")?;
-    let ran = run(&out, "failing_build_script")?;
+    let tmp = tempfile::tempdir()?;
+    let out = tmp.path();
+    let ran = run(out, "failing_build_script")?;
     assert!(!ran.success);
     assert_eq!(
         ran.cargo,
@@ -200,8 +195,9 @@ fn a_failed_build_still_watches_the_manifest() -> Test {
 
 #[test]
 fn a_rejected_plan_writes_nothing() -> Test {
-    let out = scratch("rejected")?;
-    let ran = run(&out, "rejected_plan_script")?;
+    let tmp = tempfile::tempdir()?;
+    let out = tmp.path();
+    let ran = run(out, "rejected_plan_script")?;
     assert!(!ran.success);
     assert_eq!(
         ran.cargo,
@@ -220,7 +216,7 @@ fn a_rejected_plan_writes_nothing() -> Test {
         "{}",
         ran.output
     );
-    assert!(std::fs::read_dir(&out)?.next().is_none());
+    assert!(std::fs::read_dir(out)?.next().is_none());
     Ok(())
 }
 
@@ -237,7 +233,8 @@ fn a_missing_out_dir_is_an_error() -> Test {
 
 #[test]
 fn every_bad_placement_is_reported_together() -> Test {
-    let root = scratch("placements")?;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
     let button = || Elements::new("tests/fixtures/button.json");
     let errors = Plan::from([
         Plan::file("/abs.rs", button()),
@@ -246,7 +243,7 @@ fn every_bad_placement_is_reported_together() -> Test {
         Plan::modules("lib", button()),
         Plan::file("lib/x.rs", button()),
     ])
-    .write_to(&root)
+    .write_to(root)
     .err()
     .ok_or("the plan was accepted")?;
     let text = errors.to_string();
@@ -262,13 +259,14 @@ fn every_bad_placement_is_reported_together() -> Test {
         problems.iter().all(|problem| text.contains(problem)),
         "{text}"
     );
-    assert!(std::fs::read_dir(&root)?.next().is_none());
+    assert!(std::fs::read_dir(root)?.next().is_none());
     Ok(())
 }
 
 #[test]
 fn modules_are_written_checked_and_cleaned() -> Test {
-    let root = scratch("modules")?;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
     let dir = root.join("shoelace");
     std::fs::create_dir_all(&dir)?;
     std::fs::write(
@@ -277,7 +275,7 @@ fn modules_are_written_checked_and_cleaned() -> Test {
     )?;
     std::fs::write(dir.join("mine.rs"), "fn mine() {}\n")?;
     let plan = shoelace();
-    let effects = plan.write_to(&root)?;
+    let effects = plan.write_to(root)?;
     assert!(effects.contains(&Effect::Remove {
         path: dir.join("sl_old.rs"),
         old: "// Generated by sofi from old.json. Do not edit.\n".to_owned(),
@@ -289,13 +287,13 @@ fn modules_are_written_checked_and_cleaned() -> Test {
     assert!(!dir.join("sl_old.rs").exists());
     assert!(dir.join("mine.rs").exists());
     assert_eq!(
-        without_warnings(plan.check(&root)?),
+        without_warnings(plan.check(root)?),
         [Effect::Keep {
             path: dir.join("mine.rs")
         }]
     );
     std::fs::write(dir.join("sl_button.rs"), "// Generated by sofi, changed")?;
-    let drift = without_warnings(plan.check(&root)?);
+    let drift = without_warnings(plan.check(root)?);
     assert!(matches!(
         drift.as_slice(),
         [
@@ -308,42 +306,50 @@ fn modules_are_written_checked_and_cleaned() -> Test {
 
 #[test]
 fn check_returns_what_write_to_would_and_writes_nothing() -> Test {
-    let root = scratch("law")?;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
     let plan = shoelace();
-    let due = plan.check(&root)?;
+    let due = plan.check(root)?;
     assert!(!root.join("shoelace").exists());
-    assert_eq!(plan.write_to(&root)?, due);
+    assert_eq!(plan.write_to(root)?, due);
     assert!(written(&due).iter().any(|path| path.ends_with("mod.rs")));
-    assert!(!plan.check(&root)?.iter().any(Effect::changes_disk));
+    assert!(!plan.check(root)?.iter().any(Effect::changes_disk));
     Ok(())
 }
 
 #[test]
 fn unchanged_files_keep_their_mtime() -> Test {
-    let root = scratch("mtime")?;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
     let plan = shoelace();
-    let first = plan.write_to(&root)?;
+    let first = plan.write_to(root)?;
     let files = written(&first);
-    files.iter().try_for_each(|path| {
-        std::fs::File::options()
-            .write(true)
-            .open(path)?
-            .set_modified(SystemTime::UNIX_EPOCH)
-    })?;
-    assert!(!plan.write_to(&root)?.iter().any(Effect::changes_disk));
-    files.iter().try_for_each(|path| {
-        assert_eq!(std::fs::metadata(path)?.modified()?, SystemTime::UNIX_EPOCH);
-        Ok::<_, std::io::Error>(())
-    })?;
+    assert_ne!(files.len(), 0, "the first run writes files");
+    files
+        .iter()
+        .map(|path| {
+            std::fs::File::options()
+                .write(true)
+                .open(path)?
+                .set_modified(SystemTime::UNIX_EPOCH)
+        })
+        .collect::<Result<Vec<()>, std::io::Error>>()?;
+    assert!(!plan.write_to(root)?.iter().any(Effect::changes_disk));
+    let mtimes = files
+        .iter()
+        .map(|path| Ok(std::fs::metadata(path)?.modified()?))
+        .collect::<Result<Vec<SystemTime>, Box<dyn Error>>>()?;
+    assert_eq!(mtimes, vec![SystemTime::UNIX_EPOCH; files.len()]);
     Ok(())
 }
 
 #[test]
 fn a_file_placement_is_the_display_text() -> Test {
-    let root = scratch("file")?;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
     let manifest = "tests/fixtures/button.json";
     let effects =
-        Plan::file("out/button.rs", Elements::new(manifest)).write_to(&root)?;
+        Plan::file("out/button.rs", Elements::new(manifest)).write_to(root)?;
     let text = Elements::new(manifest).generate()?.to_string();
     assert!(effects.contains(&Effect::Write {
         path: root.join("out/button.rs"),
@@ -355,22 +361,17 @@ fn a_file_placement_is_the_display_text() -> Test {
 
 #[test]
 fn features_list_each_element() -> Test {
-    let root = scratch("features")?;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
     let plan = Plan::features(
         "shoelace",
         Elements::new("tests/fixtures/shoelace-2.20.1.json")
             .only(["sl-button", "sl-badge"]),
     );
     let table = plan
-        .check(&root)?
+        .check(root)?
         .into_iter()
-        .find_map(|effect| match effect {
-            Effect::Features { table, .. } => Some(table.to_string()),
-            Effect::Write { .. }
-            | Effect::Remove { .. }
-            | Effect::Keep { .. }
-            | Effect::Warn { .. } => None,
-        })
+        .find_map(features_table)
         .ok_or("no feature table")?;
     assert!(table.starts_with("[features]\n"), "{table}");
     assert!(table.contains("\"sl-button\""), "{table}");
@@ -386,8 +387,9 @@ fn has_inner_attribute(text: &str) -> bool {
 
 #[test]
 fn a_crate_includes_the_modules_from_out_dir() -> Test {
-    let out = scratch("include")?;
-    let ran = run(&out, "components_script")?;
+    let tmp = tempfile::tempdir()?;
+    let out = tmp.path();
+    let ran = run(out, "components_script")?;
     assert!(ran.success, "{}", ran.output);
     let dir = out.join("elements");
     let link = r#"include!(concat!(env!("OUT_DIR"), "/elements/sl_button.rs"));"#;
@@ -420,9 +422,9 @@ fn a_crate_includes_the_modules_from_out_dir() -> Test {
             "feature=\"sl-badge\"",
         ])
         .arg("--out-dir")
-        .arg(&out)
+        .arg(out)
         .arg(&lib)
-        .env("OUT_DIR", &out)
+        .env("OUT_DIR", out)
         .output()?;
     assert!(
         compiled.status.success(),
@@ -434,8 +436,9 @@ fn a_crate_includes_the_modules_from_out_dir() -> Test {
 
 #[test]
 fn write_to_links_the_modules_with_mod_items() -> Test {
-    let root = scratch("beside")?;
-    shoelace().write_to(&root)?;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    shoelace().write_to(root)?;
     let mod_rs = std::fs::read_to_string(root.join("shoelace/mod.rs"))?;
     assert!(mod_rs.contains("pub mod sl_button;"), "{mod_rs}");
     assert!(!mod_rs.contains("include!"), "{mod_rs}");
@@ -444,15 +447,16 @@ fn write_to_links_the_modules_with_mod_items() -> Test {
 
 #[test]
 fn a_hand_written_file_is_not_overwritten() -> Test {
-    let root = scratch("foreign")?;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
     std::fs::write(root.join("a.rs"), "// mine")?;
     let plan = Plan::file("a.rs", Elements::new("tests/fixtures/button.json"));
-    let errors = plan.write_to(&root).err().ok_or("write_to succeeded")?;
+    let errors = plan.write_to(root).err().ok_or("write_to succeeded")?;
     assert!(
         errors.to_string().contains("was not written by sofi"),
         "{errors}"
     );
-    assert!(plan.check(&root).is_err());
+    assert!(plan.check(root).is_err());
     assert_eq!(std::fs::read_to_string(root.join("a.rs"))?, "// mine");
     Ok(())
 }
@@ -466,7 +470,7 @@ fn each_error_names_its_manifest() -> Test {
         ),
         Plan::file("b.rs", Elements::new("tests/fixtures/css.json").only([""])),
     ])
-    .check(scratch("named")?)
+    .check(tempfile::tempdir()?.path())
     .err()
     .ok_or("the plan should fail")?;
     let text = errors.to_string();
@@ -488,7 +492,8 @@ fn each_error_names_its_manifest() -> Test {
 
 #[test]
 fn placement_generation_and_hand_written_errors_come_together() -> Test {
-    let root = scratch("together")?;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
     std::fs::write(root.join("hand.rs"), "// mine\n")?;
     let errors = Plan::from([
         Plan::file("/abs.rs", Elements::new("tests/fixtures/button.json")),
@@ -498,7 +503,7 @@ fn placement_generation_and_hand_written_errors_come_together() -> Test {
         ),
         Plan::file("hand.rs", Elements::new("tests/fixtures/css.json")),
     ])
-    .check(&root)
+    .check(root)
     .err()
     .ok_or("the plan should fail")?;
     let text = errors.to_string();

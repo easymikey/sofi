@@ -3788,6 +3788,7 @@ dependencies = [
  "sofi-dioxus",
  "sofi-leptos",
  "sofi-maud",
+ "tempfile",
  "thiserror 2.0.21",
  "toml",
 ]
@@ -3806,9 +3807,12 @@ dependencies = [
  "prettyplease 0.2.37",
  "proc-macro2",
  "quote",
+ "rstest",
  "serde",
  "serde_json",
+ "strsim",
  "syn 2.0.119",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

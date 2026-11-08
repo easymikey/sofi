@@ -1,7 +1,8 @@
+#![expect(clippy::disallowed_methods, reason = "the test sets up files on disk")]
 #![expect(
     missing_docs,
-    clippy::panic,
-    reason = "the included generated module carries only upstream docs; a failed setup should fail the test"
+    clippy::panic_in_result_fn,
+    reason = "the included generated module carries only upstream docs; assertions are how a test fails"
 )]
 //! Split output: `mod.rs` plus a file per element, optionally behind features.
 
@@ -20,17 +21,18 @@
 pub mod shoelace_split;
 
 /// What a dry run of `plan` into a fresh directory would do.
-fn effects(plan: &sofi_maud::Plan) -> Vec<sofi_core::Effect> {
+fn effects(
+    plan: &sofi_maud::Plan,
+) -> Result<Vec<sofi_core::Effect>, sofi_core::Errors> {
     let root =
         std::env::temp_dir().join(format!("sofi-maud-split-{}", std::process::id()));
     plan.check(&root)
-        .unwrap_or_else(|errors| panic!("{errors}"))
 }
 
 /// The shoelace fixture as a module directory of `shape`.
 fn shoelace(
     shape: fn(&'static str, sofi_maud::Elements) -> sofi_maud::Plan,
-) -> Vec<sofi_core::Effect> {
+) -> Result<Vec<sofi_core::Effect>, sofi_core::Errors> {
     effects(&shape("elements", common::core_fixture("shoelace-2.20.1")))
 }
 
@@ -39,27 +41,29 @@ fn written<'effects>(
     effects: &'effects [sofi_core::Effect],
     name: &str,
 ) -> Option<&'effects str> {
-    effects.iter().find_map(|effect| match effect {
-        sofi_core::Effect::Write { path, new, .. } if path.ends_with(name) => {
-            Some(new.as_str())
-        }
-        sofi_core::Effect::Write { .. }
-        | sofi_core::Effect::Remove { .. }
-        | sofi_core::Effect::Keep { .. }
-        | sofi_core::Effect::Warn { .. }
-        | sofi_core::Effect::Features { .. } => None,
-    })
+    effects
+        .iter()
+        .filter_map(|effect| {
+            let sofi_core::Effect::Write { path, new, .. } = effect else {
+                return None;
+            };
+            Some((path, new.as_str()))
+        })
+        .find(|(path, _)| path.ends_with(name))
+        .map(|(_, text)| text)
 }
 
-/// The `[features]` table of `effects`, if any.
-fn feature_table(effects: &[sofi_core::Effect]) -> Option<String> {
-    effects.iter().find_map(|effect| match effect {
-        sofi_core::Effect::Features { table, .. } => Some(table.to_string()),
-        sofi_core::Effect::Write { .. }
-        | sofi_core::Effect::Remove { .. }
-        | sofi_core::Effect::Keep { .. }
-        | sofi_core::Effect::Warn { .. } => None,
-    })
+/// The `[features]` tables of `effects`.
+fn feature_tables(effects: &[sofi_core::Effect]) -> Vec<String> {
+    effects
+        .iter()
+        .filter_map(|effect| {
+            let sofi_core::Effect::Features { table, .. } = effect else {
+                return None;
+            };
+            Some(table.to_string())
+        })
+        .collect()
 }
 
 #[test]
@@ -73,23 +77,21 @@ fn split_module_renders_like_one_file() {
 }
 
 #[test]
-fn element_types_go_to_the_element_file() {
-    let effects = shoelace(sofi_maud::Plan::modules);
-    let button = written(&effects, "elements/sl_button.rs")
-        .unwrap_or_else(|| panic!("no sl_button.rs"));
+fn element_types_go_to_the_element_file() -> Result<(), Box<dyn std::error::Error>> {
+    let effects = shoelace(sofi_maud::Plan::modules)?;
+    let button = written(&effects, "elements/sl_button.rs").ok_or("no sl_button.rs")?;
     assert!(button.contains("pub enum SlButtonVariant"), "{button}");
-    let mod_rs =
-        written(&effects, "elements/mod.rs").unwrap_or_else(|| panic!("no mod.rs"));
+    let mod_rs = written(&effects, "elements/mod.rs").ok_or("no mod.rs")?;
     assert!(mod_rs.contains("pub mod sl_button;"), "{mod_rs}");
     assert!(!mod_rs.contains("pub enum SlButtonVariant"), "{mod_rs}");
-    assert_eq!(feature_table(&effects), None);
+    assert_eq!(feature_tables(&effects), Vec::<String>::new());
+    Ok(())
 }
 
 #[test]
-fn re_exports_allow_unused_imports() {
-    let effects = shoelace(sofi_maud::Plan::modules);
-    let mod_rs =
-        written(&effects, "elements/mod.rs").unwrap_or_else(|| panic!("no mod.rs"));
+fn re_exports_allow_unused_imports() -> Result<(), Box<dyn std::error::Error>> {
+    let effects = shoelace(sofi_maud::Plan::modules)?;
+    let mod_rs = written(&effects, "elements/mod.rs").ok_or("no mod.rs")?;
     assert!(
         mod_rs.contains(
             "#[allow(unused_imports, reason = \"a crate may use only some of the elements\")]\
@@ -97,23 +99,28 @@ fn re_exports_allow_unused_imports() {
         ),
         "{mod_rs}"
     );
+    Ok(())
 }
 
 #[test]
-fn features_gate_modules_and_follow_dependencies() {
-    let effects = shoelace(sofi_maud::Plan::features);
-    let mod_rs =
-        written(&effects, "elements/mod.rs").unwrap_or_else(|| panic!("no mod.rs"));
+fn features_gate_modules_and_follow_dependencies()
+-> Result<(), Box<dyn std::error::Error>> {
+    let effects = shoelace(sofi_maud::Plan::features)?;
+    let mod_rs = written(&effects, "elements/mod.rs").ok_or("no mod.rs")?;
     assert!(
         mod_rs.contains("#[cfg(feature = \"sl-button\")]\npub mod sl_button;"),
         "{mod_rs}"
     );
     assert!(mod_rs.contains("pub enum Tag"), "{mod_rs}");
-    let table = feature_table(&effects).unwrap_or_default();
+    let tables = feature_tables(&effects);
+    let [table] = tables.as_slice() else {
+        return Err(format!("expected one feature table, got {tables:?}").into());
+    };
     assert!(
         table
             .lines()
             .any(|line| line == "\"sl-dialog\" = [\"sl-icon-button\"]"),
         "{table}"
     );
+    Ok(())
 }

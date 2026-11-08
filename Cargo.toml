@@ -23,6 +23,7 @@ oxc_ast = "=0.157.0"
 oxc_parser = "=0.157.0"
 oxc_resolver = "=11.24.3"
 oxc_span = "=0.157.0"
+strsim = "0.11"
 prettyplease = "0.2"
 proc-macro2 = "1"
 quote = "1"
@@ -31,11 +32,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 syn = { version = "2", default-features = false, features = ["full", "parsing", "printing"] }
 similar = "2.7"
+tempfile = "3"
 thiserror = "2"
 toml = "1"
 
 [workspace.lints.rust]
 warnings = { level = "deny", priority = -1 }
+unsafe_code = "forbid"
 absolute_paths_not_starting_with_crate = "deny"
 non_ascii_idents = "deny"
 redundant_imports = "deny"
@@ -53,6 +56,16 @@ missing_docs = "warn"
 rust_2018_idioms = { level = "deny", priority = -1 }
 rust_2024_compatibility = { level = "deny", priority = -1 }
 
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+missing_crate_level_docs = "deny"
+invalid_codeblock_attributes = "deny"
+invalid_rust_codeblocks = "deny"
+invalid_html_tags = "deny"
+bare_urls = "deny"
+redundant_explicit_links = "deny"
+unescaped_backticks = "deny"
 [workspace.lints.clippy]
 wildcard_enum_match_arm = "deny"
 option_if_let_else = "deny"
@@ -130,4 +143,6 @@ multiple_crate_versions = "allow"
 [workspace.metadata.bin]
 just = { version = "1.59.0", locked = true }
 cargo-nextest = { version = "0.9.150", locked = true }
+cargo-deny = { version = "0.20.2", locked = true }
 typos-cli = { version = "1.52.0", locked = true, bins = ["typos"] }
+cargo-public-api = { version = "0.52.0", locked = true }

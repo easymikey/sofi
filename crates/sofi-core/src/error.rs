@@ -112,8 +112,8 @@ pub enum GlobProblem {
     /// The glob is empty, so it matches no tag.
     #[error("is empty")]
     Empty,
-    /// The glob has a character that no custom element name has: an upper
-    /// case letter or white space.
+    /// The glob has a character that no custom element name has: anything
+    /// but a lower-case ASCII letter, a digit, `-`, `.`, `_` or `*`.
     #[error("has {0:?}, which a custom element name cannot have")]
     Character(char),
 }
@@ -296,6 +296,15 @@ pub enum Diagnostic {
         /// The module path of the skipped declaration.
         module: String,
     },
+    /// An attribute or slot `name` of the element `tag` that is empty or holds
+    /// whitespace, a control character or one of `"'<>/=`; it is skipped, as
+    /// markup could not carry it safely.
+    InvalidName {
+        /// The element's tag.
+        tag: TagName,
+        /// The name as the manifest gives it.
+        name: String,
+    },
     /// Something of the element `tag` that `backend` cannot express, so its
     /// output omits it. Core builds it from what the backend returns in
     /// [`Backend::unsupported`](crate::Backend::unsupported), adding `tag` and
@@ -324,10 +333,12 @@ pub enum Diagnostic {
         /// The undeclared tag.
         dependency: TagName,
     },
-    /// Attributes and properties of the kept elements typed `Unknown`.
+    /// Attributes and properties of a kept element typed `Unknown`.
     Unresolved {
-        /// How many there are.
-        count: usize,
+        /// The element that declares them.
+        tag: TagName,
+        /// Their names, attributes first.
+        names: Vec<String>,
     },
     /// A `rename` rule that renames no kept tag: no tag matches its `from`
     /// pattern, or an earlier rule renames them first.
@@ -339,6 +350,9 @@ pub enum Diagnostic {
     UnusedGlob {
         /// The glob as given.
         glob: String,
+        /// The manifest tag within edit distance 2 of the glob without its
+        /// `*`s, the nearest first.
+        closest: Option<TagName>,
     },
 }
 
@@ -365,22 +379,33 @@ impl fmt::Display for Diagnostic {
             Self::UnusedRename { from } => {
                 write!(f, "rename {from:?} renames no kept tag")
             }
-            Self::UnusedGlob { glob } => write!(f, "tag glob {glob:?} matches no tag"),
+            Self::UnusedGlob { glob, closest } => {
+                write!(f, "tag glob {glob:?} matches no tag")?;
+                closest.as_ref().map_or(Ok(()), |tag| {
+                    write!(f, "; did you mean {:?}?", tag.as_str())
+                })
+            }
             Self::DuplicateTag { tag, module } => {
-                write!(f, "duplicate tag <{tag}> in {module}, keeping the first")
+                write!(f, "duplicate tag <{tag}> in {module:?}, keeping the first")
             }
             Self::InvalidTag { tag, module } => {
                 write!(
                     f,
-                    "tag {tag:?} in {module} is not a custom element name, skipping it"
+                    "tag {tag:?} in {module:?} is not a custom element name, skipping it"
                 )
+            }
+            Self::InvalidName { tag, name } => {
+                write!(f, "<{tag}> name {name:?} is not a markup name, skipping it")
             }
             Self::Unsupported {
                 backend,
                 tag,
                 what: Unsupported::Name(name),
             } => {
-                write!(f, "<{tag}> {name} is not a {backend} markup name, no prop")
+                write!(
+                    f,
+                    "<{tag}> {name:?} is not a {backend} markup name, no prop"
+                )
             }
             Self::Unsupported {
                 backend,
@@ -403,8 +428,12 @@ impl fmt::Display for Diagnostic {
                     "<{tag}> depends on <{dependency}>, which the manifest does not declare"
                 )
             }
-            Self::Unresolved { count } => {
-                write!(f, "{count} attributes and properties typed Unknown")
+            Self::Unresolved { tag, names } => {
+                let names: Vec<String> = names
+                    .iter()
+                    .map(|name| name.escape_debug().to_string())
+                    .collect();
+                write!(f, "<{tag}> {} typed Unknown", names.join(", "))
             }
         }
     }

@@ -269,6 +269,52 @@ pub enum Slot {
     },
 }
 
+/// The slots of `declaration` whose names are markup names, or the default
+/// slot when it declares none, so `children` exists.
+fn declared_slots(
+    tag: &TagName,
+    declaration: &manifest::Declaration,
+    diagnostics: &mut Vec<crate::Diagnostic>,
+) -> Vec<Slot> {
+    if declaration.slots.is_empty() {
+        return vec![Slot::Default];
+    }
+    declaration
+        .slots
+        .iter()
+        .map(slot)
+        .filter(|slot| match slot {
+            Slot::Default => true,
+            Slot::Named { name, .. } => reported_name(tag, name, diagnostics),
+        })
+        .collect()
+}
+
+/// The dependencies of `declaration` that are tags; the others go to
+/// `diagnostics`.
+fn parsed_dependencies(
+    tag: &TagName,
+    declaration: &manifest::Declaration,
+    diagnostics: &mut Vec<crate::Diagnostic>,
+) -> Vec<TagName> {
+    declaration
+        .dependencies
+        .iter()
+        .flatten()
+        .filter_map(|entry| {
+            entry
+                .parse::<TagName>()
+                .map_err(|_| {
+                    diagnostics.push(crate::Diagnostic::InvalidDependency {
+                        tag: tag.clone(),
+                        dependency: entry.clone(),
+                    });
+                })
+                .ok()
+        })
+        .collect()
+}
+
 /// Elements by first declaration of each tag. Attributes: own ones (from
 /// `attributes`, then attribute-reflecting `members`), then inherited ones
 /// from the superclass and mixins declared in the same manifest, parent-first;
@@ -325,37 +371,24 @@ pub(crate) fn elements(
                 &mut std::collections::HashSet::new(),
                 &mut members,
             );
-            let dependencies = declaration
-                .dependencies
-                .iter()
-                .flatten()
-                .filter_map(|entry| {
-                    entry
-                        .parse::<TagName>()
-                        .map_err(|_| {
-                            diagnostics.push(crate::Diagnostic::InvalidDependency {
-                                tag: tag.clone(),
-                                dependency: entry.clone(),
-                            });
-                        })
-                        .ok()
-                })
+            let attributes = members
+                .attributes
+                .into_iter()
+                .filter(|attribute| reported_name(&tag, &attribute.name, diagnostics))
                 .collect();
+            let slots = declared_slots(&tag, declaration, diagnostics);
+            let dependencies = parsed_dependencies(&tag, declaration, diagnostics);
             Some(Element {
                 summary: declaration.summary.clone(),
                 description: declaration.description.clone(),
                 deprecated: declaration.deprecated.clone(),
                 methods: members.methods,
-                attributes: members.attributes,
+                attributes,
                 properties: members.properties,
                 events: members.events,
                 style: members.style,
                 // No declared slots: the default one, so `children` exists.
-                slots: if declaration.slots.is_empty() {
-                    vec![Slot::Default]
-                } else {
-                    declaration.slots.iter().map(slot).collect()
-                },
+                slots,
                 module: Module::Path(ModulePath(
                     definitions
                         .get(tag.as_str())
@@ -369,6 +402,32 @@ pub(crate) fn elements(
             })
         })
         .collect()
+}
+
+/// Whether `name` can sit in markup unescaped as an attribute or slot name:
+/// not empty, no whitespace or control character, none of `"'<>/=`. Generated
+/// `is_name` applies the same rule to the names of `data`/`aria`/`extra` pairs.
+pub(crate) fn is_markup_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c))
+}
+
+/// Whether `name` is a markup name; if not, pushes the diagnostic.
+fn reported_name(
+    tag: &TagName,
+    name: &str,
+    diagnostics: &mut Vec<crate::Diagnostic>,
+) -> bool {
+    let valid = is_markup_name(name);
+    if !valid {
+        diagnostics.push(crate::Diagnostic::InvalidName {
+            tag: tag.clone(),
+            name: name.to_owned(),
+        });
+    }
+    valid
 }
 
 /// Attributes and properties collected along the inheritance walk; the first
@@ -435,6 +494,8 @@ impl<'m> Index<'m> {
             .copied()
     }
 
+    /// Walks `declaration` and its ancestors depth-first, parents in order,
+    /// on an explicit stack so a deep chain cannot overflow the call stack.
     fn collect(
         &self,
         path: &'m str,
@@ -442,9 +503,27 @@ impl<'m> Index<'m> {
         visited: &mut std::collections::HashSet<(&'m str, &'m str)>,
         out: &mut Members<'m>,
     ) {
-        if !visited.insert((path, declaration.name.as_str())) {
-            return;
+        let mut stack = vec![(path, declaration)];
+        while let Some((at, current)) = stack.pop() {
+            if visited.insert((at, current.name.as_str())) {
+                self.collect_own(at, current, out);
+                let parents: Vec<_> = current
+                    .superclass
+                    .iter()
+                    .chain(&declaration.mixins)
+                    .filter_map(|parent| self.resolve(parent))
+                    .collect();
+                stack.extend(parents.into_iter().rev());
+            }
         }
+    }
+
+    fn collect_own(
+        &self,
+        path: &'m str,
+        declaration: &'m manifest::Declaration,
+        out: &mut Members<'m>,
+    ) {
         for own in &declaration.attributes {
             if out.attribute_names.insert(own.name.as_str()) {
                 out.attributes.push(self.attribute(
@@ -526,11 +605,6 @@ impl<'m> Index<'m> {
                     syntax: item.syntax.clone(),
                     default: item.default.clone(),
                 });
-            }
-        }
-        for parent in declaration.superclass.iter().chain(&declaration.mixins) {
-            if let Some((parent_path, parent)) = self.resolve(parent) {
-                self.collect(parent_path, parent, visited, out);
             }
         }
     }
@@ -773,7 +847,7 @@ fn custom_event_detail(text: &str) -> Option<String> {
 
 fn first_line(description: Option<&str>) -> String {
     description
-        .and_then(|text| text.lines().next())
+        .and_then(|text| text.split(['\r', '\n']).next())
         .unwrap_or("")
         .trim()
         .to_owned()

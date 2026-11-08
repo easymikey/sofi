@@ -1,6 +1,7 @@
 #![expect(
     missing_docs,
-    reason = "the included generated modules carry only upstream docs"
+    clippy::panic_in_result_fn,
+    reason = "the included generated modules carry only upstream docs; assertions are how a test fails"
 )]
 //! The maud backend: checked-in files are current, compile against `maud`
 //! and render without double escaping.
@@ -53,18 +54,15 @@ fn generating_twice_gives_equal_text(#[case] name: &str) {
 }
 
 #[test]
-#[expect(
-    clippy::unwrap_used,
-    reason = "a failed setup step should fail the test"
-)]
-fn names_itself_maud() {
+fn names_itself_maud() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(<sofi_maud::Maud as sofi_core::Backend>::NAME, "maud");
     let diagnostic = sofi_core::Diagnostic::Unsupported {
         backend: <sofi_maud::Maud as sofi_core::Backend>::NAME,
-        tag: "x-\"c".parse().unwrap(),
+        tag: "x-0b2".parse()?,
         what: sofi_core::port::Unsupported::Tag,
     };
     assert!(diagnostic.to_string().contains("Maud"), "{diagnostic}");
+    Ok(())
 }
 
 #[test]
@@ -102,12 +100,14 @@ fn setters_build_an_element_inside_html_macro() {
     );
 }
 
-#[rstest]
-#[case::button(include_str!("generated/button.rs"))]
-#[case::shoelace(include_str!("generated/shoelace.rs"))]
-fn render_to_ignores_the_write_result_plainly(#[case] checked_in: &str) {
-    assert!(!checked_in.contains("is_err() {}"));
-    assert!(checked_in.contains("buf.push_str(&self.to_string());"));
+#[test]
+fn render_to_appends_the_element() {
+    let mut button = String::from("<p>");
+    maud::Render::render_to(&SlButton::new().disabled(true), &mut button);
+    assert_eq!(button, "<p><sl-button disabled></sl-button>");
+    let mut card = String::from("<p>");
+    maud::Render::render_to(&shoelace::SlCard::new(), &mut card);
+    assert_eq!(card, "<p><sl-card></sl-card>");
 }
 
 #[test]

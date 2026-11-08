@@ -303,21 +303,30 @@ pub(crate) fn generate_core(
     let (mut elements, mut dependencies, rename_diagnostics) =
         emitted(all, &selection, &rules, backend.scripts())?;
     diagnostics.extend(rename_diagnostics);
-    let count = elements
+    let unresolved: Vec<Diagnostic> = elements
         .iter()
-        .map(|element| {
-            element
+        .filter_map(|element| {
+            let names: Vec<String> = element
                 .attributes
                 .iter()
                 .filter(|attribute| matches!(attribute.ty.kind, ir::Kind::Unknown(_)))
-                .count()
-                + element
-                    .properties
-                    .iter()
-                    .filter(|property| matches!(property.kind, ir::Kind::Unknown(_)))
-                    .count()
+                .map(|attribute| attribute.name.clone())
+                .chain(
+                    element
+                        .properties
+                        .iter()
+                        .filter(|property| {
+                            matches!(property.kind, ir::Kind::Unknown(_))
+                        })
+                        .map(|property| property.name.clone()),
+                )
+                .collect();
+            (!names.is_empty()).then(|| Diagnostic::Unresolved {
+                tag: element.tag.clone(),
+                names,
+            })
         })
-        .sum();
+        .collect();
     match package_json {
         Some(PackageJson {
             value: Ok(value), ..
@@ -336,9 +345,7 @@ pub(crate) fn generate_core(
         }
         None => {}
     }
-    if count > 0 {
-        diagnostics.push(Diagnostic::Unresolved { count });
-    }
+    diagnostics.extend(unresolved);
     diagnostics.extend(backend.diagnostics(&elements));
     let (printed, structs) = emit::file(
         &elements,

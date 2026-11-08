@@ -26,10 +26,9 @@ fn every_rust_block_is_compiled() {
         .filter_map(|rest| rest.split("```").next())
         .collect();
     assert_eq!(blocks.len(), SOURCES.len());
-    for block in blocks {
-        assert!(
-            SOURCES.iter().any(|source| source.contains(block)),
-            "not compiled anywhere:\n{block}"
-        );
-    }
+    let missing: Vec<&str> = blocks
+        .into_iter()
+        .filter(|block| !SOURCES.iter().any(|source| source.contains(block)))
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new(), "not compiled anywhere");
 }

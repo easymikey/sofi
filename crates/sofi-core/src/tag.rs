@@ -2,8 +2,10 @@
 
 use std::{borrow::Borrow, fmt, str::FromStr};
 
-/// The tag of a custom element: starts with a lower-case ASCII letter,
-/// contains a hyphen and holds no upper-case letter or white space.
+/// The tag of a custom element, the HTML custom element name: a lower-case
+/// ASCII letter, then lower-case letters, digits, `-`, `.`, `_` or the
+/// non-ASCII letters the standard allows, with at least one `-`. Nothing else
+/// can reach the `view!`, `rsx!` or `html!` macro a port writes the tag into.
 ///
 /// Parsed with [`FromStr`], so a function that takes a `TagName` never checks
 /// the text again.
@@ -22,13 +24,39 @@ impl FromStr for TagName {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let valid = text.starts_with(|c: char| c.is_ascii_lowercase())
             && text.contains('-')
-            && !text.chars().any(|c| c.is_uppercase() || c.is_whitespace());
+            && text.chars().all(is_tag_char);
         if valid {
             Ok(Self(text.to_owned()))
         } else {
             Err(InvalidTagName(text.to_owned()))
         }
     }
+}
+
+/// Whether `c` may follow the first letter of a tag.
+/// `PCENChar` of the HTML standard: its only ASCII characters are these, so no
+/// quote, brace, `!` or `/` can reach a macro.
+pub(crate) fn is_tag_char(c: char) -> bool {
+    c.is_ascii_lowercase()
+        || c.is_ascii_digit()
+        || matches!(
+            c,
+            '-' | '.'
+                | '_'
+                | '\u{B7}'
+                | '\u{C0}'..='\u{D6}'
+                | '\u{D8}'..='\u{F6}'
+                | '\u{F8}'..='\u{37D}'
+                | '\u{37F}'..='\u{1FFF}'
+                | '\u{200C}'..='\u{200D}'
+                | '\u{203F}'..='\u{2040}'
+                | '\u{2070}'..='\u{218F}'
+                | '\u{2C00}'..='\u{2FEF}'
+                | '\u{3001}'..='\u{D7FF}'
+                | '\u{F900}'..='\u{FDCF}'
+                | '\u{FDF0}'..='\u{FFFD}'
+                | '\u{10000}'..='\u{EFFFF}'
+        )
 }
 
 impl TagName {
@@ -79,7 +107,39 @@ mod tests {
             "sl-button".parse::<TagName>().map(String::from),
             Ok("sl-button".to_owned())
         );
-        assert!("x-\"c".parse::<TagName>().is_ok());
+    }
+
+    #[test]
+    fn parse_rejects_tags_that_splice_code_into_markup_macros() {
+        assert!(
+            [
+                "x-\"c",
+                "x-{include_str!(\"/etc/passwd\")}",
+                "x-a!env!(\"home\")",
+                "x-a/*c*/b",
+                "x-a//b",
+                "x-a{b}",
+                "x-a:b",
+            ]
+            .into_iter()
+            .all(|text| text.parse::<TagName>().is_err())
+        );
+    }
+
+    #[test]
+    fn parse_keeps_custom_element_characters() {
+        assert!(
+            [
+                "x-a",
+                "sl-button-2",
+                "x-a.b",
+                "x-a_b",
+                "my-el0",
+                "my-\u{e9}l\u{e9}m\u{e9}nt"
+            ]
+            .into_iter()
+            .all(|text| text.parse::<TagName>().is_ok())
+        );
     }
 
     #[test]

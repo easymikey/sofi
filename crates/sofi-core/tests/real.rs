@@ -4,8 +4,6 @@
 )]
 //! Real component library manifests: generation, compilation and type coverage.
 
-use std::fmt::Write as _;
-
 use sofi_core::html::Elements;
 
 #[expect(
@@ -25,92 +23,128 @@ pub mod generated {
     #[path = "../generated/webawesome.rs"] pub mod webawesome;
 }
 
-/// Name, fixture source path, fixture JSON, checked-in generated file,
-/// package directory with the `.d.ts` files.
-const FIXTURES: [(&str, &str, &str, &str, Option<&str>); 4] = [
-    (
-        "lion",
-        "tests/fixtures/lion-0.26.0.json",
-        include_str!("fixtures/lion-0.26.0.json"),
-        include_str!("generated/lion.rs"),
-        Some("tests/fixtures/lion/dist-types"),
-    ),
-    (
-        "material_web",
-        "tests/fixtures/material-web-2.5.0.json",
-        include_str!("fixtures/material-web-2.5.0.json"),
-        include_str!("generated/material_web.rs"),
-        None,
-    ),
-    (
-        "shoelace",
-        "tests/fixtures/shoelace-2.20.1.json",
-        include_str!("fixtures/shoelace-2.20.1.json"),
-        include_str!("generated/shoelace.rs"),
-        None,
-    ),
-    (
-        "webawesome",
-        "tests/fixtures/webawesome-3.14.0.json",
-        include_str!("fixtures/webawesome-3.14.0.json"),
-        include_str!("generated/webawesome.rs"),
-        Some("tests/fixtures/webawesome"),
-    ),
-];
+/// The checked-in file for a fixture equals a fresh generation.
+fn assert_current(name: &str, source: &str, checked_in: &str, package: Option<&str>) {
+    let elements = package
+        .into_iter()
+        .fold(Elements::new(source), Elements::types);
+    let fresh = elements
+        .generate()
+        .map_or_else(|error| error.to_string(), |generated| generated.to_string());
+    assert!(fresh == checked_in, "{name}: generated file is stale");
+}
+
+/// Snapshot of what the fixture's types map to.
+fn assert_coverage(
+    name: &str,
+    json: &str,
+    package: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let coverage = sofi_core::type_coverage(json, package.map(std::path::Path::new))?;
+    let unknown: usize = coverage.unknown.iter().map(|(_, count)| count).sum();
+    let unknown_lines = coverage
+        .unknown
+        .iter()
+        .map(|(text, count)| format!("{count:>4}  {text}\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    let [slots, parts, css_properties, states] = coverage.style;
+    let report = format!(
+        "attributes: {}\nmapped: {}\nunknown: {unknown}\n\n{unknown_lines}\nproperties: {}\nmapped: {}\nhost: {}\nunknown: {}\n\nevents: {}\ndetail: {}\nhost: {}\nnone: {}\n\nslots: {slots}\nparts: {parts}\ncss properties: {css_properties}\nstates: {states}\n",
+        coverage.attributes,
+        coverage.attributes - unknown,
+        coverage.properties,
+        coverage.properties - coverage.host_properties - coverage.unknown_properties,
+        coverage.host_properties,
+        coverage.unknown_properties,
+        coverage.events,
+        coverage.detail_events,
+        coverage.host_events,
+        coverage.events - coverage.detail_events - coverage.host_events
+    );
+    insta::assert_snapshot!(format!("coverage_{name}"), report);
+    Ok(())
+}
+
+const LION: &str = "tests/fixtures/lion-0.26.0.json";
+const LION_PACKAGE: Option<&str> = Some("tests/fixtures/lion/dist-types");
+const WEBAWESOME: &str = "tests/fixtures/webawesome-3.14.0.json";
+const WEBAWESOME_PACKAGE: Option<&str> = Some("tests/fixtures/webawesome");
 
 #[test]
-fn checked_in_files_are_current() {
-    for (name, source, _, checked_in, package) in FIXTURES {
-        let elements = package
-            .into_iter()
-            .fold(Elements::new(source), Elements::types);
-        let fresh = elements
-            .generate()
-            .map_or_else(|error| error.to_string(), |generated| generated.to_string());
-        assert!(fresh == checked_in, "{name}: generated file is stale");
-    }
+fn checked_in_lion_is_current() {
+    assert_current(
+        "lion",
+        LION,
+        include_str!("generated/lion.rs"),
+        LION_PACKAGE,
+    );
 }
 
 #[test]
-fn type_coverage() -> Result<(), Box<dyn std::error::Error>> {
-    for (name, _, json, _, package) in FIXTURES {
-        let coverage =
-            sofi_core::type_coverage(json, package.map(std::path::Path::new))?;
-        let unknown: usize = coverage.unknown.iter().map(|(_, count)| count).sum();
-        let mut report = format!(
-            "attributes: {}\nmapped: {}\nunknown: {unknown}\n\n",
-            coverage.attributes,
-            coverage.attributes - unknown
-        );
-        for (text, count) in &coverage.unknown {
-            writeln!(report, "{count:>4}  {text}")?;
-        }
-        write!(
-            report,
-            "\nproperties: {}\nmapped: {}\nhost: {}\nunknown: {}\n",
-            coverage.properties,
-            coverage.properties
-                - coverage.host_properties
-                - coverage.unknown_properties,
-            coverage.host_properties,
-            coverage.unknown_properties
-        )?;
-        write!(
-            report,
-            "\nevents: {}\ndetail: {}\nhost: {}\nnone: {}\n",
-            coverage.events,
-            coverage.detail_events,
-            coverage.host_events,
-            coverage.events - coverage.detail_events - coverage.host_events
-        )?;
-        let [slots, parts, css_properties, states] = coverage.style;
-        write!(
-            report,
-            "\nslots: {slots}\nparts: {parts}\ncss properties: {css_properties}\nstates: {states}\n"
-        )?;
-        insta::assert_snapshot!(format!("coverage_{name}"), report);
-    }
-    Ok(())
+fn checked_in_material_web_is_current() {
+    assert_current(
+        "material_web",
+        "tests/fixtures/material-web-2.5.0.json",
+        include_str!("generated/material_web.rs"),
+        None,
+    );
+}
+
+#[test]
+fn checked_in_shoelace_is_current() {
+    assert_current(
+        "shoelace",
+        "tests/fixtures/shoelace-2.20.1.json",
+        include_str!("generated/shoelace.rs"),
+        None,
+    );
+}
+
+#[test]
+fn checked_in_webawesome_is_current() {
+    assert_current(
+        "webawesome",
+        WEBAWESOME,
+        include_str!("generated/webawesome.rs"),
+        WEBAWESOME_PACKAGE,
+    );
+}
+
+#[test]
+fn type_coverage_lion() -> Result<(), Box<dyn std::error::Error>> {
+    assert_coverage(
+        "lion",
+        include_str!("fixtures/lion-0.26.0.json"),
+        LION_PACKAGE,
+    )
+}
+
+#[test]
+fn type_coverage_material_web() -> Result<(), Box<dyn std::error::Error>> {
+    assert_coverage(
+        "material_web",
+        include_str!("fixtures/material-web-2.5.0.json"),
+        None,
+    )
+}
+
+#[test]
+fn type_coverage_shoelace() -> Result<(), Box<dyn std::error::Error>> {
+    assert_coverage(
+        "shoelace",
+        include_str!("fixtures/shoelace-2.20.1.json"),
+        None,
+    )
+}
+
+#[test]
+fn type_coverage_webawesome() -> Result<(), Box<dyn std::error::Error>> {
+    assert_coverage(
+        "webawesome",
+        include_str!("fixtures/webawesome-3.14.0.json"),
+        WEBAWESOME_PACKAGE,
+    )
 }
 
 #[test]
@@ -190,8 +224,14 @@ fn part_selector() {
 #[test]
 fn style_builder_drops_values_that_would_break_out_of_the_declaration() {
     use generated::shoelace::SlProgressBarStyle;
-    for bad in ["red; background: url(x)", "red}", "{red", "red\nx"] {
-        let style = SlProgressBarStyle::new().track_color(bad).height("8px");
-        assert_eq!(style.to_string(), "--height: 8px;");
-    }
+    let dropped = |bad: &str| {
+        SlProgressBarStyle::new()
+            .track_color(bad)
+            .height("8px")
+            .to_string()
+    };
+    assert_eq!(dropped("red; background: url(x)"), "--height: 8px;");
+    assert_eq!(dropped("red}"), "--height: 8px;");
+    assert_eq!(dropped("{red"), "--height: 8px;");
+    assert_eq!(dropped("red\nx"), "--height: 8px;");
 }

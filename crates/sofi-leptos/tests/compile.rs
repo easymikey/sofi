@@ -23,11 +23,29 @@ pub mod button_acme;
     clippy::allow_attributes,
     clippy::must_use_candidate,
     clippy::same_name_method,
+    reason = "generated code is not yet held to the workspace lints"
+)]
+#[path = "generated/clash.rs"]
+pub mod clash;
+#[expect(
+    missing_docs,
+    clippy::allow_attributes,
+    clippy::must_use_candidate,
+    clippy::same_name_method,
     clippy::shadow_unrelated,
     reason = "generated code is not yet held to the workspace lints"
 )]
 #[path = "generated/details.rs"]
 pub mod details;
+#[expect(
+    missing_docs,
+    clippy::allow_attributes,
+    clippy::must_use_candidate,
+    clippy::same_name_method,
+    reason = "generated code is not yet held to the workspace lints"
+)]
+#[path = "generated/raw.rs"]
+pub mod raw;
 #[expect(
     missing_docs,
     clippy::allow_attributes,
@@ -100,4 +118,20 @@ pub fn modules_demo() -> impl IntoView {
             "Save"
         </shoelace_split::components::SlButton>
     }
+}
+
+/// `x-a` has a `key` attribute and `x-a-props` the component `XAProps2`
+/// beside the `XAProps` that `#[component]` makes for `XA`.
+#[must_use]
+pub fn clash_demo() -> impl IntoView {
+    view! {
+        <clash::components::XA key="k" />
+        <clash::components::XAProps2 />
+    }
+}
+
+/// A literal union with characters HTML would escape.
+#[test]
+fn passes_raw_values() {
+    assert_eq!(raw::XAMode::AB.as_str(), "a&<>\"b");
 }

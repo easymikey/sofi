@@ -15,7 +15,7 @@
         ]
       },
       { "kind": "class", "name": "XB", "customElement": true, "tagName": "x-a" },
-      { "kind": "class", "name": "XC", "customElement": true, "tagName": "x-\"c" }
+      { "kind": "class", "name": "XC", "customElement": true, "tagName": "x-0b2" }
     ]
   }]
 }

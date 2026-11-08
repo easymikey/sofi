@@ -11,7 +11,7 @@
         "tagName": "x-a",
         "attributes": [{ "name": "foo.bar", "type": { "text": "string" } }]
       },
-      { "kind": "class", "name": "XC", "customElement": true, "tagName": "x-\"c" }
+      { "kind": "class", "name": "XC", "customElement": true, "tagName": "x-0b2" }
     ]
   }]
 }

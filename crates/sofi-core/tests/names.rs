@@ -4,6 +4,7 @@
 )]
 //! Awkward names: the `names` fixture compiles, and no file repeats a type
 //! name.
+#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 
 #[expect(
     clippy::too_many_lines,
@@ -12,7 +13,10 @@
 #[path = "generated/names.rs"]
 pub mod names;
 
+use std::{collections::BTreeSet, error::Error};
+
 use names::{Level, Size, Size2, XA, XAB, XAMode, XD};
+use rstest::rstest;
 use sofi_core::html::Elements;
 
 fn generated() -> String {
@@ -27,9 +31,8 @@ fn checked_in_file_is_current() {
     assert_eq!(generated(), include_str!("generated/names.rs"));
 }
 
-#[test]
-fn renders_renamed_fields_under_original_names() {
-    let element = XA {
+fn renamed_fields_html() -> String {
+    XA {
         r#type: Some("t".to_owned()),
         self_: Some("s".to_owned()),
         foo_bar_2: Some(2.0),
@@ -38,19 +41,25 @@ fn renders_renamed_fields_under_original_names() {
         mode: Some(XAMode::Empty),
         level: Some(Level::High),
         ..XA::default()
-    };
-    let html = element.to_string();
-    for part in [
-        " type=\"t\"",
-        " self=\"s\"",
-        " foo-bar=\"2\"",
-        " children=\"c\"",
-        " mode=\"\"",
-        " level=\"2\"",
-        "><b></b></x-a>",
-    ] {
-        assert!(html.contains(part), "{part} missing in {html}");
     }
+    .to_string()
+}
+
+#[rstest]
+#[case(" type=\"t\"")]
+#[case(" self=\"s\"")]
+#[case(" foo-bar=\"2\"")]
+#[case(" children=\"c\"")]
+#[case(" mode=\"\"")]
+#[case(" level=\"2\"")]
+#[case("><b></b></x-a>")]
+fn renders_renamed_fields_under_original_names(#[case] part: &str) {
+    let html = renamed_fields_html();
+    assert!(html.contains(part), "{part} missing in {html}");
+}
+
+#[test]
+fn renders_enum_variants_under_original_values() {
     assert_eq!(XAMode::Empty2.as_str(), " ");
     assert_eq!(XAMode::V1_2.as_str(), "1.2");
 }
@@ -61,48 +70,48 @@ fn same_alias_name_with_different_definitions_stays_apart() {
     assert_eq!(XD::default().size.unwrap_or_default(), Size::Small);
 }
 
+/// The name of a struct item.
+fn struct_name(item: &syn::Item) -> Option<String> {
+    let syn::Item::Struct(item) = item else {
+        return None;
+    };
+    Some(item.ident.to_string())
+}
+
+/// The name of an enum item.
+fn enum_name(item: &syn::Item) -> Option<String> {
+    let syn::Item::Enum(item) = item else {
+        return None;
+    };
+    Some(item.ident.to_string())
+}
+
 /// Names of the structs and enums at the top level of `source`.
 fn type_names(source: &str) -> syn::Result<Vec<String>> {
     Ok(syn::parse_file(source)?
         .items
         .iter()
-        .filter_map(|item| {
-            if let syn::Item::Struct(item) = item {
-                return Some(item.ident.to_string());
-            }
-            if let syn::Item::Enum(item) = item {
-                return Some(item.ident.to_string());
-            }
-            None
-        })
+        .filter_map(|item| struct_name(item).or_else(|| enum_name(item)))
         .collect())
 }
 
-/// Whether `source` parses and names no struct or enum twice.
-fn has_unique_type_names(source: &str) -> bool {
-    type_names(source).is_ok_and(|names| {
-        let mut unique = names.clone();
-        unique.sort();
-        unique.dedup();
-        unique.len() == names.len()
-    })
-}
-
-#[test]
-fn every_fixture_has_unique_type_names() {
-    let files = [
-        ("button", include_str!("generated/button.rs")),
-        ("json", include_str!("generated/json.rs")),
-        ("names", include_str!("generated/names.rs")),
-        ("lion", include_str!("generated/lion.rs")),
-        ("material_web", include_str!("generated/material_web.rs")),
-        ("shoelace", include_str!("generated/shoelace.rs")),
-        ("webawesome", include_str!("generated/webawesome.rs")),
-    ];
-    let failing: Vec<&str> = files
-        .iter()
-        .filter(|(_, source)| !has_unique_type_names(source))
-        .map(|(file, _)| *file)
-        .collect();
-    assert!(failing.is_empty(), "repeated type names in {failing:?}");
+#[rstest]
+#[case(include_str!("generated/button.rs"))]
+#[case(include_str!("generated/json.rs"))]
+#[case(include_str!("generated/names.rs"))]
+#[case(include_str!("generated/lion.rs"))]
+#[case(include_str!("generated/material_web.rs"))]
+#[case(include_str!("generated/shoelace.rs"))]
+#[case(include_str!("generated/webawesome.rs"))]
+fn every_fixture_has_unique_type_names(
+    #[case] source: &str,
+) -> Result<(), Box<dyn Error>> {
+    let names = type_names(source)?;
+    let unique: BTreeSet<&String> = names.iter().collect();
+    assert_eq!(
+        unique.len(),
+        names.len(),
+        "repeated type names in {names:?}"
+    );
+    Ok(())
 }

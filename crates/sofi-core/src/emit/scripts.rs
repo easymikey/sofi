@@ -132,24 +132,29 @@ pub(crate) fn items(
         /// deduplicated, in first-use order.
         #[must_use]
         pub fn module_imports(tags: &[#tag]) -> Vec<&'static str> {
-            fn walk(queue: &[#tag], seen: &[#tag], modules: Vec<&'static str>) -> Vec<&'static str> {
-                match queue.split_first() {
-                    None => modules,
-                    Some((tag, rest)) if seen.contains(tag) => walk(rest, seen, modules),
-                    Some((tag, rest)) => {
-                        let visited: Vec<#tag> = seen.iter().copied().chain([*tag]).collect();
+            // Iterative, so a deep dependency chain cannot overflow the stack.
+            core::iter::successors(
+                Some((tags.to_vec(), Vec::<#tag>::new(), Vec::<&'static str>::new())),
+                |(queue, seen, modules)| {
+                    let (tag, rest) = queue.split_first()?;
+                    Some(if seen.contains(tag) {
+                        (rest.to_vec(), seen.clone(), modules.clone())
+                    } else {
                         let loaded = if modules.contains(&tag.module()) {
-                            modules
+                            modules.clone()
                         } else {
-                            modules.into_iter().chain([tag.module()]).collect()
+                            modules.iter().copied().chain([tag.module()]).collect()
                         };
-                        let pending: Vec<#tag> =
-                            rest.iter().chain(tag.dependencies()).copied().collect();
-                        walk(&pending, &visited, loaded)
-                    }
-                }
-            }
-            walk(tags, &[], Vec::new())
+                        (
+                            rest.iter().chain(tag.dependencies()).copied().collect(),
+                            seen.iter().copied().chain([*tag]).collect(),
+                            loaded,
+                        )
+                    })
+                },
+            )
+            .last()
+            .map_or_else(Vec::new, |(_, _, modules)| modules)
         }
 
         /// One `<script type="module" src="{base}/{module}">` per module of

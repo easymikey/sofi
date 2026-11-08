@@ -1,5 +1,6 @@
 //! The dioxus backend: checked-in files are current and generation is
 //! deterministic. `just check-dioxus` compiles them against `dioxus`.
+#![expect(clippy::disallowed_methods, reason = "the test sets up files on disk")]
 
 mod common;
 
@@ -41,26 +42,41 @@ fn checked_in_renamed_file_is_current() {
     );
 }
 
+/// Fixture name (in `tests/fixtures`), checked-in backend file.
+#[rstest]
+#[case::clash("clash", include_str!("generated/clash.rs"))]
+#[case::raw("raw", include_str!("generated/raw.rs"))]
+#[case::property("property", include_str!("generated/property.rs"))]
+#[case::slot_and_property(
+    "slot-and-property",
+    include_str!("generated/slot_and_property.rs")
+)]
+fn checked_in_own_file_is_current(#[case] name: &str, #[case] checked_in: &str) {
+    assert!(code(name) == checked_in, "stale generated file for {name}");
+}
+
 /// The code for this crate's fixture `name`, else the error text.
 fn code(name: &str) -> String {
     common::code(&Elements::new(format!("tests/fixtures/{name}.json")))
 }
 
+/// The message of an unsupported tag, else why the tag did not parse.
+fn unsupported_tag_message() -> Result<String, String> {
+    let tag = "x-0b2".parse().map_err(|error| format!("{error:?}"))?;
+    Ok(Diagnostic::Unsupported {
+        backend: <Dioxus as Backend>::NAME,
+        tag,
+        what: Unsupported::Tag,
+    }
+    .to_string())
+}
+
 #[test]
-#[expect(
-    clippy::unwrap_used,
-    reason = "a failed setup step should fail the test"
-)]
 fn names_itself_dioxus() {
     assert_eq!(<Dioxus as Backend>::NAME, "dioxus");
-    let diagnostic = Diagnostic::Unsupported {
-        backend: <Dioxus as Backend>::NAME,
-        tag: "x-\"c".parse().unwrap(),
-        what: Unsupported::Tag,
-    };
     assert_eq!(
-        diagnostic.to_string(),
-        "<x-\"c> is not a valid Dioxus tag, no component markup"
+        unsupported_tag_message(),
+        Ok("<x-0b2> is not a valid Dioxus tag, no component markup".to_owned())
     );
 }
 
@@ -71,9 +87,10 @@ fn components(text: &str) -> Option<&str> {
     Some(inside)
 }
 
-/// Whether the `components` of the shoelace modules layout are the ones of the
-/// one-file module, with their `rsx!` bodies on many lines, else why not.
-fn modules_keep_bodies() -> Result<(), String> {
+/// The `components` of the one-file module and of the modules layout
+/// `mod.rs` of shoelace, else why not.
+fn one_file_and_modules_components() -> Result<(Option<String>, Option<String>), String>
+{
     let manifest = format!(
         "{}/../sofi-core/tests/fixtures/shoelace-2.20.1.json",
         env!("CARGO_MANIFEST_DIR")
@@ -86,32 +103,29 @@ fn modules_keep_bodies() -> Result<(), String> {
     let effects = Plan::modules("elements", Elements::new(&manifest))
         .check(&root)
         .map_err(|errors| errors.to_string())?;
-    let mod_rs = effects
-        .into_iter()
-        .find_map(|effect| match effect {
-            Effect::Write { path, new, .. } if path.ends_with("elements/mod.rs") => {
-                Some(new)
-            }
-            Effect::Write { .. }
-            | Effect::Remove { .. }
-            | Effect::Keep { .. }
-            | Effect::Warn { .. }
-            | Effect::Features { .. } => None,
-        })
-        .ok_or("no mod.rs")?;
-    let block = components(&mod_rs).ok_or("no components in mod.rs")?;
-    if !one.contains(block) {
-        return Err("the components of mod.rs differ from the one-file ones".to_owned());
-    }
-    block
-        .contains("rsx! {\n            sl-button {\n")
-        .then_some(())
-        .ok_or_else(|| "the rsx! bodies are not formatted".to_owned())
+    let mod_rs = effects.into_iter().find(|effect| {
+        matches!(effect, Effect::Write { path, .. } if path.ends_with("elements/mod.rs"))
+    });
+    let Some(Effect::Write { new, .. }) = mod_rs else {
+        return Err("no write of elements/mod.rs".to_owned());
+    };
+    Ok((
+        components(&one).map(str::to_owned),
+        components(&new).map(str::to_owned),
+    ))
 }
 
+/// Both layouts have the components of the checked-in `shoelace_split`, with
+/// their `rsx!` bodies on many lines.
 #[test]
 fn modules_layout_keeps_formatted_rsx_bodies() {
-    assert_eq!(modules_keep_bodies(), Ok(()));
+    let checked_in =
+        components(include_str!("generated/shoelace_split/mod.rs")).map(str::to_owned);
+    assert!(checked_in.is_some());
+    assert_eq!(
+        one_file_and_modules_components(),
+        Ok((checked_in.clone(), checked_in))
+    );
 }
 
 /// `x-a` with an attribute that is no markup name, and an invalid tag.
@@ -130,50 +144,53 @@ fn reports_invalid_tags_only() {
     assert_eq!(
         messages,
         Ok(vec![
-            "<x-\"c> is not a valid Dioxus tag, no component markup".to_owned()
+            "<x-0b2> is not a valid Dioxus tag, no component markup".to_owned()
         ])
     );
 }
 
-/// `x-a` with a `key` attribute and `x-a-props`: the component `XA` makes
-/// `XAProps`.
 #[test]
-fn reserved_names_do_not_clash() {
-    let code = code("clash");
-    assert!(!code.contains("pub struct XAProps {"), "{code}");
-    assert!(code.contains("key_2: Option<String>"), "{code}");
-    assert!(!code.contains("key: Option"), "{code}");
-}
-
-/// A literal union with characters HTML would escape.
-#[test]
-fn passes_raw_values() {
-    let code = code("raw");
-    assert!(code.contains("a&<>"), "{code}");
-    assert!(!code.contains("a&amp;"), "{code}");
-}
-
-/// `x-p` with a read-write property: renders set it only when it changed.
-#[test]
-fn properties_are_set_only_when_changed() {
-    let code = code("property");
-    assert!(code.contains("js_sys::Object::is(value, last)"), "{code}");
-    assert!(!code.contains("use_signal"), "{code}");
-}
-
-/// `x-s` with a slot and a read-write property both named `trigger`.
-#[test]
-fn a_property_named_like_a_slot_does_not_rename_the_slot_field() {
-    let code = code("slot-and-property");
-    assert!(code.contains("pub trigger: Option<Html>"), "{code}");
-    assert!(code.contains("trigger: Option<String>,"), "{code}");
-    assert!(!code.contains("trigger_slot"), "{code}");
-    assert!(!code.contains("trigger_2"), "{code}");
+fn tags_that_splice_code_are_invalid_and_get_no_component() {
+    let generated = Elements::new("tests/fixtures/injected-tag.json")
+        .generate()
+        .map_err(|errors| errors.to_string());
+    let invalid = |tag: &str| Diagnostic::InvalidTag {
+        tag: tag.to_owned(),
+        module: "x.js".to_owned(),
+    };
+    assert_eq!(
+        generated
+            .as_ref()
+            .map(|generated| generated.diagnostics.clone()),
+        Ok(vec![
+            invalid("x-{include_str!(\"/etc/passwd\")}"),
+            invalid("x-a!env!(\"home\")"),
+        ])
+    );
+    let code = generated.map(|generated| generated.to_string());
+    assert!(
+        code.as_ref()
+            .is_ok_and(|code| !code.contains("include_str") && !code.contains("env!")),
+        "{code:?}"
+    );
 }
 
 #[test]
 fn element_structs_have_no_setters() {
     let button = include_str!("generated/button.rs");
-    assert!(!button.contains("pub fn new"), "{button}");
-    assert!(!button.contains("__sofi_globals"), "{button}");
+    let public_fns = button
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| line.starts_with("pub fn "))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        public_fns,
+        [
+            "pub fn as_str(&self) -> &str {",
+            "pub fn as_str(&self) -> &str {",
+            "pub fn as_str(&self) -> &str {",
+            "pub fn SlButton(",
+        ]
+    );
+    assert_eq!(button.matches("__sofi_").count(), 0);
 }

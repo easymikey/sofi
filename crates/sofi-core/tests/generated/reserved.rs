@@ -77,6 +77,10 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
 #[must_use]
 pub struct XTabs {
     pub default_2: Option<String>,
+    pub new_2: Option<String>,
+    pub clone_2: Option<String>,
+    pub into_2: Option<String>,
+    pub to_string_2: Option<String>,
     pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -112,6 +116,30 @@ impl XTabs {
             ..self
         }
     }
+    pub fn new_2(self, new_2: impl Into<String>) -> Self {
+        Self {
+            new_2: Some(new_2.into()),
+            ..self
+        }
+    }
+    pub fn clone_2(self, clone_2: impl Into<String>) -> Self {
+        Self {
+            clone_2: Some(clone_2.into()),
+            ..self
+        }
+    }
+    pub fn into_2(self, into_2: impl Into<String>) -> Self {
+        Self {
+            into_2: Some(into_2.into()),
+            ..self
+        }
+    }
+    pub fn to_string_2(self, to_string_2: impl Into<String>) -> Self {
+        Self {
+            to_string_2: Some(to_string_2.into()),
+            ..self
+        }
+    }
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         Self {
@@ -129,6 +157,26 @@ impl core::fmt::Display for XTabs {
         f.write_str("<x-tabs")?;
         if let Some(value) = &self.default_2 {
             f.write_str(" default=\"")?;
+            write_escaped(f, value)?;
+            f.write_str("\"")?;
+        }
+        if let Some(value) = &self.new_2 {
+            f.write_str(" new=\"")?;
+            write_escaped(f, value)?;
+            f.write_str("\"")?;
+        }
+        if let Some(value) = &self.clone_2 {
+            f.write_str(" clone=\"")?;
+            write_escaped(f, value)?;
+            f.write_str("\"")?;
+        }
+        if let Some(value) = &self.into_2 {
+            f.write_str(" into=\"")?;
+            write_escaped(f, value)?;
+            f.write_str("\"")?;
+        }
+        if let Some(value) = &self.to_string_2 {
+            f.write_str(" to-string=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
@@ -199,31 +247,30 @@ impl Tag {
 /// deduplicated, in first-use order.
 #[must_use]
 pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
-    fn walk(
-        queue: &[Tag],
-        seen: &[Tag],
-        modules: Vec<&'static str>,
-    ) -> Vec<&'static str> {
-        match queue.split_first() {
-            None => modules,
-            Some((tag, rest)) if seen.contains(tag) => walk(rest, seen, modules),
-            Some((tag, rest)) => {
-                let visited: Vec<Tag> = seen.iter().copied().chain([*tag]).collect();
-                let loaded = if modules.contains(&tag.module()) {
-                    modules
-                } else {
-                    modules.into_iter().chain([tag.module()]).collect()
-                };
-                let pending: Vec<Tag> = rest
-                    .iter()
-                    .chain(tag.dependencies())
-                    .copied()
-                    .collect();
-                walk(&pending, &visited, loaded)
-            }
-        }
-    }
-    walk(tags, &[], Vec::new())
+    core::iter::successors(
+            Some((tags.to_vec(), Vec::<Tag>::new(), Vec::<&'static str>::new())),
+            |(queue, seen, modules)| {
+                let (tag, rest) = queue.split_first()?;
+                Some(
+                    if seen.contains(tag) {
+                        (rest.to_vec(), seen.clone(), modules.clone())
+                    } else {
+                        let loaded = if modules.contains(&tag.module()) {
+                            modules.clone()
+                        } else {
+                            modules.iter().copied().chain([tag.module()]).collect()
+                        };
+                        (
+                            rest.iter().chain(tag.dependencies()).copied().collect(),
+                            seen.iter().copied().chain([*tag]).collect(),
+                            loaded,
+                        )
+                    },
+                )
+            },
+        )
+        .last()
+        .map_or_else(Vec::new, |(_, _, modules)| modules)
 }
 /// One `<script type="module" src="{base}/{module}">` per module of
 /// [`module_imports`], attribute-escaped.
@@ -265,13 +312,22 @@ fn write_texts(
     }
     Ok(())
 }
-/// Writes `{start}name="value"` for each pair, both escaped.
+/// Whether `name` can sit in markup as an attribute name: not empty, no
+/// whitespace or control character, none of `"'<>/=`.
+fn is_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name
+            .chars()
+            .any(|c| { c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c) })
+}
+/// Writes `{start}name="value"` for each pair with a valid name, both
+/// escaped.
 fn write_pairs(
     f: &mut core::fmt::Formatter<'_>,
     start: &str,
     pairs: &[(String, String)],
 ) -> core::fmt::Result {
-    for (name, value) in pairs {
+    for (name, value) in pairs.iter().filter(|(name, _)| is_name(name)) {
         f.write_str(start)?;
         write_escaped(f, name)?;
         f.write_str("=\"")?;

@@ -548,12 +548,12 @@ mod tests {
                 match job.plan(|_| "button".to_owned()).check(job.target().root()) {
                     Ok(effects) => effects
                         .into_iter()
-                        .find_map(|effect| match effect {
-                            Effect::Write { new, .. } => Some(new),
-                            Effect::Remove { .. }
-                            | Effect::Keep { .. }
-                            | Effect::Warn { .. }
-                            | Effect::Features { .. } => None,
+                        .find_map(|effect| {
+                            if let Effect::Write { new, .. } = effect {
+                                Some(new)
+                            } else {
+                                None
+                            }
                         })
                         .unwrap_or_default(),
                     Err(errors) => errors.to_string(),

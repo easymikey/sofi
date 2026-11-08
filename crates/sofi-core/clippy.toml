@@ -1,0 +1,38 @@
+# Layer rules (decision 0002): the functional core does no IO. Only `disk.rs`
+# and `cargo.rs` in sofi-core (the imperative shell) expect these lints.
+# Levels live in the workspace `Cargo.toml`; this file only lists the banned items.
+# clippy reads the nearest `clippy.toml` only: the port crates repeat this list.
+disallowed-methods = [
+  { path = "std::fs::read", reason = "IO belongs in disk.rs" },
+  { path = "std::fs::read_to_string", reason = "IO belongs in disk.rs" },
+  { path = "std::fs::write", reason = "IO belongs in disk.rs" },
+  { path = "std::fs::create_dir", reason = "IO belongs in disk.rs" },
+  { path = "std::fs::create_dir_all", reason = "IO belongs in disk.rs" },
+  { path = "std::fs::remove_file", reason = "IO belongs in disk.rs" },
+  { path = "std::fs::remove_dir", reason = "IO belongs in disk.rs" },
+  { path = "std::fs::remove_dir_all", reason = "IO belongs in disk.rs" },
+  { path = "std::fs::rename", reason = "IO belongs in disk.rs" },
+  { path = "std::fs::copy", reason = "IO belongs in disk.rs" },
+  { path = "std::fs::read_dir", reason = "IO belongs in disk.rs" },
+  { path = "std::fs::metadata", reason = "IO belongs in disk.rs" },
+  { path = "std::fs::canonicalize", reason = "IO belongs in disk.rs" },
+  { path = "std::fs::File::open", reason = "IO belongs in disk.rs" },
+  { path = "std::fs::File::create", reason = "IO belongs in disk.rs" },
+  { path = "std::path::Path::exists", reason = "IO belongs in disk.rs" },
+  { path = "std::path::Path::try_exists", reason = "IO belongs in disk.rs" },
+  { path = "std::path::Path::is_file", reason = "IO belongs in disk.rs" },
+  { path = "std::path::Path::is_dir", reason = "IO belongs in disk.rs" },
+  { path = "std::path::Path::metadata", reason = "IO belongs in disk.rs" },
+  { path = "std::path::Path::canonicalize", reason = "IO belongs in disk.rs" },
+  { path = "std::path::Path::read_dir", reason = "IO belongs in disk.rs" },
+  { path = "std::env::var", reason = "the environment is read in cargo.rs" },
+  { path = "std::env::var_os", reason = "the environment is read in cargo.rs" },
+  { path = "std::env::vars", reason = "the environment is read in cargo.rs" },
+  { path = "std::env::current_dir", reason = "the environment is read in cargo.rs" },
+  { path = "std::env::set_current_dir", reason = "the core never changes the process state" },
+  { path = "std::env::temp_dir", reason = "IO belongs in disk.rs" },
+  { path = "std::process::Command::new", reason = "the core runs no processes" },
+  { path = "std::process::exit", reason = "the core returns errors" },
+  { path = "std::thread::sleep", reason = "the core never waits" },
+  { path = "oxc_resolver::ResolverGeneric::new", reason = "module resolution reads the disk: disk.rs" },
+]

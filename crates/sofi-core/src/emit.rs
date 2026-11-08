@@ -1262,13 +1262,23 @@ fn write_globals() -> TokenStream {
             Ok(())
         }
 
-        /// Writes `{start}name="value"` for each pair, both escaped.
+        /// Whether `name` can sit in markup as an attribute name: not empty, no
+        /// whitespace or control character, none of `"'<>/=`.
+        fn is_name(name: &str) -> bool {
+            !name.is_empty()
+                && !name.chars().any(|c| {
+                    c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c)
+                })
+        }
+
+        /// Writes `{start}name="value"` for each pair with a valid name, both
+        /// escaped.
         fn write_pairs(
             f: &mut core::fmt::Formatter<'_>,
             start: &str,
             pairs: &[(String, String)],
         ) -> core::fmt::Result {
-            for (name, value) in pairs {
+            for (name, value) in pairs.iter().filter(|(name, _)| is_name(name)) {
                 f.write_str(start)?;
                 write_escaped(f, name)?;
                 f.write_str("=\"")?;
@@ -1285,7 +1295,7 @@ fn write_globals() -> TokenStream {
 #[must_use]
 pub fn slot_base(taken: &Names, slot: &str) -> String {
     let base = field_base(slot);
-    if taken.0.contains(&base) {
+    if taken.taken.contains(&base) {
         format!("{base}_slot")
     } else {
         base
@@ -1580,7 +1590,11 @@ pub(crate) fn json_written(shape: &Shape, value: &Ident) -> (TokenStream, bool) 
 /// Names taken in one scope; repeats get `2`, `3` (`_2` after a digit or in
 /// `snake_case`).
 #[derive(Debug, Default, Clone)]
-pub struct Names(std::collections::HashSet<String>);
+pub struct Names {
+    taken: std::collections::HashSet<String>,
+    /// The last count handed out per base, so repeats do not recount.
+    counts: std::collections::HashMap<String, usize>,
+}
 
 impl Names {
     /// The names with `bases` taken in order (repeats get `2`, `3`).
@@ -1604,11 +1618,12 @@ impl Names {
         } else {
             "_"
         };
-        let mut count = 1;
-        while !self.0.insert(name.clone()) {
+        let mut count = self.counts.get(base).copied().unwrap_or(1);
+        while !self.taken.insert(name.clone()) {
             count += 1;
             name = format!("{base}{separator}{count}");
         }
+        self.counts.insert(base.to_owned(), count);
         name
     }
 }
@@ -2337,7 +2352,8 @@ fn json_string(value: &str) -> String {
 #[must_use]
 pub fn docs(description: Option<&str>) -> Option<TokenStream> {
     description.map(|text| {
-        let lines = text.lines().map(|line| {
+        let lines = text.replace("\r\n", "\n").replace('\r', "\n");
+        let lines = lines.lines().map(|line| {
             if line.is_empty() {
                 String::new()
             } else {

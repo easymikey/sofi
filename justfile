@@ -2,13 +2,16 @@ nightly := "nightly-2026-10-30"
 
 default: gate
 
-gate: fmt-check spell clippy style test doc regen-check
+gate: fmt-check spell deny clippy style test doc regen-check
 
 fmt:
     cargo +{{ nightly }} fmt --all
 
 fmt-check:
     cargo +{{ nightly }} fmt --all --check
+
+deny:
+    cargo bin cargo-deny check
 
 spell:
     cargo bin typos
@@ -25,6 +28,7 @@ test:
 # Doctests of the crates `test` covers.
 doc:
     cargo test --doc --workspace --exclude sofi-dioxus --exclude sofi-leptos --all-features --locked
+    RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace --exclude sofi-dioxus --exclude sofi-leptos --all-features --locked
 
 # Fails when a checked-in generated file differs from what the CLI emits.
 regen-check:

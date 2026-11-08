@@ -19,6 +19,11 @@ hits=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e "$pattern" crates |
       else if (text ~ /loop \{/) rule = "loop"
       print file ":" num ": " rule
     }')
+# Tests (STYLE 24, 25): no control flow, no panics; checked-in generated files excluded.
+tests=$(rg -n --no-heading --glob 'crates/*/tests/*.rs' --glob 'crates/*/tests/common/*.rs' \
+  -e '^\s*(if |match |for |while |loop |\} else)|\bif let\b|panic!|\.unwrap\(\)|\.expect\(|unreachable!|clippy::(panic|unwrap_used|expect_used)\b' crates |
+  sed 's/^\([^:]*:[0-9]*\):.*/\1: control flow or panic in a test/')
+hits=$(printf '%s\n%s\n' "$hits" "$tests" | sed '/^$/d')
 if [ -n "$hits" ]; then
   printf '%s\n' "$hits"
   printf 'style: %s violation(s)\n' "$(printf '%s\n' "$hits" | wc -l | tr -d ' ')"
