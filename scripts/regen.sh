@@ -22,12 +22,12 @@ g $F/scripts/webawesome/custom-elements.json -o $G/scripts_webawesome.rs
 g $F/scripts/material/custom-elements.json -o $G/scripts_material.rs
 g $F/deprecated.json -o $G/deprecated.rs
 g $F/deprecated.json -o $M/deprecated.rs --backend maud
-g $F/events.json -o $G/events.rs --package $F/events
-g $F/names.json -o $G/names.rs --package $F/names
-g $F/lion-0.26.0.json -o $G/lion.rs --package $F/lion/dist-types
+g $F/events.json -o $G/events.rs --types $F/events
+g $F/names.json -o $G/names.rs --types $F/names
+g $F/lion-0.26.0.json -o $G/lion.rs --types $F/lion/dist-types
 g $F/material-web-2.5.0.json -o $G/material_web.rs
 g $F/shoelace-2.20.1.json -o $G/shoelace.rs
-g $F/webawesome-3.14.0.json -o $G/webawesome.rs --package $F/webawesome
+g $F/webawesome-3.14.0.json -o $G/webawesome.rs --types $F/webawesome
 g $F/button.json -o $M/button.rs --backend maud
 g $F/shoelace-2.20.1.json -o $M/shoelace.rs --backend maud
 g $F/button.json -o $M/button_acme.rs --backend maud --rename 'sl-*=acme-*'

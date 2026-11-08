@@ -6,17 +6,23 @@ macro_rules! __sofi_globals {
         $(#[$allow:meta])* $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*;
         pairs : $($pairs:ident),*
     ) => {
-        $(#[$allow])* impl $ty { $(#[doc = concat!("Sets the global `",
-        stringify!($text), "` attribute.")] pub fn $text (self, value : impl Into <
-        String >) -> Self { Self { $text : Some(value.into()), ..self } })* $(#[doc =
-        concat!("Sets the global `", stringify!($flag), "` attribute.")] pub fn $flag
-        (self, value : bool) -> Self { Self { $flag : value, ..self } })* $(#[doc =
-        concat!("Adds one `", stringify!($pairs), "` attribute.")] pub fn $pairs (self,
-        name : impl Into < String >, value : impl Into < String >) -> Self { Self {
-        $pairs : self. $pairs .into_iter().chain(core::iter::once((name.into(), value
-        .into()))).collect(), ..self } })* }
+        $(#[$allow])* #[allow(dead_code, clippy::allow_attributes, reason =
+        "a crate may use only some of the elements")] impl $ty { $(#[doc =
+        concat!("Sets the global `", stringify!($text), "` attribute.")] pub fn $text
+        (self, value : impl Into < String >) -> Self { Self { $text : Some(value.into()),
+        ..self } })* $(#[doc = concat!("Sets the global `", stringify!($flag),
+        "` attribute.")] pub fn $flag (self, value : bool) -> Self { Self { $flag :
+        value, ..self } })* $(#[doc = concat!("Adds one `", stringify!($pairs),
+        "` attribute.")] pub fn $pairs (self, name : impl Into < String >, value : impl
+        Into < String >) -> Self { Self { $pairs : self. $pairs .into_iter()
+        .chain(core::iter::once((name.into(), value.into()))).collect(), ..self } })* }
     };
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A slot; `""` is the default one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slot {
@@ -24,6 +30,12 @@ pub struct Slot {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Visual style.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -35,6 +47,11 @@ pub enum SlButtonVariant {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlButtonVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -47,6 +64,12 @@ impl SlButtonVariant {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SlButtonType {
@@ -56,6 +79,11 @@ pub enum SlButtonType {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlButtonType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -67,6 +95,12 @@ impl SlButtonType {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum SlButtonTarget {
     #[default]
@@ -74,6 +108,11 @@ pub enum SlButtonTarget {
     Top,
     String(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for SlButtonTarget {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -84,6 +123,12 @@ impl core::fmt::Display for SlButtonTarget {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SlButtonSize {
@@ -94,6 +139,11 @@ pub enum SlButtonSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlButtonSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -106,16 +156,32 @@ impl SlButtonSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum SlButtonStep {
     Number(f64),
     Any,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Default for SlButtonStep {
     fn default() -> Self {
         Self::Number(0.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for SlButtonStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -125,6 +191,11 @@ impl core::fmt::Display for SlButtonStep {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A button.
 ///
 /// # Slots
@@ -175,6 +246,11 @@ pub struct SlButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -260,6 +336,11 @@ __sofi_globals!(
     SlButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<acme-button")?;
@@ -344,6 +425,11 @@ impl core::fmt::Display for SlButton {
         f.write_str("</acme-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlButton {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -357,11 +443,21 @@ impl SlButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl maud::Render for SlButton {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "src/button.ts";
@@ -369,6 +465,12 @@ impl SlButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// A tag of the file, then each tag they render that the file leaves
 /// out: the tags whose modules [`script_tags`] can load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -376,6 +478,11 @@ pub enum Tag {
     #[doc = concat!("The `", "acme-button", "` element.")]
     SlButton,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Tag {
     /// The tag as a page writes it.
     #[must_use]
@@ -397,6 +504,11 @@ impl Tag {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// The modules that define `tags` and the tags they render,
 /// deduplicated, in first-use order.
 #[must_use]
@@ -426,6 +538,11 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
         .last()
         .map_or_else(Vec::new, |(_, _, modules)| modules)
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// One `<script type="module" src="{base}/{module}">` per module of
 /// [`module_imports`], attribute-escaped.
 #[must_use]
@@ -450,11 +567,21 @@ pub fn script_tags(tags: &[Tag], base: &str) -> String {
         })
         .collect()
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// [`script_tags`] as maud markup.
 #[must_use]
 pub fn script_markup(tags: &[Tag], base: &str) -> maud::Markup {
     maud::PreEscaped(script_tags(tags, base))
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes ` name="value"` for each set value, the value escaped.
 fn write_texts(
     f: &mut core::fmt::Formatter<'_>,
@@ -471,6 +598,11 @@ fn write_texts(
     }
     Ok(())
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Whether `name` can sit in markup as an attribute name: not empty, no
 /// whitespace or control character, none of `"'<>/=`.
 fn is_name(name: &str) -> bool {
@@ -479,6 +611,11 @@ fn is_name(name: &str) -> bool {
             .chars()
             .any(|c| { c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c) })
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes `{start}name="value"` for each pair with a valid name, both
 /// escaped.
 fn write_pairs(
@@ -495,6 +632,11 @@ fn write_pairs(
     }
     Ok(())
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {
@@ -508,6 +650,11 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
     }
     Ok(())
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 fn js_number(value: f64) -> String {
     let magnitude = value.abs();
     if value.is_nan() {

@@ -361,10 +361,7 @@ impl Placement {
         let dir = slashed(&self.path);
         let link = link(&dir);
         let (files, features) = match self.shape {
-            Shape::File => (
-                vec![(self.path.clone(), generated.module().to_owned())],
-                None,
-            ),
+            Shape::File => (vec![(self.path.clone(), generated.code.clone())], None),
             Shape::Modules => (generated.modules(&self.path, self.shape, link)?, None),
             Shape::Features => (
                 generated.modules(&self.path, self.shape, link)?,
@@ -590,8 +587,6 @@ fn normal(path: &Path) -> PathBuf {
 /// What [`Generated`] needs beyond the one-file text to be placed.
 #[derive(Debug)]
 pub(crate) struct Parts {
-    /// The one-file module when `Generated::code` holds `mod.rs`.
-    whole: Option<String>,
     /// The elements the module emits, under their renamed tags.
     pub(crate) elements: Vec<ir::Element>,
     /// The struct names of `elements`, in order; text because a `proc_macro2`
@@ -606,13 +601,11 @@ pub(crate) struct Parts {
 
 impl Parts {
     pub(crate) fn new(
-        whole: Option<String>,
         printed: emit::Printed,
         elements: Vec<ir::Element>,
         structs: &[Ident],
     ) -> Self {
         Self {
-            whole,
             printed,
             elements,
             structs: structs.iter().map(ToString::to_string).collect(),
@@ -629,11 +622,6 @@ impl Parts {
 }
 
 impl Generated {
-    /// The one-file module.
-    pub(crate) fn module(&self) -> &str {
-        self.parts.whole.as_deref().unwrap_or(&self.code)
-    }
-
     /// This module, generated from a manifest with the package.json at
     /// `path`, when there is one.
     pub(crate) fn watching(self, path: Option<PathBuf>) -> Self {

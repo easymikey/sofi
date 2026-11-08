@@ -3,6 +3,12 @@
 use super::{
     Event, Part, Property, Slot, js_number, write_escaped, write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The preferred placement of the dropdown panel. Note that the actual placement may vary as needed to keep the panel
 /// inside of the viewport.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,6 +30,11 @@ pub enum SlDropdownPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDropdownPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -45,6 +56,12 @@ impl SlDropdownPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Syncs the popup width or height to that of the trigger element.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -56,6 +73,11 @@ pub enum SlDropdownSync {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDropdownSync {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -68,6 +90,11 @@ impl SlDropdownSync {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Dropdowns expose additional content that "drops down" in a panel.
 ///
 ///
@@ -170,6 +197,11 @@ pub struct SlDropdown {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDropdown {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -246,6 +278,11 @@ __sofi_globals!(
     SlDropdown; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-dropdown")?;
@@ -314,6 +351,11 @@ impl core::fmt::Display for SlDropdown {
         f.write_str("</sl-dropdown>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDropdown {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -339,6 +381,11 @@ impl SlDropdown {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDropdown {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -371,6 +418,12 @@ impl SlDropdown {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlDropdown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDropdownPart {
@@ -379,6 +432,11 @@ pub enum SlDropdownPart {
     Trigger,
     Panel,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDropdownPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -391,6 +449,11 @@ impl SlDropdownPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDropdownPart {
     /// `host::part(name)`.
     #[must_use]
@@ -398,6 +461,11 @@ impl SlDropdownPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDropdown {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -423,6 +491,12 @@ impl SlDropdown {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlDropdown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDropdownEvent {
@@ -431,6 +505,11 @@ pub enum SlDropdownEvent {
     SlHide,
     SlAfterHide,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDropdownEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -443,11 +522,21 @@ impl SlDropdownEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl maud::Render for SlDropdown {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDropdown {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/dropdown/dropdown.js";

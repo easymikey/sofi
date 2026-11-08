@@ -70,9 +70,8 @@ pub trait Backend: Send + Sync + fmt::Debug {
 
 /// The object-safe face of a [`Backend`]: what core asks of it, behind one
 /// vtable so the emitter is compiled once and not per backend. Every backend
-/// is one, so `&B` coerces to `&dyn Erased`. Public only so that
-/// [`crate::Options`] can hold one; it is not re-exported.
-pub trait Erased: Sync {
+/// is one, so `&B` coerces to `&dyn Erased`.
+pub(crate) trait Erased: Sync {
     /// [`Backend::NAME`].
     fn name(&self) -> &'static str;
     /// [`Backend::NOTE`].

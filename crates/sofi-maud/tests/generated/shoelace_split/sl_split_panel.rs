@@ -4,6 +4,12 @@ use super::{
     CssProperty, Event, Part, Property, Slot, js_number, write_escaped, write_pairs,
     write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// If no primary panel is designated, both panels will resize proportionally when the host element is resized. If a
 /// primary panel is designated, it will maintain its size and the other panel will grow or shrink as needed when the
 /// host element is resized.
@@ -16,6 +22,11 @@ pub enum SlSplitPanelPrimary {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSplitPanelPrimary {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -27,6 +38,11 @@ impl SlSplitPanelPrimary {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Split panels display two adjacent panels, allowing the user to reposition them.
 ///
 ///
@@ -122,6 +138,11 @@ pub struct SlSplitPanel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSplitPanel {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -203,6 +224,11 @@ __sofi_globals!(
     SlSplitPanel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlSplitPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-split-panel")?;
@@ -276,6 +302,11 @@ impl core::fmt::Display for SlSplitPanel {
         f.write_str("</sl-split-panel>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSplitPanel {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -286,6 +317,11 @@ impl SlSplitPanel {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSplitPanel {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -349,6 +385,12 @@ impl SlSplitPanel {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSplitPanelPart {
@@ -357,6 +399,11 @@ pub enum SlSplitPanelPart {
     Panel,
     Divider,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSplitPanelPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -369,6 +416,11 @@ impl SlSplitPanelPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSplitPanelPart {
     /// `host::part(name)`.
     #[must_use]
@@ -376,6 +428,12 @@ impl SlSplitPanelPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSplitPanelCssVar {
@@ -384,6 +442,11 @@ pub enum SlSplitPanelCssVar {
     Min,
     Max,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSplitPanelCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -396,9 +459,19 @@ impl SlSplitPanelCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`SlSplitPanel`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlSplitPanelStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSplitPanelStyle {
     /// No declarations.
     #[must_use]
@@ -494,16 +567,31 @@ impl SlSplitPanelStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for SlSplitPanelStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<SlSplitPanelStyle> for Option<String> {
     fn from(style: SlSplitPanelStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSplitPanel {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -514,11 +602,22 @@ impl SlSplitPanel {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSplitPanelEvent {
     SlReposition,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSplitPanelEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -528,11 +627,21 @@ impl SlSplitPanelEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl maud::Render for SlSplitPanel {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSplitPanel {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/split-panel/split-panel.js";

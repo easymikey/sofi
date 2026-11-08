@@ -87,6 +87,14 @@ The module SHALL define `enum Tag` with a variant per kept element plus every de
 - **WHEN** `.only(["sl-dialog"])` drops `sl-icon-button`
 - **THEN** `Tag` still has a variant for it (crates/sofi-core/tests/scripts.rs `filtered_out_dependencies_keep_their_modules`, `tag_enum_includes_filtered_out_dependencies`)
 
+#### Scenario: Dependency-only element has no struct
+- **WHEN** `.only(["sl-dialog"])` pulls in `sl-icon` only as a dependency
+- **THEN** `Tag::SlIcon` exists but `SlIcon::new()` does not compile (crates/sofi-core/tests/compile_fail.md, `compile_fail,E0433` block and its passing `rust` twin)
+
+#### Scenario: Internal helpers stay private
+- **WHEN** code outside an `include!` of the generated file calls `__sofi_globals!`
+- **THEN** it does not compile (crates/sofi-core/tests/compile_fail.md, `compile_fail` block)
+
 #### Scenario: Export mapping
 - **WHEN** package.json has `exports`
 - **THEN** module paths map through it (crates/sofi-core/tests/scripts.rs `material_web_maps_through_exports`, `webawesome_uses_the_definition_export`)
@@ -101,6 +109,13 @@ Attribute and text output SHALL escape `& " < > '` as `&amp; &quot; &lt; &gt; &#
 #### Scenario: Enum values keep raw text
 - **WHEN** a literal enum value holds quotes
 - **THEN** `as_str()` returns it raw (crates/sofi-core/tests/escaping.rs `literal_enums_keep_raw_values`)
+
+### Requirement: Generated code compiles warning-free in a binary that uses some elements
+Every top-level generated item (and the impls the globals macro expands to) SHALL carry `#[allow(dead_code, clippy::allow_attributes, ...)]` with a reason, emitted once by the core emitter for every backend, so that a binary crate including a generated file and using only some elements gets no `dead_code` warning.
+
+#### Scenario: Binary crate uses one element
+- **WHEN** a binary crate includes `tests/generated/button.rs` and uses only `SlButton`
+- **THEN** `cargo clippy -p sofi-core --example binary -- -D warnings` passes with no `allow` in the user's code (crates/sofi-core/examples/binary.rs)
 
 ### Requirement: Checked-in output is current
 The checked-in generated files under `crates/*/tests/generated` SHALL equal what `generate()` emits now (`just regen` updates them).

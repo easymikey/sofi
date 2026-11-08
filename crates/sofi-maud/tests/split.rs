@@ -9,13 +9,12 @@
 #[expect(dead_code, reason = "split tests need the whole output")] mod common;
 
 #[expect(
-    clippy::allow_attributes,
     clippy::allow_attributes_without_reason,
     clippy::cognitive_complexity,
     clippy::doc_markdown,
     clippy::struct_excessive_bools,
     clippy::too_many_lines,
-    reason = "generated code allows its unused macro; docs come from upstream manifests; element shapes come from upstream APIs"
+    reason = "docs come from upstream manifests; element shapes come from upstream APIs"
 )]
 #[path = "generated/shoelace_split/mod.rs"]
 pub mod shoelace_split;
@@ -94,8 +93,8 @@ fn re_exports_allow_unused_imports() -> Result<(), Box<dyn std::error::Error>> {
     let mod_rs = written(&effects, "elements/mod.rs").ok_or("no mod.rs")?;
     assert!(
         mod_rs.contains(
-            "#[allow(unused_imports, reason = \"a crate may use only some of the elements\")]\
-             \npub use sl_button::"
+            "#[allow(\n    unused_imports,\n    clippy::allow_attributes,\n    \
+             reason = \"a crate may use only some of the elements\"\n)]\npub use sl_button::"
         ),
         "{mod_rs}"
     );

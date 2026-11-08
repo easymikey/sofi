@@ -4,7 +4,17 @@ use super::{
     CssProperty, Event, Html, Part, Property, Renders, SlSwitchSize, Slot, write_escaped,
     write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlSwitch {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Switches allow the user to toggle an option on or off.
 ///
 ///
@@ -108,6 +118,11 @@ pub struct SlSwitch {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlSwitch {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-switch")?;
@@ -182,6 +197,11 @@ impl core::fmt::Display for SlSwitch {
         f.write_str("</sl-switch>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSwitch {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -207,6 +227,11 @@ impl SlSwitch {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSwitch {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -264,6 +289,12 @@ impl SlSwitch {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSwitchPart {
@@ -273,6 +304,11 @@ pub enum SlSwitchPart {
     Label,
     FormControlHelpText,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSwitchPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -286,6 +322,11 @@ impl SlSwitchPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSwitchPart {
     /// `host::part(name)`.
     #[must_use]
@@ -293,6 +334,12 @@ impl SlSwitchPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSwitchCssVar {
@@ -300,6 +347,11 @@ pub enum SlSwitchCssVar {
     Height,
     ThumbSize,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSwitchCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -311,9 +363,19 @@ impl SlSwitchCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`SlSwitch`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlSwitchStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSwitchStyle {
     /// No declarations.
     #[must_use]
@@ -381,16 +443,31 @@ impl SlSwitchStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for SlSwitchStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<SlSwitchStyle> for Option<String> {
     fn from(style: SlSwitchStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSwitch {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -421,6 +498,12 @@ impl SlSwitch {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSwitchEvent {
@@ -430,6 +513,11 @@ pub enum SlSwitchEvent {
     SlFocus,
     SlInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSwitchEvent {
     /// The event name as dispatched.
     #[must_use]

@@ -56,12 +56,18 @@ pub enum Error {
     #[error("OUT_DIR is not set, run from a build script")]
     OutDir,
     /// A tag glob of `only` or `except` can match no custom element name.
-    #[error("tag glob {glob:?} {problem}")]
+    #[error(
+        "tag glob {glob:?} {problem}{}",
+        suggestion.as_ref().map_or_else(String::new, |tag| format!("; did you mean {tag:?}?"))
+    )]
     Glob {
         /// The glob as given.
         glob: String,
         /// What is wrong with it.
         problem: GlobProblem,
+        /// For a glob with an upper-case letter: the lower-case glob, when it
+        /// matches a tag of the manifest.
+        suggestion: Option<String>,
     },
     /// A pair of patterns given to `rename` cannot rename tags.
     #[error("cannot rename {from:?} to {to:?}: {problem}")]
@@ -74,7 +80,7 @@ pub enum Error {
         problem: RenameProblem,
     },
     /// A module path of a plan cannot be placed under an output root.
-    #[error("cannot place {}: {problem}", path.display())]
+    #[error("cannot place {:?}: {problem}", path.display().to_string())]
     Placement {
         /// The path as given.
         path: PathBuf,
@@ -82,12 +88,36 @@ pub enum Error {
         problem: PlacementProblem,
     },
     /// Renaming produced a tag that is not a valid custom element name.
-    #[error("renamed tag <{renamed}> is not a valid custom element name")]
+    #[error(
+        "renaming <{tag}> with {from:?} = {to:?} gives {renamed:?}, which is not a custom element name"
+    )]
     RenamedTag {
         /// The tag before `rename`.
         tag: TagName,
+        /// The `from` pattern of the rule that renamed it, as given.
+        from: String,
+        /// The `to` pattern of the rule, as given.
+        to: String,
         /// The invalid result.
         renamed: String,
+    },
+    /// The manifest declares no custom element at all.
+    #[error("nothing to generate: {:?} declares no custom element", manifest.display().to_string())]
+    NoElements {
+        /// The manifest as given.
+        manifest: PathBuf,
+    },
+    /// `only` and `except` leave no element to generate.
+    #[error(
+        "nothing to generate: no element of {:?} is left after only and except{}",
+        manifest.display().to_string(),
+        hint.as_ref().map_or_else(String::new, |tag| format!("; did you mean {tag:?}?"))
+    )]
+    NothingSelected {
+        /// The manifest as given.
+        manifest: PathBuf,
+        /// The tag the first glob that matches no tag is closest to.
+        hint: Option<String>,
     },
     /// A shared item names an element struct, so it cannot stay when the
     /// element's feature is off.
@@ -194,11 +224,6 @@ impl Errors {
             first: f(self.0.first),
             rest: self.0.rest.into_iter().map(f).collect(),
         })
-    }
-
-    /// The error that came first.
-    pub(crate) fn first(self) -> Error {
-        self.0.first
     }
 }
 
@@ -361,6 +386,7 @@ pub enum Diagnostic {
 /// [`Diagnostic::Unsupported`], so a backend cannot forge other diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Unsupported {
     /// The tag is not a token sequence, so the markup has no component for
     /// the element.
@@ -465,6 +491,8 @@ mod tests {
         "x-a".parse::<TagName>().map_or(Ok(()), |tag| {
             Err(Error::RenamedTag {
                 tag,
+                from: "x-*".to_owned(),
+                to: "y-*".to_owned(),
                 renamed: text.to_owned(),
             }
             .into())
@@ -478,8 +506,8 @@ mod tests {
         assert_eq!(
             shown,
             Err("2 errors:\n  \
-                 renamed tag <a> is not a valid custom element name\n  \
-                 renamed tag <b> is not a valid custom element name"
+                 renaming <x-a> with \"x-*\" = \"y-*\" gives \"a\", which is not a custom element name\n  \
+                 renaming <x-a> with \"x-*\" = \"y-*\" gives \"b\", which is not a custom element name"
                 .to_owned())
         );
     }

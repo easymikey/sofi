@@ -4,6 +4,12 @@ use super::{
     CssProperty, Event, Part, Property, Slot, js_number, write_escaped, write_pairs,
     write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The preferred placement of the tooltip. Note that the actual placement may vary as needed to keep the tooltip
 /// inside of the viewport.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -25,6 +31,11 @@ pub enum SlTooltipPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTooltipPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -46,6 +57,11 @@ impl SlTooltipPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Tooltips display additional information based on a specific action.
 ///
 ///
@@ -149,6 +165,11 @@ pub struct SlTooltip {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTooltip {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -226,6 +247,11 @@ __sofi_globals!(
     SlTooltip; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlTooltip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tooltip")?;
@@ -296,6 +322,11 @@ impl core::fmt::Display for SlTooltip {
         f.write_str("</sl-tooltip>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTooltip {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -316,6 +347,11 @@ impl SlTooltip {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTooltip {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -369,6 +405,12 @@ impl SlTooltip {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTooltipPart {
@@ -377,6 +419,11 @@ pub enum SlTooltipPart {
     BaseArrow,
     Body,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTooltipPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -389,6 +436,11 @@ impl SlTooltipPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTooltipPart {
     /// `host::part(name)`.
     #[must_use]
@@ -396,6 +448,12 @@ impl SlTooltipPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTooltipCssVar {
@@ -403,6 +461,11 @@ pub enum SlTooltipCssVar {
     HideDelay,
     ShowDelay,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTooltipCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -414,9 +477,19 @@ impl SlTooltipCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`SlTooltip`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlTooltipStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTooltipStyle {
     /// No declarations.
     #[must_use]
@@ -484,16 +557,31 @@ impl SlTooltipStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for SlTooltipStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<SlTooltipStyle> for Option<String> {
     fn from(style: SlTooltipStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTooltip {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -519,6 +607,12 @@ impl SlTooltip {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTooltipEvent {
@@ -527,6 +621,11 @@ pub enum SlTooltipEvent {
     SlHide,
     SlAfterHide,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTooltipEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -539,11 +638,21 @@ impl SlTooltipEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl maud::Render for SlTooltip {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTooltip {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/tooltip/tooltip.js";

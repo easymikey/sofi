@@ -3,7 +3,17 @@
 use super::{
     Html, Part, Renders, SlBadgeVariant, Slot, write_escaped, write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlBadge {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Badges are used to draw attention and display statuses or counts.
 ///
 ///
@@ -53,6 +63,11 @@ pub struct SlBadge {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlBadge {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-badge")?;
@@ -95,6 +110,11 @@ impl core::fmt::Display for SlBadge {
         f.write_str("</sl-badge>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlBadge {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -111,11 +131,22 @@ impl SlBadge {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlBadge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlBadgePart {
     Base,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlBadgePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -125,6 +156,11 @@ impl SlBadgePart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlBadgePart {
     /// `host::part(name)`.
     #[must_use]

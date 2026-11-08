@@ -6,17 +6,23 @@ macro_rules! __sofi_globals {
         $(#[$allow:meta])* $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*;
         pairs : $($pairs:ident),*
     ) => {
-        $(#[$allow])* impl $ty { $(#[doc = concat!("Sets the global `",
-        stringify!($text), "` attribute.")] pub fn $text (self, value : impl Into <
-        String >) -> Self { Self { $text : Some(value.into()), ..self } })* $(#[doc =
-        concat!("Sets the global `", stringify!($flag), "` attribute.")] pub fn $flag
-        (self, value : bool) -> Self { Self { $flag : value, ..self } })* $(#[doc =
-        concat!("Adds one `", stringify!($pairs), "` attribute.")] pub fn $pairs (self,
-        name : impl Into < String >, value : impl Into < String >) -> Self { Self {
-        $pairs : self. $pairs .into_iter().chain(core::iter::once((name.into(), value
-        .into()))).collect(), ..self } })* }
+        $(#[$allow])* #[allow(dead_code, clippy::allow_attributes, reason =
+        "a crate may use only some of the elements")] impl $ty { $(#[doc =
+        concat!("Sets the global `", stringify!($text), "` attribute.")] pub fn $text
+        (self, value : impl Into < String >) -> Self { Self { $text : Some(value.into()),
+        ..self } })* $(#[doc = concat!("Sets the global `", stringify!($flag),
+        "` attribute.")] pub fn $flag (self, value : bool) -> Self { Self { $flag :
+        value, ..self } })* $(#[doc = concat!("Adds one `", stringify!($pairs),
+        "` attribute.")] pub fn $pairs (self, name : impl Into < String >, value : impl
+        Into < String >) -> Self { Self { $pairs : self. $pairs .into_iter()
+        .chain(core::iter::once((name.into(), value.into()))).collect(), ..self } })* }
     };
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A public JS property without an attribute; server render does
 /// not set it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +32,12 @@ pub struct Property {
     pub ty: &'static str,
     pub readonly: bool,
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Element or slot content: `Text` is escaped on output, `Raw` is
 /// written as is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,21 +45,41 @@ pub enum Html {
     Text(String),
     Raw(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Default for Html {
     fn default() -> Self {
         Self::Text(String::new())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<&str> for Html {
     fn from(text: &str) -> Self {
         Self::Text(text.to_owned())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<String> for Html {
     fn from(text: String) -> Self {
         Self::Text(text)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for Html {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -56,68 +88,353 @@ impl core::fmt::Display for Html {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Marks the element structs of this file; they convert into raw
 /// content, already escaped by their own `Display`.
 pub trait Renders: core::fmt::Display {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdElevatedButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdFilledButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdFilledTonalButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdOutlinedButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdTextButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdCheckbox {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdAssistChip {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdChipSet {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdFilterChip {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdInputChip {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdSuggestionChip {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdDialog {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdDivider {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdElevation {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdBrandedFab {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdFab {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdFilledField {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdOutlinedField {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdFocusRing {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdIcon {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdFilledIconButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdFilledTonalIconButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdIconButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdOutlinedIconButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdBadge {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdElevatedCard {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdFilledCard {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdOutlinedCard {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdItem {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdNavigationBar {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdNavigationDrawerModal {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdNavigationDrawer {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdNavigationTab {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdOutlinedSegmentedButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdOutlinedSegmentedButtonSet {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdListItem {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdList {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdMenuItem {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdMenu {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdSubMenu {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdCircularProgress {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdLinearProgress {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdRadio {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdRipple {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdFilledSelect {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdOutlinedSelect {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdSelectOption {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdSlider {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdSwitch {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdPrimaryTab {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdSecondaryTab {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdTabs {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdFilledTextField {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MdOutlinedTextField {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl<T: Renders> From<T> for Html {
     fn from(element: T) -> Self {
         Self::Raw(element.to_string())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Concatenates the parts in order, text escaped and elements raw;
 /// no parts is the default.
 impl<T: Into<Html>> FromIterator<T> for Html {
@@ -129,11 +446,21 @@ impl<T: Into<Html>> FromIterator<T> for Html {
             .unwrap_or_default()
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
     fn from(parts: [T; N]) -> Self {
         parts.into_iter().collect()
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -143,14 +470,29 @@ pub struct Event {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdNavigationDrawerModalNavigationDrawerChangedDetail {
     pub opened: bool,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MdNavigationDrawerNavigationDrawerChangedDetail {
     pub opened: bool,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Buttons help people take action, such as sending an email, sharing a
 /// document, or liking a comment.
 ///
@@ -205,6 +547,11 @@ pub struct MdElevatedButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdElevatedButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -249,6 +596,11 @@ __sofi_globals!(
     MdElevatedButton; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdElevatedButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-elevated-button")?;
@@ -304,6 +656,11 @@ impl core::fmt::Display for MdElevatedButton {
         f.write_str("</md-elevated-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Buttons help people take action, such as sending an email, sharing a
 /// document, or liking a comment.
 ///
@@ -356,6 +713,11 @@ pub struct MdFilledButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -400,6 +762,11 @@ __sofi_globals!(
     MdFilledButton; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdFilledButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-filled-button")?;
@@ -455,6 +822,11 @@ impl core::fmt::Display for MdFilledButton {
         f.write_str("</md-filled-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Buttons help people take action, such as sending an email, sharing a
 /// document, or liking a comment.
 ///
@@ -508,6 +880,11 @@ pub struct MdFilledTonalButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledTonalButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -552,6 +929,11 @@ __sofi_globals!(
     MdFilledTonalButton; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdFilledTonalButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-filled-tonal-button")?;
@@ -607,6 +989,11 @@ impl core::fmt::Display for MdFilledTonalButton {
         f.write_str("</md-filled-tonal-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Buttons help people take action, such as sending an email, sharing a
 /// document, or liking a comment.
 ///
@@ -661,6 +1048,11 @@ pub struct MdOutlinedButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -705,6 +1097,11 @@ __sofi_globals!(
     MdOutlinedButton; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdOutlinedButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-outlined-button")?;
@@ -760,6 +1157,11 @@ impl core::fmt::Display for MdOutlinedButton {
         f.write_str("</md-outlined-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Buttons help people take action, such as sending an email, sharing a
 /// document, or liking a comment.
 ///
@@ -812,6 +1214,11 @@ pub struct MdTextButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdTextButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -856,6 +1263,11 @@ __sofi_globals!(
     MdTextButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdTextButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-text-button")?;
@@ -911,6 +1323,11 @@ impl core::fmt::Display for MdTextButton {
         f.write_str("</md-text-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Checkboxes allow users to select one or more items from a set.
 /// Checkboxes can turn an option on or off.
 ///
@@ -963,6 +1380,11 @@ pub struct MdCheckbox {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdCheckbox {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -995,6 +1417,11 @@ __sofi_globals!(
     MdCheckbox; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdCheckbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-checkbox")?;
@@ -1040,6 +1467,11 @@ impl core::fmt::Display for MdCheckbox {
         f.write_str("</md-checkbox>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// TODO(b/243982145): add docs
 ///
 /// # Events
@@ -1085,6 +1517,11 @@ pub struct MdAssistChip {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdAssistChip {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1141,6 +1578,11 @@ __sofi_globals!(
     MdAssistChip; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdAssistChip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-assist-chip")?;
@@ -1207,6 +1649,11 @@ impl core::fmt::Display for MdAssistChip {
         f.write_str("</md-assist-chip>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// TODO(b/243982145): add docs
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
@@ -1235,6 +1682,11 @@ pub struct MdChipSet {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdChipSet {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1252,6 +1704,11 @@ __sofi_globals!(
     MdChipSet; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdChipSet {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-chip-set")?;
@@ -1283,6 +1740,11 @@ impl core::fmt::Display for MdChipSet {
         f.write_str("</md-chip-set>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdChipSet {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -1293,6 +1755,11 @@ impl MdChipSet {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// TODO(b/243982145): add docs
 ///
 /// # Events
@@ -1339,6 +1806,11 @@ pub struct MdFilterChip {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilterChip {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1386,6 +1858,11 @@ __sofi_globals!(
     MdFilterChip; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdFilterChip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-filter-chip")?;
@@ -1446,6 +1923,11 @@ impl core::fmt::Display for MdFilterChip {
         f.write_str("</md-filter-chip>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilterChip {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -1461,6 +1943,11 @@ impl MdFilterChip {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// TODO(b/243982145): add docs
 ///
 /// # Events
@@ -1508,6 +1995,11 @@ pub struct MdInputChip {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdInputChip {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1564,6 +2056,11 @@ __sofi_globals!(
     MdInputChip; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdInputChip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-input-chip")?;
@@ -1631,6 +2128,11 @@ impl core::fmt::Display for MdInputChip {
         f.write_str("</md-input-chip>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdInputChip {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -1646,6 +2148,11 @@ impl MdInputChip {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// TODO(b/243982145): add docs
 ///
 /// # Events
@@ -1691,6 +2198,11 @@ pub struct MdSuggestionChip {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSuggestionChip {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1747,6 +2259,11 @@ __sofi_globals!(
     MdSuggestionChip; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdSuggestionChip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-suggestion-chip")?;
@@ -1813,6 +2330,11 @@ impl core::fmt::Display for MdSuggestionChip {
         f.write_str("</md-suggestion-chip>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Dialogs can require an action, communicate information, or help
 /// users accomplish a task. There are two types of dialogs: basic and
 /// full-screen.
@@ -1881,6 +2403,11 @@ pub struct MdDialog {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdDialog {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1919,6 +2446,11 @@ __sofi_globals!(
     MdDialog; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdDialog {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-dialog")?;
@@ -1969,6 +2501,11 @@ impl core::fmt::Display for MdDialog {
         f.write_str("</md-dialog>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdDialog {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -1984,6 +2521,11 @@ impl MdDialog {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A divider is a thin line that groups content in lists and
 /// containers.
 ///
@@ -2019,6 +2561,11 @@ pub struct MdDivider {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdDivider {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2045,6 +2592,11 @@ __sofi_globals!(
     MdDivider; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdDivider {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-divider")?;
@@ -2085,6 +2637,11 @@ impl core::fmt::Display for MdDivider {
         f.write_str("</md-divider>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// The `<md-elevation>` custom element with default styles.
 ///
 /// Elevation is the relative distance between two surfaces along the z-axis.
@@ -2119,6 +2676,11 @@ pub struct MdElevation {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdElevation {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2136,6 +2698,11 @@ __sofi_globals!(
     MdElevation; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdElevation {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-elevation")?;
@@ -2167,6 +2734,11 @@ impl core::fmt::Display for MdElevation {
         f.write_str("</md-elevation>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Floating action buttons (FABs) help people take primary actions.
 /// They’re used to represent the most important action on a screen, such as
 /// Create or Reply.
@@ -2224,6 +2796,11 @@ pub struct MdBrandedFab {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdBrandedFab {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2262,6 +2839,11 @@ __sofi_globals!(
     MdBrandedFab; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdBrandedFab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-branded-fab")?;
@@ -2311,6 +2893,11 @@ impl core::fmt::Display for MdBrandedFab {
         f.write_str("</md-branded-fab>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdBrandedFab {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -2321,6 +2908,11 @@ impl MdBrandedFab {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Floating action buttons (FABs) help people take primary actions.
 /// They’re used to represent the most important action on a screen, such as
 /// Create or Reply.
@@ -2373,6 +2965,11 @@ pub struct MdFab {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFab {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2411,6 +3008,11 @@ __sofi_globals!(
     MdFab; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdFab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-fab")?;
@@ -2460,6 +3062,11 @@ impl core::fmt::Display for MdFab {
         f.write_str("</md-fab>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// TODO(b/228525797): add docs
 ///
 /// # Methods
@@ -2507,6 +3114,11 @@ pub struct MdFilledField {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledField {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2581,6 +3193,11 @@ __sofi_globals!(
     MdFilledField; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdFilledField {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-filled-field")?;
@@ -2664,6 +3281,11 @@ impl core::fmt::Display for MdFilledField {
         f.write_str("</md-filled-field>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// TODO(b/228525797): add docs
 ///
 /// # Methods
@@ -2711,6 +3333,11 @@ pub struct MdOutlinedField {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedField {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2785,6 +3412,11 @@ __sofi_globals!(
     MdOutlinedField; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdOutlinedField {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-outlined-field")?;
@@ -2868,6 +3500,11 @@ impl core::fmt::Display for MdOutlinedField {
         f.write_str("</md-outlined-field>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// TODO(b/267336424): add docs
 ///
 /// # Events
@@ -2909,6 +3546,11 @@ pub struct MdFocusRing {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFocusRing {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2932,6 +3574,11 @@ __sofi_globals!(
     MdFocusRing; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdFocusRing {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-focus-ring")?;
@@ -2969,6 +3616,11 @@ impl core::fmt::Display for MdFocusRing {
         f.write_str("</md-focus-ring>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFocusRing {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -2984,6 +3636,11 @@ impl MdFocusRing {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// # Methods
 ///
 /// - `connectedCallback`
@@ -3014,6 +3671,11 @@ pub struct MdIcon {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdIcon {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3031,6 +3693,11 @@ __sofi_globals!(
     MdIcon; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdIcon {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-icon")?;
@@ -3062,6 +3729,11 @@ impl core::fmt::Display for MdIcon {
         f.write_str("</md-icon>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Icon buttons help people take supplementary actions with a single
 /// tap.
 ///
@@ -3118,6 +3790,11 @@ pub struct MdFilledIconButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledIconButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3171,6 +3848,11 @@ __sofi_globals!(
     MdFilledIconButton; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdFilledIconButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-filled-icon-button")?;
@@ -3234,6 +3916,11 @@ impl core::fmt::Display for MdFilledIconButton {
         f.write_str("</md-filled-icon-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Icon buttons help people take supplementary actions with a single
 /// tap.
 ///
@@ -3290,6 +3977,11 @@ pub struct MdFilledTonalIconButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledTonalIconButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3343,6 +4035,11 @@ __sofi_globals!(
     MdFilledTonalIconButton; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdFilledTonalIconButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-filled-tonal-icon-button")?;
@@ -3406,6 +4103,11 @@ impl core::fmt::Display for MdFilledTonalIconButton {
         f.write_str("</md-filled-tonal-icon-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Icon buttons help people take supplementary actions with a single
 /// tap.
 ///
@@ -3462,6 +4164,11 @@ pub struct MdIconButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdIconButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3515,6 +4222,11 @@ __sofi_globals!(
     MdIconButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdIconButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-icon-button")?;
@@ -3578,6 +4290,11 @@ impl core::fmt::Display for MdIconButton {
         f.write_str("</md-icon-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Icon buttons help people take supplementary actions with a single
 /// tap.
 ///
@@ -3634,6 +4351,11 @@ pub struct MdOutlinedIconButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedIconButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3687,6 +4409,11 @@ __sofi_globals!(
     MdOutlinedIconButton; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdOutlinedIconButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-outlined-icon-button")?;
@@ -3750,6 +4477,11 @@ impl core::fmt::Display for MdOutlinedIconButton {
         f.write_str("</md-outlined-icon-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MdBadge {
@@ -3778,6 +4510,11 @@ pub struct MdBadge {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdBadge {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3801,6 +4538,11 @@ __sofi_globals!(
     MdBadge; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdBadge {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-badge")?;
@@ -3837,6 +4579,11 @@ impl core::fmt::Display for MdBadge {
         f.write_str("</md-badge>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MdElevatedCard {
@@ -3864,6 +4611,11 @@ pub struct MdElevatedCard {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdElevatedCard {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3881,6 +4633,11 @@ __sofi_globals!(
     MdElevatedCard; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdElevatedCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-elevated-card")?;
@@ -3912,6 +4669,11 @@ impl core::fmt::Display for MdElevatedCard {
         f.write_str("</md-elevated-card>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MdFilledCard {
@@ -3939,6 +4701,11 @@ pub struct MdFilledCard {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledCard {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3956,6 +4723,11 @@ __sofi_globals!(
     MdFilledCard; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdFilledCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-filled-card")?;
@@ -3987,6 +4759,11 @@ impl core::fmt::Display for MdFilledCard {
         f.write_str("</md-filled-card>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MdOutlinedCard {
@@ -4014,6 +4791,11 @@ pub struct MdOutlinedCard {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedCard {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4031,6 +4813,11 @@ __sofi_globals!(
     MdOutlinedCard; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdOutlinedCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-outlined-card")?;
@@ -4062,6 +4849,11 @@ impl core::fmt::Display for MdOutlinedCard {
         f.write_str("</md-outlined-card>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// An item layout component that can be used inside list items to give them
 /// their customizable structure.
 ///
@@ -4112,6 +4904,11 @@ pub struct MdItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdItem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4132,6 +4929,11 @@ __sofi_globals!(
     MdItem; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-item")?;
@@ -4166,6 +4968,11 @@ impl core::fmt::Display for MdItem {
         f.write_str("</md-item>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// # Events
 ///
 /// - `navigation-bar-activated`: Dispatched whenever the `activeIndex` changes. --bubbles --composed
@@ -4203,6 +5010,11 @@ pub struct MdNavigationBar {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationBar {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4232,6 +5044,11 @@ __sofi_globals!(
     MdNavigationBar; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdNavigationBar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-navigation-bar")?;
@@ -4271,6 +5088,11 @@ impl core::fmt::Display for MdNavigationBar {
         f.write_str("</md-navigation-bar>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationBar {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -4281,6 +5103,11 @@ impl MdNavigationBar {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// # Events
 ///
 /// - `navigation-drawer-changed`: Dispatched whenever the drawer opens or closes --bubbles --composed
@@ -4313,6 +5140,11 @@ pub struct MdNavigationDrawerModal {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationDrawerModal {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4339,6 +5171,11 @@ __sofi_globals!(
     MdNavigationDrawerModal; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdNavigationDrawerModal {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-navigation-drawer-modal")?;
@@ -4378,6 +5215,11 @@ impl core::fmt::Display for MdNavigationDrawerModal {
         f.write_str("</md-navigation-drawer-modal>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// # Events
 ///
 /// - `navigation-drawer-changed`: Dispatched whenever the drawer opens or closes --bubbles --composed
@@ -4410,6 +5252,11 @@ pub struct MdNavigationDrawer {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationDrawer {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4436,6 +5283,11 @@ __sofi_globals!(
     MdNavigationDrawer; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdNavigationDrawer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-navigation-drawer")?;
@@ -4475,6 +5327,11 @@ impl core::fmt::Display for MdNavigationDrawer {
         f.write_str("</md-navigation-drawer>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// # Events
 ///
 /// - `navigation-tab-rendered`: Dispatched when the navigation tab's
@@ -4519,6 +5376,11 @@ pub struct MdNavigationTab {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationTab {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4563,6 +5425,11 @@ __sofi_globals!(
     MdNavigationTab; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdNavigationTab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-navigation-tab")?;
@@ -4616,6 +5483,11 @@ impl core::fmt::Display for MdNavigationTab {
         f.write_str("</md-navigation-tab>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationTab {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -4626,6 +5498,11 @@ impl MdNavigationTab {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// MdOutlinedSegmentedButton is the custom element for the Material
 /// Design outlined segmented button component.
 ///
@@ -4664,6 +5541,11 @@ pub struct MdOutlinedSegmentedButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedSegmentedButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4699,6 +5581,11 @@ __sofi_globals!(
     MdOutlinedSegmentedButton; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdOutlinedSegmentedButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-outlined-segmented-button")?;
@@ -4747,6 +5634,11 @@ impl core::fmt::Display for MdOutlinedSegmentedButton {
         f.write_str("</md-outlined-segmented-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// MdOutlinedSegmentedButtonSet is the custom element for the Material
 /// Design outlined segmented button set component.
 ///
@@ -4788,6 +5680,11 @@ pub struct MdOutlinedSegmentedButtonSet {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedSegmentedButtonSet {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4808,6 +5705,11 @@ __sofi_globals!(
     MdOutlinedSegmentedButtonSet; text : id, class, style, slot, role, title; flag :
     hidden, inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdOutlinedSegmentedButtonSet {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-outlined-segmented-button-set")?;
@@ -4842,6 +5744,11 @@ impl core::fmt::Display for MdOutlinedSegmentedButtonSet {
         f.write_str("</md-outlined-segmented-button-set>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedSegmentedButtonSet {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -4852,6 +5759,11 @@ impl MdOutlinedSegmentedButtonSet {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Lists are continuous, vertical indexes of text or images. Items are placed
 /// inside the list.
 ///
@@ -4912,6 +5824,11 @@ pub struct MdListItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdListItem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4953,6 +5870,11 @@ __sofi_globals!(
     MdListItem; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdListItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-list-item")?;
@@ -5005,6 +5927,11 @@ impl core::fmt::Display for MdListItem {
         f.write_str("</md-list-item>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Lists are continuous, vertical indexes of text or images.
 ///
 /// Lists consist of one or more list items, and can contain actions represented
@@ -5050,6 +5977,11 @@ pub struct MdList {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdList {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5067,6 +5999,11 @@ __sofi_globals!(
     MdList; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdList {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-list")?;
@@ -5098,6 +6035,11 @@ impl core::fmt::Display for MdList {
         f.write_str("</md-list>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdList {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -5108,6 +6050,11 @@ impl MdList {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Menus display a list of choices on a temporary surface.
 ///
 /// Menu items are the selectable choices within the menu. Menu items must
@@ -5158,6 +6105,11 @@ pub struct MdMenuItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdMenuItem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5202,6 +6154,11 @@ __sofi_globals!(
     MdMenuItem; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdMenuItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-menu-item")?;
@@ -5257,6 +6214,11 @@ impl core::fmt::Display for MdMenuItem {
         f.write_str("</md-menu-item>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdMenuItem {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -5267,6 +6229,11 @@ impl MdMenuItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Menus display a list of choices on a temporary surface.
 ///
 /// Menus appear when users interact with a button, action, or other control.
@@ -5342,6 +6309,11 @@ pub struct MdMenu {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdMenu {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5440,6 +6412,11 @@ __sofi_globals!(
     MdMenu; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdMenu {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-menu")?;
@@ -5538,6 +6515,11 @@ impl core::fmt::Display for MdMenu {
         f.write_str("</md-menu>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdMenu {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -5563,6 +6545,11 @@ impl MdMenu {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Menus display a list of choices on a temporary surface.
 ///
 /// Menu items are the selectable choices within the menu. Menu items must
@@ -5622,6 +6609,11 @@ pub struct MdSubMenu {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSubMenu {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5666,6 +6658,11 @@ __sofi_globals!(
     MdSubMenu; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdSubMenu {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-sub-menu")?;
@@ -5720,6 +6717,11 @@ impl core::fmt::Display for MdSubMenu {
         f.write_str("</md-sub-menu>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSubMenu {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -5735,6 +6737,11 @@ impl MdSubMenu {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Circular progress indicators display progress by animating along an
 /// invisible circular track in a clockwise direction. They can be applied
 /// directly to a surface, such as a button or card.
@@ -5773,6 +6780,11 @@ pub struct MdCircularProgress {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdCircularProgress {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5808,6 +6820,11 @@ __sofi_globals!(
     MdCircularProgress; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdCircularProgress {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-circular-progress")?;
@@ -5855,6 +6872,11 @@ impl core::fmt::Display for MdCircularProgress {
         f.write_str("</md-circular-progress>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Linear progress indicators display progress by animating along the
 /// length of a fixed, visible track.
 ///
@@ -5893,6 +6915,11 @@ pub struct MdLinearProgress {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdLinearProgress {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5934,6 +6961,11 @@ __sofi_globals!(
     MdLinearProgress; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdLinearProgress {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-linear-progress")?;
@@ -5986,6 +7018,11 @@ impl core::fmt::Display for MdLinearProgress {
         f.write_str("</md-linear-progress>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Radio buttons allow users to select one option from a set.
 ///
 /// Radio buttons are the recommended way to allow users to make a single
@@ -6040,6 +7077,11 @@ pub struct MdRadio {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdRadio {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6069,6 +7111,11 @@ __sofi_globals!(
     MdRadio; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdRadio {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-radio")?;
@@ -6111,6 +7158,11 @@ impl core::fmt::Display for MdRadio {
         f.write_str("</md-radio>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Ripples, also known as state layers, are visual indicators used to
 /// communicate the status of a component or interactive element.
 ///
@@ -6153,6 +7205,11 @@ pub struct MdRipple {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdRipple {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6173,6 +7230,11 @@ __sofi_globals!(
     MdRipple; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdRipple {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-ripple")?;
@@ -6207,6 +7269,11 @@ impl core::fmt::Display for MdRipple {
         f.write_str("</md-ripple>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdRipple {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -6222,6 +7289,11 @@ impl MdRipple {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Select menus display a list of choices on temporary surfaces and display the
 /// currently selected menu item above the menu.
 ///
@@ -6295,6 +7367,11 @@ pub struct MdFilledSelect {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledSelect {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6384,6 +7461,11 @@ __sofi_globals!(
     MdFilledSelect; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdFilledSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-filled-select")?;
@@ -6478,6 +7560,11 @@ impl core::fmt::Display for MdFilledSelect {
         f.write_str("</md-filled-select>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledSelect {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -6493,6 +7580,11 @@ impl MdFilledSelect {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Select menus display a list of choices on temporary surfaces and display the
 /// currently selected menu item above the menu.
 ///
@@ -6566,6 +7658,11 @@ pub struct MdOutlinedSelect {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedSelect {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6655,6 +7752,11 @@ __sofi_globals!(
     MdOutlinedSelect; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdOutlinedSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-outlined-select")?;
@@ -6749,6 +7851,11 @@ impl core::fmt::Display for MdOutlinedSelect {
         f.write_str("</md-outlined-select>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedSelect {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -6764,6 +7871,11 @@ impl MdOutlinedSelect {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Select menus display a list of choices on temporary surfaces and display the
 /// currently selected menu item above the menu.
 ///
@@ -6815,6 +7927,11 @@ pub struct MdSelectOption {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSelectOption {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6847,6 +7964,11 @@ __sofi_globals!(
     MdSelectOption; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdSelectOption {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-select-option")?;
@@ -6892,6 +8014,11 @@ impl core::fmt::Display for MdSelectOption {
         f.write_str("</md-select-option>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSelectOption {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -6912,6 +8039,11 @@ impl MdSelectOption {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Sliders allow users to view and select a value (or range) along
 /// a track.
 ///
@@ -6978,6 +8110,11 @@ pub struct MdSlider {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSlider {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7082,6 +8219,11 @@ __sofi_globals!(
     MdSlider; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdSlider {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-slider")?;
@@ -7187,6 +8329,11 @@ impl core::fmt::Display for MdSlider {
         f.write_str("</md-slider>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSlider {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -7202,6 +8349,11 @@ impl MdSlider {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Switches toggle the state of a single item on or off.
 ///
 /// There's one type of switch in Material. Use this selection control when the
@@ -7252,6 +8404,11 @@ pub struct MdSwitch {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSwitch {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7290,6 +8447,11 @@ __sofi_globals!(
     MdSwitch; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdSwitch {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-switch")?;
@@ -7338,6 +8500,11 @@ impl core::fmt::Display for MdSwitch {
         f.write_str("</md-switch>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Tab allow users to display a tab within a Tabs.
 ///
 /// # Methods
@@ -7376,6 +8543,11 @@ pub struct MdPrimaryTab {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdPrimaryTab {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7411,6 +8583,11 @@ __sofi_globals!(
     MdPrimaryTab; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdPrimaryTab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-primary-tab")?;
@@ -7460,6 +8637,11 @@ impl core::fmt::Display for MdPrimaryTab {
         f.write_str("</md-primary-tab>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Tab allow users to display a tab within a Tabs.
 ///
 /// # Methods
@@ -7497,6 +8679,11 @@ pub struct MdSecondaryTab {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSecondaryTab {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7529,6 +8716,11 @@ __sofi_globals!(
     MdSecondaryTab; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdSecondaryTab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-secondary-tab")?;
@@ -7575,6 +8767,11 @@ impl core::fmt::Display for MdSecondaryTab {
         f.write_str("</md-secondary-tab>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Tabs displays a list of selectable tabs.
 ///
 /// # Events
@@ -7613,6 +8810,11 @@ pub struct MdTabs {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdTabs {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7639,6 +8841,11 @@ __sofi_globals!(
     MdTabs; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdTabs {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-tabs")?;
@@ -7678,6 +8885,11 @@ impl core::fmt::Display for MdTabs {
         f.write_str("</md-tabs>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdTabs {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -7693,6 +8905,11 @@ impl MdTabs {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// TODO(b/228525797): Add docs
 ///
 /// # Events
@@ -7772,6 +8989,11 @@ pub struct MdFilledTextField {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledTextField {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7927,6 +9149,11 @@ __sofi_globals!(
     MdFilledTextField; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdFilledTextField {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-filled-text-field")?;
@@ -8077,6 +9304,11 @@ impl core::fmt::Display for MdFilledTextField {
         f.write_str("</md-filled-text-field>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledTextField {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -8117,6 +9349,11 @@ impl MdFilledTextField {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// TODO(b/228525797): Add docs
 ///
 /// # Events
@@ -8196,6 +9433,11 @@ pub struct MdOutlinedTextField {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedTextField {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -8351,6 +9593,11 @@ __sofi_globals!(
     MdOutlinedTextField; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MdOutlinedTextField {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<md-outlined-text-field")?;
@@ -8501,6 +9748,11 @@ impl core::fmt::Display for MdOutlinedTextField {
         f.write_str("</md-outlined-text-field>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedTextField {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -8541,6 +9793,11 @@ impl MdOutlinedTextField {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdCheckbox {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8556,12 +9813,23 @@ impl MdCheckbox {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdCheckbox`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdCheckboxEvent {
     Change,
     Input,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdCheckboxEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8572,6 +9840,11 @@ impl MdCheckboxEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdAssistChip {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8582,11 +9855,22 @@ impl MdAssistChip {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdAssistChip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdAssistChipEvent {
     UpdateFocus,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdAssistChipEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8596,6 +9880,11 @@ impl MdAssistChipEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilterChip {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8611,12 +9900,23 @@ impl MdFilterChip {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdFilterChip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdFilterChipEvent {
     Remove,
     UpdateFocus,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilterChipEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8627,6 +9927,11 @@ impl MdFilterChipEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdInputChip {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8642,12 +9947,23 @@ impl MdInputChip {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdInputChip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdInputChipEvent {
     Remove,
     UpdateFocus,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdInputChipEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8658,6 +9974,11 @@ impl MdInputChipEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSuggestionChip {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8668,11 +9989,22 @@ impl MdSuggestionChip {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdSuggestionChip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdSuggestionChipEvent {
     UpdateFocus,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSuggestionChipEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8682,6 +10014,11 @@ impl MdSuggestionChipEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdDialog {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8712,6 +10049,12 @@ impl MdDialog {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdDialogEvent {
@@ -8721,6 +10064,11 @@ pub enum MdDialogEvent {
     Closed,
     Cancel,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdDialogEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8734,6 +10082,11 @@ impl MdDialogEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFocusRing {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8744,11 +10097,22 @@ impl MdFocusRing {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdFocusRing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdFocusRingEvent {
     VisibilityChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFocusRingEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8758,6 +10122,11 @@ impl MdFocusRingEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledIconButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8773,12 +10142,23 @@ impl MdFilledIconButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdFilledIconButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdFilledIconButtonEvent {
     Input,
     Change,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledIconButtonEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8789,6 +10169,11 @@ impl MdFilledIconButtonEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledTonalIconButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8804,12 +10189,23 @@ impl MdFilledTonalIconButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdFilledTonalIconButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdFilledTonalIconButtonEvent {
     Input,
     Change,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledTonalIconButtonEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8820,6 +10216,11 @@ impl MdFilledTonalIconButtonEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdIconButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8835,12 +10236,23 @@ impl MdIconButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdIconButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdIconButtonEvent {
     Input,
     Change,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdIconButtonEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8851,6 +10263,11 @@ impl MdIconButtonEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedIconButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8866,12 +10283,23 @@ impl MdOutlinedIconButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdOutlinedIconButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdOutlinedIconButtonEvent {
     Input,
     Change,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedIconButtonEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8882,6 +10310,11 @@ impl MdOutlinedIconButtonEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationBar {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8892,11 +10325,22 @@ impl MdNavigationBar {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdNavigationBar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdNavigationBarEvent {
     NavigationBarActivated,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationBarEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8906,6 +10350,11 @@ impl MdNavigationBarEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationDrawerModal {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8916,12 +10365,23 @@ impl MdNavigationDrawerModal {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdNavigationDrawerModal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdNavigationDrawerModalEvent {
     /// Detail: [`MdNavigationDrawerModalNavigationDrawerChangedDetail`].
     NavigationDrawerChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationDrawerModalEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8931,6 +10391,11 @@ impl MdNavigationDrawerModalEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationDrawer {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8941,12 +10406,23 @@ impl MdNavigationDrawer {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdNavigationDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdNavigationDrawerEvent {
     /// Detail: [`MdNavigationDrawerNavigationDrawerChangedDetail`].
     NavigationDrawerChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationDrawerEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8956,6 +10432,11 @@ impl MdNavigationDrawerEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationTab {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8971,12 +10452,23 @@ impl MdNavigationTab {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdNavigationTab`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdNavigationTabEvent {
     NavigationTabRendered,
     NavigationTabInteraction,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationTabEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8987,6 +10479,11 @@ impl MdNavigationTabEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedSegmentedButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8997,11 +10494,22 @@ impl MdOutlinedSegmentedButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdOutlinedSegmentedButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdOutlinedSegmentedButtonEvent {
     SegmentedButtonInteraction,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedSegmentedButtonEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9011,6 +10519,11 @@ impl MdOutlinedSegmentedButtonEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedSegmentedButtonSet {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9021,11 +10534,22 @@ impl MdOutlinedSegmentedButtonSet {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdOutlinedSegmentedButtonSet`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdOutlinedSegmentedButtonSetEvent {
     SegmentedButtonSetSelection,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedSegmentedButtonSetEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9035,6 +10559,11 @@ impl MdOutlinedSegmentedButtonSetEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdListItem {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9045,11 +10574,22 @@ impl MdListItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdListItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdListItemEvent {
     RequestActivation,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdListItemEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9059,6 +10599,11 @@ impl MdListItemEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdMenuItem {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9069,11 +10614,22 @@ impl MdMenuItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdMenuItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdMenuItemEvent {
     CloseMenu,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdMenuItemEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9083,6 +10639,11 @@ impl MdMenuItemEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdMenu {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9108,6 +10669,12 @@ impl MdMenu {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdMenu`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdMenuEvent {
@@ -9116,6 +10683,11 @@ pub enum MdMenuEvent {
     Closing,
     Closed,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdMenuEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9128,6 +10700,11 @@ impl MdMenuEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSubMenu {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9153,6 +10730,12 @@ impl MdSubMenu {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdSubMenu`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdSubMenuEvent {
@@ -9161,6 +10744,11 @@ pub enum MdSubMenuEvent {
     DeactivateTypeahead,
     ActivateTypeahead,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSubMenuEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9173,6 +10761,11 @@ impl MdSubMenuEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdRadio {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9188,12 +10781,23 @@ impl MdRadio {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdRadio`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdRadioEvent {
     Input,
     Change,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdRadioEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9204,6 +10808,11 @@ impl MdRadioEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledSelect {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9239,6 +10848,12 @@ impl MdFilledSelect {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdFilledSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdFilledSelectEvent {
@@ -9249,6 +10864,11 @@ pub enum MdFilledSelectEvent {
     Closing,
     Closed,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledSelectEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9263,6 +10883,11 @@ impl MdFilledSelectEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedSelect {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9298,6 +10923,12 @@ impl MdOutlinedSelect {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdOutlinedSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdOutlinedSelectEvent {
@@ -9308,6 +10939,11 @@ pub enum MdOutlinedSelectEvent {
     Closing,
     Closed,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedSelectEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9322,6 +10958,11 @@ impl MdOutlinedSelectEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSelectOption {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9342,6 +10983,12 @@ impl MdSelectOption {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdSelectOption`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdSelectOptionEvent {
@@ -9349,6 +10996,11 @@ pub enum MdSelectOptionEvent {
     RequestSelection,
     RequestDeselection,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSelectOptionEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9360,6 +11012,11 @@ impl MdSelectOptionEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSlider {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9375,12 +11032,23 @@ impl MdSlider {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdSlider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdSliderEvent {
     Change,
     Input,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSliderEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9391,6 +11059,11 @@ impl MdSliderEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSwitch {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9406,12 +11079,23 @@ impl MdSwitch {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdSwitchEvent {
     Input,
     Change,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSwitchEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9422,6 +11106,11 @@ impl MdSwitchEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdTabs {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9432,11 +11121,22 @@ impl MdTabs {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdTabs`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdTabsEvent {
     Change,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdTabsEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9446,6 +11146,11 @@ impl MdTabsEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledTextField {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9466,6 +11171,12 @@ impl MdFilledTextField {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdFilledTextField`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdFilledTextFieldEvent {
@@ -9473,6 +11184,11 @@ pub enum MdFilledTextFieldEvent {
     Change,
     Input,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledTextFieldEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9484,6 +11200,11 @@ impl MdFilledTextFieldEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedTextField {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9504,6 +11225,12 @@ impl MdOutlinedTextField {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MdOutlinedTextField`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdOutlinedTextFieldEvent {
@@ -9511,6 +11238,11 @@ pub enum MdOutlinedTextFieldEvent {
     Change,
     Input,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedTextFieldEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9522,6 +11254,11 @@ impl MdOutlinedTextFieldEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdElevatedButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/button/elevated-button.js";
@@ -9529,6 +11266,11 @@ impl MdElevatedButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/button/filled-button.js";
@@ -9536,6 +11278,11 @@ impl MdFilledButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledTonalButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/button/filled-tonal-button.js";
@@ -9543,6 +11290,11 @@ impl MdFilledTonalButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/button/outlined-button.js";
@@ -9550,6 +11302,11 @@ impl MdOutlinedButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdTextButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/button/text-button.js";
@@ -9557,6 +11314,11 @@ impl MdTextButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdCheckbox {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/checkbox/checkbox.js";
@@ -9564,6 +11326,11 @@ impl MdCheckbox {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdAssistChip {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/chips/assist-chip.js";
@@ -9571,6 +11338,11 @@ impl MdAssistChip {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdChipSet {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/chips/chip-set.js";
@@ -9578,6 +11350,11 @@ impl MdChipSet {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilterChip {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/chips/filter-chip.js";
@@ -9585,6 +11362,11 @@ impl MdFilterChip {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdInputChip {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/chips/input-chip.js";
@@ -9592,6 +11374,11 @@ impl MdInputChip {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSuggestionChip {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/chips/suggestion-chip.js";
@@ -9599,6 +11386,11 @@ impl MdSuggestionChip {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdDialog {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/dialog/dialog.js";
@@ -9606,6 +11398,11 @@ impl MdDialog {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdDivider {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/divider/divider.js";
@@ -9613,6 +11410,11 @@ impl MdDivider {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdElevation {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/elevation/elevation.js";
@@ -9620,6 +11422,11 @@ impl MdElevation {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdBrandedFab {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/fab/branded-fab.js";
@@ -9627,6 +11434,11 @@ impl MdBrandedFab {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFab {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/fab/fab.js";
@@ -9634,6 +11446,11 @@ impl MdFab {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledField {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/field/filled-field.js";
@@ -9641,6 +11458,11 @@ impl MdFilledField {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedField {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/field/outlined-field.js";
@@ -9648,6 +11470,11 @@ impl MdOutlinedField {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFocusRing {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/focus/md-focus-ring.js";
@@ -9655,6 +11482,11 @@ impl MdFocusRing {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdIcon {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/icon/icon.js";
@@ -9662,6 +11494,11 @@ impl MdIcon {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledIconButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/iconbutton/filled-icon-button.js";
@@ -9669,6 +11506,11 @@ impl MdFilledIconButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledTonalIconButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/iconbutton/filled-tonal-icon-button.js";
@@ -9676,6 +11518,11 @@ impl MdFilledTonalIconButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdIconButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/iconbutton/icon-button.js";
@@ -9683,6 +11530,11 @@ impl MdIconButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedIconButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/iconbutton/outlined-icon-button.js";
@@ -9690,6 +11542,11 @@ impl MdOutlinedIconButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdBadge {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/labs/badge/badge.js";
@@ -9697,6 +11554,11 @@ impl MdBadge {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdElevatedCard {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/labs/card/elevated-card.js";
@@ -9704,6 +11566,11 @@ impl MdElevatedCard {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledCard {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/labs/card/filled-card.js";
@@ -9711,6 +11578,11 @@ impl MdFilledCard {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedCard {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/labs/card/outlined-card.js";
@@ -9718,6 +11590,11 @@ impl MdOutlinedCard {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdItem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/labs/item/item.js";
@@ -9725,6 +11602,11 @@ impl MdItem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationBar {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/labs/navigationbar/navigation-bar.js";
@@ -9732,6 +11614,11 @@ impl MdNavigationBar {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationDrawerModal {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/labs/navigationdrawer/navigation-drawer-modal.js";
@@ -9739,6 +11626,11 @@ impl MdNavigationDrawerModal {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationDrawer {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/labs/navigationdrawer/navigation-drawer.js";
@@ -9746,6 +11638,11 @@ impl MdNavigationDrawer {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdNavigationTab {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/labs/navigationtab/navigation-tab.js";
@@ -9753,6 +11650,11 @@ impl MdNavigationTab {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedSegmentedButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/labs/segmentedbutton/outlined-segmented-button.js";
@@ -9760,6 +11662,11 @@ impl MdOutlinedSegmentedButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedSegmentedButtonSet {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/labs/segmentedbuttonset/outlined-segmented-button-set.js";
@@ -9767,6 +11674,11 @@ impl MdOutlinedSegmentedButtonSet {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdListItem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/list/list-item.js";
@@ -9774,6 +11686,11 @@ impl MdListItem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdList {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/list/list.js";
@@ -9781,6 +11698,11 @@ impl MdList {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdMenuItem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/menu/menu-item.js";
@@ -9788,6 +11710,11 @@ impl MdMenuItem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdMenu {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/menu/menu.js";
@@ -9795,6 +11722,11 @@ impl MdMenu {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSubMenu {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/menu/sub-menu.js";
@@ -9802,6 +11734,11 @@ impl MdSubMenu {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdCircularProgress {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/progress/circular-progress.js";
@@ -9809,6 +11746,11 @@ impl MdCircularProgress {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdLinearProgress {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/progress/linear-progress.js";
@@ -9816,6 +11758,11 @@ impl MdLinearProgress {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdRadio {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/radio/radio.js";
@@ -9823,6 +11770,11 @@ impl MdRadio {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdRipple {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/ripple/ripple.js";
@@ -9830,6 +11782,11 @@ impl MdRipple {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledSelect {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/select/filled-select.js";
@@ -9837,6 +11794,11 @@ impl MdFilledSelect {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedSelect {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/select/outlined-select.js";
@@ -9844,6 +11806,11 @@ impl MdOutlinedSelect {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSelectOption {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/select/select-option.js";
@@ -9851,6 +11818,11 @@ impl MdSelectOption {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSlider {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/slider/slider.js";
@@ -9858,6 +11830,11 @@ impl MdSlider {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSwitch {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/switch/switch.js";
@@ -9865,6 +11842,11 @@ impl MdSwitch {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdPrimaryTab {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/tabs/primary-tab.js";
@@ -9872,6 +11854,11 @@ impl MdPrimaryTab {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdSecondaryTab {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/tabs/secondary-tab.js";
@@ -9879,6 +11866,11 @@ impl MdSecondaryTab {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdTabs {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/tabs/tabs.js";
@@ -9886,6 +11878,11 @@ impl MdTabs {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdFilledTextField {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/textfield/filled-text-field.js";
@@ -9893,6 +11890,11 @@ impl MdFilledTextField {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MdOutlinedTextField {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@material/web/textfield/outlined-text-field.js";
@@ -9900,6 +11902,12 @@ impl MdOutlinedTextField {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// A tag of the file, then each tag they render that the file leaves
 /// out: the tags whose modules [`script_tags`] can load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -10013,6 +12021,11 @@ pub enum Tag {
     #[doc = concat!("The `", "md-outlined-text-field", "` element.")]
     MdOutlinedTextField,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Tag {
     /// The tag as a page writes it.
     #[must_use]
@@ -10213,6 +12226,11 @@ impl Tag {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// The modules that define `tags` and the tags they render,
 /// deduplicated, in first-use order.
 #[must_use]
@@ -10242,6 +12260,11 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
         .last()
         .map_or_else(Vec::new, |(_, _, modules)| modules)
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// One `<script type="module" src="{base}/{module}">` per module of
 /// [`module_imports`], attribute-escaped.
 #[must_use]
@@ -10266,6 +12289,11 @@ pub fn script_tags(tags: &[Tag], base: &str) -> String {
         })
         .collect()
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes ` name="value"` for each set value, the value escaped.
 fn write_texts(
     f: &mut core::fmt::Formatter<'_>,
@@ -10282,6 +12310,11 @@ fn write_texts(
     }
     Ok(())
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Whether `name` can sit in markup as an attribute name: not empty, no
 /// whitespace or control character, none of `"'<>/=`.
 fn is_name(name: &str) -> bool {
@@ -10290,6 +12323,11 @@ fn is_name(name: &str) -> bool {
             .chars()
             .any(|c| { c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c) })
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes `{start}name="value"` for each pair with a valid name, both
 /// escaped.
 fn write_pairs(
@@ -10306,6 +12344,11 @@ fn write_pairs(
     }
     Ok(())
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {
@@ -10319,6 +12362,11 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
     }
     Ok(())
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 fn js_number(value: f64) -> String {
     let magnitude = value.abs();
     if value.is_nan() {

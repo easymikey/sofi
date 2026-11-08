@@ -4,7 +4,17 @@ use super::{
     Event, Html, Part, Property, Renders, SlSelectPlacement, SlSelectSize, SlSelectValue,
     Slot, js_number, write_escaped, write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlSelect {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Selects allow you to choose items from a menu of predefined options.
 ///
 ///
@@ -189,6 +199,11 @@ pub struct SlSelect {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-select")?;
@@ -326,6 +341,11 @@ impl core::fmt::Display for SlSelect {
         f.write_str("</sl-select>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSelect {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -386,6 +406,11 @@ impl SlSelect {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSelect {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -490,6 +515,12 @@ impl SlSelect {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSelectPart {
@@ -511,6 +542,11 @@ pub enum SlSelectPart {
     ClearButton,
     ExpandIcon,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSelectPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -536,6 +572,11 @@ impl SlSelectPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSelectPart {
     /// `host::part(name)`.
     #[must_use]
@@ -543,6 +584,11 @@ impl SlSelectPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSelect {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -598,6 +644,12 @@ impl SlSelect {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSelectEvent {
@@ -612,6 +664,11 @@ pub enum SlSelectEvent {
     SlAfterHide,
     SlInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSelectEvent {
     /// The event name as dispatched.
     #[must_use]

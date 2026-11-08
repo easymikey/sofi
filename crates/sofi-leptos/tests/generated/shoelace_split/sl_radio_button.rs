@@ -4,7 +4,17 @@ use super::{
     Event, Html, Part, Property, Renders, SlRadioButtonSize, Slot, write_escaped,
     write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlRadioButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Radios buttons allow the user to select a single option from a group using a button-like control.
 ///
 ///
@@ -81,6 +91,11 @@ pub struct SlRadioButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlRadioButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-radio-button")?;
@@ -138,6 +153,11 @@ impl core::fmt::Display for SlRadioButton {
         f.write_str("</sl-radio-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRadioButton {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -153,6 +173,11 @@ impl SlRadioButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRadioButton {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -197,6 +222,12 @@ impl SlRadioButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlRadioButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRadioButtonPart {
@@ -207,6 +238,11 @@ pub enum SlRadioButtonPart {
     Label,
     Suffix,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRadioButtonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -221,6 +257,11 @@ impl SlRadioButtonPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRadioButtonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -228,6 +269,11 @@ impl SlRadioButtonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRadioButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -243,12 +289,23 @@ impl SlRadioButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlRadioButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRadioButtonEvent {
     SlBlur,
     SlFocus,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRadioButtonEvent {
     /// The event name as dispatched.
     #[must_use]

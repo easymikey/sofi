@@ -62,25 +62,34 @@ pub(crate) fn read(manifest: &Path, types: Option<&Path>) -> Result<Inputs, Erro
     Ok(Inputs {
         declarations: serde_json::from_str(&text)
             .ok()
-            .map(|parsed: Manifest| load(&package, &parsed)),
+            .map(|parsed: Manifest| load_in(&package, &dir, &parsed)),
         manifest: text,
         package_json,
     })
 }
 
-/// The `.d.ts` files under `root` that the types of `manifest` come from.
-pub(crate) fn load(root: &Path, manifest: &Manifest) -> Declarations {
-    declarations(root, named::entries(root, manifest))
+/// The `.d.ts` files under `root` that the types of `manifest` come from, with
+/// the manifest located at `manifest_dir`.
+fn load_in(root: &Path, manifest_dir: &Path, manifest: &Manifest) -> Declarations {
+    declarations(root, manifest_dir, named::entries(root, manifest))
 }
 
 /// `entries` and every file they import, transitively. A file that cannot be
-/// read declares nothing.
+/// read, or is outside the [`Boundary`] of `root` and `manifest_dir`,
+/// declares nothing.
 pub(crate) fn declarations(
     root: &Path,
+    manifest_dir: &Path,
     entries: impl IntoIterator<Item = PathBuf>,
 ) -> Declarations {
     let resolver = resolver();
-    let known = closure(&resolver, HashMap::new(), entries.into_iter().collect());
+    let boundary = Boundary::new(root, manifest_dir);
+    let known = closure(
+        &resolver,
+        &boundary,
+        HashMap::new(),
+        entries.into_iter().collect(),
+    );
     Declarations::new(
         root.to_path_buf(),
         known
@@ -97,11 +106,12 @@ type Loaded = HashMap<PathBuf, Option<Module>>;
 /// they link to. `None` marks a file that was tried and could not be read.
 fn closure(
     resolver: &oxc_resolver::Resolver,
+    boundary: &Boundary,
     known: Loaded,
     frontier: BTreeSet<PathBuf>,
 ) -> Loaded {
     let done = std::iter::repeat(()).try_fold((known, frontier), |state, ()| {
-        round(resolver, state.0, state.1)
+        round(resolver, boundary, state.0, state.1)
     });
     match done {
         ControlFlow::Break(all) | ControlFlow::Continue((all, _)) => all,
@@ -113,6 +123,7 @@ fn closure(
 /// chain of imports cannot overflow the stack.
 fn round(
     resolver: &oxc_resolver::Resolver,
+    boundary: &Boundary,
     mut known: Loaded,
     frontier: BTreeSet<PathBuf>,
 ) -> ControlFlow<Loaded, (Loaded, BTreeSet<PathBuf>)> {
@@ -122,7 +133,7 @@ fn round(
     let round: Vec<(PathBuf, Option<Module>)> = frontier
         .into_iter()
         .map(|file| {
-            let module = read_module(resolver, &file);
+            let module = read_module(resolver, boundary, &file);
             (file, module)
         })
         .collect();
@@ -140,9 +151,14 @@ fn round(
     ControlFlow::Continue((known, next))
 }
 
-/// The names `file` declares, with its specifiers resolved.
-fn read_module(resolver: &oxc_resolver::Resolver, file: &Path) -> Option<Module> {
-    let source = std::fs::read_to_string(file).ok()?;
+/// The names `file` declares, with its specifiers resolved. The one place a
+/// `.d.ts` is read: a file outside the `boundary` is not.
+fn read_module(
+    resolver: &oxc_resolver::Resolver,
+    boundary: &Boundary,
+    file: &Path,
+) -> Option<Module> {
+    let source = std::fs::read_to_string(boundary.real(file)?).ok()?;
     Some(named::parse(&source, |specifier| {
         resolver
             .resolve(file.parent()?, specifier)
@@ -164,6 +180,7 @@ fn resolver() -> oxc_resolver::Resolver {
 }
 
 /// The directory of the `.d.ts` entry point that package.json names, else
+/// `dir`; also `dir` when the directory, with symlinks followed, is outside
 /// `dir`.
 fn types_dir(package_json: Option<&PackageJson>, dir: &Path) -> PathBuf {
     package_json
@@ -172,9 +189,75 @@ fn types_dir(package_json: Option<&PackageJson>, dir: &Path) -> PathBuf {
             let types = ["types", "typings"]
                 .iter()
                 .find_map(|key| value.get(key)?.as_str().map(str::to_owned))?;
-            dir.join(types).parent().map(Path::to_path_buf)
+            let types_dir = std::fs::canonicalize(dir.join(types).parent()?).ok()?;
+            let manifest_dir = std::fs::canonicalize(dir_or_here(dir)).ok()?;
+            types_dir.starts_with(manifest_dir).then_some(types_dir)
         })
         .unwrap_or_else(|| dir.to_path_buf())
+}
+
+/// `dir`, or the current directory for the empty path.
+fn dir_or_here(dir: &Path) -> &Path {
+    if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    }
+}
+
+/// The directories `.d.ts` files may be read from, canonical: the types
+/// directory, the manifest directory and the `node_modules` of the manifest
+/// directory and each of its ancestors (where Node finds a bare specifier).
+struct Boundary(Vec<PathBuf>);
+
+impl Boundary {
+    fn new(types: &Path, manifest_dir: &Path) -> Self {
+        let dir = dir_or_here(manifest_dir);
+        // Dependencies resolve from the `node_modules` above the types and
+        // above the manifest, as Node looks them up.
+        let hoisted = [types, dir]
+            .into_iter()
+            .filter_map(|root| std::fs::canonicalize(root).ok())
+            .flat_map(|real| ancestor_node_modules(&real).collect::<Vec<_>>());
+        Self(
+            [types.to_path_buf(), dir.to_path_buf()]
+                .into_iter()
+                .chain(hoisted)
+                .filter_map(|root| std::fs::canonicalize(root).ok())
+                .collect(),
+        )
+    }
+
+    /// The canonical path of `file`, when it is a TypeScript file inside the
+    /// boundary.
+    fn real(&self, file: &Path) -> Option<PathBuf> {
+        std::fs::canonicalize(file)
+            .ok()
+            .filter(|real| is_typescript(real) && within(&self.0, real))
+    }
+}
+
+/// Whether `file` is named `*.ts`, `*.d.mts` or `*.d.cts`: the resolver can
+/// return any file a specifier names, such as `./.npmrc`.
+fn is_typescript(file: &Path) -> bool {
+    file.file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|name| {
+            [".ts", ".d.mts", ".d.cts"]
+                .iter()
+                .any(|end| name.ends_with(end))
+        })
+}
+
+/// Whether `file` is under one of `roots`.
+fn within(roots: &[PathBuf], file: &Path) -> bool {
+    roots.iter().any(|root| file.starts_with(root))
+}
+
+/// `dir/node_modules`, `dir/../node_modules`, and so on up to the root.
+fn ancestor_node_modules(dir: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    dir.ancestors()
+        .map(|ancestor| ancestor.join("node_modules"))
 }
 
 /// What `root` holds at the files and module directories of `placed`: the
@@ -263,5 +346,41 @@ fn read_existing(path: &Path) -> Result<Option<String>, Error> {
             path: path.to_path_buf(),
             source,
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_typescript_files_are_read() {
+        assert!(is_typescript(Path::new("/a/index.d.ts")));
+        assert!(is_typescript(Path::new("/a/index.ts")));
+        assert!(is_typescript(Path::new("/a/index.d.mts")));
+        assert!(is_typescript(Path::new("/a/index.d.cts")));
+        assert!(!is_typescript(Path::new("/a/.npmrc")));
+        assert!(!is_typescript(Path::new("/a/index.js")));
+        assert!(!is_typescript(Path::new("/a/ts")));
+    }
+
+    #[test]
+    fn node_modules_of_every_ancestor_are_allowed() {
+        assert_eq!(
+            ancestor_node_modules(Path::new("/a/b")).collect::<Vec<_>>(),
+            [
+                PathBuf::from("/a/b/node_modules"),
+                PathBuf::from("/a/node_modules"),
+                PathBuf::from("/node_modules"),
+            ]
+        );
+    }
+
+    #[test]
+    fn only_files_under_a_root_are_within() {
+        let roots = [PathBuf::from("/a")];
+        assert!(within(&roots, Path::new("/a/b/x.d.ts")));
+        assert!(!within(&roots, Path::new("/ab/x.d.ts")));
+        assert!(!within(&roots, Path::new("/x.d.ts")));
     }
 }

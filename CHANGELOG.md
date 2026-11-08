@@ -7,16 +7,23 @@
 - Workspace lints forbid `unsafe_code`; `deny.toml` checks advisories, licenses and sources, and `cargo deny check` runs in `just gate` and CI.
 - Attribute and slot names of a manifest that are empty or hold whitespace, control characters or `"'<>/=` are skipped with the new `Diagnostic::InvalidName { tag, name }`, and the generated `write_pairs` skips `data`/`aria`/`extra` pairs with such names, so neither can inject attributes into the markup.
 - Manifest text can no longer inject cargo instructions: every diagnostic line a build script prints starts with `cargo::warning=` (text is split at `\n` and `\r`), diagnostics quote module paths and member names with `{:?}`, and the CLI drops control characters (ANSI/OSC) from text output.
+- Type resolution stays inside the package: a `.d.ts` is read only when its canonical path (symlinks followed) is under the types directory, the manifest directory or a `node_modules` of the manifest directory or one of its ancestors, so a module `path` with `../`, a `package.json` `types` that leaves the manifest directory (ignored) and a `.d.ts` re-export outside the package read nothing; the elements are reported by the existing `Diagnostic::Unresolved`.
 - Hostile manifests no longer blow up time or stack: `Names::fresh` is linear for repeated names, a bare `\r` in a description is a line break in the generated rustdoc instead of breaking the compile, and the superclass walk, the `.d.ts` import closure and the generated `module_imports` are iterative.
 
 ### Library
+- Breaking: new `Error::NoElements { manifest }`: a manifest that declares no custom element says `nothing to generate: "custom-elements.json" declares no custom element` instead of blaming `only` and `except`.
+- Breaking: new `Error::NothingSelected { manifest, hint }`: `only` and `except` that keep no element are an error (`nothing to generate: no element of "custom-elements.json" is left after only and except`), not an empty module; with a typo in a glob the text ends `; did you mean "sl-button"?` (`hint` field). `diff` accepts `None` for a module without elements, which `sofi diff` uses for a side with only that error.
+- Breaking: `Error::RenamedTag { tag, from, to, renamed }` names the rule: `renaming <sl-button> with "sl-*" = "Acme-*" gives "Acme-button", which is not a custom element name`.
+- Breaking: `Error::Glob` has a `suggestion` field: an upper-case glob whose lower-case form matches a tag says `; did you mean "sl-button"?`; `Error::Placement` quotes the path.
+- Breaking: `Unsupported` is `#[non_exhaustive]`.
+- `Plan::run` prints nothing when `OUT_DIR` is not set.
 - Breaking (JSON too): `Diagnostic::Unresolved { tag, names }` comes once per element and names the attributes and properties typed `Unknown` (`<sl-x> a, b typed Unknown`) instead of one total `count`.
 - An element whose manifest declares no slots gets the default slot: `children` field and setter (`MdFilledButton::new().children("Save")`), and the linter accepts `slot=""` under it.
 - `Diagnostic::UnusedGlob { glob, closest }` reports an `only` or `except` glob that matches no tag of the manifest, with the manifest tag within edit distance 2 of the glob without its `*`s as a suggestion: `tag glob "sl-buton" matches no tag; did you mean "sl-button"?`.
 - Edit distance for did-you-mean suggestions comes from `strsim` instead of a hand-written Levenshtein.
 - Breaking: `Diagnostic::Unsupported` and `Diagnostic::UnknownDependency` carry `TagName` tags; new `Diagnostic::InvalidDependency` reports a manifest dependency that is no custom element name, which used to be skipped silently.
 - Breaking: `Linter` has no lifetime parameter; it owns what it checks with.
-- `diff(&old, &new)` compares two `Generated` modules, `Linter::new(&generated).check(source, syntax)` lints markup against one and `EditorData::from(&generated)` gives its editor metadata; they replace the JSON-string `diff` (`lint` and `editor_data` stay for now).
+- `diff(&old, &new)` compares two `Generated` modules, `Linter::new(&generated).check(source, syntax)` lints markup against one and `EditorData::from(&generated)` gives its editor metadata; they replace the JSON-string `diff`, `lint` and `editor_data`.
 - Breaking: `Builder` is gone; a build script describes elements with `Elements` and places them with `Plan`, or calls `build(manifest)` for the defaults.
 - Ports `sofi-maud`, `sofi-leptos` and `sofi-dioxus` export `Elements`, `build`, `Errors` and `Plan`; a build script needs only the port as a build-dependency.
 - `Elements::only` and `Elements::except` take tag globs, `Elements::rename(from, to)` renames tags (the first matching rule wins, patterns hold zero or one `*`), `Elements::types` sets the `.d.ts` directory.
@@ -33,6 +40,9 @@
 - A rename of a dependency that a backend without scripts (leptos, dioxus) does not emit is a `UnusedRename` warning, no longer a `RenamedTag` error.
 
 ### Generated code
+- Generated enums (`Tag`, the `*Event` enums) also allow `clippy::enum_variant_names`, so a crate under `cargo clippy -- -D warnings` stays clean; variants keep the manifest's names (decision 0003).
+- Every top-level generated item carries `#[allow(dead_code, clippy::allow_attributes, reason = "a crate may use only some of the elements")]`, so a binary crate that includes a generated file and uses some elements builds warning-free without `mod x { #![allow(dead_code)] include!(..) }` (decision 0003).
+- Dioxus components take each named slot as an `Option<Element>` prop (`SlButton { prefix: rsx! { "icon" }, "Go" }`), rendered into `<span slot="prefix" style="display:contents">` after `children`; a slot named like another prop gets the `_slot` suffix, as in leptos.
 - Html and maud: named slot content renders inside `<span slot="…" style="display:contents">` like leptos (`SlCard::new().footer("Total")` lost its slot and landed in the default slot).
 - Html and maud element structs have `new()` and one setter per field; leptos and dioxus structs have neither (`Backend::SETTERS`, `Setters::Omitted`), so their generated files shrink by about 3.8k lines each for shoelace.
 - Every element struct converts into `Html`; `Html` collects from an iterator or an array of parts, concatenated in order (`SlButton::new().children([Html::from("Inbox "), badge.into()])`); a marker trait `Renders` backs the blanket `From`.
@@ -40,6 +50,10 @@
 - An attribute named `default` gets the setter `default_2` (it shadowed `Default::default`, so `new()` failed to compile); the generated macro is `__sofi_globals!` and is `#[allow(unused_macros)]` in the features layout.
 
 ### CLI
+- `sofi diff` and `sofi lint` print their errors as `{"kind":"error","message":…}` lines on stderr with `--format json`, as `sofi gen` does.
+- Breaking: `sofi diff --format json` lines are `{"kind":"change","impact":"breaking"|"additive","tag","change"}`; `kind` used to hold the impact.
+- `sofi lint --format json` lines start with `"kind":"finding"`, so every JSON line the CLI prints has a `kind`.
+- `sofi.toml` keys are documented in `sofi gen --help` and `docs/reference/sofi-toml.md`.
 - `sofi lint --rename foo` (no `=`) is an error naming the rule and `FROM=TO`, as in `sofi gen`; it used to rename to an empty tag. A bad rule in `sofi.toml` is a config parse error.
 - Breaking: `--backend core` and `backend = "core"` are `html`.
 - Breaking, `sofi gen`: `--only`, `--except` and `--rename 'sl-*=acme-*'` (repeatable) replace `--tags`, `--exclude-tags`, `--tag-prefix-from`, `--tag-prefix-to` and `--tag-suffix`; `sofi diff` takes `--only` and `--except`.
@@ -51,6 +65,7 @@
 - Breaking: exit status of every subcommand is 0 clean, 1 drift under `--check`, a breaking change or a lint finding, 2 error (was 1).
 - `sofi gen --watch` generates once per change (it generated twice) and prints `sofi: an input changed, generating again` (`{"kind":"regenerated"}` with `--format json`) before each rerun.
 - `sofi gen --check` lists each file to be written or removed.
+- Breaking: `--package DIR` is `--types DIR` in `sofi gen`, `sofi diff` and `sofi lint`, and the `sofi.toml` key `package` is `types`; `sofi diff` and `sofi lint` default to `types` in the package.json next to the manifest, like `sofi gen`.
 
 ### Security
 - Breaking: `TagName` is the HTML standard's valid custom element name (a lowercase ASCII letter, then lowercase ASCII letters, digits, `-`, `.`, `_` and the non-ASCII PCENChar letters, with a `-`; no other ASCII punctuation); a manifest tag with quotes, braces, `!` or comment markers (`x-{include_str!("/etc/passwd")}`) used to be spliced as text into the `view!` and `rsx!` bodies, so a hostile manifest could run `include_str!` or `env!` in the build that compiles the output. Such a tag is now an `InvalidTag` diagnostic and gets no component; tag globs and rename results follow the same grammar.
@@ -64,6 +79,14 @@
 - `--tags` / `--exclude-tags` → `--only` / `--except`; `--tag-prefix-from a --tag-prefix-to b` → `--rename 'a*=b*'`
 - `--split` / `--features` → `--layout modules` / `--layout features`
 - `backend = "core"` → `backend = "html"`
+- `--package` → `--types`; `package =` → `types =` in `sofi.toml`
+- Breaking: `sofi_core::generate(json, source, package)` and `generate_with(json, source, &options)` → `Elements::new(path).types(dir).generate()?` (`Generated` displays as the code; `Generated::diagnostics()` and `read_files` as before)
+- `Options` (`tags`, `exclude_tags`, `tag_prefix_*`, `tag_suffix`, `package`, `backend`, `package_json`) → `Elements::only`, `except`, `rename`, `types` and the `Elements` type of the backend; package.json is read next to the manifest
+- `Split` and `Generated::files` / `Generated::features` → `Plan::modules(..)` / `Plan::features(..)`; `Plan::check` returns the files and `FeatureTable`
+- `sofi_core::lint(json, package, &options, source, syntax)` → `Linter::new(&generated).check(source, syntax)`
+- `sofi_core::editor_data(json, package, &options)` → `EditorData::from(&generated)`
+- `sofi_core::type_coverage(json, package)` and `TypeCoverage` → the `Diagnostic::Unresolved` entries of `Elements::generate()?.diagnostics()`
+- `sofi_core::check_html(json, html)` and the `test-util` feature → `Linter::new(&generated).check(html, Syntax::Html)`
 
 ## 0.1.0
 

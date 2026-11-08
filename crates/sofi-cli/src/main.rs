@@ -14,7 +14,7 @@ mod report;
 use clap::{Parser, Subcommand};
 use config::{BackendChoice, Entry, Job, LayoutArg, Problem, RenameRule};
 use report::{Format, Mode, Report, View};
-use sofi_core::{EditorData, Effect, Error, Errors, Impact};
+use sofi_core::{EditorData, Effect, Error, Errors, Generated, Impact};
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
@@ -62,7 +62,7 @@ struct Diff {
     /// Directory both manifests' module paths are relative to, searched for
     /// `.d.ts` files; default: none.
     #[arg(long)]
-    package: Option<PathBuf>,
+    types: Option<PathBuf>,
     /// Only elements whose tag matches one of these `*` globs.
     #[arg(long, value_delimiter = ',')]
     only: Vec<String>,
@@ -94,14 +94,18 @@ struct Gen {
     /// Output directory, or a `.rs` file when there is one manifest.
     #[arg(short, long)]
     output: Option<PathBuf>,
-    /// The config file read when no manifests are given.
+    /// The config file read when no manifests are given: one `[[gen]]` table
+    /// per run with the keys `manifests` (required list of paths), `output`
+    /// (required path), `types` (path), `backend` (`html`, `maud`, `dioxus`,
+    /// `leptos`), `layout` (`file`, `modules`, `features`), `only` and
+    /// `except` (lists of tag globs) and `rename` (list of `FROM=TO`).
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     config: PathBuf,
-    /// Directory the manifest's module paths are relative to, searched for
-    /// `.d.ts` files; default: `types` in package.json next to the manifest,
-    /// else the manifest's directory.
+    /// Directory of the `.d.ts` files the manifest's module paths map onto;
+    /// default: `types` in package.json next to the manifest, else the
+    /// manifest's directory.
     #[arg(long)]
-    package: Option<PathBuf>,
+    types: Option<PathBuf>,
     /// Only elements whose tag matches one of these `*` globs.
     #[arg(long, value_delimiter = ',')]
     only: Vec<String>,
@@ -299,7 +303,7 @@ fn jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
                 Job::try_from(Entry {
                     manifests: args.manifests.clone(),
                     output: output.clone(),
-                    package: args.package.clone(),
+                    types: args.types.clone(),
                     backend: args.backend,
                     layout: args.layout,
                     only: args.only.clone(),
@@ -424,6 +428,25 @@ enum CliError {
     NoManifests,
 }
 
+/// `generated`, or `None` when its only errors are [`Error::NothingSelected`]:
+/// a selection that keeps no element of one side is an empty side for `diff`,
+/// where the element may exist on the other side only. Else the errors as text.
+fn side(generated: Result<Generated, Errors>) -> Result<Option<Generated>, String> {
+    generated.map(Some).or_else(|errors| {
+        let text = errors.to_string();
+        errors
+            .into_iter()
+            .all(|error| {
+                matches!(
+                    error,
+                    Error::NothingSelected { .. } | Error::NoElements { .. }
+                )
+            })
+            .then_some(None)
+            .ok_or(text)
+    })
+}
+
 /// Prints the changes from `args.old` to `args.new` on stdout; failure when
 /// one is breaking or a manifest cannot be read.
 fn diff(args: &Diff, stderr: &mut impl std::io::Write) -> Outcome {
@@ -432,18 +455,21 @@ fn diff(args: &Diff, stderr: &mut impl std::io::Write) -> Outcome {
         let elements = sofi_core::html::Elements::new(manifest)
             .only(&args.only)
             .except(&args.except);
-        args.package
+        args.types
             .iter()
             .fold(elements, sofi_core::Elements::types)
             .generate()
     };
-    let changes = module(&args.old)
-        .and_then(|old| Ok(sofi_core::diff(&old, &module(&args.new)?)));
+    let changes = side(module(&args.old)).and_then(|old| {
+        Ok(sofi_core::diff(
+            old.as_ref(),
+            side(module(&args.new))?.as_ref(),
+        ))
+    });
     let changes = match changes {
         Ok(changes) => changes,
         Err(error) => {
-            drop(writeln!(stderr, "sofi: {error}"));
-            return Outcome::Failed;
+            return report::fail(stderr, error, args.format);
         }
     };
     let mut stdout = std::io::stdout().lock();
@@ -454,7 +480,8 @@ fn diff(args: &Diff, stderr: &mut impl std::io::Write) -> Outcome {
         };
         let line = match args.format {
             Format::Json => serde_json::json!({
-                "kind": impact,
+                "kind": "change",
+                "impact": impact,
                 "tag": change.tag,
                 "change": change.what,
             })
@@ -677,7 +704,27 @@ fn rust_name(name: &str) -> String {
     reason = "a failed setup step should fail the test"
 )]
 mod tests {
-    use super::mtimes;
+    use sofi_core::{Error, Errors};
+
+    use super::{mtimes, side};
+
+    #[test]
+    fn a_side_with_only_nothing_selected_is_empty() {
+        let nothing = Errors::from(Error::NothingSelected {
+            manifest: "a.json".into(),
+            hint: None,
+        });
+        assert!(side(Err(nothing)).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_side_with_another_error_fails_with_its_text() {
+        let text = side(Err(Errors::from(Error::OutDir))).err();
+        assert_eq!(
+            text.as_deref(),
+            Some("OUT_DIR is not set, run from a build script")
+        );
+    }
 
     #[test]
     fn mtimes_change_when_a_file_is_touched_or_appears() {

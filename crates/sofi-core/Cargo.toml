@@ -28,9 +28,6 @@ serde_json.workspace = true
 syn.workspace = true
 thiserror.workspace = true
 
-[features]
-# `check_html` for users' tests.
-test-util = []
 
 [dev-dependencies]
 insta.workspace = true

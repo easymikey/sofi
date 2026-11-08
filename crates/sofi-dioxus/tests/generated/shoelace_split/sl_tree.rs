@@ -4,7 +4,17 @@ use super::{
     CssProperty, Event, Html, Part, Property, Renders, SlTreeSelection, Slot,
     write_escaped, write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlTree {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Trees allow you to display a hierarchical list of selectable [tree items](/components/tree-item). Items with children can be expanded and collapsed as desired by the user.
 ///
 ///
@@ -72,6 +82,11 @@ pub struct SlTree {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlTree {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tree")?;
@@ -118,6 +133,11 @@ impl core::fmt::Display for SlTree {
         f.write_str("</sl-tree>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTree {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -138,6 +158,11 @@ impl SlTree {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTree {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -195,11 +220,22 @@ impl SlTree {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTreePart {
     Base,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTreePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -209,6 +245,11 @@ impl SlTreePart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTreePart {
     /// `host::part(name)`.
     #[must_use]
@@ -216,6 +257,12 @@ impl SlTreePart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTreeCssVar {
@@ -225,6 +272,11 @@ pub enum SlTreeCssVar {
     IndentGuideStyle,
     IndentGuideWidth,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTreeCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -238,9 +290,19 @@ impl SlTreeCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`SlTree`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlTreeStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTreeStyle {
     /// No declarations.
     #[must_use]
@@ -358,16 +420,31 @@ impl SlTreeStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for SlTreeStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<SlTreeStyle> for Option<String> {
     fn from(style: SlTreeStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTree {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -378,11 +455,22 @@ impl SlTree {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTreeEvent {
     SlSelectionChange,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTreeEvent {
     /// The event name as dispatched.
     #[must_use]

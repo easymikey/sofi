@@ -3,6 +3,12 @@
 use super::{
     CssProperty, Event, Part, Property, Slot, write_escaped, write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SlDialogSlRequestCloseDetailSource {
@@ -13,6 +19,11 @@ pub enum SlDialogSlRequestCloseDetailSource {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDialogSlRequestCloseDetailSource {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -25,10 +36,20 @@ impl SlDialogSlRequestCloseDetailSource {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlDialogSlRequestCloseDetail {
     pub source: SlDialogSlRequestCloseDetailSource,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Dialogs, sometimes called "modals", appear above the page and require the user's immediate attention.
 ///
 ///
@@ -125,6 +146,11 @@ pub struct SlDialog {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDialog {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -184,6 +210,11 @@ __sofi_globals!(
     SlDialog; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlDialog {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-dialog")?;
@@ -241,6 +272,11 @@ impl core::fmt::Display for SlDialog {
         f.write_str("</sl-dialog>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDialog {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -266,6 +302,11 @@ impl SlDialog {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDialog {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -357,6 +398,12 @@ impl SlDialog {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDialogPart {
@@ -371,6 +418,11 @@ pub enum SlDialogPart {
     Body,
     Footer,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDialogPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -389,6 +441,11 @@ impl SlDialogPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDialogPart {
     /// `host::part(name)`.
     #[must_use]
@@ -396,6 +453,12 @@ impl SlDialogPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDialogCssVar {
@@ -404,6 +467,11 @@ pub enum SlDialogCssVar {
     BodySpacing,
     FooterSpacing,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDialogCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -416,9 +484,19 @@ impl SlDialogCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`SlDialog`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlDialogStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDialogStyle {
     /// No declarations.
     #[must_use]
@@ -506,16 +584,31 @@ impl SlDialogStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for SlDialogStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<SlDialogStyle> for Option<String> {
     fn from(style: SlDialogStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDialog {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -551,6 +644,12 @@ impl SlDialog {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDialogEvent {
@@ -562,6 +661,11 @@ pub enum SlDialogEvent {
     /// Detail: [`SlDialogSlRequestCloseDetail`].
     SlRequestClose,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDialogEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -576,11 +680,21 @@ impl SlDialogEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl maud::Render for SlDialog {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDialog {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/dialog/dialog.js";

@@ -46,17 +46,3 @@ fn loads_the_dialog_and_its_dependencies() {
     );
     assert_eq!(Tag::SlDialog.name(), "sl-dialog");
 }
-
-/// The readme's `dead_code`-quiet include for binary crates compiles.
-pub mod quiet {
-    #![allow(dead_code, reason = "a binary crate uses only some elements")]
-    include!("../generated/button.rs");
-}
-
-#[test]
-fn quiet_include_builds_an_element() {
-    assert_eq!(
-        quiet::SlButton::new().to_string(),
-        "<sl-button></sl-button>"
-    );
-}

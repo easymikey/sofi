@@ -101,9 +101,9 @@ pub(crate) struct Entry {
     pub manifests: Vec<PathBuf>,
     /// A `.rs` file, or a directory.
     pub output: PathBuf,
-    /// Directory the manifests' module paths are relative to.
+    /// Directory of the `.d.ts` files the manifests' module paths map onto.
     #[serde(default)]
-    pub package: Option<PathBuf>,
+    pub types: Option<PathBuf>,
     /// What the generated code plugs into.
     #[serde(default)]
     pub backend: BackendChoice,
@@ -347,7 +347,7 @@ impl TryFrom<Entry> for Job {
                 only: entry.only,
                 except: entry.except,
                 rename: entry.rename,
-                types: entry.package,
+                types: entry.types,
                 target,
             })
             .ok_or(problems)
@@ -456,7 +456,7 @@ pub(crate) fn parse_config(
                         .map(|manifest| dir.join(manifest))
                         .collect(),
                     output: dir.join(&entry.output),
-                    package: entry.package.map(|package| dir.join(package)),
+                    types: entry.types.map(|types| dir.join(types)),
                     ..entry
                 });
                 match (job, misfit) {
@@ -512,7 +512,7 @@ mod tests {
         Entry {
             manifests: manifests.iter().map(Into::into).collect(),
             output: output.into(),
-            package: None,
+            types: None,
             backend: BackendChoice::Html,
             layout,
             only: Vec::new(),

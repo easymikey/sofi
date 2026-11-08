@@ -6,17 +6,23 @@ macro_rules! __sofi_globals {
         $(#[$allow:meta])* $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*;
         pairs : $($pairs:ident),*
     ) => {
-        $(#[$allow])* impl $ty { $(#[doc = concat!("Sets the global `",
-        stringify!($text), "` attribute.")] pub fn $text (self, value : impl Into <
-        String >) -> Self { Self { $text : Some(value.into()), ..self } })* $(#[doc =
-        concat!("Sets the global `", stringify!($flag), "` attribute.")] pub fn $flag
-        (self, value : bool) -> Self { Self { $flag : value, ..self } })* $(#[doc =
-        concat!("Adds one `", stringify!($pairs), "` attribute.")] pub fn $pairs (self,
-        name : impl Into < String >, value : impl Into < String >) -> Self { Self {
-        $pairs : self. $pairs .into_iter().chain(core::iter::once((name.into(), value
-        .into()))).collect(), ..self } })* }
+        $(#[$allow])* #[allow(dead_code, clippy::allow_attributes, reason =
+        "a crate may use only some of the elements")] impl $ty { $(#[doc =
+        concat!("Sets the global `", stringify!($text), "` attribute.")] pub fn $text
+        (self, value : impl Into < String >) -> Self { Self { $text : Some(value.into()),
+        ..self } })* $(#[doc = concat!("Sets the global `", stringify!($flag),
+        "` attribute.")] pub fn $flag (self, value : bool) -> Self { Self { $flag :
+        value, ..self } })* $(#[doc = concat!("Adds one `", stringify!($pairs),
+        "` attribute.")] pub fn $pairs (self, name : impl Into < String >, value : impl
+        Into < String >) -> Self { Self { $pairs : self. $pairs .into_iter()
+        .chain(core::iter::once((name.into(), value.into()))).collect(), ..self } })* }
     };
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A public JS property without an attribute; server render does
 /// not set it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +32,12 @@ pub struct Property {
     pub ty: &'static str,
     pub readonly: bool,
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Element or slot content: `Text` is escaped on output, `Raw` is
 /// written as is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,21 +45,41 @@ pub enum Html {
     Text(String),
     Raw(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Default for Html {
     fn default() -> Self {
         Self::Text(String::new())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<&str> for Html {
     fn from(text: &str) -> Self {
         Self::Text(text.to_owned())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<String> for Html {
     fn from(text: String) -> Self {
         Self::Text(text)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for Html {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -56,72 +88,377 @@ impl core::fmt::Display for Html {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Marks the element structs of this file; they convert into raw
 /// content, already escaped by their own `Display`.
 pub trait Renders: core::fmt::Display {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionAccordion {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionButtonReset {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionButtonSubmit {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionCalendar {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionCheckboxGroup {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionCheckboxIndeterminate {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionCheckbox {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionCollapsible {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionCombobox {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionDialog {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionDrawer {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionFieldset {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for ChoiceInputFoo {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for ChoiceInputBar {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for ChoiceInput {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for ChoiceInputGroup {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionField {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionValidationFeedback {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionForm {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SbActionLogger {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SbLocaleSwitcher {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionIcon {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionInputAmountDropdown {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MyInputAmount {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionInputAmount {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionInputDate {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for MyCalendarOverlayFrame {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionInputDatepicker {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionInputEmail {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionInputFile {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionSelectedFileList {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionInputIban {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionInputStepper {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionInputTelDropdown {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionInputTel {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionInput {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionListbox {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionOption {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionOptions {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionMenu {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionItem {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionMenuitem {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionPagination {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionProgressIndicator {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionRadioGroup {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionRadio {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionFieldWithSelect {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionSelectInvoker {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionSelect {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionSteps {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionStep {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionSwitch {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionSwitchButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionTabs {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionTextarea {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for LionTooltip {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for TestRouter {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl<T: Renders> From<T> for Html {
     fn from(element: T) -> Self {
         Self::Raw(element.to_string())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Concatenates the parts in order, text escaped and elements raw;
 /// no parts is the default.
 impl<T: Into<Html>> FromIterator<T> for Html {
@@ -133,11 +470,21 @@ impl<T: Into<Html>> FromIterator<T> for Html {
             .unwrap_or_default()
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
     fn from(parts: [T; N]) -> Self {
         parts.into_iter().collect()
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -147,6 +494,11 @@ pub struct Event {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A slot; `""` is the default one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slot {
@@ -154,6 +506,12 @@ pub struct Slot {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PhoneNumberFormat {
@@ -166,6 +524,11 @@ pub enum PhoneNumberFormat {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl PhoneNumberFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -180,6 +543,12 @@ impl PhoneNumberFormat {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RegionCode {
@@ -192,6 +561,11 @@ pub enum RegionCode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl RegionCode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -206,6 +580,11 @@ impl RegionCode {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl RegionCode {
     fn write_json(&self, out: &mut String) {
         match self {
@@ -220,6 +599,11 @@ impl RegionCode {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Slots
@@ -271,6 +655,11 @@ pub struct LionAccordion {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionAccordion {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -323,6 +712,11 @@ __sofi_globals!(
     LionAccordion; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionAccordion {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-accordion")?;
@@ -378,6 +772,11 @@ impl core::fmt::Display for LionAccordion {
         f.write_str("</lion-accordion>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionAccordion {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -395,6 +794,11 @@ impl LionAccordion {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Use LionButton (or LionButtonReset|LionButtonSubmit) when there is a need to extend HTMLButtonElement.
 /// It allows to create complex shadow DOM for buttons needing this. Think of:
 /// - a material Design button that needs a JS controlled ripple
@@ -442,6 +846,11 @@ pub struct LionButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -468,6 +877,11 @@ __sofi_globals!(
     LionButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-button")?;
@@ -507,6 +921,11 @@ impl core::fmt::Display for LionButton {
         f.write_str("</lion-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// This adds functionality for form buttons (type 'submit' and 'reset').
 /// It allows to submit or reset a <form> by spawning a click on a temporrary native button inside
 /// the form.
@@ -550,6 +969,11 @@ pub struct LionButtonReset {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionButtonReset {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -576,6 +1000,11 @@ __sofi_globals!(
     LionButtonReset; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionButtonReset {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-button-reset")?;
@@ -615,6 +1044,11 @@ impl core::fmt::Display for LionButtonReset {
         f.write_str("</lion-button-reset>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Contains all the funcionaility of LionButton and LionButtonReset. On top of that it
 /// supports implicit form submission.
 ///
@@ -653,6 +1087,11 @@ pub struct LionButtonSubmit {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionButtonSubmit {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -679,6 +1118,11 @@ __sofi_globals!(
     LionButtonSubmit; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionButtonSubmit {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-button-submit")?;
@@ -718,6 +1162,11 @@ impl core::fmt::Display for LionButtonSubmit {
         f.write_str("</lion-button-submit>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Events
@@ -764,6 +1213,11 @@ pub struct LionCalendar {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCalendar {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -781,6 +1235,11 @@ __sofi_globals!(
     LionCalendar; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionCalendar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-calendar")?;
@@ -812,6 +1271,11 @@ impl core::fmt::Display for LionCalendar {
         f.write_str("</lion-calendar>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCalendar {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -867,6 +1331,11 @@ impl LionCalendar {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A wrapper around multiple checkboxes
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
@@ -895,6 +1364,11 @@ pub struct LionCheckboxGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCheckboxGroup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -912,6 +1386,11 @@ __sofi_globals!(
     LionCheckboxGroup; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionCheckboxGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-checkbox-group")?;
@@ -943,6 +1422,11 @@ impl core::fmt::Display for LionCheckboxGroup {
         f.write_str("</lion-checkbox-group>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCheckboxGroup {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -953,6 +1437,11 @@ impl LionCheckboxGroup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Events
@@ -1010,6 +1499,11 @@ pub struct LionCheckboxIndeterminate {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCheckboxIndeterminate {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1055,6 +1549,11 @@ __sofi_globals!(
     LionCheckboxIndeterminate; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionCheckboxIndeterminate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-checkbox-indeterminate")?;
@@ -1105,6 +1604,11 @@ impl core::fmt::Display for LionCheckboxIndeterminate {
         f.write_str("</lion-checkbox-indeterminate>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCheckboxIndeterminate {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -1115,6 +1619,11 @@ impl LionCheckboxIndeterminate {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Events
@@ -1166,6 +1675,11 @@ pub struct LionCheckbox {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCheckbox {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1204,6 +1718,11 @@ __sofi_globals!(
     LionCheckbox; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionCheckbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-checkbox")?;
@@ -1248,6 +1767,11 @@ impl core::fmt::Display for LionCheckbox {
         f.write_str("</lion-checkbox>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCheckbox {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -1258,6 +1782,11 @@ impl LionCheckbox {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// `LionCollapsible` is a class for custom collapsible element (`<lion-collapsible>` web component).
 ///
 /// # Slots
@@ -1308,6 +1837,11 @@ pub struct LionCollapsible {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCollapsible {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1337,6 +1871,11 @@ __sofi_globals!(
     LionCollapsible; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionCollapsible {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-collapsible")?;
@@ -1377,6 +1916,11 @@ impl core::fmt::Display for LionCollapsible {
         f.write_str("</lion-collapsible>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCollapsible {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -1390,6 +1934,12 @@ impl LionCollapsible {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// When "list", will filter listbox suggestions based on textbox value.
 /// When "both", an inline completion string will be added to the textbox as well.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1403,6 +1953,11 @@ pub enum LionComboboxAutocomplete {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionComboboxAutocomplete {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -1416,6 +1971,12 @@ impl LionComboboxAutocomplete {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// When typing in the textbox, will by default be set on 'begin',
 /// only matching the beginning part in suggestion list.
 /// => 'a' will match 'apple' from ['apple', 'pear', 'citrus'].
@@ -1430,6 +1991,11 @@ pub enum LionComboboxMatchMode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionComboboxMatchMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -1441,6 +2007,11 @@ impl LionComboboxMatchMode {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionCombobox: implements the wai-aria combobox design pattern and integrates it as a Lion
 /// FormControl
 ///
@@ -1526,6 +2097,11 @@ pub struct LionCombobox {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCombobox {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1609,6 +2185,11 @@ __sofi_globals!(
     LionCombobox; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionCombobox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-combobox")?;
@@ -1673,6 +2254,11 @@ impl core::fmt::Display for LionCombobox {
         f.write_str("</lion-combobox>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCombobox {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -1728,6 +2314,11 @@ impl LionCombobox {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCombobox {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -1741,6 +2332,11 @@ impl LionCombobox {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Events
@@ -1787,6 +2383,11 @@ pub struct LionDialog {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionDialog {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1812,6 +2413,11 @@ __sofi_globals!(
     LionDialog; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionDialog {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-dialog")?;
@@ -1849,6 +2455,11 @@ impl core::fmt::Display for LionDialog {
         f.write_str("</lion-dialog>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionDialog {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -1879,6 +2490,11 @@ impl LionDialog {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionDrawer: extension of lion-collapsible with drawer specific styles and animations
 ///
 /// # Slots
@@ -1936,6 +2552,11 @@ pub struct LionDrawer {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionDrawer {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1983,6 +2604,11 @@ __sofi_globals!(
     LionDrawer; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionDrawer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-drawer")?;
@@ -2036,6 +2662,11 @@ impl core::fmt::Display for LionDrawer {
         f.write_str("</lion-drawer>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionDrawer {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -2053,6 +2684,11 @@ impl LionDrawer {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionFieldset is basically a 'sub form' and can have its own nested sub forms.
 /// It mimics the native <fieldset> element in this sense, but has all the functionality of
 /// a FormControl (advanced styling, validation, interaction states etc.) Also see
@@ -2094,6 +2730,11 @@ pub struct LionFieldset {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionFieldset {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2111,6 +2752,11 @@ __sofi_globals!(
     LionFieldset; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionFieldset {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-fieldset")?;
@@ -2142,6 +2788,11 @@ impl core::fmt::Display for LionFieldset {
         f.write_str("</lion-fieldset>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Events
@@ -2193,6 +2844,11 @@ pub struct ChoiceInputFoo {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInputFoo {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2231,6 +2887,11 @@ __sofi_globals!(
     ChoiceInputFoo; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for ChoiceInputFoo {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<choice-input-foo")?;
@@ -2275,6 +2936,11 @@ impl core::fmt::Display for ChoiceInputFoo {
         f.write_str("</choice-input-foo>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInputFoo {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -2285,6 +2951,11 @@ impl ChoiceInputFoo {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Events
@@ -2336,6 +3007,11 @@ pub struct ChoiceInputBar {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInputBar {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2374,6 +3050,11 @@ __sofi_globals!(
     ChoiceInputBar; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for ChoiceInputBar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<choice-input-bar")?;
@@ -2418,6 +3099,11 @@ impl core::fmt::Display for ChoiceInputBar {
         f.write_str("</choice-input-bar>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInputBar {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -2428,6 +3114,11 @@ impl ChoiceInputBar {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Events
@@ -2479,6 +3170,11 @@ pub struct ChoiceInput {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInput {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2517,6 +3213,11 @@ __sofi_globals!(
     ChoiceInput; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for ChoiceInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<choice-input")?;
@@ -2561,6 +3262,11 @@ impl core::fmt::Display for ChoiceInput {
         f.write_str("</choice-input>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInput {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -2571,6 +3277,11 @@ impl ChoiceInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct ChoiceInputGroup {
@@ -2598,6 +3309,11 @@ pub struct ChoiceInputGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInputGroup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2615,6 +3331,11 @@ __sofi_globals!(
     ChoiceInputGroup; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for ChoiceInputGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<choice-input-group")?;
@@ -2646,6 +3367,11 @@ impl core::fmt::Display for ChoiceInputGroup {
         f.write_str("</choice-input-group>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// `LionField`: wraps <input>, <textarea>, <select> and other interactable elements.
 /// Also it would follow a nice hierarchy: lion-form -> lion-fieldset -> lion-field
 ///
@@ -2690,6 +3416,11 @@ pub struct LionField {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionField {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2707,6 +3438,11 @@ __sofi_globals!(
     LionField; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionField {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-field")?;
@@ -2738,6 +3474,11 @@ impl core::fmt::Display for LionField {
         f.write_str("</lion-field>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct LionValidationFeedback {
@@ -2765,6 +3506,11 @@ pub struct LionValidationFeedback {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionValidationFeedback {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2782,6 +3528,11 @@ __sofi_globals!(
     LionValidationFeedback; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionValidationFeedback {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-validation-feedback")?;
@@ -2813,6 +3564,11 @@ impl core::fmt::Display for LionValidationFeedback {
         f.write_str("</lion-validation-feedback>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionValidationFeedback {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -2823,6 +3579,11 @@ impl LionValidationFeedback {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionForm: form wrapper providing extra features and integration with lion-field elements.
 ///
 /// # Events
@@ -2861,6 +3622,11 @@ pub struct LionForm {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionForm {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2878,6 +3644,11 @@ __sofi_globals!(
     LionForm; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionForm {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-form")?;
@@ -2909,6 +3680,11 @@ impl core::fmt::Display for LionForm {
         f.write_str("</lion-form>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Methods
@@ -2945,6 +3721,11 @@ pub struct SbActionLogger {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SbActionLogger {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2977,6 +3758,11 @@ __sofi_globals!(
     SbActionLogger; text : id, class, style, slot, role; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SbActionLogger {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sb-action-logger")?;
@@ -3020,6 +3806,11 @@ impl core::fmt::Display for SbActionLogger {
         f.write_str("</sb-action-logger>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SbActionLogger {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -3030,6 +3821,11 @@ impl SbActionLogger {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Methods
@@ -3065,6 +3861,11 @@ pub struct SbLocaleSwitcher {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SbLocaleSwitcher {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3088,6 +3889,11 @@ __sofi_globals!(
     SbLocaleSwitcher; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SbLocaleSwitcher {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sb-locale-switcher")?;
@@ -3124,6 +3930,11 @@ impl core::fmt::Display for SbLocaleSwitcher {
         f.write_str("</sb-locale-switcher>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Custom element for rendering SVG icons
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
@@ -3156,6 +3967,11 @@ pub struct LionIcon {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionIcon {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3185,6 +4001,11 @@ __sofi_globals!(
     LionIcon; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionIcon {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-icon")?;
@@ -3226,6 +4047,11 @@ impl core::fmt::Display for LionIcon {
         f.write_str("</lion-icon>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionIcon {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -3236,6 +4062,11 @@ impl LionIcon {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionInputAmountDropdown renders a dropdown like element next to the text field, inside the
 /// prefix, or suffix, slot. This could be a LionSelect, a LionSelectRich or a native select.
 /// By default, the native `<select>` element is used for this, so that it's as lightweight as
@@ -3312,6 +4143,11 @@ pub struct LionInputAmountDropdown {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputAmountDropdown {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3389,6 +4225,11 @@ __sofi_globals!(
     LionInputAmountDropdown; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionInputAmountDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-amount-dropdown")?;
@@ -3463,6 +4304,11 @@ impl core::fmt::Display for LionInputAmountDropdown {
         f.write_str("</lion-input-amount-dropdown>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputAmountDropdown {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -3508,6 +4354,11 @@ impl LionInputAmountDropdown {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Events
@@ -3576,6 +4427,11 @@ pub struct MyInputAmount {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MyInputAmount {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3632,6 +4488,11 @@ __sofi_globals!(
     MyInputAmount; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MyInputAmount {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<my-input-amount")?;
@@ -3691,6 +4552,11 @@ impl core::fmt::Display for MyInputAmount {
         f.write_str("</my-input-amount>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MyInputAmount {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -3761,6 +4627,11 @@ impl MyInputAmount {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// `LionInputAmount` is a class for an amount custom form element (`<lion-input-amount>`).
 ///
 /// # Events
@@ -3817,6 +4688,11 @@ pub struct LionInputAmount {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputAmount {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3873,6 +4749,11 @@ __sofi_globals!(
     LionInputAmount; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionInputAmount {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-amount")?;
@@ -3932,6 +4813,11 @@ impl core::fmt::Display for LionInputAmount {
         f.write_str("</lion-input-amount>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputAmount {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -3957,6 +4843,11 @@ impl LionInputAmount {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// `LionInputDate` has a .modelValue of type Date. It parses, formats and validates based
 /// on locale.
 ///
@@ -4012,6 +4903,11 @@ pub struct LionInputDate {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputDate {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4056,6 +4952,11 @@ __sofi_globals!(
     LionInputDate; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionInputDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-date")?;
@@ -4105,6 +5006,11 @@ impl core::fmt::Display for LionInputDate {
         f.write_str("</lion-input-date>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputDate {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -4125,6 +5031,11 @@ impl LionInputDate {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MyCalendarOverlayFrame {
@@ -4152,6 +5063,11 @@ pub struct MyCalendarOverlayFrame {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MyCalendarOverlayFrame {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4169,6 +5085,11 @@ __sofi_globals!(
     MyCalendarOverlayFrame; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for MyCalendarOverlayFrame {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<my-calendar-overlay-frame")?;
@@ -4200,6 +5121,11 @@ impl core::fmt::Display for MyCalendarOverlayFrame {
         f.write_str("</my-calendar-overlay-frame>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Events
@@ -4268,6 +5194,11 @@ pub struct LionInputDatepicker {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputDatepicker {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4326,6 +5257,11 @@ __sofi_globals!(
     LionInputDatepicker; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionInputDatepicker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-datepicker")?;
@@ -4383,6 +5319,11 @@ impl core::fmt::Display for LionInputDatepicker {
         f.write_str("</lion-input-datepicker>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputDatepicker {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -4428,6 +5369,11 @@ impl LionInputDatepicker {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionInputEmail: extension of lion-input
 ///
 /// # Events
@@ -4479,6 +5425,11 @@ pub struct LionInputEmail {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputEmail {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4517,6 +5468,11 @@ __sofi_globals!(
     LionInputEmail; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionInputEmail {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-email")?;
@@ -4561,6 +5517,11 @@ impl core::fmt::Display for LionInputEmail {
         f.write_str("</lion-input-email>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputEmail {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -4576,6 +5537,11 @@ impl LionInputEmail {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionInputFile: A file input component
 /// This component allows users to select files, displays selected files, and handles file uploads.
 ///
@@ -4651,6 +5617,11 @@ pub struct LionInputFile {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputFile {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4723,6 +5694,11 @@ __sofi_globals!(
     LionInputFile; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionInputFile {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-file")?;
@@ -4801,6 +5777,11 @@ impl core::fmt::Display for LionInputFile {
         f.write_str("</lion-input-file>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputFile {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -4826,6 +5807,11 @@ impl LionInputFile {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputFile {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -4839,6 +5825,11 @@ impl LionInputFile {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Events
@@ -4876,6 +5867,11 @@ pub struct LionSelectedFileList {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSelectedFileList {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4902,6 +5898,11 @@ __sofi_globals!(
     LionSelectedFileList; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionSelectedFileList {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-selected-file-list")?;
@@ -4941,6 +5942,11 @@ impl core::fmt::Display for LionSelectedFileList {
         f.write_str("</lion-selected-file-list>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// `LionInputIban` is a class for an IBAN custom form element (`<lion-input-iban>`).
 ///
 /// # Events
@@ -4992,6 +5998,11 @@ pub struct LionInputIban {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputIban {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5030,6 +6041,11 @@ __sofi_globals!(
     LionInputIban; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionInputIban {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-iban")?;
@@ -5074,6 +6090,11 @@ impl core::fmt::Display for LionInputIban {
         f.write_str("</lion-input-iban>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputIban {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -5094,6 +6115,11 @@ impl LionInputIban {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// `LionInputStepper` is a class for custom input-stepper element (`<lion-input-stepper>` web component).
 ///
 /// # Events
@@ -5155,6 +6181,11 @@ pub struct LionInputStepper {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputStepper {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5221,6 +6252,11 @@ __sofi_globals!(
     LionInputStepper; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionInputStepper {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-stepper")?;
@@ -5296,6 +6332,11 @@ impl core::fmt::Display for LionInputStepper {
         f.write_str("</lion-input-stepper>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputStepper {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -5331,6 +6372,11 @@ impl LionInputStepper {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionInputTelDropdown renders a dropdown like element next to the text field, inside the
 /// prefix slot. This could be a LionSelect, a LionSelectRich or a native select.
 /// By default, the native `<select>` element is used for this, so that it's as lightweight as
@@ -5418,6 +6464,11 @@ pub struct LionInputTelDropdown {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputTelDropdown {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5510,6 +6561,11 @@ __sofi_globals!(
     LionInputTelDropdown; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionInputTelDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-tel-dropdown")?;
@@ -5602,6 +6658,11 @@ impl core::fmt::Display for LionInputTelDropdown {
         f.write_str("</lion-input-tel-dropdown>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputTelDropdown {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -5632,6 +6693,11 @@ impl LionInputTelDropdown {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Events
@@ -5714,6 +6780,11 @@ pub struct LionInputTel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputTel {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5806,6 +6877,11 @@ __sofi_globals!(
     LionInputTel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionInputTel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-tel")?;
@@ -5898,6 +6974,11 @@ impl core::fmt::Display for LionInputTel {
         f.write_str("</lion-input-tel>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputTel {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -5923,6 +7004,11 @@ impl LionInputTel {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionInput: extension of lion-field with native input element in place and user friendly API.
 ///
 /// # Events
@@ -5974,6 +7060,11 @@ pub struct LionInput {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInput {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6012,6 +7103,11 @@ __sofi_globals!(
     LionInput; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input")?;
@@ -6056,6 +7152,11 @@ impl core::fmt::Display for LionInput {
         f.write_str("</lion-input>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInput {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -6066,6 +7167,11 @@ impl LionInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionListbox: implements the wai-aria listbox design pattern and integrates it as a Lion
 /// FormControl
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -6095,6 +7201,11 @@ pub struct LionListbox {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionListbox {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6112,6 +7223,11 @@ __sofi_globals!(
     LionListbox; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionListbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-listbox")?;
@@ -6143,6 +7259,11 @@ impl core::fmt::Display for LionListbox {
         f.write_str("</lion-listbox>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// https://developer.mozilla.org/en-US/docs/Web/HTML/Element/option
 /// Can be a child of datalist/select, or role="listbox"
 ///
@@ -6181,6 +7302,11 @@ pub struct LionOption {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionOption {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6201,6 +7327,11 @@ __sofi_globals!(
     LionOption; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionOption {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-option")?;
@@ -6235,6 +7366,11 @@ impl core::fmt::Display for LionOption {
         f.write_str("</lion-option>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionOption {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -6245,6 +7381,11 @@ impl LionOption {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionOptions
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
@@ -6275,6 +7416,11 @@ pub struct LionOptions {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionOptions {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6298,6 +7444,11 @@ __sofi_globals!(
     LionOptions; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionOptions {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-options")?;
@@ -6334,6 +7485,12 @@ impl core::fmt::Display for LionOptions {
         f.write_str("</lion-options>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Terminology aligned with https://open-ui.org/components/openable.explainer/
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -6344,6 +7501,11 @@ pub enum LionMenuOpenableMode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionMenuOpenableMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -6355,6 +7517,11 @@ impl LionMenuOpenableMode {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionMenu is a list of choices. Whether it opens as an overlay or as a regular
 /// collapsible (disclosure) is configurable via `openable-mode`.
 ///
@@ -6399,6 +7566,11 @@ pub struct LionMenu {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionMenu {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6427,6 +7599,11 @@ __sofi_globals!(
     LionMenu; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionMenu {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-menu")?;
@@ -6466,6 +7643,11 @@ impl core::fmt::Display for LionMenu {
         f.write_str("</lion-menu>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionMenu {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -6481,6 +7663,12 @@ impl LionMenu {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LionItemType {
@@ -6496,6 +7684,11 @@ pub enum LionItemType {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionItemType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -6513,6 +7706,11 @@ impl LionItemType {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Lightweight component supporting InteractiveListItemRole as a type.
 ///
 /// Supports:
@@ -6555,6 +7753,11 @@ pub struct LionItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionItem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6578,6 +7781,11 @@ __sofi_globals!(
     LionItem; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-item")?;
@@ -6614,6 +7822,12 @@ impl core::fmt::Display for LionItem {
         f.write_str("</lion-item>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LionMenuitemType {
@@ -6629,6 +7843,11 @@ pub enum LionMenuitemType {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionMenuitemType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -6646,6 +7865,11 @@ impl LionMenuitemType {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct LionMenuitem {
@@ -6675,6 +7899,11 @@ pub struct LionMenuitem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionMenuitem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6698,6 +7927,11 @@ __sofi_globals!(
     LionMenuitem; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionMenuitem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-menuitem")?;
@@ -6734,6 +7968,11 @@ impl core::fmt::Display for LionMenuitem {
         f.write_str("</lion-menuitem>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// `LionPagination` is a class for custom Pagination element (`<lion-pagination>` web component).
 ///
 /// # Methods
@@ -6774,6 +8013,11 @@ pub struct LionPagination {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionPagination {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6803,6 +8047,11 @@ __sofi_globals!(
     LionPagination; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionPagination {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-pagination")?;
@@ -6844,6 +8093,11 @@ impl core::fmt::Display for LionPagination {
         f.write_str("</lion-pagination>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Methods
@@ -6886,6 +8140,11 @@ pub struct LionProgressIndicator {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionProgressIndicator {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6933,6 +8192,11 @@ __sofi_globals!(
     LionProgressIndicator; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionProgressIndicator {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-progress-indicator")?;
@@ -6989,6 +8253,11 @@ impl core::fmt::Display for LionProgressIndicator {
         f.write_str("</lion-progress-indicator>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionProgressIndicator {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -6999,6 +8268,11 @@ impl LionProgressIndicator {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionRadioGroup: A wrapper around multiple radios.
 ///
 /// # Methods
@@ -7031,6 +8305,11 @@ pub struct LionRadioGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionRadioGroup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7048,6 +8327,11 @@ __sofi_globals!(
     LionRadioGroup; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionRadioGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-radio-group")?;
@@ -7079,6 +8363,11 @@ impl core::fmt::Display for LionRadioGroup {
         f.write_str("</lion-radio-group>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Lion-radio can be used inside a lion-radio-group.
 ///
 /// <lion-radio-group name="radios">
@@ -7144,6 +8433,11 @@ pub struct LionRadio {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionRadio {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7182,6 +8476,11 @@ __sofi_globals!(
     LionRadio; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionRadio {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-radio")?;
@@ -7226,6 +8525,11 @@ impl core::fmt::Display for LionRadio {
         f.write_str("</lion-radio>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionRadio {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -7236,6 +8540,12 @@ impl LionRadio {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Aligns behavior for 'selectionFollowFocus' and 'navigateWithinInvoker' with
 /// platform. When 'auto' (default), platform is automatically detected
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -7248,6 +8558,11 @@ pub enum LionFieldWithSelectInteractionMode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionFieldWithSelectInteractionMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -7260,6 +8575,11 @@ impl LionFieldWithSelectInteractionMode {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionSelectRich: wraps the <lion-listbox> element
 ///
 /// # Events
@@ -7319,6 +8639,11 @@ pub struct LionFieldWithSelect {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionFieldWithSelect {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7363,6 +8688,11 @@ __sofi_globals!(
     LionFieldWithSelect; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionFieldWithSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-field-with-select")?;
@@ -7408,6 +8738,11 @@ impl core::fmt::Display for LionFieldWithSelect {
         f.write_str("</lion-field-with-select>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionFieldWithSelect {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -7443,6 +8778,11 @@ impl LionFieldWithSelect {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionSelectInvoker: invoker button consuming a selected element
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
@@ -7492,6 +8832,11 @@ pub struct LionSelectInvoker {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSelectInvoker {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7543,6 +8888,11 @@ __sofi_globals!(
     LionSelectInvoker; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionSelectInvoker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-select-invoker")?;
@@ -7598,6 +8948,11 @@ impl core::fmt::Display for LionSelectInvoker {
         f.write_str("</lion-select-invoker>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSelectInvoker {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -7608,6 +8963,11 @@ impl LionSelectInvoker {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionSelect: wraps the native HTML element select
 ///
 /// <lion-select>
@@ -7670,6 +9030,11 @@ pub struct LionSelect {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSelect {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7694,6 +9059,11 @@ __sofi_globals!(
     LionSelect; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-select")?;
@@ -7730,6 +9100,11 @@ impl core::fmt::Display for LionSelect {
         f.write_str("</lion-select>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSelect {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -7740,6 +9115,11 @@ impl LionSelect {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// `LionSteps` is a controller for a multi step system.
 ///
 /// # Events
@@ -7785,6 +9165,11 @@ pub struct LionSteps {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSteps {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7817,6 +9202,11 @@ __sofi_globals!(
     LionSteps; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionSteps {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-steps")?;
@@ -7857,6 +9247,11 @@ impl core::fmt::Display for LionSteps {
         f.write_str("</lion-steps>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSteps {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -7867,6 +9262,11 @@ impl LionSteps {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// `LionStep` is one of many in a LionSteps Controller
 ///
 /// # Events
@@ -7927,6 +9327,11 @@ pub struct LionStep {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionStep {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7966,6 +9371,11 @@ __sofi_globals!(
     LionStep; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-step")?;
@@ -8011,6 +9421,11 @@ impl core::fmt::Display for LionStep {
         f.write_str("</lion-step>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionStep {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -8021,6 +9436,11 @@ impl LionStep {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Events
@@ -8059,6 +9479,11 @@ pub struct LionSwitch {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSwitch {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -8076,6 +9501,11 @@ __sofi_globals!(
     LionSwitch; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionSwitch {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-switch")?;
@@ -8107,6 +9537,11 @@ impl core::fmt::Display for LionSwitch {
         f.write_str("</lion-switch>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSwitch {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -8122,6 +9557,11 @@ impl LionSwitch {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// `LionSwitchButton` is a custom switch button component. It's a private component used within LionSwitch
 ///
 /// # Events
@@ -8158,6 +9598,11 @@ pub struct LionSwitchButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSwitchButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -8181,6 +9626,11 @@ __sofi_globals!(
     LionSwitchButton; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionSwitchButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-switch-button")?;
@@ -8218,6 +9668,11 @@ impl core::fmt::Display for LionSwitchButton {
         f.write_str("</lion-switch-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSwitchButton {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -8228,6 +9683,11 @@ impl LionSwitchButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionTabs: A tabbed interface component
 ///
 /// # Slots
@@ -8274,6 +9734,11 @@ pub struct LionTabs {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTabs {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -8307,6 +9772,11 @@ __sofi_globals!(
     LionTabs; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionTabs {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-tabs")?;
@@ -8349,6 +9819,11 @@ impl core::fmt::Display for LionTabs {
         f.write_str("</lion-tabs>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTabs {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -8364,6 +9839,11 @@ impl LionTabs {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTabs {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -8377,6 +9857,11 @@ impl LionTabs {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// LionTextarea: extension of lion-field with native input element in place and user friendly API
 ///
 /// # Events
@@ -8425,6 +9910,11 @@ pub struct LionTextarea {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTextarea {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -8463,6 +9953,11 @@ __sofi_globals!(
     LionTextarea; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionTextarea {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-textarea")?;
@@ -8512,6 +10007,11 @@ impl core::fmt::Display for LionTextarea {
         f.write_str("</lion-textarea>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTextarea {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -8527,6 +10027,12 @@ impl LionTextarea {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Decides whether the tooltip invoker text should be considered a description
 /// (sets aria-describedby) or a label (sets aria-labelledby).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -8538,6 +10044,11 @@ pub enum LionTooltipInvokerRelation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTooltipInvokerRelation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -8549,6 +10060,11 @@ impl LionTooltipInvokerRelation {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 ///
 ///
 /// # Events
@@ -8598,6 +10114,11 @@ pub struct LionTooltip {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTooltip {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -8631,6 +10152,11 @@ __sofi_globals!(
     LionTooltip; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for LionTooltip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-tooltip")?;
@@ -8670,6 +10196,11 @@ impl core::fmt::Display for LionTooltip {
         f.write_str("</lion-tooltip>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTooltip {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -8705,6 +10236,11 @@ impl LionTooltip {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct TestRouter {
@@ -8734,6 +10270,11 @@ pub struct TestRouter {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl TestRouter {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -8757,6 +10298,11 @@ __sofi_globals!(
     TestRouter; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for TestRouter {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<test-router")?;
@@ -8793,6 +10339,11 @@ impl core::fmt::Display for TestRouter {
         f.write_str("</test-router>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl TestRouter {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -8803,6 +10354,11 @@ impl TestRouter {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCalendar {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8813,11 +10369,22 @@ impl LionCalendar {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionCalendar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionCalendarEvent {
     UserSelectedDateChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCalendarEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8827,6 +10394,11 @@ impl LionCalendarEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCheckboxIndeterminate {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8837,11 +10409,22 @@ impl LionCheckboxIndeterminate {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionCheckboxIndeterminate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionCheckboxIndeterminateEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCheckboxIndeterminateEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8851,6 +10434,11 @@ impl LionCheckboxIndeterminateEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCheckbox {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8861,11 +10449,22 @@ impl LionCheckbox {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionCheckbox`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionCheckboxEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCheckboxEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8875,6 +10474,11 @@ impl LionCheckboxEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCollapsible {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8885,11 +10489,22 @@ impl LionCollapsible {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionCollapsible`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionCollapsibleEvent {
     OpenedChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCollapsibleEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8899,6 +10514,11 @@ impl LionCollapsibleEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCombobox {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8914,12 +10534,23 @@ impl LionCombobox {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionCombobox`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionComboboxEvent {
     ModelValueChanged,
     OpenedChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionComboboxEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8930,6 +10561,11 @@ impl LionComboboxEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionDialog {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8940,11 +10576,22 @@ impl LionDialog {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionDialogEvent {
     OpenedChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionDialogEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8954,6 +10601,11 @@ impl LionDialogEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionDrawer {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8964,11 +10616,22 @@ impl LionDrawer {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionDrawerEvent {
     OpenedChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionDrawerEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -8978,6 +10641,11 @@ impl LionDrawerEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInputFoo {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -8988,11 +10656,22 @@ impl ChoiceInputFoo {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`ChoiceInputFoo`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChoiceInputFooEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInputFooEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9002,6 +10681,11 @@ impl ChoiceInputFooEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInputBar {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9012,11 +10696,22 @@ impl ChoiceInputBar {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`ChoiceInputBar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChoiceInputBarEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInputBarEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9026,6 +10721,11 @@ impl ChoiceInputBarEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInput {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9036,11 +10736,22 @@ impl ChoiceInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`ChoiceInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChoiceInputEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInputEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9050,6 +10761,11 @@ impl ChoiceInputEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionField {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9060,11 +10776,22 @@ impl LionField {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionField`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionFieldEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionFieldEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9074,6 +10801,11 @@ impl LionFieldEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionForm {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9089,12 +10821,23 @@ impl LionForm {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionForm`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionFormEvent {
     Submit,
     Reset,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionFormEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9105,6 +10848,11 @@ impl LionFormEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputAmountDropdown {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9115,11 +10863,22 @@ impl LionInputAmountDropdown {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionInputAmountDropdown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionInputAmountDropdownEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputAmountDropdownEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9129,6 +10888,11 @@ impl LionInputAmountDropdownEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MyInputAmount {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9144,12 +10908,23 @@ impl MyInputAmount {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`MyInputAmount`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MyInputAmountEvent {
     UserSelectedDateChanged,
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MyInputAmountEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9160,6 +10935,11 @@ impl MyInputAmountEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputAmount {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9170,11 +10950,22 @@ impl LionInputAmount {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionInputAmount`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionInputAmountEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputAmountEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9184,6 +10975,11 @@ impl LionInputAmountEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputDate {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9194,11 +10990,22 @@ impl LionInputDate {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionInputDate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionInputDateEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputDateEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9208,6 +11015,11 @@ impl LionInputDateEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputDatepicker {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9223,12 +11035,23 @@ impl LionInputDatepicker {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionInputDatepicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionInputDatepickerEvent {
     OpenedChanged,
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputDatepickerEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9239,6 +11062,11 @@ impl LionInputDatepickerEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputEmail {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9249,11 +11077,22 @@ impl LionInputEmail {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionInputEmail`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionInputEmailEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputEmailEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9263,6 +11102,11 @@ impl LionInputEmailEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputFile {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9283,6 +11127,12 @@ impl LionInputFile {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionInputFile`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionInputFileEvent {
@@ -9290,6 +11140,11 @@ pub enum LionInputFileEvent {
     FileRemoved,
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputFileEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9301,6 +11156,11 @@ impl LionInputFileEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSelectedFileList {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9311,11 +11171,22 @@ impl LionSelectedFileList {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionSelectedFileList`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionSelectedFileListEvent {
     FileRemoveRequested,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSelectedFileListEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9325,6 +11196,11 @@ impl LionSelectedFileListEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputIban {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9335,11 +11211,22 @@ impl LionInputIban {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionInputIban`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionInputIbanEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputIbanEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9349,6 +11236,11 @@ impl LionInputIbanEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputStepper {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9359,11 +11251,22 @@ impl LionInputStepper {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionInputStepper`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionInputStepperEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputStepperEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9373,6 +11276,11 @@ impl LionInputStepperEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputTelDropdown {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9383,11 +11291,22 @@ impl LionInputTelDropdown {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionInputTelDropdown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionInputTelDropdownEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputTelDropdownEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9397,6 +11316,11 @@ impl LionInputTelDropdownEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputTel {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9407,11 +11331,22 @@ impl LionInputTel {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionInputTel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionInputTelEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputTelEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9421,6 +11356,11 @@ impl LionInputTelEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInput {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9431,11 +11371,22 @@ impl LionInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionInputEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9445,6 +11396,11 @@ impl LionInputEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionOption {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9455,11 +11411,22 @@ impl LionOption {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionOption`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionOptionEvent {
     ActiveChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionOptionEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9469,6 +11436,11 @@ impl LionOptionEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionRadio {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9479,11 +11451,22 @@ impl LionRadio {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionRadio`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionRadioEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionRadioEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9493,6 +11476,11 @@ impl LionRadioEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionFieldWithSelect {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9508,12 +11496,23 @@ impl LionFieldWithSelect {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionFieldWithSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionFieldWithSelectEvent {
     Blur,
     OpenedChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionFieldWithSelectEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9524,6 +11523,11 @@ impl LionFieldWithSelectEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSelect {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9534,11 +11538,22 @@ impl LionSelect {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionSelectEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSelectEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9548,6 +11563,11 @@ impl LionSelectEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSteps {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9558,11 +11578,22 @@ impl LionSteps {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionSteps`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionStepsEvent {
     Transition,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionStepsEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9572,6 +11603,11 @@ impl LionStepsEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionStep {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9592,6 +11628,12 @@ impl LionStep {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionStep`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionStepEvent {
@@ -9599,6 +11641,11 @@ pub enum LionStepEvent {
     Leave,
     Skip,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionStepEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9610,6 +11657,11 @@ impl LionStepEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSwitch {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9620,11 +11672,22 @@ impl LionSwitch {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionSwitchEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSwitchEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9634,6 +11697,11 @@ impl LionSwitchEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSwitchButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9644,11 +11712,22 @@ impl LionSwitchButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionSwitchButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionSwitchButtonEvent {
     CheckedChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSwitchButtonEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9658,6 +11737,11 @@ impl LionSwitchButtonEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTabs {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9668,11 +11752,22 @@ impl LionTabs {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionTabs`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionTabsEvent {
     SelectedChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTabsEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9682,6 +11777,11 @@ impl LionTabsEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTextarea {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9692,11 +11792,22 @@ impl LionTextarea {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionTextarea`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionTextareaEvent {
     UserInputChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTextareaEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9706,6 +11817,11 @@ impl LionTextareaEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTooltip {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -9716,11 +11832,22 @@ impl LionTooltip {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`LionTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LionTooltipEvent {
     OpenedChanged,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTooltipEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -9730,6 +11857,11 @@ impl LionTooltipEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionAccordion {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-accordion.js";
@@ -9737,6 +11869,11 @@ impl LionAccordion {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-button.js";
@@ -9744,6 +11881,11 @@ impl LionButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionButtonReset {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-button-reset.js";
@@ -9751,6 +11893,11 @@ impl LionButtonReset {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionButtonSubmit {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-button-submit.js";
@@ -9758,6 +11905,11 @@ impl LionButtonSubmit {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCalendar {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-calendar.js";
@@ -9765,6 +11917,11 @@ impl LionCalendar {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCheckboxGroup {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-checkbox-group.js";
@@ -9772,6 +11929,11 @@ impl LionCheckboxGroup {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCheckboxIndeterminate {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-checkbox-indeterminate.js";
@@ -9779,6 +11941,11 @@ impl LionCheckboxIndeterminate {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCheckbox {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-checkbox.js";
@@ -9786,6 +11953,11 @@ impl LionCheckbox {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCollapsible {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-collapsible.js";
@@ -9793,6 +11965,11 @@ impl LionCollapsible {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionCombobox {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-combobox.js";
@@ -9800,6 +11977,11 @@ impl LionCombobox {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionDialog {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-dialog.js";
@@ -9807,6 +11989,11 @@ impl LionDialog {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionDrawer {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-drawer.js";
@@ -9814,6 +12001,11 @@ impl LionDrawer {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionFieldset {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-fieldset.js";
@@ -9821,6 +12013,11 @@ impl LionFieldset {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInputFoo {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/form-core/test-suites/choice-group/ChoiceGroupMixin.suite.js";
@@ -9828,6 +12025,11 @@ impl ChoiceInputFoo {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInputBar {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/form-core/test-suites/choice-group/ChoiceGroupMixin.suite.js";
@@ -9835,6 +12037,11 @@ impl ChoiceInputBar {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInput {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/form-core/test-suites/choice-group/ChoiceGroupMixin.suite.js";
@@ -9842,6 +12049,11 @@ impl ChoiceInput {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ChoiceInputGroup {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/form-core/test-suites/choice-group/ChoiceGroupMixin.suite.js";
@@ -9849,6 +12061,11 @@ impl ChoiceInputGroup {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionField {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-field.js";
@@ -9856,6 +12073,11 @@ impl LionField {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionValidationFeedback {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-validation-feedback.js";
@@ -9863,6 +12085,11 @@ impl LionValidationFeedback {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionForm {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-form.js";
@@ -9870,6 +12097,11 @@ impl LionForm {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SbActionLogger {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define-helpers/sb-action-logger.js";
@@ -9877,6 +12109,11 @@ impl SbActionLogger {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SbLocaleSwitcher {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define-helpers/sb-locale-switcher.js";
@@ -9884,6 +12121,11 @@ impl SbLocaleSwitcher {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionIcon {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-icon.js";
@@ -9891,6 +12133,11 @@ impl LionIcon {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputAmountDropdown {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-input-amount-dropdown.js";
@@ -9898,6 +12145,11 @@ impl LionInputAmountDropdown {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MyInputAmount {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/input-amount/test-suites/lion-input-amount.suite.js";
@@ -9905,6 +12157,11 @@ impl MyInputAmount {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputAmount {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-input-amount.js";
@@ -9912,6 +12169,11 @@ impl LionInputAmount {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputDate {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-input-date.js";
@@ -9919,6 +12181,11 @@ impl LionInputDate {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl MyCalendarOverlayFrame {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/input-datepicker/test-suites/LionInputDatepicker.suite.js";
@@ -9926,6 +12193,11 @@ impl MyCalendarOverlayFrame {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputDatepicker {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-input-datepicker.js";
@@ -9933,6 +12205,11 @@ impl LionInputDatepicker {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputEmail {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-input-email.js";
@@ -9940,6 +12217,11 @@ impl LionInputEmail {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputFile {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-input-file.js";
@@ -9947,6 +12229,11 @@ impl LionInputFile {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSelectedFileList {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-selected-file-list.js";
@@ -9954,6 +12241,11 @@ impl LionSelectedFileList {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputIban {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-input-iban.js";
@@ -9961,6 +12253,11 @@ impl LionInputIban {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputStepper {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-input-stepper.js";
@@ -9968,6 +12265,11 @@ impl LionInputStepper {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputTelDropdown {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-input-tel-dropdown.js";
@@ -9975,6 +12277,11 @@ impl LionInputTelDropdown {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInputTel {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-input-tel.js";
@@ -9982,6 +12289,11 @@ impl LionInputTel {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionInput {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-input.js";
@@ -9989,6 +12301,11 @@ impl LionInput {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionListbox {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-listbox.js";
@@ -9996,6 +12313,11 @@ impl LionListbox {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionOption {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-option.js";
@@ -10003,6 +12325,11 @@ impl LionOption {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionOptions {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-options.js";
@@ -10010,6 +12337,11 @@ impl LionOptions {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionMenu {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-menu.js";
@@ -10017,6 +12349,11 @@ impl LionMenu {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionItem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-item.js";
@@ -10024,6 +12361,11 @@ impl LionItem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionMenuitem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-menuitem.js";
@@ -10031,6 +12373,11 @@ impl LionMenuitem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionPagination {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-pagination.js";
@@ -10038,6 +12385,11 @@ impl LionPagination {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionProgressIndicator {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-progress-indicator.js";
@@ -10045,6 +12397,11 @@ impl LionProgressIndicator {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionRadioGroup {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-radio-group.js";
@@ -10052,6 +12409,11 @@ impl LionRadioGroup {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionRadio {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-radio.js";
@@ -10059,6 +12421,11 @@ impl LionRadio {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionFieldWithSelect {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/select-rich/src/LionSelectRich.js";
@@ -10066,6 +12433,11 @@ impl LionFieldWithSelect {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSelectInvoker {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-select-invoker.js";
@@ -10073,6 +12445,11 @@ impl LionSelectInvoker {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSelect {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-select.js";
@@ -10080,6 +12457,11 @@ impl LionSelect {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSteps {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-steps.js";
@@ -10087,6 +12469,11 @@ impl LionSteps {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionStep {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-step.js";
@@ -10094,6 +12481,11 @@ impl LionStep {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSwitch {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-switch.js";
@@ -10101,6 +12493,11 @@ impl LionSwitch {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionSwitchButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-switch-button.js";
@@ -10108,6 +12505,11 @@ impl LionSwitchButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTabs {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-tabs.js";
@@ -10115,6 +12517,11 @@ impl LionTabs {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTextarea {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-textarea.js";
@@ -10122,6 +12529,11 @@ impl LionTextarea {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl LionTooltip {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "exports/define/lion-tooltip.js";
@@ -10129,6 +12541,11 @@ impl LionTooltip {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl TestRouter {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/dialog/test-helpers/test-router.js";
@@ -10136,6 +12553,12 @@ impl TestRouter {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// A tag of the file, then each tag they render that the file leaves
 /// out: the tags whose modules [`script_tags`] can load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -10257,6 +12680,11 @@ pub enum Tag {
     #[doc = concat!("The `", "test-router", "` element.")]
     TestRouter,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Tag {
     /// The tag as a page writes it.
     #[must_use]
@@ -10469,6 +12897,11 @@ impl Tag {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// The modules that define `tags` and the tags they render,
 /// deduplicated, in first-use order.
 #[must_use]
@@ -10498,6 +12931,11 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
         .last()
         .map_or_else(Vec::new, |(_, _, modules)| modules)
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// One `<script type="module" src="{base}/{module}">` per module of
 /// [`module_imports`], attribute-escaped.
 #[must_use]
@@ -10522,6 +12960,11 @@ pub fn script_tags(tags: &[Tag], base: &str) -> String {
         })
         .collect()
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 fn write_json_str(out: &mut String, value: &str) {
     out.push('"');
     for c in value.chars() {
@@ -10543,6 +12986,11 @@ fn write_json_str(out: &mut String, value: &str) {
     }
     out.push('"');
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes ` name="value"` for each set value, the value escaped.
 fn write_texts(
     f: &mut core::fmt::Formatter<'_>,
@@ -10559,6 +13007,11 @@ fn write_texts(
     }
     Ok(())
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Whether `name` can sit in markup as an attribute name: not empty, no
 /// whitespace or control character, none of `"'<>/=`.
 fn is_name(name: &str) -> bool {
@@ -10567,6 +13020,11 @@ fn is_name(name: &str) -> bool {
             .chars()
             .any(|c| { c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c) })
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes `{start}name="value"` for each pair with a valid name, both
 /// escaped.
 fn write_pairs(
@@ -10583,6 +13041,11 @@ fn write_pairs(
     }
     Ok(())
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {
@@ -10596,6 +13059,11 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
     }
     Ok(())
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 fn js_number(value: f64) -> String {
     let magnitude = value.abs();
     if value.is_nan() {

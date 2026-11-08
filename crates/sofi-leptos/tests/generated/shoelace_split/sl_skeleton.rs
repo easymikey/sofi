@@ -4,7 +4,17 @@ use super::{
     CssProperty, Html, Part, Renders, SlSkeletonEffect, write_escaped, write_pairs,
     write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlSkeleton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Skeletons are used to provide a visual representation of where content will eventually be drawn.
 ///
 ///
@@ -49,6 +59,11 @@ pub struct SlSkeleton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlSkeleton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-skeleton")?;
@@ -85,6 +100,11 @@ impl core::fmt::Display for SlSkeleton {
         f.write_str("</sl-skeleton>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSkeleton {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -119,12 +139,23 @@ impl SlSkeleton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlSkeleton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSkeletonPart {
     Base,
     Indicator,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSkeletonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -135,6 +166,11 @@ impl SlSkeletonPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSkeletonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -142,6 +178,12 @@ impl SlSkeletonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlSkeleton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSkeletonCssVar {
@@ -149,6 +191,11 @@ pub enum SlSkeletonCssVar {
     Color,
     SheenColor,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSkeletonCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -160,9 +207,19 @@ impl SlSkeletonCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`SlSkeleton`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlSkeletonStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlSkeletonStyle {
     /// No declarations.
     #[must_use]
@@ -230,11 +287,21 @@ impl SlSkeletonStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for SlSkeletonStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<SlSkeletonStyle> for Option<String> {
     fn from(style: SlSkeletonStyle) -> Self {
         Some(style.0)

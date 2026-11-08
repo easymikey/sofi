@@ -17,14 +17,22 @@ A single-error `Errors` SHALL `Display` as the error text. Several SHALL display
 
 #### Scenario: Two errors
 - **WHEN** two `RenamedTag` errors are combined
-- **THEN** the text is `2 errors:\n  renamed tag <a> is not a valid custom element name\n  renamed tag <b> is not a valid custom element name` (crates/sofi-core/src/error.rs `all_keeps_every_error_in_order`)
+- **THEN** the text is `2 errors:\n  renaming <x-a> with "x-*" = "y-*" gives "a", which is not a custom element name\n  renaming <x-a> with "x-*" = "y-*" gives "b", which is not a custom element name` (crates/sofi-core/src/error.rs `all_keeps_every_error_in_order`)
 
 ### Requirement: Error variants and triggers
 `Error` SHALL be `#[non_exhaustive]`. Each variant SHALL be raised by the trigger in the first scenario.
 
 #### Scenario: Triggers
 - **WHEN** each failure occurs
-- **THEN** the variant is: `Read` (manifest unreadable), `Write` (output unwritable), `Json` (manifest not valid JSON of the expected shape), `In { manifest, error }` (wraps placement-level errors with the manifest; `Read` and `Json` are not wrapped), `Emit` (a name yields invalid Rust), `OutDir` (`OUT_DIR` unset), `Glob`, `Rename`, `RenamedTag`, `Placement` (`Absolute`, `Parent`, `Empty`, `Overlaps`, `NotGenerated`), `SharedNamesElement` (features placement where a shared item names an element struct), `DuplicateBody`, `PlaceholderInText`, `UnmatchedPlaceholder` (port markup-body placeholder violations) (crates/sofi-core/src/error.rs)
+- **THEN** the variant is: `Read` (manifest unreadable), `Write` (output unwritable), `Json` (manifest not valid JSON of the expected shape), `In { manifest, error }` (wraps placement-level errors with the manifest; `Read` and `Json` are not wrapped), `Emit` (a name yields invalid Rust), `OutDir` (`OUT_DIR` unset), `Glob`, `Rename`, `RenamedTag { tag, from, to, renamed }`, `NothingSelected { manifest, hint }` (`only` and `except` keep no element), `Placement` (`Absolute`, `Parent`, `Empty`, `Overlaps`, `NotGenerated`), `SharedNamesElement` (features placement where a shared item names an element struct), `DuplicateBody`, `PlaceholderInText`, `UnmatchedPlaceholder` (port markup-body placeholder violations) (crates/sofi-core/src/error.rs)
+
+#### Scenario: Error texts quote their input and suggest a fix
+- **WHEN** an error is displayed
+- **THEN** the text is: `Placement` `cannot place "<path>": <problem>`; `RenamedTag` `renaming <t> with "<from>" = "<to>" gives "<renamed>", which is not a custom element name`; `Glob` `tag glob "<g>" <problem>`, then `; did you mean "<lower>"?` when the glob has an upper-case letter and the lower-case glob matches a tag of the manifest; `NothingSelected` `nothing to generate: no element of "<manifest>" is left after only and except`, then `; did you mean "<t>"?` when the first unused glob has a closest tag (crates/sofi-core/tests/texts.rs)
+
+#### Scenario: Empty selection
+- **WHEN** `Elements::generate` is given `only` and `except` that keep no element
+- **THEN** the error is `NothingSelected`, not an empty module; `diff` takes `None` for a side without elements, which `sofi diff` uses for a side with only that error (crates/sofi-core/tests/texts.rs, crates/sofi-cli/src/main.rs)
 
 #### Scenario: Malformed JSON
 - **WHEN** the manifest is not valid JSON

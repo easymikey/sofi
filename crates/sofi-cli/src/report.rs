@@ -215,6 +215,19 @@ pub(crate) fn errors(
     }
 }
 
+/// Writes `message` to `stderr` as [`errors`] does; the run failed.
+pub(crate) fn fail(
+    stderr: &mut impl std::io::Write,
+    message: String,
+    format: Format,
+) -> crate::Outcome {
+    errors([message], format)
+        .stderr
+        .iter()
+        .for_each(|line| drop(writeln!(stderr, "{line}")));
+    crate::Outcome::Failed
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;

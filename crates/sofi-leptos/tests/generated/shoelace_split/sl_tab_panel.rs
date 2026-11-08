@@ -3,7 +3,17 @@
 use super::{
     CssProperty, Html, Part, Renders, Slot, write_escaped, write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlTabPanel {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Tab panels are used inside [tab groups](/components/tab-group) to display tabbed content.
 ///
 ///
@@ -57,6 +67,11 @@ pub struct SlTabPanel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlTabPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tab-panel")?;
@@ -96,6 +111,11 @@ impl core::fmt::Display for SlTabPanel {
         f.write_str("</sl-tab-panel>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTabPanel {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -121,11 +141,22 @@ impl SlTabPanel {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlTabPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabPanelPart {
     Base,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTabPanelPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -135,6 +166,11 @@ impl SlTabPanelPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTabPanelPart {
     /// `host::part(name)`.
     #[must_use]
@@ -142,11 +178,22 @@ impl SlTabPanelPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlTabPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabPanelCssVar {
     Padding,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTabPanelCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -156,9 +203,19 @@ impl SlTabPanelCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`SlTabPanel`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlTabPanelStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTabPanelStyle {
     /// No declarations.
     #[must_use]
@@ -186,11 +243,21 @@ impl SlTabPanelStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for SlTabPanelStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<SlTabPanelStyle> for Option<String> {
     fn from(style: SlTabPanelStyle) -> Self {
         Some(style.0)

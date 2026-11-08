@@ -14,7 +14,6 @@ use crate::{
     Errors,
     Generated,
     GlobProblem,
-    Options,
     RenameProblem,
     Scripts,
     TagName,
@@ -143,16 +142,22 @@ impl<B: Backend + Default> Elements<B> {
     /// Every problem the settings and the inputs have together: a glob that
     /// can match no tag, a `rename` whose patterns have different or too many
     /// `*`, a tag that renaming makes invalid, an unreadable or malformed
-    /// manifest.
+    /// manifest, a selection that keeps no element
+    /// ([`Error::NothingSelected`]).
     pub fn generate(&self) -> Result<Generated, Errors> {
+        self.generate_unchecked().and_then(|generated| {
+            generated.nonempty(&self.manifest.display().to_string())
+        })
+    }
+
+    /// As [`generate`](Self::generate), without the check that an element is
+    /// kept.
+    fn generate_unchecked(&self) -> Result<Generated, Errors> {
         match disk::read(&self.manifest, self.types.as_deref()) {
             Ok(inputs) => crate::generate_core(
                 &inputs.manifest,
                 &self.manifest.display().to_string(),
-                &Options {
-                    backend: &self.backend,
-                    ..Options::default()
-                },
+                &self.backend,
                 inputs.declarations.as_ref(),
                 inputs.package_json.as_ref(),
                 &self.tags,
@@ -204,23 +209,24 @@ impl Tags {
 
     /// The globs parsed, or every bad one.
     pub(crate) fn parse(&self) -> Result<Selection, Errors> {
-        both(parse_globs(&self.only), parse_globs(&self.except))
-            .map(|(only, except)| Selection { only, except })
+        self.parse_among(&[])
     }
 
-    /// What the tag fields of `options` select; no globs there keep all.
-    pub(crate) fn from_options(options: &Options<'_>) -> Self {
-        Self {
-            only: options.tags.to_vec(),
-            except: options.exclude_tags.to_vec(),
-        }
+    /// As [`parse`](Self::parse); a bad glob that is upper-case where the
+    /// lower-case glob matches one of `tags` suggests that glob.
+    pub(crate) fn parse_among(&self, tags: &[&str]) -> Result<Selection, Errors> {
+        both(
+            parse_globs(&self.only, tags),
+            parse_globs(&self.except, tags),
+        )
+        .map(|(only, except)| Selection { only, except })
     }
 }
 
-fn parse_globs(globs: &[String]) -> Result<Vec<Glob>, Errors> {
+fn parse_globs(globs: &[String], tags: &[&str]) -> Result<Vec<Glob>, Errors> {
     all(globs
         .iter()
-        .map(|glob| Glob::parse(glob).map_err(Errors::from)))
+        .map(|glob| Glob::parse(glob, tags).map_err(Errors::from)))
 }
 
 /// [`Tags`] with every glob parsed.
@@ -274,7 +280,20 @@ impl Glob {
             .and_then(|(_, tag)| tag.parse().ok())
     }
 
-    fn parse(text: &str) -> Result<Self, Error> {
+    /// The lower-case `text` when it is a glob that matches one of `tags`.
+    fn lowered(text: &str, tags: &[&str]) -> Option<String> {
+        let lower = text.to_lowercase();
+        (lower != text)
+            .then(|| Self::parse(&lower, &[]).ok())
+            .flatten()
+            .filter(|glob| tags.iter().any(|tag| glob.matches(tag)))
+            .map(|_| lower)
+    }
+
+    /// The glob `text`. A bad one with an upper-case letter suggests the
+    /// lower-case glob when that matches one of `tags`: the suggestion needs
+    /// the manifest's tags, so the caller that has them passes them.
+    fn parse(text: &str, tags: &[&str]) -> Result<Self, Error> {
         text.chars()
             .find(|&c| c != '*' && !is_tag_char(c))
             .map(GlobProblem::Character)
@@ -290,6 +309,7 @@ impl Glob {
                     Err(Error::Glob {
                         glob: text.to_owned(),
                         problem,
+                        suggestion: Self::lowered(text, tags),
                     })
                 },
             )
@@ -332,23 +352,6 @@ impl Rename {
     fn rule(self, from: String, to: String) -> Self {
         Self {
             rules: self.rules.into_iter().chain(once((from, to))).collect(),
-        }
-    }
-
-    /// The rename the tag fields of `options` describe: one rule from the
-    /// prefix to the new prefix and the suffix, none when all are empty.
-    pub(crate) fn from_options(options: &Options<'_>) -> Self {
-        let (from, to, suffix) = (
-            options.tag_prefix_from,
-            options.tag_prefix_to,
-            options.tag_suffix,
-        );
-        let identity = from.is_empty() && to.is_empty() && suffix.is_empty();
-        Self {
-            rules: (!identity)
-                .then(|| (format!("{from}*"), format!("{to}*{suffix}")))
-                .into_iter()
-                .collect(),
         }
     }
 
@@ -433,6 +436,14 @@ impl Rule {
         }
     }
 
+    /// The `to` pattern as given.
+    fn target_text(&self) -> String {
+        match self {
+            Self::Exact { to, .. } => to.clone(),
+            Self::Star { to, .. } => format!("{}*{}", to.before, to.after),
+        }
+    }
+
     /// The `from` pattern as given.
     fn pattern_text(&self) -> String {
         match self {
@@ -443,16 +454,18 @@ impl Rule {
 }
 
 impl Rules {
-    /// The first rule that matches `tag`, and the tag it makes.
-    fn first(&self, tag: &str) -> Option<(usize, String)> {
+    /// The first rule that matches `tag`, its place, and the tag it makes.
+    fn first(&self, tag: &str) -> Option<(usize, &Rule, String)> {
         self.0.iter().enumerate().find_map(|(at, rule)| {
-            rule.captures(tag).map(|rest| (at, rule.rewrite(rest)))
+            rule.captures(tag)
+                .map(|rest| (at, rule, rule.rewrite(rest)))
         })
     }
 
     /// `tag` renamed, `None` when no rule matches it.
+    #[cfg(test)]
     fn renamed(&self, tag: &str) -> Option<String> {
-        self.first(tag).map(|(_, renamed)| renamed)
+        self.first(tag).map(|(.., renamed)| renamed)
     }
 
     /// `tag` as the generated code names it.
@@ -464,11 +477,13 @@ impl Rules {
     /// `tag` renamed, `tag` itself when no rule matches it;
     /// [`Error::RenamedTag`] when the result is not a custom element name.
     pub(crate) fn rename(&self, tag: &TagName) -> Result<TagName, Error> {
-        self.renamed(tag.as_str()).map_or_else(
+        self.first(tag.as_str()).map_or_else(
             || Ok(tag.clone()),
-            |renamed| {
+            |(_, rule, renamed)| {
                 renamed.parse().map_err(|_| Error::RenamedTag {
                     tag: tag.clone(),
+                    from: rule.pattern_text(),
+                    to: rule.target_text(),
                     renamed,
                 })
             },
@@ -488,7 +503,7 @@ impl Rules {
         tags: impl Iterator<Item = &'tag str>,
     ) -> Vec<Diagnostic> {
         let used: BTreeSet<usize> = tags
-            .filter_map(|tag| self.first(tag).map(|(at, _)| at))
+            .filter_map(|tag| self.first(tag).map(|(at, ..)| at))
             .collect();
         self.0
             .iter()
@@ -499,17 +514,6 @@ impl Rules {
             })
             .collect()
     }
-}
-
-/// `elements` with their tags and dependencies renamed, or every renamed tag
-/// that is invalid, once each, in order. Dependencies count: `diff` compares
-/// them.
-pub(crate) fn rename_elements(
-    elements: Vec<ir::Element>,
-    rules: &Rules,
-) -> Result<Vec<ir::Element>, Errors> {
-    invalid_tags(elements.iter(), Scripts::Included, rules)?;
-    rename_all(elements, rules)
 }
 
 /// Every renamed tag among the tags and dependencies of `elements` that is
@@ -569,7 +573,23 @@ mod tests {
     use crate::{Diagnostic, TagName};
 
     fn matches(glob: &str, text: &str) -> bool {
-        Glob::parse(glob).is_ok_and(|glob| glob.matches(text))
+        Glob::parse(glob, &[]).is_ok_and(|glob| glob.matches(text))
+    }
+
+    #[test]
+    fn nothing_selected_by_a_typo_hints_the_closest_tag() {
+        let text = crate::html::Elements::new("tests/fixtures/button.json")
+            .only(["sl-buton"])
+            .generate()
+            .map(|_| String::new())
+            .map_err(|errors| errors.to_string());
+        assert_eq!(
+            text,
+            Err(
+                r#"nothing to generate: no element of "tests/fixtures/button.json" is left after only and except; did you mean "sl-button"?"#
+                    .to_owned()
+            )
+        );
     }
 
     #[test]
@@ -585,10 +605,10 @@ mod tests {
 
     #[test]
     fn glob_rejects_what_no_tag_has() {
-        assert!(Glob::parse("X Y").is_err());
-        assert!(Glob::parse("x-\"*").is_err());
-        assert!(Glob::parse("").is_err());
-        assert!(Glob::parse("*").is_ok());
+        assert!(Glob::parse("X Y", &[]).is_err());
+        assert!(Glob::parse("x-\"*", &[]).is_err());
+        assert!(Glob::parse("", &[]).is_err());
+        assert!(Glob::parse("*", &[]).is_ok());
     }
 
     #[test]
@@ -642,7 +662,7 @@ mod tests {
         assert_eq!(
             renamed(&self::rules(&[("sl-*", "*")]), "sl-button"),
             Some(Err(
-                "renamed tag <button> is not a valid custom element name".to_owned()
+                "renaming <sl-button> with \"sl-*\" = \"*\" gives \"button\", which is not a custom element name".to_owned()
             ))
         );
         assert_eq!(Rules::default().apply("button"), "button");

@@ -3,11 +3,26 @@
 use super::{
     Event, Html, Renders, SlIncludeMode, write_escaped, write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlInclude {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlIncludeSlErrorDetail {
     pub status: f64,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlIncludeSlErrorDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -27,6 +42,11 @@ impl SlIncludeSlErrorDetail {
         })
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlIncludeSlErrorDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
@@ -36,6 +56,11 @@ impl SlIncludeSlErrorDetail {
         Self::from_js(&event.detail())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Includes give you the power to embed external HTML files into the page.
 ///
 ///
@@ -86,6 +111,11 @@ pub struct SlInclude {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlInclude {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-include")?;
@@ -130,6 +160,11 @@ impl core::fmt::Display for SlInclude {
         f.write_str("</sl-include>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlInclude {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -145,6 +180,12 @@ impl SlInclude {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlInclude`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlIncludeEvent {
@@ -152,6 +193,11 @@ pub enum SlIncludeEvent {
     /// Detail: [`SlIncludeSlErrorDetail`].
     SlError,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlIncludeEvent {
     /// The event name as dispatched.
     #[must_use]

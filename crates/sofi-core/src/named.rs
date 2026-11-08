@@ -566,6 +566,7 @@ mod tests {
         let root = Path::new(root);
         crate::disk::declarations(
             root,
+            root,
             modules.iter().map(|module| entry(root, module)),
         )
     }
@@ -597,6 +598,7 @@ mod tests {
     fn package_cycle_terminates() {
         let cycle = Path::new("tests/fixtures/lion/node_modules/cycle-a/index.d.ts");
         let package = crate::disk::declarations(
+            Path::new("tests/fixtures/lion/dist-types"),
             Path::new("tests/fixtures/lion/dist-types"),
             [cycle.to_path_buf()],
         );

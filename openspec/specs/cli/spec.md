@@ -25,7 +25,7 @@ Every subcommand SHALL exit 0 when clean, 1 for drift under `gen --check`, a bre
 
 #### Scenario: Flag list
 - **WHEN** `sofi gen --help` is read
-- **THEN** it lists `--config PATH` (default `sofi.toml`), `--package DIR`, `--only GLOBS` and `--except GLOBS` (repeatable, comma-separated), `--rename FROM=TO` (repeatable, first match wins), `--check`, `--layout file|modules|features` (default `file`), `--print-features`, `--backend html|maud|dioxus|leptos` (default `html`), `--format text|json`, `--watch`, `-q/--quiet`, `--vscode-data PATH`, `--css-data PATH` (crates/sofi-cli/src/main.rs `struct Gen`)
+- **THEN** it lists `--config PATH` (default `sofi.toml`), `--types DIR`, `--only GLOBS` and `--except GLOBS` (repeatable, comma-separated), `--rename FROM=TO` (repeatable, first match wins), `--check`, `--layout file|modules|features` (default `file`), `--print-features`, `--backend html|maud|dioxus|leptos` (default `html`), `--format text|json`, `--watch`, `-q/--quiet`, `--vscode-data PATH`, `--css-data PATH` (crates/sofi-cli/src/main.rs `struct Gen`)
 
 #### Scenario: Several manifests
 - **WHEN** two manifests are given with `-o dir/`
@@ -58,7 +58,7 @@ Flag and config problems (file output with many manifests, a layout needing a di
 - **THEN** the table is on stdout (crates/sofi-cli/tests/cli.rs `print_features_prints_the_table_on_stdout`)
 
 ### Requirement: sofi.toml
-With no manifests, `gen` SHALL run every `[[gen]]` of the config file. Keys SHALL be `manifests` (required, non-empty), `output` (required), `package`, `backend`, `layout`, `only`, `except`, `rename` (list of `"from=to"`, first match wins). Unknown keys SHALL be an error naming key and file. Paths SHALL be relative to the config file's directory. Entry problems SHALL be named `sofi.toml [[gen]] #N: ...`.
+With no manifests, `gen` SHALL run every `[[gen]]` of the config file. Keys SHALL be `manifests` (required, non-empty), `output` (required), `types`, `backend`, `layout`, `only`, `except`, `rename` (list of `"from=to"`, first match wins). Unknown keys SHALL be an error naming key and file. Paths SHALL be relative to the config file's directory. Entry problems SHALL be named `sofi.toml [[gen]] #N: ...`.
 
 #### Scenario: Keys mirror flags
 - **WHEN** a `[[gen]]` uses the keys above
@@ -73,7 +73,7 @@ Diagnostics and drift SHALL go to stderr (`diff` and `lint` results to stdout). 
 
 #### Scenario: JSON line kinds
 - **WHEN** `--format json` is given
-- **THEN** lines are `{"kind":"write","path","diff"}`, `{"kind":"remove","path"}`, `{"kind":"keep","path"}`, `{"kind":"warn","manifest","diagnostic":{..}}`, `{"kind":"error","message"}`; `diff` prints `{"kind":"breaking"|"additive","tag","change"}` (crates/sofi-cli/src/report.rs `Line`)
+- **THEN** lines are `{"kind":"write","path","diff"}`, `{"kind":"remove","path"}`, `{"kind":"keep","path"}`, `{"kind":"warn","manifest","diagnostic":{..}}`, `{"kind":"error","message"}`; `diff` prints `{"kind":"change","impact":"breaking"|"additive","tag","change"}` and `lint` prints `{"kind":"finding","file","line","tag","message"}`, so every JSON line carries a `kind` (crates/sofi-cli/src/report.rs `Line`)
 
 #### Scenario: Text warning form
 - **WHEN** a diagnostic is printed as text
@@ -109,14 +109,14 @@ With `--watch`, `gen` SHALL rerun after the first run whenever the mtime of an i
 - **THEN** the data uses the renamed tags (crates/sofi-cli/tests/cli.rs `editor_custom_data_for_vscode`, `editor_custom_data_uses_renamed_tags`)
 
 ### Requirement: diff
-`sofi diff OLD NEW [--package DIR] [--only] [--except] [--format text|json]` SHALL print each change as `breaking <tag> <what>` or `additive <tag> <what>` and exit 1 when any is breaking.
+`sofi diff OLD NEW [--types DIR] [--only] [--except] [--format text|json]` SHALL print each change as `breaking <tag> <what>` or `additive <tag> <what>` and exit 1 when any is breaking.
 
 #### Scenario: Classified
 - **WHEN** two manifests differ
 - **THEN** changes are classified (crates/sofi-cli/tests/cli.rs `diff_classifies_changes_and_fails_on_breaking`)
 
 ### Requirement: lint
-`sofi lint --manifest FILE [--package DIR] [--rename FROM=TO] [--format text|json] FILES..` SHALL check custom elements in HTML files and maud `html!` blocks of `.rs` files and print findings (`{"file","line","tag","message"}` in JSON). `--rename` without `=` SHALL be an error.
+`sofi lint --manifest FILE [--types DIR] [--rename FROM=TO] [--format text|json] FILES..` SHALL check custom elements in HTML files and maud `html!` blocks of `.rs` files and print findings (`{"kind":"finding","file","line","tag","message"}` in JSON). `--rename` without `=` SHALL be an error.
 
 #### Scenario: Findings
 - **WHEN** a file uses an unknown attribute

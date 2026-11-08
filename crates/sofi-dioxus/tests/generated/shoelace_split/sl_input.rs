@@ -5,7 +5,17 @@ use super::{
     SlInputEnterkeyhint, SlInputInputmode, SlInputMax, SlInputMin, SlInputSize,
     SlInputStep, SlInputType, Slot, js_number, write_escaped, write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlInput {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Inputs collect data from the user.
 ///
 ///
@@ -207,6 +217,11 @@ pub struct SlInput {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-input")?;
@@ -405,6 +420,11 @@ impl core::fmt::Display for SlInput {
         f.write_str("</sl-input>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlInput {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -440,6 +460,11 @@ impl SlInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlInput {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -516,6 +541,12 @@ impl SlInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlInputPart {
@@ -530,6 +561,11 @@ pub enum SlInputPart {
     PasswordToggleButton,
     Suffix,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlInputPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -548,6 +584,11 @@ impl SlInputPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlInputPart {
     /// `host::part(name)`.
     #[must_use]
@@ -555,6 +596,11 @@ impl SlInputPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlInput {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -590,6 +636,12 @@ impl SlInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlInputEvent {
@@ -600,6 +652,11 @@ pub enum SlInputEvent {
     SlInput,
     SlInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlInputEvent {
     /// The event name as dispatched.
     #[must_use]

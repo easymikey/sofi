@@ -5,7 +5,17 @@ use super::{
     SlColorPickerSize, SlColorPickerSwatches, Slot, write_escaped, write_pairs,
     write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlColorPicker {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Color pickers allow the user to select a color.
 ///
 ///
@@ -165,6 +175,11 @@ pub struct SlColorPicker {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlColorPicker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-color-picker")?;
@@ -255,6 +270,11 @@ impl core::fmt::Display for SlColorPicker {
         f.write_str("</sl-color-picker>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlColorPicker {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -300,6 +320,11 @@ impl SlColorPicker {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlColorPicker {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -455,6 +480,12 @@ impl SlColorPicker {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlColorPickerPart {
@@ -485,6 +516,11 @@ pub enum SlColorPickerPart {
     FormatButtonSuffix,
     FormatButtonCaret,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlColorPickerPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -519,6 +555,11 @@ impl SlColorPickerPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlColorPickerPart {
     /// `host::part(name)`.
     #[must_use]
@@ -526,6 +567,12 @@ impl SlColorPickerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlColorPickerCssVar {
@@ -536,6 +583,11 @@ pub enum SlColorPickerCssVar {
     SliderHandleSize,
     SwatchSize,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlColorPickerCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -550,9 +602,19 @@ impl SlColorPickerCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`SlColorPicker`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlColorPickerStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlColorPickerStyle {
     /// No declarations.
     #[must_use]
@@ -680,16 +742,31 @@ impl SlColorPickerStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for SlColorPickerStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<SlColorPickerStyle> for Option<String> {
     fn from(style: SlColorPickerStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlColorPicker {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -720,6 +797,12 @@ impl SlColorPicker {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlColorPickerEvent {
@@ -729,6 +812,11 @@ pub enum SlColorPickerEvent {
     SlInput,
     SlInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlColorPickerEvent {
     /// The event name as dispatched.
     #[must_use]

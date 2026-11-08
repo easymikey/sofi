@@ -207,7 +207,7 @@ fn a_rejected_plan_writes_nothing() -> Test {
         ]
     );
     let errors = [
-        "cannot place /abs.rs: is absolute",
+        r#"cannot place "/abs.rs": is absolute"#,
         "overlaps a.rs",
         "cannot read",
     ];
@@ -509,7 +509,7 @@ fn placement_generation_and_hand_written_errors_come_together() -> Test {
     let text = errors.to_string();
     assert_eq!(text.lines().count(), 4, "{text}");
     assert!(text.starts_with("3 errors:\n"), "{text}");
-    assert!(text.contains("cannot place /abs.rs"), "{text}");
+    assert!(text.contains(r#"cannot place "/abs.rs""#), "{text}");
     assert!(
         text.contains("tests/fixtures/button.json: tag glob \"X Y\""),
         "{text}"

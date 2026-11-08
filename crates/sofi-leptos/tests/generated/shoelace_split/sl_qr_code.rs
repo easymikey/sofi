@@ -4,7 +4,17 @@ use super::{
     Html, Part, Property, Renders, SlQrCodeErrorCorrection, js_number, write_escaped,
     write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlQrCode {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Generates a [QR code](https://www.qrcode.com/) and renders it using the [Canvas API](https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API).
 ///
 ///
@@ -70,6 +80,11 @@ pub struct SlQrCode {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlQrCode {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-qr-code")?;
@@ -136,6 +151,11 @@ impl core::fmt::Display for SlQrCode {
         f.write_str("</sl-qr-code>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlQrCode {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -146,6 +166,11 @@ impl SlQrCode {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlQrCode {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -155,11 +180,22 @@ impl SlQrCode {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlQrCode`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlQrCodePart {
     Base,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlQrCodePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -169,6 +205,11 @@ impl SlQrCodePart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlQrCodePart {
     /// `host::part(name)`.
     #[must_use]

@@ -4,7 +4,17 @@ use super::{
     Event, Html, Part, Property, Renders, SlAlertCountdown, SlAlertVariant, Slot,
     write_escaped, write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlAlert {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Alerts are used to display important messages inline or as toast notifications.
 ///
 ///
@@ -87,6 +97,11 @@ pub struct SlAlert {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlAlert {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-alert")?;
@@ -144,6 +159,11 @@ impl core::fmt::Display for SlAlert {
         f.write_str("</sl-alert>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlAlert {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -159,6 +179,11 @@ impl SlAlert {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlAlert {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -195,6 +220,12 @@ impl SlAlert {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlAlert`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAlertPart {
@@ -204,6 +235,11 @@ pub enum SlAlertPart {
     CloseButton,
     CloseButtonBase,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlAlertPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -217,6 +253,11 @@ impl SlAlertPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlAlertPart {
     /// `host::part(name)`.
     #[must_use]
@@ -224,6 +265,11 @@ impl SlAlertPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlAlert {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -249,6 +295,12 @@ impl SlAlert {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlAlert`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAlertEvent {
@@ -257,6 +309,11 @@ pub enum SlAlertEvent {
     SlHide,
     SlAfterHide,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlAlertEvent {
     /// The event name as dispatched.
     #[must_use]

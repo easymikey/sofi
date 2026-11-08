@@ -2,9 +2,10 @@
     missing_docs,
     reason = "the included generated modules carry only upstream docs"
 )]
-//! Real component library manifests: generation, compilation and type coverage.
+//! Real component library manifests: generation, compilation and unresolved
+//! types.
 
-use sofi_core::html::Elements;
+use sofi_core::{Diagnostic, html::Elements};
 
 #[expect(
     clippy::cognitive_complexity,
@@ -34,35 +35,24 @@ fn assert_current(name: &str, source: &str, checked_in: &str, package: Option<&s
     assert!(fresh == checked_in, "{name}: generated file is stale");
 }
 
-/// Snapshot of what the fixture's types map to.
-fn assert_coverage(
+/// Snapshot of the `Unresolved` diagnostics of a fixture: the attributes and
+/// properties whose types sofi does not model.
+fn assert_unresolved(
     name: &str,
-    json: &str,
+    source: &str,
     package: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let coverage = sofi_core::type_coverage(json, package.map(std::path::Path::new))?;
-    let unknown: usize = coverage.unknown.iter().map(|(_, count)| count).sum();
-    let unknown_lines = coverage
-        .unknown
-        .iter()
-        .map(|(text, count)| format!("{count:>4}  {text}\n"))
+    let generated = package
+        .into_iter()
+        .fold(Elements::new(source), Elements::types)
+        .generate()?;
+    let report = generated
+        .diagnostics()
+        .filter(|diagnostic| matches!(diagnostic, Diagnostic::Unresolved { .. }))
+        .map(ToString::to_string)
         .collect::<Vec<_>>()
-        .concat();
-    let [slots, parts, css_properties, states] = coverage.style;
-    let report = format!(
-        "attributes: {}\nmapped: {}\nunknown: {unknown}\n\n{unknown_lines}\nproperties: {}\nmapped: {}\nhost: {}\nunknown: {}\n\nevents: {}\ndetail: {}\nhost: {}\nnone: {}\n\nslots: {slots}\nparts: {parts}\ncss properties: {css_properties}\nstates: {states}\n",
-        coverage.attributes,
-        coverage.attributes - unknown,
-        coverage.properties,
-        coverage.properties - coverage.host_properties - coverage.unknown_properties,
-        coverage.host_properties,
-        coverage.unknown_properties,
-        coverage.events,
-        coverage.detail_events,
-        coverage.host_events,
-        coverage.events - coverage.detail_events - coverage.host_events
-    );
-    insta::assert_snapshot!(format!("coverage_{name}"), report);
+        .join("\n");
+    insta::assert_snapshot!(format!("unresolved_{name}"), report);
     Ok(())
 }
 
@@ -112,39 +102,27 @@ fn checked_in_webawesome_is_current() {
 }
 
 #[test]
-fn type_coverage_lion() -> Result<(), Box<dyn std::error::Error>> {
-    assert_coverage(
-        "lion",
-        include_str!("fixtures/lion-0.26.0.json"),
-        LION_PACKAGE,
-    )
+fn unresolved_lion() -> Result<(), Box<dyn std::error::Error>> {
+    assert_unresolved("lion", LION, LION_PACKAGE)
 }
 
 #[test]
-fn type_coverage_material_web() -> Result<(), Box<dyn std::error::Error>> {
-    assert_coverage(
+fn unresolved_material_web() -> Result<(), Box<dyn std::error::Error>> {
+    assert_unresolved(
         "material_web",
-        include_str!("fixtures/material-web-2.5.0.json"),
+        "tests/fixtures/material-web-2.5.0.json",
         None,
     )
 }
 
 #[test]
-fn type_coverage_shoelace() -> Result<(), Box<dyn std::error::Error>> {
-    assert_coverage(
-        "shoelace",
-        include_str!("fixtures/shoelace-2.20.1.json"),
-        None,
-    )
+fn unresolved_shoelace() -> Result<(), Box<dyn std::error::Error>> {
+    assert_unresolved("shoelace", "tests/fixtures/shoelace-2.20.1.json", None)
 }
 
 #[test]
-fn type_coverage_webawesome() -> Result<(), Box<dyn std::error::Error>> {
-    assert_coverage(
-        "webawesome",
-        include_str!("fixtures/webawesome-3.14.0.json"),
-        WEBAWESOME_PACKAGE,
-    )
+fn unresolved_webawesome() -> Result<(), Box<dyn std::error::Error>> {
+    assert_unresolved("webawesome", WEBAWESOME, WEBAWESOME_PACKAGE)
 }
 
 #[test]

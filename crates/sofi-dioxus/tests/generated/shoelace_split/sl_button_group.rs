@@ -3,7 +3,17 @@
 use super::{
     Html, Part, Property, Renders, Slot, write_escaped, write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlButtonGroup {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Button groups can be used to group related buttons into sections.
 ///
 ///
@@ -46,6 +56,11 @@ pub struct SlButtonGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlButtonGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-button-group")?;
@@ -82,6 +97,11 @@ impl core::fmt::Display for SlButtonGroup {
         f.write_str("</sl-button-group>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlButtonGroup {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -97,6 +117,11 @@ impl SlButtonGroup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlButtonGroup {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -113,11 +138,22 @@ impl SlButtonGroup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlButtonGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlButtonGroupPart {
     Base,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlButtonGroupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -127,6 +163,11 @@ impl SlButtonGroupPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlButtonGroupPart {
     /// `host::part(name)`.
     #[must_use]

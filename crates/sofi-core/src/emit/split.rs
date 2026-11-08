@@ -52,16 +52,6 @@ impl Link<'_> {
     }
 }
 
-/// [`split_with`] for a module directory on disk.
-pub(crate) fn split(
-    printed: &Printed,
-    elements: &[Element],
-    structs: &[Ident],
-    features: bool,
-) -> Result<Split, Error> {
-    split_with(printed, elements, structs, features, Link::Mod)
-}
-
 /// Splits the `printed` module of `elements`, whose structs are `structs`:
 /// each element file holds its struct and the items only it reaches; with
 /// `features`, each element module is behind the feature named after its tag;
@@ -149,7 +139,7 @@ pub(crate) fn split_with(
         let cfg = features.then(|| quote::quote!(#[cfg(feature = #tag)]));
         let declaration = link.module(&module);
         decls.push(parse_quote!(#cfg #declaration));
-        decls.push(parse_quote!(#cfg #[allow(unused_imports, reason = "a crate may use only some of the elements")] pub use #module::{#(#exported),*};));
+        decls.push(parse_quote!(#cfg #[allow(unused_imports, clippy::allow_attributes, reason = "a crate may use only some of the elements")] pub use #module::{#(#exported),*};));
         let mut imports: Vec<&String> = needed
             .iter()
             .filter(|need| home_of.get(*need).is_some_and(|home| *home != Some(index)))
@@ -169,7 +159,9 @@ pub(crate) fn split_with(
         shared.into_iter().partition(defines_macro);
     let macros = macros.into_iter().map(|mut item| {
         if let syn::Item::Macro(rules) = &mut item {
-            rules.attrs.push(parse_quote!(#[allow(unused_macros)]));
+            rules
+                .attrs
+                .push(parse_quote!(#[allow(unused_macros, clippy::allow_attributes)]));
         }
         item
     });

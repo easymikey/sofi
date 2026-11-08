@@ -189,7 +189,7 @@ fn package_json_types_finds_dts_root() -> TestResult {
         manifest.as_os_str(),
         "-o".as_ref(),
         explicit.as_os_str(),
-        "--package".as_ref(),
+        "--types".as_ref(),
         fixture("lion/dist-types").as_os_str(),
         "-q".as_ref(),
     ])?;
@@ -561,7 +561,7 @@ fn diff_classifies_changes_and_fails_on_breaking() -> TestResult {
     assert!(additive.status.success());
     assert_eq!(
         stdout(&additive).trim(),
-        r#"{"kind":"additive","tag":"x-new","change":"element added"}"#
+        r#"{"kind":"change","impact":"additive","tag":"x-new","change":"element added"}"#
     );
     Ok(())
 }
@@ -584,6 +584,37 @@ fn lint_prints_findings_and_fails() -> TestResult {
             page.display()
         )),
         "{text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn lint_json_lines_are_findings_with_a_kind() -> TestResult {
+    let page = fixture("lint/page.html");
+    let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .arg("lint")
+        .arg("--manifest")
+        .arg(fixture("button.json"))
+        .args(["--format", "json"])
+        .arg(&page)
+        .output()?;
+    let lines: Vec<serde_json::Value> = stdout(&output)
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    let typo = lines
+        .iter()
+        .find(|line| line.pointer("/line") == Some(&serde_json::json!(13)))
+        .ok_or("no finding on line 13")?;
+    assert_eq!(
+        typo,
+        &serde_json::json!({
+            "kind": "finding",
+            "file": page.to_str().ok_or("page path is not UTF-8")?,
+            "line": 13,
+            "tag": "sl-buton",
+            "message": "unknown element <sl-buton> (did you mean <sl-button>?)",
+        })
     );
     Ok(())
 }
@@ -809,6 +840,53 @@ fn json_errors_are_one_object_each() -> TestResult {
             .and_then(serde_json::Value::as_str)
             .is_some_and(|message| message.contains("missing.json"))
     );
+    Ok(())
+}
+
+/// The exit code and the `message` of the one JSON object `sofi` prints on
+/// stderr for `args`.
+fn json_error(args: &[&OsStr]) -> TestResult<(Option<i32>, String)> {
+    let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .args(args)
+        .output()?;
+    let object: serde_json::Value = serde_json::from_str(stderr(&output).trim())?;
+    let kind = object.pointer("/kind").and_then(serde_json::Value::as_str);
+    let message = object
+        .pointer("/message")
+        .and_then(serde_json::Value::as_str);
+    let (Some("error"), Some(message)) = (kind, message) else {
+        return Err(format!("not an error object: {object}").into());
+    };
+    Ok((output.status.code(), message.to_owned()))
+}
+
+#[test]
+fn diff_errors_are_json_with_format_json() -> TestResult {
+    let missing = fixture("missing.json");
+    let (code, message) = json_error(&[
+        "diff".as_ref(),
+        fixture("diff-old.json").as_os_str(),
+        missing.as_os_str(),
+        "--format".as_ref(),
+        "json".as_ref(),
+    ])?;
+    assert_eq!(code, Some(2));
+    assert!(message.contains("missing.json"), "{message}");
+    Ok(())
+}
+
+#[test]
+fn lint_errors_are_json_with_format_json() -> TestResult {
+    let (code, message) = json_error(&[
+        "lint".as_ref(),
+        "--manifest".as_ref(),
+        fixture("button.json").as_os_str(),
+        "--format".as_ref(),
+        "json".as_ref(),
+        fixture("lint/missing.html").as_os_str(),
+    ])?;
+    assert_eq!(code, Some(2));
+    assert!(message.contains("missing.html"), "{message}");
     Ok(())
 }
 

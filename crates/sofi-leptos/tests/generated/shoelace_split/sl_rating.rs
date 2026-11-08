@@ -4,7 +4,18 @@ use super::{
     CssProperty, Event, Html, Part, Property, Renders, js_number, write_escaped,
     write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlRating {}
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SlRatingSlHoverDetailPhase {
@@ -15,6 +26,11 @@ pub enum SlRatingSlHoverDetailPhase {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRatingSlHoverDetailPhase {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -27,6 +43,11 @@ impl SlRatingSlHoverDetailPhase {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRatingSlHoverDetailPhase {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -46,11 +67,21 @@ impl SlRatingSlHoverDetailPhase {
         None
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlRatingSlHoverDetail {
     pub phase: SlRatingSlHoverDetailPhase,
     pub value: f64,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRatingSlHoverDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -78,6 +109,11 @@ impl SlRatingSlHoverDetail {
         })
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRatingSlHoverDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
@@ -87,6 +123,11 @@ impl SlRatingSlHoverDetail {
         Self::from_js(&event.detail())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Ratings give users a way to quickly view and provide feedback.
 ///
 ///
@@ -169,6 +210,11 @@ pub struct SlRating {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlRating {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-rating")?;
@@ -231,6 +277,11 @@ impl core::fmt::Display for SlRating {
         f.write_str("</sl-rating>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRating {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -241,6 +292,11 @@ impl SlRating {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRating {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -277,11 +333,22 @@ impl SlRating {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRatingPart {
     Base,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRatingPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -291,6 +358,11 @@ impl SlRatingPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRatingPart {
     /// `host::part(name)`.
     #[must_use]
@@ -298,6 +370,12 @@ impl SlRatingPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRatingCssVar {
@@ -306,6 +384,11 @@ pub enum SlRatingCssVar {
     SymbolSize,
     SymbolSpacing,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRatingCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -318,9 +401,19 @@ impl SlRatingCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`SlRating`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlRatingStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRatingStyle {
     /// No declarations.
     #[must_use]
@@ -408,16 +501,31 @@ impl SlRatingStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for SlRatingStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<SlRatingStyle> for Option<String> {
     fn from(style: SlRatingStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRating {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -433,6 +541,12 @@ impl SlRating {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRatingEvent {
@@ -440,6 +554,11 @@ pub enum SlRatingEvent {
     /// Detail: [`SlRatingSlHoverDetail`].
     SlHover,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlRatingEvent {
     /// The event name as dispatched.
     #[must_use]

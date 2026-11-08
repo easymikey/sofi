@@ -4,7 +4,17 @@ use super::{
     CssProperty, Html, Part, Renders, Slot, js_number, write_escaped, write_pairs,
     write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlProgressBar {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Progress bars are used to show the status of an ongoing operation.
 ///
 ///
@@ -63,6 +73,11 @@ pub struct SlProgressBar {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlProgressBar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-progress-bar")?;
@@ -107,6 +122,11 @@ impl core::fmt::Display for SlProgressBar {
         f.write_str("</sl-progress-bar>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlProgressBar {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -158,6 +178,12 @@ impl SlProgressBar {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlProgressBar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlProgressBarPart {
@@ -165,6 +191,11 @@ pub enum SlProgressBarPart {
     Indicator,
     Label,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlProgressBarPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -176,6 +207,11 @@ impl SlProgressBarPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlProgressBarPart {
     /// `host::part(name)`.
     #[must_use]
@@ -183,6 +219,12 @@ impl SlProgressBarPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlProgressBar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlProgressBarCssVar {
@@ -191,6 +233,11 @@ pub enum SlProgressBarCssVar {
     IndicatorColor,
     LabelColor,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlProgressBarCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -203,9 +250,19 @@ impl SlProgressBarCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`SlProgressBar`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlProgressBarStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlProgressBarStyle {
     /// No declarations.
     #[must_use]
@@ -293,11 +350,21 @@ impl SlProgressBarStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for SlProgressBarStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<SlProgressBarStyle> for Option<String> {
     fn from(style: SlProgressBarStyle) -> Self {
         Some(style.0)

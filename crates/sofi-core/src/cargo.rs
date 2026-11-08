@@ -25,16 +25,30 @@ impl Plan {
     /// As [`write_to`](Self::write_to), and [`Error::OutDir`] when `OUT_DIR`
     /// is not set, as outside a build script, together with the rest.
     pub fn run(&self) -> Result<(), Errors> {
+        self.run_in(out_dir(), &mut std::io::stdout().lock())
+    }
+
+    /// [`run`](Self::run) with the `OUT_DIR` result and the output given.
+    /// Without an `OUT_DIR` nothing is printed: cargo would watch files of a
+    /// build that cannot run.
+    fn run_in(
+        &self,
+        out: Result<PathBuf, Error>,
+        stdout: &mut impl Write,
+    ) -> Result<(), Errors> {
         let staged = self.stage(|dir| Link::Include(dir));
         let manifests = staged.manifests.clone();
-        let effects = staged.resolve(out_dir());
-        print_all(&rerun_lines(
-            &manifests,
-            effects.as_deref().unwrap_or_default(),
-        ))?;
+        let has_out = out.is_ok();
+        let effects = staged.resolve(out);
+        if has_out {
+            print_all(
+                stdout,
+                &rerun_lines(&manifests, effects.as_deref().unwrap_or_default()),
+            )?;
+        }
         let effects = effects?;
         crate::disk::apply(&effects)?;
-        print_all(&warning_lines(&effects)).map_err(Errors::from)
+        print_all(stdout, &warning_lines(&effects)).map_err(Errors::from)
     }
 }
 
@@ -91,10 +105,9 @@ fn warnings(text: &str) -> String {
         .collect()
 }
 
-/// Writes `text` to stdout.
-fn print_all(text: &str) -> Result<(), Error> {
-    std::io::stdout()
-        .lock()
+/// Writes `text` to `stdout`.
+fn print_all(stdout: &mut impl Write, text: &str) -> Result<(), Error> {
+    stdout
         .write_all(text.as_bytes())
         .map_err(|source| Error::Write {
             path: PathBuf::from("<stdout>"),
@@ -141,6 +154,34 @@ mod tests {
              cargo::rerun-if-changed=a/x.d.ts\n\
              cargo::rerun-if-changed=a.json\n\
              cargo::rerun-if-changed=bad.json\n"
+        );
+    }
+
+    /// An output that fails on any write, so a test sees that something was
+    /// printed.
+    struct Closed;
+
+    impl Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("printed"))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn without_out_dir_nothing_is_printed() {
+        let plan = Plan::file("a.rs", crate::html::Elements::new("a.json"));
+        let result = plan
+            .run_in(Err(Error::OutDir), &mut Closed)
+            .map_err(|errors| errors.to_string());
+        assert!(
+            result
+                .is_err_and(|text| text.contains("OUT_DIR is not set")
+                    && !text.contains("printed")),
+            "OUT_DIR error, nothing printed"
         );
     }
 

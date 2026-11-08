@@ -3,7 +3,17 @@
 use super::{
     Event, Html, Part, Property, Renders, Slot, write_escaped, write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlDetails {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Details show a brief summary and expand to show additional content.
 ///
 ///
@@ -81,6 +91,11 @@ pub struct SlDetails {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlDetails {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-details")?;
@@ -138,6 +153,11 @@ impl core::fmt::Display for SlDetails {
         f.write_str("</sl-details>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDetails {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -168,6 +188,11 @@ impl SlDetails {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDetails {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -212,6 +237,12 @@ impl SlDetails {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlDetails`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDetailsPart {
@@ -221,6 +252,11 @@ pub enum SlDetailsPart {
     SummaryIcon,
     Content,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDetailsPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -234,6 +270,11 @@ impl SlDetailsPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDetailsPart {
     /// `host::part(name)`.
     #[must_use]
@@ -241,6 +282,11 @@ impl SlDetailsPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDetails {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -266,6 +312,12 @@ impl SlDetails {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlDetails`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDetailsEvent {
@@ -274,6 +326,11 @@ pub enum SlDetailsEvent {
     SlHide,
     SlAfterHide,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDetailsEvent {
     /// The event name as dispatched.
     #[must_use]

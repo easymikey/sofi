@@ -1,0 +1,21 @@
+# Type mapping
+
+Attribute, property and event detail types are parsed from the manifest's type text and resolved against the package's `.d.ts` files.
+
+| TypeScript | Rust |
+| --- | --- |
+| `string` | `String` |
+| `number` | `f64` |
+| `boolean` | `bool` (a boolean attribute) |
+| `'a' \| 'b'` | enum with `as_str` |
+| `number \| 'auto'` and other mixed unions | enum with a `Number(f64)` or `Text(String)` variant |
+| `T \| undefined`, `T \| null`, optional | `Option<T>` |
+| `T[]`, `readonly T[]`, `Array<T>` | `Vec<T>`, written as JSON |
+| `[A, B?, ...C[]]` | tuple struct, optional elements as `Option`, the rest as a spread field |
+| `{ a: string }`, interfaces | struct, written as JSON |
+| `Record<string, T>`, index signatures | `BTreeMap<String, T>`, written as a JSON object |
+| TS `enum` | enum named after the members |
+| generic types with concrete arguments, or defaults for missing ones | the instantiated struct or enum |
+| `CustomEvent<T>` | event variant with a detail type `T` |
+| DOM and other JS-only types (`HTMLElement`, `Date`) | a property set on the client only |
+| anything else | `Unknown`, counted in a diagnostic |

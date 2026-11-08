@@ -2,7 +2,6 @@
 //! `just check-dioxus` builds it.
 #[expect(
     missing_docs,
-    clippy::allow_attributes,
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
 )]
@@ -10,7 +9,6 @@
 pub mod button;
 #[expect(
     missing_docs,
-    clippy::allow_attributes,
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
 )]
@@ -18,7 +16,6 @@ pub mod button;
 pub mod button_acme;
 #[expect(
     missing_docs,
-    clippy::allow_attributes,
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
 )]
@@ -27,7 +24,6 @@ pub mod clash;
 #[expect(
     missing_docs,
     unused_qualifications,
-    clippy::allow_attributes,
     clippy::clone_on_ref_ptr,
     clippy::let_underscore_must_use,
     clippy::let_underscore_untyped,
@@ -41,7 +37,6 @@ pub mod details;
 #[expect(
     missing_docs,
     unused_qualifications,
-    clippy::allow_attributes,
     clippy::let_underscore_must_use,
     clippy::let_underscore_untyped,
     clippy::redundant_clone,
@@ -52,7 +47,6 @@ pub mod details;
 pub mod property;
 #[expect(
     missing_docs,
-    clippy::allow_attributes,
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
 )]
@@ -61,7 +55,6 @@ pub mod raw;
 #[expect(
     missing_docs,
     unused_qualifications,
-    clippy::allow_attributes,
     clippy::clone_on_copy,
     clippy::clone_on_ref_ptr,
     clippy::cognitive_complexity,
@@ -82,7 +75,6 @@ pub mod shoelace;
 #[expect(
     missing_docs,
     unused_qualifications,
-    clippy::allow_attributes,
     clippy::clone_on_copy,
     clippy::clone_on_ref_ptr,
     clippy::cognitive_complexity,
@@ -103,7 +95,6 @@ pub mod shoelace_split;
 #[expect(
     missing_docs,
     unused_qualifications,
-    clippy::allow_attributes,
     clippy::let_underscore_must_use,
     clippy::let_underscore_untyped,
     clippy::redundant_clone,
@@ -201,5 +192,15 @@ fn passes_raw_values() {
 pub fn read_write_property_example() -> Element {
     rsx! {
         property::components::XP { value: "v".to_owned() }
+    }
+}
+
+/// A named slot is a prop: the element goes into a `slot="prefix"` wrapper.
+///
+/// # Errors
+/// Never; `rsx!` builds the element.
+pub fn named_slot_example() -> Element {
+    rsx! {
+        button::components::SlButton { prefix: rsx! { "icon" }, "Go" }
     }
 }

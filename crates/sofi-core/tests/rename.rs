@@ -42,11 +42,11 @@ mod elements {
     fn invalid_renamed_tag_is_an_error_naming_it() -> Test {
         assert_eq!(
             renamed_error("Acme-*")?,
-            "renamed tag <Acme-button> is not a valid custom element name"
+            r#"renaming <sl-button> with "sl-*" = "Acme-*" gives "Acme-button", which is not a custom element name"#
         );
         assert_eq!(
             renamed_error("*")?,
-            "renamed tag <button> is not a valid custom element name"
+            r#"renaming <sl-button> with "sl-*" = "*" gives "button", which is not a custom element name"#
         );
         Ok(())
     }
@@ -155,7 +155,7 @@ mod elements {
     fn a_glob_that_matches_no_tag_is_reported() -> Test {
         let generated = Elements::new(BUTTON)
             .only(["sl-*", "zz-*"])
-            .except(["md-*", "sl-button"])
+            .except(["md-*"])
             .generate()?;
         let globs: Vec<_> = generated
             .diagnostics()
@@ -173,7 +173,7 @@ mod elements {
     #[test]
     fn a_glob_that_matches_no_tag_suggests_the_closest_tag() -> Test {
         let generated = Elements::new(BUTTON)
-            .only(["sl-buton", "zz-*"])
+            .only(["sl-button", "sl-buton", "zz-*"])
             .generate()?;
         let texts: Vec<_> = generated
             .diagnostics()

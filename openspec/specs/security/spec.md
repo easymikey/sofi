@@ -60,3 +60,22 @@ The workspace lints SHALL set `unsafe_code = "forbid"`.
 #### Scenario: Gate
 - **WHEN** `just gate` runs
 - **THEN** `cargo deny check` is part of it (justfile, deny.toml)
+
+### Requirement: Type resolution stays inside the package
+A `.d.ts` file SHALL be read only when it is named `*.ts`, `*.d.mts` or `*.d.cts` and its canonical path (symlinks followed) is under the types directory, the manifest directory, or a `node_modules` of the manifest directory or an ancestor. Any other file SHALL declare nothing and the elements typed from it are `Diagnostic::Unresolved`.
+
+#### Scenario: Module path leaves the package
+- **WHEN** a manifest module `path` is `../outside/secret.js`
+- **THEN** `../outside/secret.d.ts` is not read (crates/sofi-core/tests/boundary.rs `types_outside_the_package_are_not_read`)
+
+#### Scenario: package.json types leaves the package
+- **WHEN** `package.json` has `"types": "../outside/index.d.ts"`
+- **THEN** it is ignored, as is one whose directory links outside, and the manifest directory is used (crates/sofi-core/tests/boundary.rs `types_outside_the_package_are_not_read`; crates/sofi-core/tests/boundary.rs `a_types_directory_that_links_outside_the_package_is_not_read`)
+
+#### Scenario: Re-export leaves the package
+- **WHEN** a `.d.ts` holds `export * from "../outside/x"`
+- **THEN** the target is not read (crates/sofi-core/tests/boundary.rs `types_outside_the_package_are_not_read`)
+
+#### Scenario: Dependency inside node_modules
+- **WHEN** a type is imported from `node_modules/dep` of the package or of an ancestor directory
+- **THEN** it is read (crates/sofi-core/tests/boundary.rs `types_from_the_package_node_modules_are_read`)

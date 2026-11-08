@@ -6,17 +6,23 @@ macro_rules! __sofi_globals {
         $(#[$allow:meta])* $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*;
         pairs : $($pairs:ident),*
     ) => {
-        $(#[$allow])* impl $ty { $(#[doc = concat!("Sets the global `",
-        stringify!($text), "` attribute.")] pub fn $text (self, value : impl Into <
-        String >) -> Self { Self { $text : Some(value.into()), ..self } })* $(#[doc =
-        concat!("Sets the global `", stringify!($flag), "` attribute.")] pub fn $flag
-        (self, value : bool) -> Self { Self { $flag : value, ..self } })* $(#[doc =
-        concat!("Adds one `", stringify!($pairs), "` attribute.")] pub fn $pairs (self,
-        name : impl Into < String >, value : impl Into < String >) -> Self { Self {
-        $pairs : self. $pairs .into_iter().chain(core::iter::once((name.into(), value
-        .into()))).collect(), ..self } })* }
+        $(#[$allow])* #[allow(dead_code, clippy::allow_attributes, reason =
+        "a crate may use only some of the elements")] impl $ty { $(#[doc =
+        concat!("Sets the global `", stringify!($text), "` attribute.")] pub fn $text
+        (self, value : impl Into < String >) -> Self { Self { $text : Some(value.into()),
+        ..self } })* $(#[doc = concat!("Sets the global `", stringify!($flag),
+        "` attribute.")] pub fn $flag (self, value : bool) -> Self { Self { $flag :
+        value, ..self } })* $(#[doc = concat!("Adds one `", stringify!($pairs),
+        "` attribute.")] pub fn $pairs (self, name : impl Into < String >, value : impl
+        Into < String >) -> Self { Self { $pairs : self. $pairs .into_iter()
+        .chain(core::iter::once((name.into(), value.into()))).collect(), ..self } })* }
     };
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -26,6 +32,11 @@ pub struct Event {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A slot; `""` is the default one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slot {
@@ -33,6 +44,11 @@ pub struct Slot {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A CSS shadow part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Part {
@@ -40,6 +56,11 @@ pub struct Part {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A CSS custom property the element reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CssProperty {
@@ -49,6 +70,11 @@ pub struct CssProperty {
     pub syntax: Option<&'static str>,
     pub default: Option<&'static str>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A CSS custom state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct State {
@@ -56,6 +82,12 @@ pub struct State {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum XOldSize {
@@ -65,6 +97,11 @@ pub enum XOldSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl XOldSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -76,6 +113,11 @@ impl XOldSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// # Slots
 ///
 /// - `icon`
@@ -124,6 +166,11 @@ pub struct XOld {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl XOld {
     /// An element with no attribute set; equals `Default`.
@@ -156,6 +203,11 @@ __sofi_globals!(
     #[expect(deprecated, reason = "the manifest deprecates it")] XOld; text : id, class,
     style, slot, role, title; flag : hidden, inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl core::fmt::Display for XOld {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -199,6 +251,11 @@ impl core::fmt::Display for XOld {
         f.write_str("</x-old>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl XOld {
     /// Slots, own and inherited.
@@ -232,12 +289,23 @@ impl XOld {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`XOld`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XOldPart {
     #[deprecated]
     Base,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl XOldPart {
     /// The name as CSS spells it.
@@ -248,6 +316,11 @@ impl XOldPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl XOldPart {
     /// `host::part(name)`.
     #[must_use]
@@ -255,11 +328,22 @@ impl XOldPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`XOld`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XOldCssVar {
     XOldColor,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl XOldCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -269,12 +353,23 @@ impl XOldCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`XOld`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XOldState {
     #[deprecated]
     Busy,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl XOldState {
     /// The name as CSS spells it.
@@ -285,6 +380,11 @@ impl XOldState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl XOldState {
     /// `host:state(name)`.
     #[must_use]
@@ -292,9 +392,19 @@ impl XOldState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`XOld`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct XOldStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl XOldStyle {
     /// No declarations.
     #[must_use]
@@ -320,16 +430,32 @@ impl XOldStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for XOldStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<XOldStyle> for Option<String> {
     fn from(style: XOldStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum XNewTone {
@@ -339,6 +465,11 @@ pub enum XNewTone {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl XNewTone {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -350,6 +481,12 @@ impl XNewTone {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum XNewVariant {
@@ -359,6 +496,11 @@ pub enum XNewVariant {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl XNewVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -370,6 +512,11 @@ impl XNewVariant {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// # Slots
 ///
 /// - default
@@ -412,6 +559,11 @@ pub struct XNew {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl XNew {
     /// An element with no attribute set; equals `Default`.
@@ -443,6 +595,11 @@ __sofi_globals!(
     XNew; text : id, class, style, slot, role, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl core::fmt::Display for XNew {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -485,6 +642,11 @@ impl core::fmt::Display for XNew {
         f.write_str("</x-new>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl XNew {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[Slot { name: "", description: "" }];
@@ -500,6 +662,12 @@ impl XNew {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`XNew`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XNewPart {
@@ -507,6 +675,11 @@ pub enum XNewPart {
     #[deprecated(note = "Use base.")]
     Inner,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl XNewPart {
     /// The name as CSS spells it.
@@ -518,6 +691,11 @@ impl XNewPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl XNewPart {
     /// `host::part(name)`.
     #[must_use]
@@ -525,6 +703,11 @@ impl XNewPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl XOld {
     /// Events the element fires, own and inherited.
@@ -536,11 +719,22 @@ impl XOld {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`XOld`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XOldEvent {
     XGone,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl XOldEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -550,6 +744,11 @@ impl XOldEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl XNew {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -560,11 +759,22 @@ impl XNew {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`XNew`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XNewEvent {
     XOldChange,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl XNewEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -574,17 +784,32 @@ impl XNewEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl maud::Render for XOld {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl maud::Render for XNew {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl XOld {
     /// The import specifier of the module that defines the tag.
@@ -593,6 +818,11 @@ impl XOld {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl XNew {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "src/old.ts";
@@ -600,6 +830,12 @@ impl XNew {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// A tag of the file, then each tag they render that the file leaves
 /// out: the tags whose modules [`script_tags`] can load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -609,6 +845,11 @@ pub enum Tag {
     #[doc = concat!("The `", "x-new", "` element.")]
     XNew,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Tag {
     /// The tag as a page writes it.
     #[must_use]
@@ -631,6 +872,11 @@ impl Tag {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// The modules that define `tags` and the tags they render,
 /// deduplicated, in first-use order.
 #[must_use]
@@ -660,6 +906,11 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
         .last()
         .map_or_else(Vec::new, |(_, _, modules)| modules)
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// One `<script type="module" src="{base}/{module}">` per module of
 /// [`module_imports`], attribute-escaped.
 #[must_use]
@@ -684,11 +935,21 @@ pub fn script_tags(tags: &[Tag], base: &str) -> String {
         })
         .collect()
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// [`script_tags`] as maud markup.
 #[must_use]
 pub fn script_markup(tags: &[Tag], base: &str) -> maud::Markup {
     maud::PreEscaped(script_tags(tags, base))
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes ` name="value"` for each set value, the value escaped.
 fn write_texts(
     f: &mut core::fmt::Formatter<'_>,
@@ -705,6 +966,11 @@ fn write_texts(
     }
     Ok(())
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Whether `name` can sit in markup as an attribute name: not empty, no
 /// whitespace or control character, none of `"'<>/=`.
 fn is_name(name: &str) -> bool {
@@ -713,6 +979,11 @@ fn is_name(name: &str) -> bool {
             .chars()
             .any(|c| { c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c) })
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes `{start}name="value"` for each pair with a valid name, both
 /// escaped.
 fn write_pairs(
@@ -729,6 +1000,11 @@ fn write_pairs(
     }
     Ok(())
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {

@@ -1,7 +1,7 @@
 // style: legacy
 //! `sofi lint`: custom elements in HTML and maud files against a manifest.
 
-use std::{io::Write as _, path::PathBuf};
+use std::{io::Write as _, ops::ControlFlow, path::PathBuf};
 
 use crate::{Format, Outcome, config::RenameRule, read};
 
@@ -10,10 +10,11 @@ pub(crate) struct Lint {
     /// The custom-elements.json the markup uses.
     #[arg(long)]
     manifest: PathBuf,
-    /// Directory the manifest's module paths are relative to, searched for
-    /// `.d.ts` files; default: none.
+    /// Directory of the `.d.ts` files the manifest's module paths map onto;
+    /// default: `types` in package.json next to the manifest, else the
+    /// manifest's directory.
     #[arg(long)]
-    package: Option<PathBuf>,
+    types: Option<PathBuf>,
     /// Rename tags: `FROM=TO`, as in `sofi gen`; repeatable, the first rule
     /// that matches a tag renames it.
     #[arg(long, value_name = "FROM=TO")]
@@ -35,38 +36,38 @@ pub(crate) fn lint(args: &Lint, stderr: &mut impl std::io::Write) -> Outcome {
         |elements, rule| elements.rename(&rule.from, &rule.to),
     );
     let described = args
-        .package
+        .types
         .iter()
         .fold(elements, sofi_core::Elements::types)
         .generate();
     let generated = match described {
         Ok(generated) => generated,
         Err(errors) => {
-            drop(writeln!(stderr, "sofi: {errors}"));
-            return Outcome::Failed;
+            return crate::report::fail(stderr, errors.to_string(), args.format);
         }
     };
     let linter = sofi_core::Linter::new(&generated);
     let mut stdout = std::io::stdout().lock();
-    let mut code = Outcome::Clean;
-    for file in &args.files {
+    let ended = args.files.iter().try_fold(Outcome::Clean, |code, file| {
         let syntax = if file.extension().is_some_and(|ext| ext == "rs") {
             sofi_core::Syntax::Maud
         } else {
             sofi_core::Syntax::Html
         };
-        let findings = read(file).map(|source| linter.check(&source, syntax));
-        let findings = match findings {
-            Ok(findings) => findings,
+        let findings = match read(file) {
+            Ok(source) => linter.check(&source, syntax),
             Err(error) => {
-                drop(writeln!(stderr, "sofi: {error}"));
-                return Outcome::Failed;
+                return ControlFlow::Break(crate::report::fail(
+                    stderr,
+                    error.to_string(),
+                    args.format,
+                ));
             }
         };
-        for finding in &findings {
-            code = Outcome::Drift;
+        findings.iter().try_fold(code, |_, finding| {
             let line = match args.format {
                 Format::Json => serde_json::json!({
+                    "kind": "finding",
                     "file": file,
                     "line": finding.line,
                     "tag": finding.tag,
@@ -78,9 +79,13 @@ pub(crate) fn lint(args: &Lint, stderr: &mut impl std::io::Write) -> Outcome {
                 }
             };
             if writeln!(stdout, "{line}").is_err() {
-                return code;
+                ControlFlow::Break(Outcome::Drift)
+            } else {
+                ControlFlow::Continue(Outcome::Drift)
             }
-        }
+        })
+    });
+    match ended {
+        ControlFlow::Break(code) | ControlFlow::Continue(code) => code,
     }
-    code
 }

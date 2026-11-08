@@ -31,11 +31,15 @@ Each attribute and property SHALL be `#[prop(optional, into)] x: Option<leptos::
 - **THEN** `label: Option<Signal<String>>`, `children: Option<Children>` and `prefix: Option<ViewFn>` exist (crates/sofi-leptos/tests/generated/button.rs)
 
 ### Requirement: Dioxus props
-Each attribute SHALL be an `Option<T>` prop and the default slot `children: Element`; booleans SHALL render as an empty attribute when `Some(true)`. Events SHALL be `on_<event>` props attached on mount, and read-write properties SHALL be set on mount and again only when the value changed.
+Each attribute SHALL be an `Option<T>` prop and the default slot `children: Element` and each named slot an `Option<Element>` prop rendered into `<span slot="name" style="display:contents">` after `children`; booleans SHALL render as an empty attribute when `Some(true)`. Events SHALL be `on_<event>` props attached on mount, and read-write properties SHALL be set on mount and again only when the value changed.
 
 #### Scenario: Properties set only when changed
 - **WHEN** a property prop is unchanged between renders
 - **THEN** it is not set again (crates/sofi-dioxus/tests/dioxus_backend.rs `properties_are_set_only_when_changed`)
+
+#### Scenario: Named slot prop
+- **WHEN** the button fixture is generated for dioxus
+- **THEN** `prefix: Option<Element>` exists and `SlButton { prefix: rsx! { "icon" }, "Go" }` compiles (crates/sofi-dioxus/tests/compile.rs `named_slot_example`)
 
 #### Scenario: Slot named like a property
 - **WHEN** a property has the same name as a slot

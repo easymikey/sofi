@@ -2,7 +2,6 @@
 //! `just check-leptos` builds it.
 #[expect(
     missing_docs,
-    clippy::allow_attributes,
     clippy::must_use_candidate,
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
@@ -11,7 +10,6 @@
 pub mod button;
 #[expect(
     missing_docs,
-    clippy::allow_attributes,
     clippy::must_use_candidate,
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
@@ -20,7 +18,6 @@ pub mod button;
 pub mod button_acme;
 #[expect(
     missing_docs,
-    clippy::allow_attributes,
     clippy::must_use_candidate,
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
@@ -29,7 +26,6 @@ pub mod button_acme;
 pub mod clash;
 #[expect(
     missing_docs,
-    clippy::allow_attributes,
     clippy::must_use_candidate,
     clippy::same_name_method,
     clippy::shadow_unrelated,
@@ -39,7 +35,6 @@ pub mod clash;
 pub mod details;
 #[expect(
     missing_docs,
-    clippy::allow_attributes,
     clippy::must_use_candidate,
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
@@ -48,7 +43,6 @@ pub mod details;
 pub mod raw;
 #[expect(
     missing_docs,
-    clippy::allow_attributes,
     clippy::cognitive_complexity,
     clippy::doc_markdown,
     clippy::must_use_candidate,
@@ -62,7 +56,6 @@ pub mod raw;
 pub mod shoelace;
 #[expect(
     missing_docs,
-    clippy::allow_attributes,
     clippy::cognitive_complexity,
     clippy::doc_markdown,
     clippy::must_use_candidate,

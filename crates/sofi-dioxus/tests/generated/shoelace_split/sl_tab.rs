@@ -3,7 +3,17 @@
 use super::{
     Event, Html, Part, Property, Renders, Slot, write_escaped, write_pairs, write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlTab {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Tabs are used inside [tab groups](/components/tab-group) to represent and activate [tab panels](/components/tab-panel).
 ///
 ///
@@ -68,6 +78,11 @@ pub struct SlTab {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlTab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tab")?;
@@ -113,6 +128,11 @@ impl core::fmt::Display for SlTab {
         f.write_str("</sl-tab>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTab {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -123,6 +143,11 @@ impl SlTab {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTab {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -147,6 +172,12 @@ impl SlTab {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlTab`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabPart {
@@ -154,6 +185,11 @@ pub enum SlTabPart {
     CloseButton,
     CloseButtonBase,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTabPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -165,6 +201,11 @@ impl SlTabPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTabPart {
     /// `host::part(name)`.
     #[must_use]
@@ -172,6 +213,11 @@ impl SlTabPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTab {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -182,11 +228,22 @@ impl SlTab {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlTab`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabEvent {
     SlClose,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlTabEvent {
     /// The event name as dispatched.
     #[must_use]

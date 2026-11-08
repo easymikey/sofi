@@ -4,7 +4,17 @@ use super::{
     CssProperty, Event, Html, Part, Property, Renders, Slot, write_escaped, write_pairs,
     write_texts,
 };
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for SlAnimatedImage {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A component for displaying animated GIFs and WEBPs that play and pause on interaction.
 ///
 ///
@@ -69,6 +79,11 @@ pub struct SlAnimatedImage {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for SlAnimatedImage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-animated-image")?;
@@ -119,6 +134,11 @@ impl core::fmt::Display for SlAnimatedImage {
         f.write_str("</sl-animated-image>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlAnimatedImage {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -139,6 +159,11 @@ impl SlAnimatedImage {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlAnimatedImage {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -174,11 +199,22 @@ impl SlAnimatedImage {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAnimatedImagePart {
     ControlBox,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlAnimatedImagePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -188,6 +224,11 @@ impl SlAnimatedImagePart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlAnimatedImagePart {
     /// `host::part(name)`.
     #[must_use]
@@ -195,12 +236,23 @@ impl SlAnimatedImagePart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`SlAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAnimatedImageCssVar {
     ControlBoxSize,
     IconSize,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlAnimatedImageCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -211,9 +263,19 @@ impl SlAnimatedImageCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`SlAnimatedImage`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlAnimatedImageStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlAnimatedImageStyle {
     /// No declarations.
     #[must_use]
@@ -261,16 +323,31 @@ impl SlAnimatedImageStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for SlAnimatedImageStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<SlAnimatedImageStyle> for Option<String> {
     fn from(style: SlAnimatedImageStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlAnimatedImage {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -286,12 +363,23 @@ impl SlAnimatedImage {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`SlAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAnimatedImageEvent {
     SlLoad,
     SlError,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlAnimatedImageEvent {
     /// The event name as dispatched.
     #[must_use]

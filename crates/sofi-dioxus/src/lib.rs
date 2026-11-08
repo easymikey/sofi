@@ -81,6 +81,8 @@ use sofi_core::{
         Emitted,
         Helper,
         ModuleCode,
+        Names,
+        Slot,
         TypeKind as Kind,
         UnionMember as Member,
         Unsupported,
@@ -91,6 +93,7 @@ use sofi_core::{
         invalid_markup_tag,
         json_value_expression,
         property_type,
+        slot_base,
     },
 };
 pub use sofi_core::{Errors, Plan};
@@ -271,7 +274,8 @@ fn listeners() -> TokenStream {
 }
 
 /// `#[component] fn #name` rendering the element: one optional prop per
-/// attribute (as the element struct has them) and `children`.
+/// attribute (as the element struct has them), one per named slot and
+/// `children`.
 fn component(code: &ElementCode<'_>) -> Emitted {
     let (element, name) = (code.element, code.struct_name);
     let children = code.children == Children::Default;
@@ -290,6 +294,8 @@ fn component(code: &ElementCode<'_>) -> Emitted {
             )
         })
         .collect::<Vec<_>>();
+    let (slot_props, slot_renders): (Vec<_>, Vec<_>) =
+        slots(element, &mut taken).into_iter().unzip();
     let events = element
         .events
         .iter()
@@ -319,6 +325,7 @@ fn component(code: &ElementCode<'_>) -> Emitted {
     });
     let props: Vec<TokenStream> = field_props
         .chain(property_props)
+        .chain(slot_props)
         .chain(event_props)
         .collect();
     let values: Vec<TokenStream> = properties
@@ -343,6 +350,7 @@ fn component(code: &ElementCode<'_>) -> Emitted {
     let children_render: Vec<String> = children
         .then(|| "{children}".to_owned())
         .into_iter()
+        .chain(slot_renders)
         .collect();
     let body = Bodies::placeholder(name, "rsx");
     let tokens = quote! {
@@ -363,6 +371,36 @@ fn component(code: &ElementCode<'_>) -> Emitted {
         ),
         ..Emitted::default()
     }
+}
+
+/// The prop and the `rsx!` child of each named slot of `element`; a prop named
+/// like another one gets `_slot`.
+fn slots(element: &Element, taken: &mut Names) -> Vec<(TokenStream, String)> {
+    element
+        .slots
+        .iter()
+        .filter_map(|slot| match slot {
+            Slot::Named { name, description } => Some((name, description)),
+            Slot::Default => None,
+        })
+        .map(|(slot, description)| {
+            let prop = field_ident(&taken.fresh(&slot_base(taken, slot)));
+            let slot_doc = docs(description.as_deref());
+            let note = format!(" Rendered into slot=\"{slot}\".");
+            (
+                quote! {
+                    #slot_doc
+                    #[doc = #note]
+                    #prop: Option<Element>,
+                },
+                format!(
+                    "if let Some({prop}) = {prop} {{\n    span {{\n        slot: \
+                     {slot:?},\n        style: \"display:contents\",\n        \
+                     {{{prop}}},\n    }}\n}}"
+                ),
+            )
+        })
+        .collect()
 }
 
 /// The statements that create the sent-property store and set the values (in

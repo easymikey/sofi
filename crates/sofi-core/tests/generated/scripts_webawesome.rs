@@ -6,17 +6,23 @@ macro_rules! __sofi_globals {
         $(#[$allow:meta])* $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*;
         pairs : $($pairs:ident),*
     ) => {
-        $(#[$allow])* impl $ty { $(#[doc = concat!("Sets the global `",
-        stringify!($text), "` attribute.")] pub fn $text (self, value : impl Into <
-        String >) -> Self { Self { $text : Some(value.into()), ..self } })* $(#[doc =
-        concat!("Sets the global `", stringify!($flag), "` attribute.")] pub fn $flag
-        (self, value : bool) -> Self { Self { $flag : value, ..self } })* $(#[doc =
-        concat!("Adds one `", stringify!($pairs), "` attribute.")] pub fn $pairs (self,
-        name : impl Into < String >, value : impl Into < String >) -> Self { Self {
-        $pairs : self. $pairs .into_iter().chain(core::iter::once((name.into(), value
-        .into()))).collect(), ..self } })* }
+        $(#[$allow])* #[allow(dead_code, clippy::allow_attributes, reason =
+        "a crate may use only some of the elements")] impl $ty { $(#[doc =
+        concat!("Sets the global `", stringify!($text), "` attribute.")] pub fn $text
+        (self, value : impl Into < String >) -> Self { Self { $text : Some(value.into()),
+        ..self } })* $(#[doc = concat!("Sets the global `", stringify!($flag),
+        "` attribute.")] pub fn $flag (self, value : bool) -> Self { Self { $flag :
+        value, ..self } })* $(#[doc = concat!("Adds one `", stringify!($pairs),
+        "` attribute.")] pub fn $pairs (self, name : impl Into < String >, value : impl
+        Into < String >) -> Self { Self { $pairs : self. $pairs .into_iter()
+        .chain(core::iter::once((name.into(), value.into()))).collect(), ..self } })* }
     };
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A public JS property without an attribute; server render does
 /// not set it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +32,12 @@ pub struct Property {
     pub ty: &'static str,
     pub readonly: bool,
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Element or slot content: `Text` is escaped on output, `Raw` is
 /// written as is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,21 +45,41 @@ pub enum Html {
     Text(String),
     Raw(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Default for Html {
     fn default() -> Self {
         Self::Text(String::new())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<&str> for Html {
     fn from(text: &str) -> Self {
         Self::Text(text.to_owned())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<String> for Html {
     fn from(text: String) -> Self {
         Self::Text(text)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for Html {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -56,87 +88,467 @@ impl core::fmt::Display for Html {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Marks the element structs of this file; they convert into raw
 /// content, already escaped by their own `Display`.
 pub trait Renders: core::fmt::Display {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaIcon {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaAccordionItem {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaSpinner {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaStep {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaCheckbox {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaTreeItem {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaCarouselItem {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaAccordion {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaAnimatedImage {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaAnimation {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaAvatar {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaBadge {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaBreadcrumbItem {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaBreadcrumb {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaButtonGroup {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaCallout {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaCard {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaCarousel {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaCheckboxGroup {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaInput {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaPopup {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaColorPicker {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaComparison {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaTooltip {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaCopyButton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaDetails {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaDialog {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaDivider {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaDrawer {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaDropdownItem {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaDropdown {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaFormatBytes {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaFormatDate {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaFormatNumber {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaInclude {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaIntersectionObserver {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaKnownDate {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaMarkdown {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaMutationObserver {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaNumberInput {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaTag {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaSelect {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaOption {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaOtpInput {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaPage {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaPagination {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaPopover {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaProgressBar {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaProgressRing {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaQrCode {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaRadio {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaRadioGroup {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaRandomContent {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaRating {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaRelativeTime {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaResizeObserver {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaScroller {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaSkeleton {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaSlider {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaSplitPanel {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaStepper {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaSwitch {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaTabPanel {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaTab {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaTabGroup {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaTagInput {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaTextarea {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaTimeInput {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaToastItem {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaToast {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaTree {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Renders for WaZoomableFrame {}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl<T: Renders> From<T> for Html {
     fn from(element: T) -> Self {
         Self::Raw(element.to_string())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Concatenates the parts in order, text escaped and elements raw;
 /// no parts is the default.
 impl<T: Into<Html>> FromIterator<T> for Html {
@@ -148,11 +560,21 @@ impl<T: Into<Html>> FromIterator<T> for Html {
             .unwrap_or_default()
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
     fn from(parts: [T; N]) -> Self {
         parts.into_iter().collect()
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -162,6 +584,11 @@ pub struct Event {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A slot; `""` is the default one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slot {
@@ -169,6 +596,11 @@ pub struct Slot {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A CSS shadow part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Part {
@@ -176,6 +608,11 @@ pub struct Part {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A CSS custom property the element reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CssProperty {
@@ -185,6 +622,11 @@ pub struct CssProperty {
     pub syntax: Option<&'static str>,
     pub default: Option<&'static str>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// A CSS custom state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct State {
@@ -192,10 +634,21 @@ pub struct State {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaIncludeWaIncludeErrorDetail {
     pub status: f64,
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum WaRatingWaHoverDetailPhase {
@@ -206,6 +659,11 @@ pub enum WaRatingWaHoverDetailPhase {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRatingWaHoverDetailPhase {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -218,19 +676,40 @@ impl WaRatingWaHoverDetailPhase {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaRatingWaHoverDetail {
     pub phase: WaRatingWaHoverDetailPhase,
     pub value: f64,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaTabGroupWaTabShowDetail {
     pub name: String,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaTabGroupWaTabHideDetail {
     pub name: String,
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Sets the icon canvas — the box the icon is centered within. Unset renders as `fixed` (1.25em × 1em); `auto` hugs the
 /// icon's width; `square` is 1.25em × 1.25em; `roomy` is 1.5em × 1.5em. Mirrors Font Awesome's `fa-fixed-width`,
 /// `fa-width-auto`, `fa-canvas-square`, and `fa-canvas-roomy`. Scales with `font-size`.
@@ -245,6 +724,11 @@ pub enum WaIconCanvas {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIconCanvas {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -258,6 +742,12 @@ impl WaIconCanvas {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Sets the flip direction of the icon along the 'x' (horizontal), 'y' (vertical), or 'both' axes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -269,6 +759,11 @@ pub enum WaIconFlip {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIconFlip {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -281,6 +776,12 @@ impl WaIconFlip {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Sets the animation for the icon
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -307,6 +808,11 @@ pub enum WaIconAnimation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIconAnimation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -334,6 +840,11 @@ impl WaIconAnimation {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Icons are scalable vector symbols that represent actions, content, or status throughout your application.
 /// They support Font Awesome and custom icon libraries with animation presets.
 ///
@@ -470,6 +981,11 @@ pub struct WaIcon {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaIcon {
     /// An element with no attribute set; equals `Default`.
@@ -594,6 +1110,11 @@ __sofi_globals!(
     WaIcon; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl core::fmt::Display for WaIcon {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -697,6 +1218,11 @@ impl core::fmt::Display for WaIcon {
         f.write_str("</wa-icon>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIcon {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -712,6 +1238,11 @@ impl WaIcon {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIcon {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -968,12 +1499,23 @@ impl WaIcon {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaIcon`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaIconPart {
     Svg,
     Use,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIconPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -984,6 +1526,11 @@ impl WaIconPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIconPart {
     /// `host::part(name)`.
     #[must_use]
@@ -991,6 +1538,12 @@ impl WaIconPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaIcon`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaIconCssVar {
@@ -1035,6 +1588,11 @@ pub enum WaIconCssVar {
     SecondaryColor,
     SecondaryOpacity,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIconCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -1083,9 +1641,19 @@ impl WaIconCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaIcon`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaIconStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIconStyle {
     /// No declarations.
     #[must_use]
@@ -1912,16 +2480,31 @@ impl WaIconStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaIconStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaIconStyle> for Option<String> {
     fn from(style: WaIconStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Accordion items are used inside `<wa-accordion>` to create expandable sections with accessible headers.
 ///
 ///
@@ -2005,6 +2588,11 @@ pub struct WaAccordionItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordionItem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2071,6 +2659,11 @@ __sofi_globals!(
     WaAccordionItem; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaAccordionItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-accordion-item")?;
@@ -2138,6 +2731,11 @@ impl core::fmt::Display for WaAccordionItem {
         f.write_str("</wa-accordion-item>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordionItem {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -2153,6 +2751,11 @@ impl WaAccordionItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordionItem {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -2239,6 +2842,12 @@ impl WaAccordionItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaAccordionItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAccordionItemPart {
@@ -2254,6 +2863,11 @@ pub enum WaAccordionItemPart {
     Panel,
     Content,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaAccordionItemPart {
     /// The name as CSS spells it.
@@ -2271,6 +2885,11 @@ impl WaAccordionItemPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordionItemPart {
     /// `host::part(name)`.
     #[must_use]
@@ -2278,6 +2897,12 @@ impl WaAccordionItemPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaAccordionItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAccordionItemCssVar {
@@ -2286,6 +2911,11 @@ pub enum WaAccordionItemCssVar {
     HideDuration,
     Easing,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordionItemCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -2298,11 +2928,22 @@ impl WaAccordionItemCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaAccordionItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAccordionItemState {
     Animating,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordionItemState {
     /// The name as CSS spells it.
     #[must_use]
@@ -2312,6 +2953,11 @@ impl WaAccordionItemState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordionItemState {
     /// `host:state(name)`.
     #[must_use]
@@ -2319,9 +2965,19 @@ impl WaAccordionItemState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaAccordionItem`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaAccordionItemStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordionItemStyle {
     /// No declarations.
     #[must_use]
@@ -2417,16 +3073,31 @@ impl WaAccordionItemStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaAccordionItemStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaAccordionItemStyle> for Option<String> {
     fn from(style: WaAccordionItemStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Spinners indicate that an operation is in progress when the duration is unknown. Use them for loading states
 /// where a determinate progress bar isn't practical.
 ///
@@ -2473,6 +3144,11 @@ pub struct WaSpinner {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSpinner {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2508,6 +3184,11 @@ __sofi_globals!(
     WaSpinner; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaSpinner {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-spinner")?;
@@ -2554,6 +3235,11 @@ impl core::fmt::Display for WaSpinner {
         f.write_str("</wa-spinner>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSpinner {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -2569,6 +3255,11 @@ impl WaSpinner {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSpinner {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -2609,6 +3300,12 @@ impl WaSpinner {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaSpinner`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSpinnerPart {
@@ -2618,6 +3315,11 @@ pub enum WaSpinnerPart {
     Base,
     Spinner,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaSpinnerPart {
     /// The name as CSS spells it.
@@ -2629,6 +3331,11 @@ impl WaSpinnerPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSpinnerPart {
     /// `host::part(name)`.
     #[must_use]
@@ -2636,6 +3343,12 @@ impl WaSpinnerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaSpinner`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSpinnerCssVar {
@@ -2644,6 +3357,11 @@ pub enum WaSpinnerCssVar {
     IndicatorColor,
     Speed,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSpinnerCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -2656,9 +3374,19 @@ impl WaSpinnerCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaSpinner`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaSpinnerStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSpinnerStyle {
     /// No declarations.
     #[must_use]
@@ -2746,16 +3474,32 @@ impl WaSpinnerStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaSpinnerStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaSpinnerStyle> for Option<String> {
     fn from(style: WaSpinnerStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Colors the step's marker with a semantic color. Upcoming `brand` steps keep a neutral outline so a default stepper
 /// reads quietly. The color is cosmetic; pair it with an icon in the `icon` slot and a clear label when a step needs
 /// to read as failed or flagged.
@@ -2771,6 +3515,11 @@ pub enum WaStepVariant {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -2785,6 +3534,12 @@ impl WaStepVariant {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Adds an animation to the step's marker to draw attention to it, e.g. the step the user should do next.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -2796,6 +3551,11 @@ pub enum WaStepAttention {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepAttention {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -2808,6 +3568,11 @@ impl WaStepAttention {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Steps represent a single stage inside a `<wa-stepper>`, showing its position, label, and status.
 ///
 ///
@@ -2915,6 +3680,11 @@ pub struct WaStep {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStep {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3018,6 +3788,11 @@ __sofi_globals!(
     WaStep; text : id, class, style, slot, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-step")?;
@@ -3108,6 +3883,11 @@ impl core::fmt::Display for WaStep {
         f.write_str("</wa-step>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStep {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -3123,6 +3903,11 @@ impl WaStep {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStep {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -3215,6 +4000,12 @@ impl WaStep {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaStep`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaStepPart {
@@ -3228,6 +4019,11 @@ pub enum WaStepPart {
     Status,
     Description,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -3245,6 +4041,11 @@ impl WaStepPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepPart {
     /// `host::part(name)`.
     #[must_use]
@@ -3252,11 +4053,22 @@ impl WaStepPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaStep`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaStepCssVar {
     PulseColor,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -3266,6 +4078,12 @@ impl WaStepCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaStep`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaStepState {
@@ -3276,6 +4094,11 @@ pub enum WaStepState {
     Locked,
     Clickable,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepState {
     /// The name as CSS spells it.
     #[must_use]
@@ -3290,6 +4113,11 @@ impl WaStepState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepState {
     /// `host:state(name)`.
     #[must_use]
@@ -3297,9 +4125,19 @@ impl WaStepState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaStep`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaStepStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepStyle {
     /// No declarations.
     #[must_use]
@@ -3327,16 +4165,32 @@ impl WaStepStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaStepStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaStepStyle> for Option<String> {
     fn from(style: WaStepStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The checkbox's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -3353,6 +4207,11 @@ pub enum WaCheckboxSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -3370,6 +4229,11 @@ impl WaCheckboxSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Checkboxes let users toggle an option on or off, or select multiple items from a list. They also support an
 /// indeterminate state for partial selections in groups.
 ///
@@ -3486,6 +4350,11 @@ pub struct WaCheckbox {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckbox {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3586,6 +4455,11 @@ __sofi_globals!(
     WaCheckbox; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaCheckbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-checkbox")?;
@@ -3678,6 +4552,11 @@ impl core::fmt::Display for WaCheckbox {
         f.write_str("</wa-checkbox>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckbox {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -3768,6 +4647,11 @@ impl WaCheckbox {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckbox {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -3842,6 +4726,12 @@ impl WaCheckbox {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaCheckbox`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCheckboxPart {
@@ -3856,6 +4746,11 @@ pub enum WaCheckboxPart {
     Label,
     Hint,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaCheckboxPart {
     /// The name as CSS spells it.
@@ -3872,6 +4767,11 @@ impl WaCheckboxPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxPart {
     /// `host::part(name)`.
     #[must_use]
@@ -3879,12 +4779,23 @@ impl WaCheckboxPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaCheckbox`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCheckboxCssVar {
     CheckedIconColor,
     CheckedIconScale,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -3895,6 +4806,12 @@ impl WaCheckboxCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaCheckbox`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCheckboxState {
@@ -3902,6 +4819,11 @@ pub enum WaCheckboxState {
     Disabled,
     Indeterminate,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxState {
     /// The name as CSS spells it.
     #[must_use]
@@ -3913,6 +4835,11 @@ impl WaCheckboxState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxState {
     /// `host:state(name)`.
     #[must_use]
@@ -3920,9 +4847,19 @@ impl WaCheckboxState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaCheckbox`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaCheckboxStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxStyle {
     /// No declarations.
     #[must_use]
@@ -3970,16 +4907,31 @@ impl WaCheckboxStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaCheckboxStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaCheckboxStyle> for Option<String> {
     fn from(style: WaCheckboxStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Tree items represent a single hierarchical node inside a tree, and can contain nested items that expand and
 /// collapse.
 ///
@@ -4088,6 +5040,11 @@ pub struct WaTreeItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeItem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4167,6 +5124,11 @@ __sofi_globals!(
     WaTreeItem; text : id, class, style, slot, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaTreeItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tree-item")?;
@@ -4244,6 +5206,11 @@ impl core::fmt::Display for WaTreeItem {
         f.write_str("</wa-tree-item>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeItem {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -4314,6 +5281,11 @@ impl WaTreeItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeItem {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -4428,6 +5400,12 @@ impl WaTreeItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTreeItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTreeItemPart {
@@ -4450,6 +5428,11 @@ pub enum WaTreeItemPart {
     CheckboxIndeterminateIcon,
     CheckboxLabel,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTreeItemPart {
     /// The name as CSS spells it.
@@ -4474,6 +5457,11 @@ impl WaTreeItemPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeItemPart {
     /// `host::part(name)`.
     #[must_use]
@@ -4481,12 +5469,23 @@ impl WaTreeItemPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTreeItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTreeItemCssVar {
     ShowDuration,
     HideDuration,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeItemCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -4497,6 +5496,12 @@ impl WaTreeItemCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTreeItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTreeItemState {
@@ -4505,6 +5510,11 @@ pub enum WaTreeItemState {
     Indeterminate,
     Selected,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeItemState {
     /// The name as CSS spells it.
     #[must_use]
@@ -4517,6 +5527,11 @@ impl WaTreeItemState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeItemState {
     /// `host:state(name)`.
     #[must_use]
@@ -4524,9 +5539,19 @@ impl WaTreeItemState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaTreeItem`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaTreeItemStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeItemStyle {
     /// No declarations.
     #[must_use]
@@ -4578,16 +5603,31 @@ impl WaTreeItemStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaTreeItemStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaTreeItemStyle> for Option<String> {
     fn from(style: WaTreeItemStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Carousel items represent individual slides within a carousel.
 ///
 ///
@@ -4629,6 +5669,11 @@ pub struct WaCarouselItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarouselItem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4664,6 +5709,11 @@ __sofi_globals!(
     WaCarouselItem; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaCarouselItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-carousel-item")?;
@@ -4710,6 +5760,11 @@ impl core::fmt::Display for WaCarouselItem {
         f.write_str("</wa-carousel-item>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarouselItem {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -4725,6 +5780,11 @@ impl WaCarouselItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarouselItem {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -4743,11 +5803,22 @@ impl WaCarouselItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaCarouselItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCarouselItemCssVar {
     AspectRatio,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarouselItemCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -4757,9 +5828,19 @@ impl WaCarouselItemCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaCarouselItem`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaCarouselItemStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarouselItemStyle {
     /// No declarations.
     #[must_use]
@@ -4787,16 +5868,32 @@ impl WaCarouselItemStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaCarouselItemStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaCarouselItemStyle> for Option<String> {
     fn from(style: WaCarouselItemStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Controls how items can be expanded. `multiple` (the default) allows any number of items to be open at
 /// once. `single` allows only one item to be open at a time; opening a new item collapses the previously
 /// open one, and clicking an open item does not collapse it. `single-collapsible` is the same as `single`
@@ -4811,6 +5908,11 @@ pub enum WaAccordionMode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordionMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -4823,6 +5925,12 @@ impl WaAccordionMode {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The location of the expand/collapse icon in child items.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -4833,6 +5941,11 @@ pub enum WaAccordionIconPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordionIconPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -4844,6 +5957,12 @@ impl WaAccordionIconPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The accordion's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -4856,6 +5975,11 @@ pub enum WaAccordionAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordionAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -4869,6 +5993,11 @@ impl WaAccordionAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Accordions are a vertically stacked set of interactive headings that each contain a title, representing a section of content.
 ///
 ///
@@ -4940,6 +6069,11 @@ pub struct WaAccordion {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordion {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5009,6 +6143,11 @@ __sofi_globals!(
     WaAccordion; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaAccordion {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-accordion")?;
@@ -5075,6 +6214,11 @@ impl core::fmt::Display for WaAccordion {
         f.write_str("</wa-accordion>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordion {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -5090,6 +6234,11 @@ impl WaAccordion {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordion {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -5099,6 +6248,11 @@ impl WaAccordion {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Animated images display GIFs and WEBPs with controls to play and pause them on demand. Use them when you
 /// want motion but need to give users control over when it plays.
 ///
@@ -5168,6 +6322,11 @@ pub struct WaAnimatedImage {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimatedImage {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5230,6 +6389,11 @@ __sofi_globals!(
     WaAnimatedImage; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaAnimatedImage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-animated-image")?;
@@ -5295,6 +6459,11 @@ impl core::fmt::Display for WaAnimatedImage {
         f.write_str("</wa-animated-image>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimatedImage {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -5325,6 +6494,11 @@ impl WaAnimatedImage {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimatedImage {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -5360,11 +6534,22 @@ impl WaAnimatedImage {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAnimatedImagePart {
     ControlBox,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimatedImagePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -5374,6 +6559,11 @@ impl WaAnimatedImagePart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimatedImagePart {
     /// `host::part(name)`.
     #[must_use]
@@ -5381,12 +6571,23 @@ impl WaAnimatedImagePart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAnimatedImageCssVar {
     ControlBoxSize,
     IconSize,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimatedImageCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -5397,9 +6598,19 @@ impl WaAnimatedImageCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaAnimatedImage`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaAnimatedImageStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimatedImageStyle {
     /// No declarations.
     #[must_use]
@@ -5447,16 +6658,31 @@ impl WaAnimatedImageStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaAnimatedImageStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaAnimatedImageStyle> for Option<String> {
     fn from(style: WaAnimatedImageStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Animate elements declaratively with nearly 100 baked-in presets, or roll your own with custom keyframes.
 /// Powered by the Web Animations API.
 ///
@@ -5560,6 +6786,11 @@ pub struct WaAnimation {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimation {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5674,6 +6905,11 @@ __sofi_globals!(
     WaAnimation; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaAnimation {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-animation")?;
@@ -5773,6 +7009,11 @@ impl core::fmt::Display for WaAnimation {
         f.write_str("</wa-animation>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimation {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -5803,6 +7044,11 @@ impl WaAnimation {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimation {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -5812,6 +7058,12 @@ impl WaAnimation {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Indicates how the browser should load the image.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -5822,6 +7074,11 @@ pub enum WaAvatarLoading {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAvatarLoading {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -5833,6 +7090,12 @@ impl WaAvatarLoading {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The shape of the avatar.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -5844,6 +7107,11 @@ pub enum WaAvatarShape {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAvatarShape {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -5856,6 +7124,11 @@ impl WaAvatarShape {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Avatars represent a person or object with an image, initials, or icon. Use them in lists, comments, and
 /// profiles to give users visual context at a glance.
 ///
@@ -5934,6 +7207,11 @@ pub struct WaAvatar {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAvatar {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6005,6 +7283,11 @@ __sofi_globals!(
     WaAvatar; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaAvatar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-avatar")?;
@@ -6077,6 +7360,11 @@ impl core::fmt::Display for WaAvatar {
         f.write_str("</wa-avatar>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAvatar {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -6092,6 +7380,11 @@ impl WaAvatar {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAvatar {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -6125,6 +7418,12 @@ impl WaAvatar {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAvatarPart {
@@ -6132,6 +7431,11 @@ pub enum WaAvatarPart {
     Initials,
     Image,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAvatarPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -6143,6 +7447,11 @@ impl WaAvatarPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAvatarPart {
     /// `host::part(name)`.
     #[must_use]
@@ -6150,11 +7459,22 @@ impl WaAvatarPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAvatarCssVar {
     Size,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAvatarCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -6164,9 +7484,19 @@ impl WaAvatarCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaAvatar`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaAvatarStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAvatarStyle {
     /// No declarations.
     #[must_use]
@@ -6194,16 +7524,32 @@ impl WaAvatarStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaAvatarStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaAvatarStyle> for Option<String> {
     fn from(style: WaAvatarStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The badge's theme variant. Defaults to `brand` if not within another element with a variant.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -6217,6 +7563,11 @@ pub enum WaBadgeVariant {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBadgeVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -6231,6 +7582,12 @@ impl WaBadgeVariant {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The badge's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -6243,6 +7600,11 @@ pub enum WaBadgeAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBadgeAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -6256,6 +7618,12 @@ impl WaBadgeAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Adds an animation to draw attention to the badge.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -6267,6 +7635,11 @@ pub enum WaBadgeAttention {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBadgeAttention {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -6279,6 +7652,11 @@ impl WaBadgeAttention {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Badges draw attention to adjacent content by displaying a status, count, or label. Use them to highlight
 /// notifications, categorize items, or flag new activity.
 ///
@@ -6352,6 +7730,11 @@ pub struct WaBadge {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBadge {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6428,6 +7811,11 @@ __sofi_globals!(
     WaBadge; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaBadge {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-badge")?;
@@ -6502,6 +7890,11 @@ impl core::fmt::Display for WaBadge {
         f.write_str("</wa-badge>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBadge {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -6517,6 +7910,11 @@ impl WaBadge {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBadge {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -6562,6 +7960,12 @@ impl WaBadge {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaBadge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaBadgePart {
@@ -6573,6 +7977,11 @@ pub enum WaBadgePart {
     Start,
     End,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaBadgePart {
     /// The name as CSS spells it.
@@ -6586,6 +7995,11 @@ impl WaBadgePart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBadgePart {
     /// `host::part(name)`.
     #[must_use]
@@ -6593,11 +8007,22 @@ impl WaBadgePart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaBadge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaBadgeCssVar {
     PulseColor,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBadgeCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -6607,9 +8032,19 @@ impl WaBadgeCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaBadge`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaBadgeStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBadgeStyle {
     /// No declarations.
     #[must_use]
@@ -6637,16 +8072,32 @@ impl WaBadgeStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaBadgeStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaBadgeStyle> for Option<String> {
     fn from(style: WaBadgeStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Tells the browser where to open the link. Only used when `href` is set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -6659,6 +8110,11 @@ pub enum WaBreadcrumbItemTarget {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBreadcrumbItemTarget {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -6672,6 +8128,11 @@ impl WaBreadcrumbItemTarget {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Breadcrumb items represent individual links inside a breadcrumb, typically one per level of the site
 /// hierarchy.
 ///
@@ -6743,6 +8204,11 @@ pub struct WaBreadcrumbItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBreadcrumbItem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6824,6 +8290,11 @@ __sofi_globals!(
     WaBreadcrumbItem; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaBreadcrumbItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-breadcrumb-item")?;
@@ -6900,6 +8371,11 @@ impl core::fmt::Display for WaBreadcrumbItem {
         f.write_str("</wa-breadcrumb-item>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBreadcrumbItem {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -6920,6 +8396,11 @@ impl WaBreadcrumbItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBreadcrumbItem {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -6960,6 +8441,12 @@ impl WaBreadcrumbItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaBreadcrumbItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaBreadcrumbItemPart {
@@ -6968,6 +8455,11 @@ pub enum WaBreadcrumbItemPart {
     End,
     Separator,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBreadcrumbItemPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -6980,6 +8472,11 @@ impl WaBreadcrumbItemPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBreadcrumbItemPart {
     /// `host::part(name)`.
     #[must_use]
@@ -6987,6 +8484,11 @@ impl WaBreadcrumbItemPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Breadcrumbs display a trail of links that show users where they are in a site's hierarchy. They help users
 /// understand the current location and navigate back to parent pages.
 ///
@@ -7039,6 +8541,11 @@ pub struct WaBreadcrumb {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBreadcrumb {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7090,6 +8597,11 @@ __sofi_globals!(
     WaBreadcrumb; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaBreadcrumb {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-breadcrumb")?;
@@ -7146,6 +8658,11 @@ impl core::fmt::Display for WaBreadcrumb {
         f.write_str("</wa-breadcrumb>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBreadcrumb {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -7171,6 +8688,11 @@ impl WaBreadcrumb {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBreadcrumb {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -7195,6 +8717,12 @@ impl WaBreadcrumb {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaBreadcrumb`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaBreadcrumbPart {
@@ -7204,6 +8732,11 @@ pub enum WaBreadcrumbPart {
     Base,
     Breadcrumb,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaBreadcrumbPart {
     /// The name as CSS spells it.
@@ -7215,6 +8748,11 @@ impl WaBreadcrumbPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBreadcrumbPart {
     /// `host::part(name)`.
     #[must_use]
@@ -7222,6 +8760,12 @@ impl WaBreadcrumbPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The button's theme variant. Defaults to `neutral` if not within another element with a variant.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -7235,6 +8779,11 @@ pub enum WaButtonVariant {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -7249,6 +8798,12 @@ impl WaButtonVariant {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The button's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -7262,6 +8817,11 @@ pub enum WaButtonAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -7276,6 +8836,12 @@ impl WaButtonAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The button's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -7292,6 +8858,11 @@ pub enum WaButtonSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -7309,6 +8880,12 @@ impl WaButtonSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The type of button. Note that the default value is `button` instead of `submit`, which is opposite of how native
 /// `<button>` elements behave. When the type is `submit`, the button will submit the surrounding form.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -7321,6 +8898,11 @@ pub enum WaButtonType {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -7333,6 +8915,12 @@ impl WaButtonType {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Tells the browser where to open the link. Only used when `href` is present.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -7345,6 +8933,11 @@ pub enum WaButtonTarget {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonTarget {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -7358,6 +8951,12 @@ impl WaButtonTarget {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Used to override the form owner's `enctype` attribute.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -7369,6 +8968,11 @@ pub enum WaButtonFormenctype {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonFormenctype {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -7381,6 +8985,12 @@ impl WaButtonFormenctype {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Used to override the form owner's `method` attribute.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -7391,6 +9001,11 @@ pub enum WaButtonFormmethod {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonFormmethod {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -7402,6 +9017,12 @@ impl WaButtonFormmethod {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Used to override the form owner's `target` attribute.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum WaButtonFormtarget {
@@ -7412,6 +9033,11 @@ pub enum WaButtonFormtarget {
     Top,
     String(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for WaButtonFormtarget {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -7424,6 +9050,11 @@ impl core::fmt::Display for WaButtonFormtarget {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Buttons represent actions the user can take, such as submitting a form, opening a dialog, or navigating to
 /// another page.
 ///
@@ -7576,6 +9207,11 @@ pub struct WaButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7770,6 +9406,11 @@ __sofi_globals!(
     WaButton; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-button")?;
@@ -7926,6 +9567,11 @@ impl core::fmt::Display for WaButton {
         f.write_str("</wa-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButton {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -8031,6 +9677,11 @@ impl WaButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButton {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -8098,6 +9749,12 @@ impl WaButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaButtonPart {
@@ -8112,6 +9769,11 @@ pub enum WaButtonPart {
     Caret,
     Spinner,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaButtonPart {
     /// The name as CSS spells it.
@@ -8128,6 +9790,11 @@ impl WaButtonPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -8135,6 +9802,12 @@ impl WaButtonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaButtonState {
@@ -8143,6 +9816,11 @@ pub enum WaButtonState {
     Link,
     Loading,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonState {
     /// The name as CSS spells it.
     #[must_use]
@@ -8155,6 +9833,11 @@ impl WaButtonState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonState {
     /// `host:state(name)`.
     #[must_use]
@@ -8162,6 +9845,12 @@ impl WaButtonState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The button group's orientation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -8172,6 +9861,11 @@ pub enum WaButtonGroupOrientation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonGroupOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -8183,6 +9877,11 @@ impl WaButtonGroupOrientation {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Button groups combine related buttons into a single visual unit. Use them for toolbars, segmented controls,
 /// or any set of actions that belong together.
 ///
@@ -8234,6 +9933,11 @@ pub struct WaButtonGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonGroup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -8284,6 +9988,11 @@ __sofi_globals!(
     WaButtonGroup; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaButtonGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-button-group")?;
@@ -8340,6 +10049,11 @@ impl core::fmt::Display for WaButtonGroup {
         f.write_str("</wa-button-group>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonGroup {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -8370,6 +10084,11 @@ impl WaButtonGroup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonGroup {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -8386,6 +10105,12 @@ impl WaButtonGroup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaButtonGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaButtonGroupPart {
@@ -8394,6 +10119,11 @@ pub enum WaButtonGroupPart {
     )]
     Base,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaButtonGroupPart {
     /// The name as CSS spells it.
@@ -8404,6 +10134,11 @@ impl WaButtonGroupPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonGroupPart {
     /// `host::part(name)`.
     #[must_use]
@@ -8411,6 +10146,12 @@ impl WaButtonGroupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The callout's theme variant. Defaults to `brand` if not within another element with a variant.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -8424,6 +10165,11 @@ pub enum WaCalloutVariant {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCalloutVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -8438,6 +10184,12 @@ impl WaCalloutVariant {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The callout's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -8451,6 +10203,11 @@ pub enum WaCalloutAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCalloutAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -8465,6 +10222,12 @@ impl WaCalloutAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The callout's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -8481,6 +10244,11 @@ pub enum WaCalloutSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCalloutSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -8498,6 +10266,11 @@ impl WaCalloutSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Callouts display important messages inline with surrounding content. Use them to highlight tips, warnings,
 /// errors, or other information users should not miss.
 ///
@@ -8559,6 +10332,11 @@ pub struct WaCallout {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCallout {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -8623,6 +10401,11 @@ __sofi_globals!(
     WaCallout; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaCallout {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-callout")?;
@@ -8689,6 +10472,11 @@ impl core::fmt::Display for WaCallout {
         f.write_str("</wa-callout>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCallout {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -8704,6 +10492,11 @@ impl WaCallout {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCallout {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -8728,12 +10521,23 @@ impl WaCallout {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaCallout`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCalloutPart {
     Icon,
     Message,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCalloutPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -8744,6 +10548,11 @@ impl WaCalloutPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCalloutPart {
     /// `host::part(name)`.
     #[must_use]
@@ -8751,6 +10560,12 @@ impl WaCalloutPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The card's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -8764,6 +10579,11 @@ pub enum WaCardAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCardAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -8778,6 +10598,12 @@ impl WaCardAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Renders the card's orientation *
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -8788,6 +10614,11 @@ pub enum WaCardOrientation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCardOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -8799,6 +10630,11 @@ impl WaCardOrientation {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Cards group related content and actions inside a bordered container. Use them to present products, articles,
 /// user profiles, or any self-contained unit of information.
 ///
@@ -8906,6 +10742,11 @@ pub struct WaCard {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCard {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -9034,6 +10875,11 @@ __sofi_globals!(
     WaCard; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-card")?;
@@ -9135,6 +10981,11 @@ impl core::fmt::Display for WaCard {
         f.write_str("</wa-card>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCard {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -9150,6 +11001,11 @@ impl WaCard {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCard {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -9215,6 +11071,12 @@ impl WaCard {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaCard`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCardPart {
@@ -9224,6 +11086,11 @@ pub enum WaCardPart {
     Footer,
     Actions,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCardPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -9237,6 +11104,11 @@ impl WaCardPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCardPart {
     /// `host::part(name)`.
     #[must_use]
@@ -9244,11 +11116,22 @@ impl WaCardPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaCard`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCardCssVar {
     Spacing,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCardCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -9258,9 +11141,19 @@ impl WaCardCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaCard`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaCardStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCardStyle {
     /// No declarations.
     #[must_use]
@@ -9290,16 +11183,32 @@ impl WaCardStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaCardStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaCardStyle> for Option<String> {
     fn from(style: WaCardStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Specifies the orientation in which the carousel will lay out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9310,6 +11219,11 @@ pub enum WaCarouselOrientation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarouselOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9321,6 +11235,11 @@ impl WaCarouselOrientation {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Carousels display a series of content slides along a horizontal or vertical axis, one or more at a time.
 /// Users can navigate between slides with controls, pagination, or autoplay.
 ///
@@ -9443,6 +11362,11 @@ pub struct WaCarousel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarousel {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -9555,6 +11479,11 @@ __sofi_globals!(
     WaCarousel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaCarousel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-carousel")?;
@@ -9656,6 +11585,11 @@ impl core::fmt::Display for WaCarousel {
         f.write_str("</wa-carousel>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarousel {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -9701,6 +11635,11 @@ impl WaCarousel {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarousel {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -9782,6 +11721,12 @@ impl WaCarousel {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCarouselPart {
@@ -9799,6 +11744,11 @@ pub enum WaCarouselPart {
     NavigationButtonPrevious,
     NavigationButtonNext,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaCarouselPart {
     /// The name as CSS spells it.
@@ -9818,6 +11768,11 @@ impl WaCarouselPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarouselPart {
     /// `host::part(name)`.
     #[must_use]
@@ -9825,6 +11780,12 @@ impl WaCarouselPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCarouselCssVar {
@@ -9832,6 +11793,11 @@ pub enum WaCarouselCssVar {
     ScrollHint,
     SlideGap,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarouselCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -9843,9 +11809,19 @@ impl WaCarouselCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaCarousel`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaCarouselStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarouselStyle {
     /// No declarations.
     #[must_use]
@@ -9917,16 +11893,32 @@ impl WaCarouselStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaCarouselStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaCarouselStyle> for Option<String> {
     fn from(style: WaCarouselStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The orientation in which to show grouped checkboxes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9937,6 +11929,11 @@ pub enum WaCheckboxGroupOrientation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxGroupOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9948,6 +11945,12 @@ impl WaCheckboxGroupOrientation {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The group's size. When present, this size will be applied to all `<wa-checkbox>` and `<wa-switch>` items inside.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9964,6 +11967,11 @@ pub enum WaCheckboxGroupSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxGroupSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9981,6 +11989,11 @@ impl WaCheckboxGroupSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Checkbox groups wrap a set of related checkboxes or switches so they share a label, hint, and grouping
 /// semantics.
 ///
@@ -10073,6 +12086,11 @@ pub struct WaCheckboxGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxGroup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -10172,6 +12190,11 @@ __sofi_globals!(
     WaCheckboxGroup; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaCheckboxGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-checkbox-group")?;
@@ -10257,6 +12280,11 @@ impl core::fmt::Display for WaCheckboxGroup {
         f.write_str("</wa-checkbox-group>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxGroup {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -10272,6 +12300,11 @@ impl WaCheckboxGroup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxGroup {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -10317,6 +12350,12 @@ impl WaCheckboxGroup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaCheckboxGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCheckboxGroupPart {
@@ -10325,6 +12364,11 @@ pub enum WaCheckboxGroupPart {
     FormControlInput,
     Hint,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxGroupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -10337,6 +12381,11 @@ impl WaCheckboxGroupPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxGroupPart {
     /// `host::part(name)`.
     #[must_use]
@@ -10344,11 +12393,22 @@ impl WaCheckboxGroupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaCheckboxGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCheckboxGroupCssVar {
     Gap,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxGroupCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -10358,9 +12418,19 @@ impl WaCheckboxGroupCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaCheckboxGroup`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaCheckboxGroupStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxGroupStyle {
     /// No declarations.
     #[must_use]
@@ -10390,16 +12460,32 @@ impl WaCheckboxGroupStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaCheckboxGroupStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaCheckboxGroupStyle> for Option<String> {
     fn from(style: WaCheckboxGroupStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The type of input. Works the same as a native `<input>` element, but only a subset of types are supported. Defaults
 /// to `text`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -10419,6 +12505,11 @@ pub enum WaInputType {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInputType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -10438,6 +12529,12 @@ impl WaInputType {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The input's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -10454,6 +12551,11 @@ pub enum WaInputSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInputSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -10471,6 +12573,12 @@ impl WaInputSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The input's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -10482,6 +12590,11 @@ pub enum WaInputAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInputAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -10494,17 +12607,33 @@ impl WaInputAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The input's minimum value. Only applies to date and number input types.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WaInputMin {
     Number(f64),
     String(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Default for WaInputMin {
     fn default() -> Self {
         Self::Number(0.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for WaInputMin {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -10514,17 +12643,33 @@ impl core::fmt::Display for WaInputMin {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The input's maximum value. Only applies to date and number input types.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WaInputMax {
     Number(f64),
     String(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Default for WaInputMax {
     fn default() -> Self {
         Self::Number(0.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for WaInputMax {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -10534,6 +12679,12 @@ impl core::fmt::Display for WaInputMax {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Specifies the granularity that the value must adhere to, or the special value `any` which means no stepping is
 /// implied, allowing any numeric value. Only applies to date and number input types.
 #[derive(Debug, Clone, PartialEq)]
@@ -10541,11 +12692,21 @@ pub enum WaInputStep {
     Number(f64),
     Any,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Default for WaInputStep {
     fn default() -> Self {
         Self::Number(0.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for WaInputStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -10555,6 +12716,12 @@ impl core::fmt::Display for WaInputStep {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Controls whether and how text input is automatically capitalized as it is entered by the user.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -10569,6 +12736,11 @@ pub enum WaInputAutocapitalize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInputAutocapitalize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -10584,6 +12756,12 @@ impl WaInputAutocapitalize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Used to customize the label or icon of the Enter key on virtual keyboards.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -10599,6 +12777,11 @@ pub enum WaInputEnterkeyhint {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInputEnterkeyhint {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -10615,6 +12798,12 @@ impl WaInputEnterkeyhint {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
 /// keyboard on supportive devices.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -10632,6 +12821,11 @@ pub enum WaInputInputmode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInputInputmode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -10649,6 +12843,11 @@ impl WaInputInputmode {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Inputs collect single-line data from the user, such as text, numbers, email addresses, and passwords. They
 /// support labels, hints, validation, and prefix or suffix slots.
 ///
@@ -10864,6 +13063,11 @@ pub struct WaInput {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInput {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -11151,6 +13355,11 @@ __sofi_globals!(
     WaInput; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-input")?;
@@ -11370,6 +13579,11 @@ impl core::fmt::Display for WaInput {
         f.write_str("</wa-input>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInput {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -11455,6 +13669,11 @@ impl WaInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInput {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -11538,6 +13757,12 @@ impl WaInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaInputPart {
@@ -11558,6 +13783,11 @@ pub enum WaInputPart {
     PasswordToggleButton,
     End,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaInputPart {
     /// The name as CSS spells it.
@@ -11577,6 +13807,11 @@ impl WaInputPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInputPart {
     /// `host::part(name)`.
     #[must_use]
@@ -11584,11 +13819,22 @@ impl WaInputPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaInputState {
     Blank,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInputState {
     /// The name as CSS spells it.
     #[must_use]
@@ -11598,6 +13844,11 @@ impl WaInputState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInputState {
     /// `host:state(name)`.
     #[must_use]
@@ -11605,6 +13856,12 @@ impl WaInputState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The preferred placement of the popup. Note that the actual placement will vary as configured to keep the
 /// panel inside of the viewport.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -11626,6 +13883,11 @@ pub enum WaPopupPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopupPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -11647,6 +13909,12 @@ impl WaPopupPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The bounding box to use for flipping, shifting, and auto-sizing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -11657,6 +13925,11 @@ pub enum WaPopupBoundary {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopupBoundary {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -11668,6 +13941,12 @@ impl WaPopupBoundary {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The placement of the arrow. The default is `anchor`, which will align the arrow as close to the center of the
 /// anchor as possible, considering available space and `arrow-padding`. A value of `start`, `end`, or `center` will
 /// align the arrow to the start, end, or center of the popover instead.
@@ -11682,6 +13961,11 @@ pub enum WaPopupArrowPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopupArrowPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -11695,6 +13979,12 @@ impl WaPopupArrowPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// When neither the preferred placement nor the fallback placements fit, this value will be used to determine whether
 /// the popup should be positioned using the best available fit based on available space or as it was initially
 /// preferred.
@@ -11707,6 +13997,11 @@ pub enum WaPopupFlipFallbackStrategy {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopupFlipFallbackStrategy {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -11718,6 +14013,12 @@ impl WaPopupFlipFallbackStrategy {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// When set, this will cause the popup to automatically resize itself to prevent it from overflowing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -11729,6 +14030,11 @@ pub enum WaPopupAutoSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopupAutoSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -11741,6 +14047,12 @@ impl WaPopupAutoSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Syncs the popup's width or height to that of the anchor element.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -11752,6 +14064,11 @@ pub enum WaPopupSync {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopupSync {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -11764,6 +14081,11 @@ impl WaPopupSync {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Popups declaratively anchor one element to another and keep them positioned together as the page scrolls or
 /// resizes. Primarily a low-level building block for popovers, dropdowns, and tooltips.
 ///
@@ -11933,6 +14255,11 @@ pub struct WaPopup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -12147,6 +14474,11 @@ __sofi_globals!(
     WaPopup; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaPopup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-popup")?;
@@ -12298,6 +14630,11 @@ impl core::fmt::Display for WaPopup {
         f.write_str("</wa-popup>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopup {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -12318,6 +14655,11 @@ impl WaPopup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopup {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -12391,6 +14733,12 @@ impl WaPopup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPopupPart {
@@ -12398,6 +14746,11 @@ pub enum WaPopupPart {
     Popup,
     HoverBridge,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -12409,6 +14762,11 @@ impl WaPopupPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopupPart {
     /// `host::part(name)`.
     #[must_use]
@@ -12416,6 +14774,12 @@ impl WaPopupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPopupCssVar {
@@ -12427,6 +14791,11 @@ pub enum WaPopupCssVar {
     ShowDuration,
     HideDuration,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopupCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -12442,9 +14811,19 @@ impl WaPopupCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaPopup`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaPopupStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopupStyle {
     /// No declarations.
     #[must_use]
@@ -12606,16 +14985,32 @@ impl WaPopupStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaPopupStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaPopupStyle> for Option<String> {
     fn from(style: WaPopupStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The format to use. If opacity is enabled, these will translate to HEXA, RGBA, HSLA, and HSVA respectively. The color
 /// picker will accept user input in any format (including CSS color names) and convert it to the desired format.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -12629,6 +15024,11 @@ pub enum WaColorPickerFormat {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaColorPickerFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -12642,6 +15042,12 @@ impl WaColorPickerFormat {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Determines the size of the color picker's trigger
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -12658,6 +15064,11 @@ pub enum WaColorPickerSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaColorPickerSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -12675,6 +15086,12 @@ impl WaColorPickerSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The preferred placement of the color picker's popup. Note that the actual placement will vary as configured to
 /// keep the panel inside of the viewport.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -12696,6 +15113,11 @@ pub enum WaColorPickerPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaColorPickerPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -12717,6 +15139,11 @@ impl WaColorPickerPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Color pickers let users choose a color from a visual palette or by entering a value. They support HEX, RGB,
 /// HSL, and HSV formats with optional alpha channel and swatch presets.
 ///
@@ -12920,6 +15347,11 @@ pub struct WaColorPicker {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaColorPicker {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -13071,6 +15503,11 @@ __sofi_globals!(
     WaColorPicker; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaColorPicker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-color-picker")?;
@@ -13192,6 +15629,11 @@ impl core::fmt::Display for WaColorPicker {
         f.write_str("</wa-color-picker>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaColorPicker {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -13307,6 +15749,11 @@ impl WaColorPicker {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaColorPicker {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -13484,6 +15931,12 @@ impl WaColorPicker {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaColorPickerPart {
@@ -13523,6 +15976,11 @@ pub enum WaColorPickerPart {
     FormatButtonEnd,
     FormatButtonCaret,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaColorPickerPart {
     /// The name as CSS spells it.
@@ -13564,6 +16022,11 @@ impl WaColorPickerPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaColorPickerPart {
     /// `host::part(name)`.
     #[must_use]
@@ -13571,6 +16034,12 @@ impl WaColorPickerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaColorPickerCssVar {
@@ -13580,6 +16049,11 @@ pub enum WaColorPickerCssVar {
     SliderHeight,
     SliderHandleSize,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaColorPickerCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -13593,9 +16067,19 @@ impl WaColorPickerCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaColorPicker`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaColorPickerStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaColorPickerStyle {
     /// No declarations.
     #[must_use]
@@ -13703,16 +16187,31 @@ impl WaColorPickerStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaColorPickerStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaColorPickerStyle> for Option<String> {
     fn from(style: WaColorPickerStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Comparisons show the visual differences between two pieces of similar content using a draggable divider. Use
 /// them for before/after images, design revisions, or side-by-side previews.
 ///
@@ -13787,6 +16286,11 @@ pub struct WaComparison {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaComparison {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -13846,6 +16350,11 @@ __sofi_globals!(
     WaComparison; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaComparison {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-comparison")?;
@@ -13908,6 +16417,11 @@ impl core::fmt::Display for WaComparison {
         f.write_str("</wa-comparison>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaComparison {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -13928,6 +16442,11 @@ impl WaComparison {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaComparison {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -13994,6 +16513,12 @@ impl WaComparison {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaComparison`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaComparisonPart {
@@ -14007,6 +16532,11 @@ pub enum WaComparisonPart {
     Divider,
     Handle,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaComparisonPart {
     /// The name as CSS spells it.
@@ -14022,6 +16552,11 @@ impl WaComparisonPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaComparisonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -14029,12 +16564,23 @@ impl WaComparisonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaComparison`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaComparisonCssVar {
     DividerWidth,
     HandleSize,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaComparisonCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -14045,11 +16591,22 @@ impl WaComparisonCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaComparison`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaComparisonState {
     Dragging,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaComparisonState {
     /// The name as CSS spells it.
     #[must_use]
@@ -14059,6 +16616,11 @@ impl WaComparisonState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaComparisonState {
     /// `host:state(name)`.
     #[must_use]
@@ -14066,9 +16628,19 @@ impl WaComparisonState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaComparison`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaComparisonStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaComparisonStyle {
     /// No declarations.
     #[must_use]
@@ -14116,16 +16688,32 @@ impl WaComparisonStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaComparisonStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaComparisonStyle> for Option<String> {
     fn from(style: WaComparisonStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The preferred placement of the tooltip. Note that the actual placement may vary as needed to keep the tooltip
 /// inside of the viewport.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -14147,6 +16735,11 @@ pub enum WaTooltipPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTooltipPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -14168,6 +16761,11 @@ impl WaTooltipPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Tooltips display brief contextual information when the user hovers, focuses, or taps a target element.
 ///
 ///
@@ -14273,6 +16871,11 @@ pub struct WaTooltip {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTooltip {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -14371,6 +16974,11 @@ __sofi_globals!(
     WaTooltip; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaTooltip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tooltip")?;
@@ -14461,6 +17069,11 @@ impl core::fmt::Display for WaTooltip {
         f.write_str("</wa-tooltip>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTooltip {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -14496,6 +17109,11 @@ impl WaTooltip {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTooltip {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -14537,6 +17155,12 @@ impl WaTooltip {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTooltipPart {
@@ -14549,6 +17173,11 @@ pub enum WaTooltipPart {
     BaseArrow,
     Body,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTooltipPart {
     /// The name as CSS spells it.
@@ -14563,6 +17192,11 @@ impl WaTooltipPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTooltipPart {
     /// `host::part(name)`.
     #[must_use]
@@ -14570,11 +17204,22 @@ impl WaTooltipPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTooltipCssVar {
     MaxWidth,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTooltipCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -14584,9 +17229,19 @@ impl WaTooltipCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaTooltip`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaTooltipStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTooltipStyle {
     /// No declarations.
     #[must_use]
@@ -14614,16 +17269,32 @@ impl WaTooltipStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaTooltipStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaTooltipStyle> for Option<String> {
     fn from(style: WaTooltipStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The preferred placement of the tooltip.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -14636,6 +17307,11 @@ pub enum WaCopyButtonTooltipPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCopyButtonTooltipPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -14649,6 +17325,12 @@ impl WaCopyButtonTooltipPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Controls the built-in tooltip. `full` (default) shows the tooltip on hover and focus and during copy feedback.
 /// `copy` keeps the tooltip silent on hover/focus and only shows it briefly to confirm a successful or failed copy.
 /// `none` disables the tooltip entirely. Applies to both the default and custom triggers.
@@ -14662,6 +17344,11 @@ pub enum WaCopyButtonTooltip {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCopyButtonTooltip {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -14674,6 +17361,11 @@ impl WaCopyButtonTooltip {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Copy buttons copy text to the clipboard when the user activates them. They provide built-in success and
 /// error feedback so users know the copy worked.
 ///
@@ -14785,6 +17477,11 @@ pub struct WaCopyButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCopyButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -14912,6 +17609,11 @@ __sofi_globals!(
     WaCopyButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaCopyButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-copy-button")?;
@@ -15016,6 +17718,11 @@ impl core::fmt::Display for WaCopyButton {
         f.write_str("</wa-copy-button>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCopyButton {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -15071,6 +17778,11 @@ impl WaCopyButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCopyButton {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -15126,6 +17838,12 @@ impl WaCopyButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaCopyButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCopyButtonPart {
@@ -15135,6 +17853,11 @@ pub enum WaCopyButtonPart {
     ErrorIcon,
     Feedback,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCopyButtonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -15148,6 +17871,11 @@ impl WaCopyButtonPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCopyButtonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -15155,12 +17883,23 @@ impl WaCopyButtonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaCopyButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCopyButtonState {
     Success,
     Error,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCopyButtonState {
     /// The name as CSS spells it.
     #[must_use]
@@ -15171,6 +17910,11 @@ impl WaCopyButtonState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCopyButtonState {
     /// `host:state(name)`.
     #[must_use]
@@ -15178,6 +17922,12 @@ impl WaCopyButtonState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The element's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -15190,6 +17940,11 @@ pub enum WaDetailsAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDetailsAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -15203,6 +17958,12 @@ impl WaDetailsAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The location of the expand/collapse icon.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -15213,6 +17974,11 @@ pub enum WaDetailsIconPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDetailsIconPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -15224,6 +17990,11 @@ impl WaDetailsIconPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Details display a brief summary and expand to reveal additional content. Use them to progressively disclose
 /// information, group related FAQs, or hide advanced options.
 ///
@@ -15323,6 +18094,11 @@ pub struct WaDetails {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDetails {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -15422,6 +18198,11 @@ __sofi_globals!(
     WaDetails; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaDetails {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-details")?;
@@ -15509,6 +18290,11 @@ impl core::fmt::Display for WaDetails {
         f.write_str("</wa-details>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDetails {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -15549,6 +18335,11 @@ impl WaDetails {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDetails {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -15625,6 +18416,12 @@ impl WaDetails {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaDetails`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDetailsPart {
@@ -15638,6 +18435,11 @@ pub enum WaDetailsPart {
     Icon,
     Content,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaDetailsPart {
     /// The name as CSS spells it.
@@ -15653,6 +18455,11 @@ impl WaDetailsPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDetailsPart {
     /// `host::part(name)`.
     #[must_use]
@@ -15660,6 +18467,12 @@ impl WaDetailsPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaDetails`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDetailsCssVar {
@@ -15667,6 +18480,11 @@ pub enum WaDetailsCssVar {
     ShowDuration,
     HideDuration,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDetailsCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -15678,11 +18496,22 @@ impl WaDetailsCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaDetails`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDetailsState {
     Animating,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDetailsState {
     /// The name as CSS spells it.
     #[must_use]
@@ -15692,6 +18521,11 @@ impl WaDetailsState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDetailsState {
     /// `host:state(name)`.
     #[must_use]
@@ -15699,9 +18533,19 @@ impl WaDetailsState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaDetails`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaDetailsStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDetailsStyle {
     /// No declarations.
     #[must_use]
@@ -15773,16 +18617,31 @@ impl WaDetailsStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaDetailsStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaDetailsStyle> for Option<String> {
     fn from(style: WaDetailsStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Dialogs appear above the page and require the user's immediate attention. Use them for confirmations, forms,
 /// or focused tasks that interrupt the main flow.
 ///
@@ -15891,6 +18750,11 @@ pub struct WaDialog {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDialog {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -15981,6 +18845,11 @@ __sofi_globals!(
     WaDialog; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaDialog {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-dialog")?;
@@ -16062,6 +18931,11 @@ impl core::fmt::Display for WaDialog {
         f.write_str("</wa-dialog>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDialog {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -16082,6 +18956,11 @@ impl WaDialog {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDialog {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -16171,6 +19050,12 @@ impl WaDialog {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDialogPart {
@@ -16183,6 +19068,11 @@ pub enum WaDialogPart {
     Body,
     Footer,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDialogPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -16199,6 +19089,11 @@ impl WaDialogPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDialogPart {
     /// `host::part(name)`.
     #[must_use]
@@ -16206,6 +19101,12 @@ impl WaDialogPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDialogCssVar {
@@ -16215,6 +19116,11 @@ pub enum WaDialogCssVar {
     ShowDuration,
     HideDuration,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDialogCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -16228,9 +19134,19 @@ impl WaDialogCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaDialog`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaDialogStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDialogStyle {
     /// No declarations.
     #[must_use]
@@ -16344,16 +19260,32 @@ impl WaDialogStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaDialogStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaDialogStyle> for Option<String> {
     fn from(style: WaDialogStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Sets the divider's orientation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -16364,6 +19296,11 @@ pub enum WaDividerOrientation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDividerOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -16375,6 +19312,12 @@ impl WaDividerOrientation {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Where the label sits along the divider.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -16386,6 +19329,11 @@ pub enum WaDividerLabelPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDividerLabelPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -16398,6 +19346,11 @@ impl WaDividerLabelPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Dividers visually separate or group adjacent elements with a horizontal or vertical line. Use them to
 /// establish rhythm and hierarchy within menus, toolbars, and layouts.
 ///
@@ -16465,6 +19418,11 @@ pub struct WaDivider {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDivider {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -16522,6 +19480,11 @@ __sofi_globals!(
     WaDivider; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaDivider {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-divider")?;
@@ -16581,6 +19544,11 @@ impl core::fmt::Display for WaDivider {
         f.write_str("</wa-divider>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDivider {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -16596,6 +19564,11 @@ impl WaDivider {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDivider {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -16645,11 +19618,22 @@ impl WaDivider {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaDivider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDividerPart {
     Label,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDividerPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -16659,6 +19643,11 @@ impl WaDividerPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDividerPart {
     /// `host::part(name)`.
     #[must_use]
@@ -16666,6 +19655,12 @@ impl WaDividerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaDivider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDividerCssVar {
@@ -16675,6 +19670,11 @@ pub enum WaDividerCssVar {
     LabelSpacing,
     LabelOffset,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDividerCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -16688,9 +19688,19 @@ impl WaDividerCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaDivider`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaDividerStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDividerStyle {
     /// No declarations.
     #[must_use]
@@ -16798,16 +19808,32 @@ impl WaDividerStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaDividerStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaDividerStyle> for Option<String> {
     fn from(style: WaDividerStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The direction from which the drawer will open.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -16820,6 +19846,11 @@ pub enum WaDrawerPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDrawerPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -16833,6 +19864,11 @@ impl WaDrawerPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Drawers slide in from the edge of a container to expose additional options and information without
 /// navigating away. Useful for navigation menus, filters, and secondary content.
 ///
@@ -16945,6 +19981,11 @@ pub struct WaDrawer {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDrawer {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -17042,6 +20083,11 @@ __sofi_globals!(
     WaDrawer; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaDrawer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-drawer")?;
@@ -17128,6 +20174,11 @@ impl core::fmt::Display for WaDrawer {
         f.write_str("</wa-drawer>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDrawer {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -17153,6 +20204,11 @@ impl WaDrawer {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDrawer {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -17242,6 +20298,12 @@ impl WaDrawer {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDrawerPart {
@@ -17254,6 +20316,11 @@ pub enum WaDrawerPart {
     Body,
     Footer,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDrawerPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -17270,6 +20337,11 @@ impl WaDrawerPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDrawerPart {
     /// `host::part(name)`.
     #[must_use]
@@ -17277,6 +20349,12 @@ impl WaDrawerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDrawerCssVar {
@@ -17286,6 +20364,11 @@ pub enum WaDrawerCssVar {
     ShowDuration,
     HideDuration,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDrawerCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -17299,9 +20382,19 @@ impl WaDrawerCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaDrawer`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaDrawerStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDrawerStyle {
     /// No declarations.
     #[must_use]
@@ -17415,16 +20508,32 @@ impl WaDrawerStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaDrawerStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaDrawerStyle> for Option<String> {
     fn from(style: WaDrawerStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The type of menu item to render.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -17435,6 +20544,11 @@ pub enum WaDropdownItemVariant {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownItemVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -17446,6 +20560,12 @@ impl WaDropdownItemVariant {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Set to `checkbox` to make the item a checkbox.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -17456,6 +20576,11 @@ pub enum WaDropdownItemType {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownItemType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -17467,6 +20592,12 @@ impl WaDropdownItemType {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Tells the browser where to open the link. Only used when `href` is present.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -17479,6 +20610,11 @@ pub enum WaDropdownItemTarget {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownItemTarget {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -17492,6 +20628,11 @@ impl WaDropdownItemTarget {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Dropdown items represent selectable entries within a dropdown menu, including standard actions, checkable
 /// items, and submenu triggers.
 ///
@@ -17594,6 +20735,11 @@ pub struct WaDropdownItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownItem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -17716,6 +20862,11 @@ __sofi_globals!(
     WaDropdownItem; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaDropdownItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-dropdown-item")?;
@@ -17821,6 +20972,11 @@ impl core::fmt::Display for WaDropdownItem {
         f.write_str("</wa-dropdown-item>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownItem {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -17841,6 +20997,11 @@ impl WaDropdownItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownItem {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -17916,6 +21077,12 @@ impl WaDropdownItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaDropdownItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDropdownItemPart {
@@ -17926,6 +21093,11 @@ pub enum WaDropdownItemPart {
     SubmenuIcon,
     Submenu,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownItemPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -17940,6 +21112,11 @@ impl WaDropdownItemPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownItemPart {
     /// `host::part(name)`.
     #[must_use]
@@ -17947,6 +21124,12 @@ impl WaDropdownItemPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaDropdownItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDropdownItemState {
@@ -17957,6 +21140,11 @@ pub enum WaDropdownItemState {
     Link,
     SubmenuOpen,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownItemState {
     /// The name as CSS spells it.
     #[must_use]
@@ -17971,6 +21159,11 @@ impl WaDropdownItemState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownItemState {
     /// `host:state(name)`.
     #[must_use]
@@ -17978,6 +21171,12 @@ impl WaDropdownItemState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The dropdown's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -17994,6 +21193,11 @@ pub enum WaDropdownSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18011,6 +21215,12 @@ impl WaDropdownSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The placement of the dropdown menu in reference to the trigger. The menu will shift to a more optimal location if
 /// the preferred placement doesn't have enough room.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -18032,6 +21242,11 @@ pub enum WaDropdownPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18053,6 +21268,11 @@ impl WaDropdownPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Dropdowns display a list of options triggered by a button or other element. They support keyboard
 /// navigation, submenus, and checkable items for building menus and context actions.
 ///
@@ -18138,6 +21358,11 @@ pub struct WaDropdown {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdown {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -18214,6 +21439,11 @@ __sofi_globals!(
     WaDropdown; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-dropdown")?;
@@ -18288,6 +21518,11 @@ impl core::fmt::Display for WaDropdown {
         f.write_str("</wa-dropdown>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdown {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -18308,6 +21543,11 @@ impl WaDropdown {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdown {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -18347,6 +21587,12 @@ impl WaDropdown {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaDropdown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDropdownPart {
@@ -18356,6 +21602,11 @@ pub enum WaDropdownPart {
     Base,
     Menu,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaDropdownPart {
     /// The name as CSS spells it.
@@ -18367,6 +21618,11 @@ impl WaDropdownPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownPart {
     /// `host::part(name)`.
     #[must_use]
@@ -18374,12 +21630,23 @@ impl WaDropdownPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaDropdown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDropdownCssVar {
     ShowDuration,
     HideDuration,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -18390,9 +21657,19 @@ impl WaDropdownCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaDropdown`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaDropdownStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownStyle {
     /// No declarations.
     #[must_use]
@@ -18440,16 +21717,32 @@ impl WaDropdownStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaDropdownStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaDropdownStyle> for Option<String> {
     fn from(style: WaDropdownStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The type of unit to display.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18460,6 +21753,11 @@ pub enum WaFormatBytesUnit {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatBytesUnit {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18471,6 +21769,12 @@ impl WaFormatBytesUnit {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Determines how to display the result, e.g. "100 bytes", "100 b", or "100b".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18482,6 +21786,11 @@ pub enum WaFormatBytesDisplay {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatBytesDisplay {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18494,6 +21803,11 @@ impl WaFormatBytesDisplay {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Formats a number of bytes as a human-readable string with the appropriate unit, such as kB, MB, or GB.
 /// Supports both byte and bit units with configurable locale.
 ///
@@ -18539,6 +21853,11 @@ pub struct WaFormatBytes {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatBytes {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -18595,6 +21914,11 @@ __sofi_globals!(
     WaFormatBytes; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaFormatBytes {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-format-bytes")?;
@@ -18656,6 +21980,11 @@ impl core::fmt::Display for WaFormatBytes {
         f.write_str("</wa-format-bytes>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatBytes {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -18671,6 +22000,12 @@ impl WaFormatBytes {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The format for displaying the weekday.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18682,6 +22017,11 @@ pub enum WaFormatDateWeekday {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatDateWeekday {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18694,6 +22034,12 @@ impl WaFormatDateWeekday {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The format for displaying the era.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18705,6 +22051,11 @@ pub enum WaFormatDateEra {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatDateEra {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18717,6 +22068,12 @@ impl WaFormatDateEra {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The format for displaying the year.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18727,6 +22084,11 @@ pub enum WaFormatDateYear {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatDateYear {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18738,6 +22100,12 @@ impl WaFormatDateYear {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The format for displaying the month.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18751,6 +22119,11 @@ pub enum WaFormatDateMonth {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatDateMonth {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18765,6 +22138,12 @@ impl WaFormatDateMonth {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The format for displaying the day.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18775,6 +22154,11 @@ pub enum WaFormatDateDay {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatDateDay {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18786,6 +22170,12 @@ impl WaFormatDateDay {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The format for displaying the hour.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18796,6 +22186,11 @@ pub enum WaFormatDateHour {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatDateHour {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18807,6 +22202,12 @@ impl WaFormatDateHour {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The format for displaying the minute.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18817,6 +22218,11 @@ pub enum WaFormatDateMinute {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatDateMinute {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18828,6 +22234,12 @@ impl WaFormatDateMinute {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The format for displaying the second.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18838,6 +22250,11 @@ pub enum WaFormatDateSecond {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatDateSecond {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18849,6 +22266,12 @@ impl WaFormatDateSecond {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The format for displaying the time.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18859,6 +22282,11 @@ pub enum WaFormatDateTimeZoneName {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatDateTimeZoneName {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18870,6 +22298,12 @@ impl WaFormatDateTimeZoneName {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The format for displaying the hour.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18881,6 +22315,11 @@ pub enum WaFormatDateHourFormat {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatDateHourFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18893,6 +22332,11 @@ impl WaFormatDateHourFormat {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Formats a date or time for display using the specified locale and options. Powered by the
 /// Intl.DateTimeFormat API for consistent, localized output.
 ///
@@ -18957,6 +22401,11 @@ pub struct WaFormatDate {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatDate {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -19081,6 +22530,11 @@ __sofi_globals!(
     WaFormatDate; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaFormatDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-format-date")?;
@@ -19187,6 +22641,11 @@ impl core::fmt::Display for WaFormatDate {
         f.write_str("</wa-format-date>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatDate {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -19202,6 +22661,12 @@ impl WaFormatDate {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The formatting style to use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -19213,6 +22678,11 @@ pub enum WaFormatNumberType {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatNumberType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -19225,6 +22695,12 @@ impl WaFormatNumberType {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// How to display the currency.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -19237,6 +22713,11 @@ pub enum WaFormatNumberCurrencyDisplay {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatNumberCurrencyDisplay {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -19250,6 +22731,11 @@ impl WaFormatNumberCurrencyDisplay {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Formats a number for display using the specified locale and options, including currency, percent, and unit
 /// styles. Powered by the Intl.NumberFormat API.
 ///
@@ -19313,6 +22799,11 @@ pub struct WaFormatNumber {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatNumber {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -19430,6 +22921,11 @@ __sofi_globals!(
     WaFormatNumber; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaFormatNumber {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-format-number")?;
@@ -19524,6 +23020,11 @@ impl core::fmt::Display for WaFormatNumber {
         f.write_str("</wa-format-number>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatNumber {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -19539,6 +23040,12 @@ impl WaFormatNumber {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The fetch mode to use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -19550,6 +23057,11 @@ pub enum WaIncludeMode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIncludeMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -19562,6 +23074,11 @@ impl WaIncludeMode {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Fetches an external HTML file and embeds its contents inline on the page. Useful for reusing shared markup
 /// like headers, footers, and partials across multiple pages.
 ///
@@ -19620,6 +23137,11 @@ pub struct WaInclude {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInclude {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -19678,6 +23200,11 @@ __sofi_globals!(
     WaInclude; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaInclude {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-include")?;
@@ -19737,6 +23264,11 @@ impl core::fmt::Display for WaInclude {
         f.write_str("</wa-include>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInclude {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -19752,6 +23284,11 @@ impl WaInclude {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Tracks immediate child elements and fires events as they move in and out of view. Useful for lazy loading,
 /// scroll-triggered animations, and viewport-aware interactions.
 ///
@@ -19822,6 +23359,11 @@ pub struct WaIntersectionObserver {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIntersectionObserver {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -19894,6 +23436,11 @@ __sofi_globals!(
     WaIntersectionObserver; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaIntersectionObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-intersection-observer")?;
@@ -19966,6 +23513,11 @@ impl core::fmt::Display for WaIntersectionObserver {
         f.write_str("</wa-intersection-observer>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIntersectionObserver {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -19981,6 +23533,11 @@ impl WaIntersectionObserver {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIntersectionObserver {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -19990,6 +23547,12 @@ impl WaIntersectionObserver {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The known date's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -20006,6 +23569,11 @@ pub enum WaKnownDateSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaKnownDateSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -20023,6 +23591,12 @@ impl WaKnownDateSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The known date's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -20034,6 +23608,11 @@ pub enum WaKnownDateAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaKnownDateAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -20046,6 +23625,11 @@ impl WaKnownDateAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Known dates let users enter dates they already know - birthdays, expirations, document
 /// dates - through three separate day, month, and year fields shown in the locale's natural order.
 ///
@@ -20200,6 +23784,11 @@ pub struct WaKnownDate {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaKnownDate {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -20346,6 +23935,11 @@ __sofi_globals!(
     WaKnownDate; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaKnownDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-known-date")?;
@@ -20471,6 +24065,11 @@ impl core::fmt::Display for WaKnownDate {
         f.write_str("</wa-known-date>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaKnownDate {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -20576,6 +24175,11 @@ impl WaKnownDate {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaKnownDate {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -20667,6 +24271,12 @@ impl WaKnownDate {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaKnownDate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaKnownDatePart {
@@ -20693,6 +24303,11 @@ pub enum WaKnownDatePart {
     FieldLabel,
     FieldInput,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaKnownDatePart {
     /// The name as CSS spells it.
@@ -20718,6 +24333,11 @@ impl WaKnownDatePart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaKnownDatePart {
     /// `host::part(name)`.
     #[must_use]
@@ -20725,12 +24345,23 @@ impl WaKnownDatePart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaKnownDate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaKnownDateState {
     Blank,
     Disabled,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaKnownDateState {
     /// The name as CSS spells it.
     #[must_use]
@@ -20741,6 +24372,11 @@ impl WaKnownDateState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaKnownDateState {
     /// `host:state(name)`.
     #[must_use]
@@ -20748,6 +24384,11 @@ impl WaKnownDateState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Markdown elements render markdown content as HTML directly in the browser, making it easy to display
 /// user-generated content or documentation without a server-side build step.
 ///
@@ -20790,6 +24431,11 @@ pub struct WaMarkdown {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaMarkdown {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -20832,6 +24478,11 @@ __sofi_globals!(
     WaMarkdown; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaMarkdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-markdown")?;
@@ -20883,6 +24534,11 @@ impl core::fmt::Display for WaMarkdown {
         f.write_str("</wa-markdown>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaMarkdown {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -20903,6 +24559,11 @@ impl WaMarkdown {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Mutation observers watch for changes to an element's DOM tree and emit an event when they occur. Provides a
 /// thin, declarative interface to the browser's MutationObserver API.
 ///
@@ -20973,6 +24634,11 @@ pub struct WaMutationObserver {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaMutationObserver {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -21039,6 +24705,11 @@ __sofi_globals!(
     WaMutationObserver; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaMutationObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-mutation-observer")?;
@@ -21105,6 +24776,11 @@ impl core::fmt::Display for WaMutationObserver {
         f.write_str("</wa-mutation-observer>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaMutationObserver {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -21120,6 +24796,11 @@ impl WaMutationObserver {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaMutationObserver {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -21129,6 +24810,12 @@ impl WaMutationObserver {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The input's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -21145,6 +24832,11 @@ pub enum WaNumberInputSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaNumberInputSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -21162,6 +24854,12 @@ impl WaNumberInputSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The input's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -21173,6 +24871,11 @@ pub enum WaNumberInputAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaNumberInputAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -21185,6 +24888,12 @@ impl WaNumberInputAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Specifies the granularity that the value must adhere to, or the special value `any` which means no stepping is
 /// implied, allowing any numeric value.
 #[derive(Debug, Clone, PartialEq)]
@@ -21192,11 +24901,21 @@ pub enum WaNumberInputStep {
     Number(f64),
     Any,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Default for WaNumberInputStep {
     fn default() -> Self {
         Self::Number(0.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for WaNumberInputStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -21206,6 +24925,12 @@ impl core::fmt::Display for WaNumberInputStep {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Used to customize the label or icon of the Enter key on virtual keyboards.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -21221,6 +24946,11 @@ pub enum WaNumberInputEnterkeyhint {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaNumberInputEnterkeyhint {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -21237,6 +24967,12 @@ impl WaNumberInputEnterkeyhint {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
 /// keyboard on supportive devices.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -21248,6 +24984,11 @@ pub enum WaNumberInputInputmode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaNumberInputInputmode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -21259,6 +25000,11 @@ impl WaNumberInputInputmode {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Number inputs let users enter and edit numeric values, with optional stepper buttons for incrementing and
 /// decrementing. Use them for quantities, measurements, and other numeric form fields.
 ///
@@ -21440,6 +25186,11 @@ pub struct WaNumberInput {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaNumberInput {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -21659,6 +25410,11 @@ __sofi_globals!(
     WaNumberInput; text : id, class, style, slot, role; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaNumberInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-number-input")?;
@@ -21829,6 +25585,11 @@ impl core::fmt::Display for WaNumberInput {
         f.write_str("</wa-number-input>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaNumberInput {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -21914,6 +25675,11 @@ impl WaNumberInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaNumberInput {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -22001,6 +25767,12 @@ impl WaNumberInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaNumberInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaNumberInputPart {
@@ -22022,6 +25794,11 @@ pub enum WaNumberInputPart {
     StepperIncrement,
     StepperDecrement,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaNumberInputPart {
     /// The name as CSS spells it.
@@ -22042,6 +25819,11 @@ impl WaNumberInputPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaNumberInputPart {
     /// `host::part(name)`.
     #[must_use]
@@ -22049,12 +25831,23 @@ impl WaNumberInputPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaNumberInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaNumberInputState {
     Blank,
     Focused,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaNumberInputState {
     /// The name as CSS spells it.
     #[must_use]
@@ -22065,6 +25858,11 @@ impl WaNumberInputState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaNumberInputState {
     /// `host:state(name)`.
     #[must_use]
@@ -22072,6 +25870,12 @@ impl WaNumberInputState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The tag's theme variant. Defaults to `neutral` if not within another element with a variant.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -22085,6 +25889,11 @@ pub enum WaTagVariant {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -22099,6 +25908,12 @@ impl WaTagVariant {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The tag's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -22111,6 +25926,11 @@ pub enum WaTagAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -22124,6 +25944,12 @@ impl WaTagAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The tag's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -22140,6 +25966,11 @@ pub enum WaTagSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -22157,6 +25988,11 @@ impl WaTagSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Tags label, categorize, or represent selections with a compact visual marker. Use them for status
 /// indicators, filters, or removable chips.
 ///
@@ -22230,6 +26066,11 @@ pub struct WaTag {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTag {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -22294,6 +26135,11 @@ __sofi_globals!(
     WaTag; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaTag {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tag")?;
@@ -22361,6 +26207,11 @@ impl core::fmt::Display for WaTag {
         f.write_str("</wa-tag>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTag {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -22376,6 +26227,11 @@ impl WaTag {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTag {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -22404,6 +26260,12 @@ impl WaTag {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTag`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTagPart {
@@ -22415,6 +26277,11 @@ pub enum WaTagPart {
     RemoveButton,
     RemoveButtonBase,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTagPart {
     /// The name as CSS spells it.
@@ -22428,6 +26295,11 @@ impl WaTagPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagPart {
     /// `host::part(name)`.
     #[must_use]
@@ -22435,6 +26307,12 @@ impl WaTagPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The select's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -22451,6 +26329,11 @@ pub enum WaSelectSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSelectSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -22468,6 +26351,12 @@ impl WaSelectSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The select's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -22479,6 +26368,11 @@ pub enum WaSelectAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSelectAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -22491,6 +26385,12 @@ impl WaSelectAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The preferred placement of the select's menu. Note that the actual placement may vary as needed to keep the listbox
 /// inside of the viewport.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -22502,6 +26402,11 @@ pub enum WaSelectPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSelectPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -22513,6 +26418,11 @@ impl WaSelectPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Selects let users choose one or more values from a dropdown list of predefined options. Use them in forms
 /// when a fixed set of choices needs to fit in limited space.
 ///
@@ -22711,6 +26621,11 @@ pub struct WaSelect {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSelect {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -22900,6 +26815,11 @@ __sofi_globals!(
     WaSelect; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-select")?;
@@ -23050,6 +26970,11 @@ impl core::fmt::Display for WaSelect {
         f.write_str("</wa-select>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSelect {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -23180,6 +27105,11 @@ impl WaSelect {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSelect {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -23312,6 +27242,12 @@ impl WaSelect {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSelectPart {
@@ -23336,6 +27272,11 @@ pub enum WaSelectPart {
     ClearButton,
     ExpandIcon,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaSelectPart {
     /// The name as CSS spells it.
@@ -23362,6 +27303,11 @@ impl WaSelectPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSelectPart {
     /// `host::part(name)`.
     #[must_use]
@@ -23369,6 +27315,12 @@ impl WaSelectPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSelectCssVar {
@@ -23376,6 +27328,11 @@ pub enum WaSelectCssVar {
     HideDuration,
     TagMaxSize,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSelectCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -23387,11 +27344,22 @@ impl WaSelectCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSelectState {
     Blank,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSelectState {
     /// The name as CSS spells it.
     #[must_use]
@@ -23401,6 +27369,11 @@ impl WaSelectState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSelectState {
     /// `host:state(name)`.
     #[must_use]
@@ -23408,9 +27381,19 @@ impl WaSelectState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaSelect`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaSelectStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSelectStyle {
     /// No declarations.
     #[must_use]
@@ -23484,16 +27467,31 @@ impl WaSelectStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaSelectStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaSelectStyle> for Option<String> {
     fn from(style: WaSelectStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Options represent the individual choices inside a select or similar form control. Each option holds a value
 /// and the label shown to the user.
 ///
@@ -23572,6 +27570,11 @@ pub struct WaOption {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOption {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -23648,6 +27651,11 @@ __sofi_globals!(
     WaOption; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaOption {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-option")?;
@@ -23720,6 +27728,11 @@ impl core::fmt::Display for WaOption {
         f.write_str("</wa-option>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOption {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -23755,6 +27768,11 @@ impl WaOption {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOption {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -23819,6 +27837,12 @@ impl WaOption {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaOption`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaOptionPart {
@@ -23827,6 +27851,11 @@ pub enum WaOptionPart {
     Start,
     End,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOptionPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -23839,6 +27868,11 @@ impl WaOptionPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOptionPart {
     /// `host::part(name)`.
     #[must_use]
@@ -23846,11 +27880,22 @@ impl WaOptionPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaOption`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaOptionCssVar {
     CurrentTextColor,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOptionCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -23860,6 +27905,12 @@ impl WaOptionCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaOption`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaOptionState {
@@ -23868,6 +27919,11 @@ pub enum WaOptionState {
     Disabled,
     Hover,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOptionState {
     /// The name as CSS spells it.
     #[must_use]
@@ -23880,6 +27936,11 @@ impl WaOptionState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOptionState {
     /// `host:state(name)`.
     #[must_use]
@@ -23887,9 +27948,19 @@ impl WaOptionState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaOption`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaOptionStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOptionStyle {
     /// No declarations.
     #[must_use]
@@ -23917,16 +27988,32 @@ impl WaOptionStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaOptionStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaOptionStyle> for Option<String> {
     fn from(style: WaOptionStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Visual appearance of the segments.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -23939,6 +28026,11 @@ pub enum WaOtpInputAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInputAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -23952,6 +28044,12 @@ impl WaOtpInputAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Allowed character class.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -23963,6 +28061,11 @@ pub enum WaOtpInputType {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInputType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -23975,6 +28078,12 @@ impl WaOtpInputType {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Case transformation applied to entered characters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -23986,6 +28095,11 @@ pub enum WaOtpInputCase {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInputCase {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -23998,6 +28112,12 @@ impl WaOtpInputCase {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The size of each segment.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -24014,6 +28134,11 @@ pub enum WaOtpInputSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInputSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -24031,6 +28156,11 @@ impl WaOtpInputSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// OTP inputs collect one-time passcodes, PINs, and other fixed-length codes, one character per segment.
 /// Use them for SMS verification, two-factor authentication, and invite codes.
 ///
@@ -24191,6 +28321,11 @@ pub struct WaOtpInput {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInput {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -24348,6 +28483,11 @@ __sofi_globals!(
     WaOtpInput; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaOtpInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-otp-input")?;
@@ -24481,6 +28621,11 @@ impl core::fmt::Display for WaOtpInput {
         f.write_str("</wa-otp-input>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInput {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -24571,6 +28716,11 @@ impl WaOtpInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInput {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -24657,6 +28807,12 @@ impl WaOtpInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaOtpInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaOtpInputPart {
@@ -24666,6 +28822,11 @@ pub enum WaOtpInputPart {
     Segment,
     SegmentLiteral,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInputPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -24679,6 +28840,11 @@ impl WaOtpInputPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInputPart {
     /// `host::part(name)`.
     #[must_use]
@@ -24686,6 +28852,12 @@ impl WaOtpInputPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaOtpInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaOtpInputCssVar {
@@ -24694,6 +28866,11 @@ pub enum WaOtpInputCssVar {
     SegmentBorderRadius,
     MaskChar,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInputCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -24706,6 +28883,12 @@ impl WaOtpInputCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaOtpInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaOtpInputState {
@@ -24715,6 +28898,11 @@ pub enum WaOtpInputState {
     Readonly,
     UserInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInputState {
     /// The name as CSS spells it.
     #[must_use]
@@ -24728,6 +28916,11 @@ impl WaOtpInputState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInputState {
     /// `host:state(name)`.
     #[must_use]
@@ -24735,9 +28928,19 @@ impl WaOtpInputState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaOtpInput`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaOtpInputStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInputStyle {
     /// No declarations.
     #[must_use]
@@ -24833,16 +29036,32 @@ impl WaOtpInputStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaOtpInputStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaOtpInputStyle> for Option<String> {
     fn from(style: WaOtpInputStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The view is a reflection of the "mobileBreakpoint", when the page is larger than the `mobile-breakpoint` (768px by
 /// default), it is considered to be a "desktop" view. The view is merely a way to distinguish when to show/hide the
 /// navigation. You can use additional media queries to make other adjustments to content as necessary.
@@ -24856,6 +29075,11 @@ pub enum WaPageView {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPageView {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -24867,6 +29091,12 @@ impl WaPageView {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Where to place the navigation when in the mobile viewport.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -24877,6 +29107,11 @@ pub enum WaPageNavigationPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPageNavigationPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -24888,6 +29123,11 @@ impl WaPageNavigationPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Pages scaffold an entire application layout with header, navigation, sidebar, main content, aside, and
 /// footer regions. Use them to structure full pages with minimal markup and responsive behavior built in.
 ///
@@ -25052,6 +29292,11 @@ pub struct WaPage {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPage {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -25252,6 +29497,11 @@ __sofi_globals!(
     WaPage; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaPage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-page")?;
@@ -25396,6 +29646,11 @@ impl core::fmt::Display for WaPage {
         f.write_str("</wa-page>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPage {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -25461,6 +29716,11 @@ impl WaPage {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPage {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -25652,6 +29912,12 @@ impl WaPage {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaPage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPagePart {
@@ -25680,6 +29946,11 @@ pub enum WaPagePart {
     SkipToContent,
     Footer,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaPagePart {
     /// The name as CSS spells it.
@@ -25710,6 +29981,11 @@ impl WaPagePart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPagePart {
     /// `host::part(name)`.
     #[must_use]
@@ -25717,6 +29993,12 @@ impl WaPagePart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaPage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPageCssVar {
@@ -25727,6 +30009,11 @@ pub enum WaPageCssVar {
     HeaderHeight,
     SubheaderHeight,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPageCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -25741,9 +30028,19 @@ impl WaPageCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaPage`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaPageStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPageStyle {
     /// No declarations.
     #[must_use]
@@ -25883,16 +30180,32 @@ impl WaPageStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaPageStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaPageStyle> for Option<String> {
     fn from(style: WaPageStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The pagination's layout. The default `standard` format shows the full page list with ellipses; `compact` collapses
 /// it into a short "1 of 5" label flanked by the previous and next buttons, useful in tight spaces like toolbars and
 /// cards.
@@ -25905,6 +30218,11 @@ pub enum WaPaginationFormat {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPaginationFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -25916,6 +30234,12 @@ impl WaPaginationFormat {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The pagination's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -25927,6 +30251,11 @@ pub enum WaPaginationAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPaginationAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -25939,6 +30268,11 @@ impl WaPaginationAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Pagination splits long lists of content into pages, letting users navigate between them.
 ///
 ///
@@ -26079,6 +30413,11 @@ pub struct WaPagination {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPagination {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -26228,6 +30567,11 @@ __sofi_globals!(
     WaPagination; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaPagination {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-pagination")?;
@@ -26350,6 +30694,11 @@ impl core::fmt::Display for WaPagination {
         f.write_str("</wa-pagination>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPagination {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -26370,6 +30719,11 @@ impl WaPagination {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPagination {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -26453,6 +30807,12 @@ impl WaPagination {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaPagination`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPaginationPart {
@@ -26473,6 +30833,11 @@ pub enum WaPaginationPart {
     Summary,
     Label,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaPaginationPart {
     /// The name as CSS spells it.
@@ -26495,6 +30860,11 @@ impl WaPaginationPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPaginationPart {
     /// `host::part(name)`.
     #[must_use]
@@ -26502,11 +30872,22 @@ impl WaPaginationPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaPagination`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPaginationState {
     Disabled,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPaginationState {
     /// The name as CSS spells it.
     #[must_use]
@@ -26516,6 +30897,11 @@ impl WaPaginationState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPaginationState {
     /// `host:state(name)`.
     #[must_use]
@@ -26523,6 +30909,12 @@ impl WaPaginationState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The preferred placement of the popover. Note that the actual placement may vary as needed to keep the popover
 /// inside of the viewport.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -26544,6 +30936,11 @@ pub enum WaPopoverPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopoverPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -26565,6 +30962,11 @@ impl WaPopoverPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Popovers display contextual content and interactive elements in a floating panel anchored to a trigger. Use
 /// them for rich tooltips, menus, or any content that appears on demand without navigating away.
 ///
@@ -26656,6 +31058,11 @@ pub struct WaPopover {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopover {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -26728,6 +31135,11 @@ __sofi_globals!(
     WaPopover; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaPopover {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-popover")?;
@@ -26800,6 +31212,11 @@ impl core::fmt::Display for WaPopover {
         f.write_str("</wa-popover>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopover {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -26835,6 +31252,11 @@ impl WaPopover {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopover {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -26901,6 +31323,12 @@ impl WaPopover {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaPopover`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPopoverPart {
@@ -26910,6 +31338,11 @@ pub enum WaPopoverPart {
     PopupPopup,
     PopupArrow,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopoverPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -26923,6 +31356,11 @@ impl WaPopoverPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopoverPart {
     /// `host::part(name)`.
     #[must_use]
@@ -26930,6 +31368,12 @@ impl WaPopoverPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaPopover`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPopoverCssVar {
@@ -26938,6 +31382,11 @@ pub enum WaPopoverCssVar {
     ShowDuration,
     HideDuration,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopoverCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -26950,11 +31399,22 @@ impl WaPopoverCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaPopover`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPopoverState {
     Open,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopoverState {
     /// The name as CSS spells it.
     #[must_use]
@@ -26964,6 +31424,11 @@ impl WaPopoverState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopoverState {
     /// `host:state(name)`.
     #[must_use]
@@ -26971,9 +31436,19 @@ impl WaPopoverState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaPopover`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaPopoverStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopoverStyle {
     /// No declarations.
     #[must_use]
@@ -27069,16 +31544,31 @@ impl WaPopoverStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaPopoverStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaPopoverStyle> for Option<String> {
     fn from(style: WaPopoverStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Progress bars show how far along an ongoing operation is as a horizontal fill. Use them for file uploads,
 /// multi-step flows, or any task with measurable progress.
 ///
@@ -27142,6 +31632,11 @@ pub struct WaProgressBar {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaProgressBar {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -27195,6 +31690,11 @@ __sofi_globals!(
     WaProgressBar; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaProgressBar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-progress-bar")?;
@@ -27254,6 +31754,11 @@ impl core::fmt::Display for WaProgressBar {
         f.write_str("</wa-progress-bar>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaProgressBar {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -27269,6 +31774,11 @@ impl WaProgressBar {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaProgressBar {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -27318,6 +31828,12 @@ impl WaProgressBar {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaProgressBar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaProgressBarPart {
@@ -27329,6 +31845,11 @@ pub enum WaProgressBarPart {
     Indicator,
     Label,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaProgressBarPart {
     /// The name as CSS spells it.
@@ -27342,6 +31863,11 @@ impl WaProgressBarPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaProgressBarPart {
     /// `host::part(name)`.
     #[must_use]
@@ -27349,6 +31875,12 @@ impl WaProgressBarPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaProgressBar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaProgressBarCssVar {
@@ -27356,6 +31888,11 @@ pub enum WaProgressBarCssVar {
     TrackColor,
     IndicatorColor,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaProgressBarCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -27367,9 +31904,19 @@ impl WaProgressBarCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaProgressBar`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaProgressBarStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaProgressBarStyle {
     /// No declarations.
     #[must_use]
@@ -27443,16 +31990,31 @@ impl WaProgressBarStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaProgressBarStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaProgressBarStyle> for Option<String> {
     fn from(style: WaProgressBarStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Progress rings show how far along a determinate operation is using a circular indicator. Use them as a
 /// compact alternative to progress bars when horizontal space is limited.
 ///
@@ -27516,6 +32078,11 @@ pub struct WaProgressRing {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaProgressRing {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -27565,6 +32132,11 @@ __sofi_globals!(
     WaProgressRing; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaProgressRing {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-progress-ring")?;
@@ -27621,6 +32193,11 @@ impl core::fmt::Display for WaProgressRing {
         f.write_str("</wa-progress-ring>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaProgressRing {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -27646,6 +32223,11 @@ impl WaProgressRing {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaProgressRing {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -27717,6 +32299,12 @@ impl WaProgressRing {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaProgressRing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaProgressRingPart {
@@ -27729,6 +32317,11 @@ pub enum WaProgressRingPart {
     Track,
     Indicator,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaProgressRingPart {
     /// The name as CSS spells it.
@@ -27743,6 +32336,11 @@ impl WaProgressRingPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaProgressRingPart {
     /// `host::part(name)`.
     #[must_use]
@@ -27750,6 +32348,12 @@ impl WaProgressRingPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaProgressRing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaProgressRingCssVar {
@@ -27760,6 +32364,11 @@ pub enum WaProgressRingCssVar {
     IndicatorColor,
     IndicatorTransitionDuration,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaProgressRingCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -27774,9 +32383,19 @@ impl WaProgressRingCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaProgressRing`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaProgressRingStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaProgressRingStyle {
     /// No declarations.
     #[must_use]
@@ -27907,16 +32526,32 @@ impl WaProgressRingStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaProgressRingStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaProgressRingStyle> for Option<String> {
     fn from(style: WaProgressRingStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The level of error correction to use. [Learn more](https://www.qrcode.com/en/about/error_correction.html)
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -27929,6 +32564,11 @@ pub enum WaQrCodeErrorCorrection {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaQrCodeErrorCorrection {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -27942,6 +32582,11 @@ impl WaQrCodeErrorCorrection {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// QR codes encode a URL or other short text into a scannable image, rendered client-side using the Canvas API.
 /// Use them to share links, contact info, or Wi-Fi credentials that visitors can scan with a phone.
 ///
@@ -28021,6 +32666,11 @@ pub struct WaQrCode {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaQrCode {
     /// An element with no attribute set; equals `Default`.
@@ -28137,6 +32787,11 @@ __sofi_globals!(
     WaQrCode; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl core::fmt::Display for WaQrCode {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -28239,6 +32894,11 @@ impl core::fmt::Display for WaQrCode {
         f.write_str("</wa-qr-code>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaQrCode {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -28259,6 +32919,11 @@ impl WaQrCode {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaQrCode {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -28272,6 +32937,12 @@ impl WaQrCode {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaQrCode`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaQrCodePart {
@@ -28281,6 +32952,11 @@ pub enum WaQrCodePart {
     Base,
     QrCode,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaQrCodePart {
     /// The name as CSS spells it.
@@ -28292,6 +32968,11 @@ impl WaQrCodePart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaQrCodePart {
     /// `host::part(name)`.
     #[must_use]
@@ -28299,6 +32980,12 @@ impl WaQrCodePart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The radio's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -28309,6 +32996,11 @@ pub enum WaRadioAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -28320,6 +33012,12 @@ impl WaRadioAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The radio's size. When used inside a radio group, the size will be determined by the radio group's size, which will
 /// override this attribute.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28337,6 +33035,11 @@ pub enum WaRadioSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -28354,6 +33057,11 @@ impl WaRadioSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Radios represent a single option within a mutually exclusive set. Use them inside a radio group when users
 /// must pick exactly one choice from a small list.
 ///
@@ -28440,6 +33148,11 @@ pub struct WaRadio {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadio {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -28514,6 +33227,11 @@ __sofi_globals!(
     WaRadio; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaRadio {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-radio")?;
@@ -28588,6 +33306,11 @@ impl core::fmt::Display for WaRadio {
         f.write_str("</wa-radio>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadio {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -28678,6 +33401,11 @@ impl WaRadio {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadio {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -28728,6 +33456,12 @@ impl WaRadio {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaRadio`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRadioPart {
@@ -28735,6 +33469,11 @@ pub enum WaRadioPart {
     CheckedIcon,
     Label,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -28746,6 +33485,11 @@ impl WaRadioPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioPart {
     /// `host::part(name)`.
     #[must_use]
@@ -28753,12 +33497,23 @@ impl WaRadioPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaRadio`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRadioCssVar {
     CheckedIconColor,
     CheckedIconScale,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -28769,12 +33524,23 @@ impl WaRadioCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaRadio`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRadioState {
     Checked,
     Disabled,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioState {
     /// The name as CSS spells it.
     #[must_use]
@@ -28785,6 +33551,11 @@ impl WaRadioState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioState {
     /// `host:state(name)`.
     #[must_use]
@@ -28792,9 +33563,19 @@ impl WaRadioState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaRadio`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaRadioStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioStyle {
     /// No declarations.
     #[must_use]
@@ -28842,16 +33623,32 @@ impl WaRadioStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaRadioStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaRadioStyle> for Option<String> {
     fn from(style: WaRadioStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The orientation in which to show radio items.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -28862,6 +33659,11 @@ pub enum WaRadioGroupOrientation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioGroupOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -28873,6 +33675,12 @@ impl WaRadioGroupOrientation {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The radio group's size. When present, this size will be applied to all `<wa-radio>` items inside.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -28889,6 +33697,11 @@ pub enum WaRadioGroupSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioGroupSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -28906,6 +33719,11 @@ impl WaRadioGroupSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Radio groups wrap a set of radios so they function as a single form control with one shared value. They
 /// handle keyboard navigation, labeling, and validation for the group as a whole.
 ///
@@ -29020,6 +33838,11 @@ pub struct WaRadioGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioGroup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -29138,6 +33961,11 @@ __sofi_globals!(
     WaRadioGroup; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaRadioGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-radio-group")?;
@@ -29241,6 +34069,11 @@ impl core::fmt::Display for WaRadioGroup {
         f.write_str("</wa-radio-group>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioGroup {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -29331,6 +34164,11 @@ impl WaRadioGroup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioGroup {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -29367,6 +34205,12 @@ impl WaRadioGroup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaRadioGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRadioGroupPart {
@@ -29375,6 +34219,11 @@ pub enum WaRadioGroupPart {
     FormControlInput,
     Hint,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioGroupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -29387,6 +34236,11 @@ impl WaRadioGroupPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioGroupPart {
     /// `host::part(name)`.
     #[must_use]
@@ -29394,6 +34248,12 @@ impl WaRadioGroupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Selection strategy: `unique` (default), `random`, or `sequence`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -29405,6 +34265,11 @@ pub enum WaRandomContentMode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRandomContentMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -29417,6 +34282,12 @@ impl WaRandomContentMode {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Entrance animation for newly shown children.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -29431,6 +34302,11 @@ pub enum WaRandomContentAnimation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRandomContentAnimation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -29446,6 +34322,11 @@ impl WaRandomContentAnimation {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Selects one or more child elements at random and displays them, hiding the rest.
 ///
 ///
@@ -29520,6 +34401,11 @@ pub struct WaRandomContent {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRandomContent {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -29587,6 +34473,11 @@ __sofi_globals!(
     WaRandomContent; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaRandomContent {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-random-content")?;
@@ -29656,6 +34547,11 @@ impl core::fmt::Display for WaRandomContent {
         f.write_str("</wa-random-content>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRandomContent {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -29671,6 +34567,11 @@ impl WaRandomContent {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRandomContent {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -29701,6 +34602,12 @@ impl WaRandomContent {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaRandomContent`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRandomContentCssVar {
@@ -29708,6 +34615,11 @@ pub enum WaRandomContentCssVar {
     AnimationEasing,
     AnimationTranslate,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRandomContentCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -29719,9 +34631,19 @@ impl WaRandomContentCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaRandomContent`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaRandomContentStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRandomContentStyle {
     /// No declarations.
     #[must_use]
@@ -29789,16 +34711,32 @@ impl WaRandomContentStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaRandomContentStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaRandomContentStyle> for Option<String> {
     fn from(style: WaRandomContentStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The component's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -29815,6 +34753,11 @@ pub enum WaRatingSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRatingSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -29832,6 +34775,11 @@ impl WaRatingSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Ratings display a numeric score as a row of selectable symbols, typically stars. Use them to capture quick
 /// feedback or show an average rating for a product or piece of content.
 ///
@@ -29946,6 +34894,11 @@ pub struct WaRating {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRating {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -30064,6 +35017,11 @@ __sofi_globals!(
     WaRating; text : id, class, style, slot, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaRating {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-rating")?;
@@ -30168,6 +35126,11 @@ impl core::fmt::Display for WaRating {
         f.write_str("</wa-rating>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRating {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -30248,6 +35211,11 @@ impl WaRating {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRating {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -30282,6 +35250,12 @@ impl WaRating {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRatingPart {
@@ -30291,6 +35265,11 @@ pub enum WaRatingPart {
     Base,
     Rating,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaRatingPart {
     /// The name as CSS spells it.
@@ -30302,6 +35281,11 @@ impl WaRatingPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRatingPart {
     /// `host::part(name)`.
     #[must_use]
@@ -30309,6 +35293,12 @@ impl WaRatingPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRatingCssVar {
@@ -30316,6 +35306,11 @@ pub enum WaRatingCssVar {
     SymbolColorActive,
     SymbolSpacing,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRatingCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -30327,9 +35322,19 @@ impl WaRatingCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaRating`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaRatingStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRatingStyle {
     /// No declarations.
     #[must_use]
@@ -30397,16 +35402,32 @@ impl WaRatingStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaRatingStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaRatingStyle> for Option<String> {
     fn from(style: WaRatingStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The formatting style to use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -30418,6 +35439,11 @@ pub enum WaRelativeTimeFormat {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRelativeTimeFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -30430,6 +35456,12 @@ impl WaRelativeTimeFormat {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// When `auto`, values such as "yesterday" and "tomorrow" will be shown when possible. When `always`, values such as
 /// "1 day ago" and "in 1 day" will be shown.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -30441,6 +35473,11 @@ pub enum WaRelativeTimeNumeric {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRelativeTimeNumeric {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -30452,6 +35489,11 @@ impl WaRelativeTimeNumeric {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Relative times display a date as a localized phrase relative to now, such as "3 hours ago" or "in 2 days".
 /// The phrase updates automatically as time passes and respects the user's locale.
 ///
@@ -30505,6 +35547,11 @@ pub struct WaRelativeTime {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRelativeTime {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -30568,6 +35615,11 @@ __sofi_globals!(
     WaRelativeTime; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaRelativeTime {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-relative-time")?;
@@ -30632,6 +35684,11 @@ impl core::fmt::Display for WaRelativeTime {
         f.write_str("</wa-relative-time>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRelativeTime {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -30647,6 +35704,11 @@ impl WaRelativeTime {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Resize observers watch their slotted elements for size changes and emit an event when they occur. Provides a
 /// thin, declarative interface to the browser's ResizeObserver API.
 ///
@@ -30697,6 +35759,11 @@ pub struct WaResizeObserver {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaResizeObserver {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -30736,6 +35803,11 @@ __sofi_globals!(
     WaResizeObserver; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaResizeObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-resize-observer")?;
@@ -30785,6 +35857,11 @@ impl core::fmt::Display for WaResizeObserver {
         f.write_str("</wa-resize-observer>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaResizeObserver {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -30800,6 +35877,11 @@ impl WaResizeObserver {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaResizeObserver {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -30809,6 +35891,12 @@ impl WaResizeObserver {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The scroller's orientation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -30819,6 +35907,11 @@ pub enum WaScrollerOrientation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaScrollerOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -30830,6 +35923,11 @@ impl WaScrollerOrientation {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Scrollers wrap overflowing content in an accessible container with visual cues that help users recognize and
 /// navigate scrollable regions.
 ///
@@ -30891,6 +35989,11 @@ pub struct WaScroller {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaScroller {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -30941,6 +36044,11 @@ __sofi_globals!(
     WaScroller; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaScroller {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-scroller")?;
@@ -30998,6 +36106,11 @@ impl core::fmt::Display for WaScroller {
         f.write_str("</wa-scroller>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaScroller {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -31023,6 +36136,11 @@ impl WaScroller {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaScroller {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -31062,6 +36180,12 @@ impl WaScroller {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaScroller`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaScrollerPart {
@@ -31069,6 +36193,11 @@ pub enum WaScrollerPart {
     StartShadow,
     EndShadow,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaScrollerPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -31080,6 +36209,11 @@ impl WaScrollerPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaScrollerPart {
     /// `host::part(name)`.
     #[must_use]
@@ -31087,12 +36221,23 @@ impl WaScrollerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaScroller`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaScrollerCssVar {
     ShadowColor,
     ShadowSize,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaScrollerCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -31103,9 +36248,19 @@ impl WaScrollerCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaScroller`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaScrollerStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaScrollerStyle {
     /// No declarations.
     #[must_use]
@@ -31157,16 +36312,32 @@ impl WaScrollerStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaScrollerStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaScrollerStyle> for Option<String> {
     fn from(style: WaScrollerStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Determines which effect the skeleton will use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -31178,6 +36349,11 @@ pub enum WaSkeletonEffect {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSkeletonEffect {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -31190,6 +36366,11 @@ impl WaSkeletonEffect {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Skeletons show placeholder shapes where content will appear once it finishes loading, reducing perceived
 /// wait time and preventing layout shift.
 ///
@@ -31237,6 +36418,11 @@ pub struct WaSkeleton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSkeleton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -31279,6 +36465,11 @@ __sofi_globals!(
     WaSkeleton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaSkeleton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-skeleton")?;
@@ -31330,6 +36521,11 @@ impl core::fmt::Display for WaSkeleton {
         f.write_str("</wa-skeleton>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSkeleton {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -31345,6 +36541,11 @@ impl WaSkeleton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSkeleton {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -31369,11 +36570,22 @@ impl WaSkeleton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaSkeleton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSkeletonPart {
     Indicator,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSkeletonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -31383,6 +36595,11 @@ impl WaSkeletonPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSkeletonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -31390,12 +36607,23 @@ impl WaSkeletonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaSkeleton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSkeletonCssVar {
     Color,
     SheenColor,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSkeletonCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -31406,9 +36634,19 @@ impl WaSkeletonCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaSkeleton`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaSkeletonStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSkeletonStyle {
     /// No declarations.
     #[must_use]
@@ -31456,16 +36694,32 @@ impl WaSkeletonStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaSkeletonStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaSkeletonStyle> for Option<String> {
     fn from(style: WaSkeletonStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The orientation of the slider.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -31476,6 +36730,11 @@ pub enum WaSliderOrientation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSliderOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -31487,6 +36746,12 @@ impl WaSliderOrientation {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The slider's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -31503,6 +36768,11 @@ pub enum WaSliderSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSliderSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -31520,6 +36790,12 @@ impl WaSliderSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The placement of the tooltip in reference to the slider's thumb.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -31532,6 +36808,11 @@ pub enum WaSliderTooltipPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSliderTooltipPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -31545,6 +36826,11 @@ impl WaSliderTooltipPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Sliders let users choose a numeric value within a defined range by dragging a thumb along a track.
 ///
 /// <wa-slider>
@@ -31729,6 +37015,11 @@ pub struct WaSlider {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSlider {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -31922,6 +37213,11 @@ __sofi_globals!(
     WaSlider; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaSlider {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-slider")?;
@@ -32078,6 +37374,11 @@ impl core::fmt::Display for WaSlider {
         f.write_str("</wa-slider>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSlider {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -32208,6 +37509,11 @@ impl WaSlider {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSlider {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -32344,6 +37650,12 @@ impl WaSlider {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaSlider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSliderPart {
@@ -32363,6 +37675,11 @@ pub enum WaSliderPart {
     TooltipBody,
     TooltipArrow,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSliderPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -32386,6 +37703,11 @@ impl WaSliderPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSliderPart {
     /// `host::part(name)`.
     #[must_use]
@@ -32393,6 +37715,12 @@ impl WaSliderPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaSlider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSliderCssVar {
@@ -32402,6 +37730,11 @@ pub enum WaSliderCssVar {
     ThumbWidth,
     ThumbHeight,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSliderCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -32415,6 +37748,12 @@ impl WaSliderCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaSlider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSliderState {
@@ -32424,6 +37763,11 @@ pub enum WaSliderState {
     UserValid,
     UserInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSliderState {
     /// The name as CSS spells it.
     #[must_use]
@@ -32437,6 +37781,11 @@ impl WaSliderState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSliderState {
     /// `host:state(name)`.
     #[must_use]
@@ -32444,9 +37793,19 @@ impl WaSliderState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaSlider`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaSliderStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSliderStyle {
     /// No declarations.
     #[must_use]
@@ -32564,16 +37923,32 @@ impl WaSliderStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaSliderStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaSliderStyle> for Option<String> {
     fn from(style: WaSliderStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Sets the split panel's orientation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -32584,6 +37959,11 @@ pub enum WaSplitPanelOrientation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSplitPanelOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -32595,6 +37975,12 @@ impl WaSplitPanelOrientation {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// If no primary panel is designated, both panels will resize proportionally when the host element is resized. If a
 /// primary panel is designated, it will maintain its size and the other panel will grow or shrink as needed when the
 /// host element is resized.
@@ -32607,6 +37993,11 @@ pub enum WaSplitPanelPrimary {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSplitPanelPrimary {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -32618,6 +38009,11 @@ impl WaSplitPanelPrimary {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Split panels display two adjacent panels separated by a draggable divider, letting users resize each side to
 /// suit their workflow.
 ///
@@ -32716,6 +38112,11 @@ pub struct WaSplitPanel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSplitPanel {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -32818,6 +38219,11 @@ __sofi_globals!(
     WaSplitPanel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaSplitPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-split-panel")?;
@@ -32908,6 +38314,11 @@ impl core::fmt::Display for WaSplitPanel {
         f.write_str("</wa-split-panel>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSplitPanel {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -32928,6 +38339,11 @@ impl WaSplitPanel {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSplitPanel {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -32991,6 +38407,12 @@ impl WaSplitPanel {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSplitPanelPart {
@@ -32999,6 +38421,11 @@ pub enum WaSplitPanelPart {
     Panel,
     Divider,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSplitPanelPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -33011,6 +38438,11 @@ impl WaSplitPanelPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSplitPanelPart {
     /// `host::part(name)`.
     #[must_use]
@@ -33018,6 +38450,12 @@ impl WaSplitPanelPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSplitPanelCssVar {
@@ -33026,6 +38464,11 @@ pub enum WaSplitPanelCssVar {
     Min,
     Max,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSplitPanelCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -33038,9 +38481,19 @@ impl WaSplitPanelCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaSplitPanel`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaSplitPanelStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSplitPanelStyle {
     /// No declarations.
     #[must_use]
@@ -33136,16 +38589,32 @@ impl WaSplitPanelStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaSplitPanelStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaSplitPanelStyle> for Option<String> {
     fn from(style: WaSplitPanelStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The stepper's layout direction. `auto` lays steps out in a row and stacks them when the stepper is too narrow to
 /// give each step about 6em of width, so labels stay legible on small screens; use it for anything shown on a
 /// phone. It relies on measuring the stepper, so a server-rendered `auto` stepper starts as a row and stacks once
@@ -33160,6 +38629,11 @@ pub enum WaStepperOrientation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepperOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -33172,6 +38646,11 @@ impl WaStepperOrientation {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Steppers visually guide users through a process step by step, breaking content into clear, logical
 /// stages. Use them for checkout flows, multi-step setup, onboarding, or just to show the status of a process.
 ///
@@ -33265,6 +38744,11 @@ pub struct WaStepper {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepper {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -33336,6 +38820,11 @@ __sofi_globals!(
     WaStepper; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaStepper {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-stepper")?;
@@ -33403,6 +38892,11 @@ impl core::fmt::Display for WaStepper {
         f.write_str("</wa-stepper>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepper {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -33428,6 +38922,11 @@ impl WaStepper {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepper {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -33506,6 +39005,12 @@ impl WaStepper {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaStepper`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaStepperPart {
@@ -33513,6 +39018,11 @@ pub enum WaStepperPart {
     Summary,
     Steps,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepperPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -33524,6 +39034,11 @@ impl WaStepperPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepperPart {
     /// `host::part(name)`.
     #[must_use]
@@ -33531,6 +39046,12 @@ impl WaStepperPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaStepper`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaStepperCssVar {
@@ -33541,6 +39062,11 @@ pub enum WaStepperCssVar {
     ConnectorWidth,
     ConnectorGap,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepperCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -33555,6 +39081,12 @@ impl WaStepperCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaStepper`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaStepperState {
@@ -33562,6 +39094,11 @@ pub enum WaStepperState {
     Loading,
     Stacked,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepperState {
     /// The name as CSS spells it.
     #[must_use]
@@ -33573,6 +39110,11 @@ impl WaStepperState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepperState {
     /// `host:state(name)`.
     #[must_use]
@@ -33580,9 +39122,19 @@ impl WaStepperState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaStepper`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaStepperStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepperStyle {
     /// No declarations.
     #[must_use]
@@ -33720,16 +39272,32 @@ impl WaStepperStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaStepperStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaStepperStyle> for Option<String> {
     fn from(style: WaStepperStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The switch's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -33746,6 +39314,11 @@ pub enum WaSwitchSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSwitchSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -33763,6 +39336,11 @@ impl WaSwitchSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Switches toggle a single setting on or off and apply the change immediately, without requiring a form
 /// submission.
 ///
@@ -33878,6 +39456,11 @@ pub struct WaSwitch {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSwitch {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -33978,6 +39561,11 @@ __sofi_globals!(
     WaSwitch; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaSwitch {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-switch")?;
@@ -34070,6 +39658,11 @@ impl core::fmt::Display for WaSwitch {
         f.write_str("</wa-switch>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSwitch {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -34160,6 +39753,11 @@ impl WaSwitch {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSwitch {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -34221,6 +39819,12 @@ impl WaSwitch {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSwitchPart {
@@ -34234,6 +39838,11 @@ pub enum WaSwitchPart {
     Label,
     Hint,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaSwitchPart {
     /// The name as CSS spells it.
@@ -34249,6 +39858,11 @@ impl WaSwitchPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSwitchPart {
     /// `host::part(name)`.
     #[must_use]
@@ -34256,6 +39870,12 @@ impl WaSwitchPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSwitchCssVar {
@@ -34263,6 +39883,11 @@ pub enum WaSwitchCssVar {
     Height,
     ThumbSize,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSwitchCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -34274,9 +39899,19 @@ impl WaSwitchCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaSwitch`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaSwitchStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSwitchStyle {
     /// No declarations.
     #[must_use]
@@ -34344,16 +39979,31 @@ impl WaSwitchStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaSwitchStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaSwitchStyle> for Option<String> {
     fn from(style: WaSwitchStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Tab panels hold the content shown for a single tab inside a tab group.
 ///
 ///
@@ -34411,6 +40061,11 @@ pub struct WaTabPanel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabPanel {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -34463,6 +40118,11 @@ __sofi_globals!(
     WaTabPanel; text : id, class, style, slot, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaTabPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tab-panel")?;
@@ -34521,6 +40181,11 @@ impl core::fmt::Display for WaTabPanel {
         f.write_str("</wa-tab-panel>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabPanel {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -34536,6 +40201,11 @@ impl WaTabPanel {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabPanel {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -34561,6 +40231,12 @@ impl WaTabPanel {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTabPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTabPanelPart {
@@ -34569,6 +40245,11 @@ pub enum WaTabPanelPart {
     )]
     Base,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTabPanelPart {
     /// The name as CSS spells it.
@@ -34579,6 +40260,11 @@ impl WaTabPanelPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabPanelPart {
     /// `host::part(name)`.
     #[must_use]
@@ -34586,11 +40272,22 @@ impl WaTabPanelPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTabPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTabPanelCssVar {
     Padding,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabPanelCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -34600,9 +40297,19 @@ impl WaTabPanelCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaTabPanel`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaTabPanelStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabPanelStyle {
     /// No declarations.
     #[must_use]
@@ -34630,16 +40337,31 @@ impl WaTabPanelStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaTabPanelStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaTabPanelStyle> for Option<String> {
     fn from(style: WaTabPanelStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Tabs label and activate an individual panel inside a tab group.
 ///
 ///
@@ -34695,6 +40417,11 @@ pub struct WaTab {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTab {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -34747,6 +40474,11 @@ __sofi_globals!(
     WaTab; text : id, class, style, slot, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaTab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tab")?;
@@ -34805,6 +40537,11 @@ impl core::fmt::Display for WaTab {
         f.write_str("</wa-tab>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTab {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -34825,6 +40562,11 @@ impl WaTab {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTab {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -34845,6 +40587,12 @@ impl WaTab {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTab`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTabPart {
@@ -34854,6 +40602,11 @@ pub enum WaTabPart {
     Base,
     Tab,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTabPart {
     /// The name as CSS spells it.
@@ -34865,6 +40618,11 @@ impl WaTabPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabPart {
     /// `host::part(name)`.
     #[must_use]
@@ -34872,6 +40630,12 @@ impl WaTabPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The placement of the tabs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -34884,6 +40648,11 @@ pub enum WaTabGroupPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabGroupPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -34897,6 +40666,12 @@ impl WaTabGroupPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// When set to auto, navigating tabs with the arrow keys will instantly show the corresponding tab panel. When set to
 /// manual, the tab will receive focus but will not show until the user presses spacebar or enter.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -34908,6 +40683,11 @@ pub enum WaTabGroupActivation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabGroupActivation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -34919,6 +40699,11 @@ impl WaTabGroupActivation {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Tab groups organize related content into a single container that displays one panel at a time, with tabs for
 /// switching between them.
 ///
@@ -35006,6 +40791,11 @@ pub struct WaTabGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabGroup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -35078,6 +40868,11 @@ __sofi_globals!(
     WaTabGroup; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaTabGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tab-group")?;
@@ -35147,6 +40942,11 @@ impl core::fmt::Display for WaTabGroup {
         f.write_str("</wa-tab-group>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabGroup {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -35177,6 +40977,11 @@ impl WaTabGroup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabGroup {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -35250,6 +41055,12 @@ impl WaTabGroup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTabGroupPart {
@@ -35266,6 +41077,11 @@ pub enum WaTabGroupPart {
     ScrollButtonEnd,
     ScrollButtonBase,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTabGroupPart {
     /// The name as CSS spells it.
@@ -35284,6 +41100,11 @@ impl WaTabGroupPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabGroupPart {
     /// `host::part(name)`.
     #[must_use]
@@ -35291,6 +41112,12 @@ impl WaTabGroupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTabGroupCssVar {
@@ -35298,6 +41125,11 @@ pub enum WaTabGroupCssVar {
     TrackColor,
     TrackWidth,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabGroupCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -35309,9 +41141,19 @@ impl WaTabGroupCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaTabGroup`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaTabGroupStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabGroupStyle {
     /// No declarations.
     #[must_use]
@@ -35379,16 +41221,32 @@ impl WaTabGroupStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaTabGroupStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaTabGroupStyle> for Option<String> {
     fn from(style: WaTabGroupStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The tag input's size. Also applied to each tag.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -35405,6 +41263,11 @@ pub enum WaTagInputSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInputSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -35422,6 +41285,12 @@ impl WaTagInputSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The tag input's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -35433,6 +41302,11 @@ pub enum WaTagInputAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInputAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -35445,6 +41319,12 @@ impl WaTagInputAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Controls whether and how text input is automatically capitalized as it is entered by the user.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -35459,6 +41339,11 @@ pub enum WaTagInputAutocapitalize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInputAutocapitalize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -35474,6 +41359,12 @@ impl WaTagInputAutocapitalize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Used to customize the label or icon of the Enter key on virtual keyboards.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -35489,6 +41380,11 @@ pub enum WaTagInputEnterkeyhint {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInputEnterkeyhint {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -35505,6 +41401,12 @@ impl WaTagInputEnterkeyhint {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
 /// keyboard on supportive devices.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -35522,6 +41424,11 @@ pub enum WaTagInputInputmode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInputInputmode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -35539,6 +41446,11 @@ impl WaTagInputInputmode {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Tag inputs collect a list of short values, such as keywords, email addresses, or labels, as removable tags.
 /// Users add a tag by typing and pressing Enter or a delimiter, and each tag is submitted as its own form value.
 ///
@@ -35726,6 +41638,11 @@ pub struct WaTagInput {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInput {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -35950,6 +41867,11 @@ __sofi_globals!(
     WaTagInput; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaTagInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tag-input")?;
@@ -36122,6 +42044,11 @@ impl core::fmt::Display for WaTagInput {
         f.write_str("</wa-tag-input>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInput {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -36212,6 +42139,11 @@ impl WaTagInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInput {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -36299,6 +42231,12 @@ impl WaTagInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTagInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTagInputPart {
@@ -36315,6 +42253,11 @@ pub enum WaTagInputPart {
     End,
     Hint,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInputPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -36335,6 +42278,11 @@ impl WaTagInputPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInputPart {
     /// `host::part(name)`.
     #[must_use]
@@ -36342,12 +42290,23 @@ impl WaTagInputPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTagInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTagInputState {
     Blank,
     Readonly,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInputState {
     /// The name as CSS spells it.
     #[must_use]
@@ -36358,6 +42317,11 @@ impl WaTagInputState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInputState {
     /// `host:state(name)`.
     #[must_use]
@@ -36365,6 +42329,12 @@ impl WaTagInputState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The textarea's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -36381,6 +42351,11 @@ pub enum WaTextareaSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextareaSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -36398,6 +42373,12 @@ impl WaTextareaSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The textarea's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -36409,6 +42390,11 @@ pub enum WaTextareaAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextareaAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -36421,6 +42407,12 @@ impl WaTextareaAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Controls how the textarea can be resized.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -36434,6 +42426,11 @@ pub enum WaTextareaResize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextareaResize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -36448,6 +42445,12 @@ impl WaTextareaResize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Controls whether and how text input is automatically capitalized as it is entered by the user.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -36462,6 +42465,11 @@ pub enum WaTextareaAutocapitalize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextareaAutocapitalize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -36477,6 +42485,12 @@ impl WaTextareaAutocapitalize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Used to customize the label or icon of the Enter key on virtual keyboards.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -36492,6 +42506,11 @@ pub enum WaTextareaEnterkeyhint {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextareaEnterkeyhint {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -36508,6 +42527,12 @@ impl WaTextareaEnterkeyhint {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
 /// keyboard on supportive devices.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -36525,6 +42550,11 @@ pub enum WaTextareaInputmode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextareaInputmode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -36542,6 +42572,11 @@ impl WaTextareaInputmode {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Textareas collect multi-line text input from the user, with optional resizing and character counting.
 ///
 ///
@@ -36710,6 +42745,11 @@ pub struct WaTextarea {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextarea {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -36915,6 +42955,11 @@ __sofi_globals!(
     WaTextarea; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaTextarea {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-textarea")?;
@@ -37078,6 +43123,11 @@ impl core::fmt::Display for WaTextarea {
         f.write_str("</wa-textarea>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextarea {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -37173,6 +43223,11 @@ impl WaTextarea {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextarea {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -37228,6 +43283,12 @@ impl WaTextarea {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTextarea`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTextareaPart {
@@ -37246,6 +43307,11 @@ pub enum WaTextareaPart {
     TextareaAdjuster,
     Count,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTextareaPart {
     /// The name as CSS spells it.
@@ -37263,6 +43329,11 @@ impl WaTextareaPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextareaPart {
     /// `host::part(name)`.
     #[must_use]
@@ -37270,11 +43341,22 @@ impl WaTextareaPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTextarea`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTextareaState {
     Blank,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextareaState {
     /// The name as CSS spells it.
     #[must_use]
@@ -37284,6 +43366,11 @@ impl WaTextareaState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextareaState {
     /// `host:state(name)`.
     #[must_use]
@@ -37291,6 +43378,12 @@ impl WaTextareaState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The time picker's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -37307,6 +43400,11 @@ pub enum WaTimeInputSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInputSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -37324,6 +43422,12 @@ impl WaTimeInputSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The time picker's visual appearance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -37335,6 +43439,11 @@ pub enum WaTimeInputAppearance {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInputAppearance {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -37347,6 +43456,12 @@ impl WaTimeInputAppearance {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The granularity, in seconds, matching HTML `<input type="time">`. Default `60` hides the seconds segment.
 /// Values below 60 reveal the seconds segment. `'any'` disables `stepMismatch` enforcement.
 #[derive(Debug, Clone, PartialEq)]
@@ -37354,11 +43469,21 @@ pub enum WaTimeInputStep {
     Number(f64),
     Any,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Default for WaTimeInputStep {
     fn default() -> Self {
         Self::Number(0.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for WaTimeInputStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -37368,6 +43493,12 @@ impl core::fmt::Display for WaTimeInputStep {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Whether the UI uses a 12-hour or 24-hour clock. `auto` follows the resolved locale.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -37379,6 +43510,11 @@ pub enum WaTimeInputHourFormat {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInputHourFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -37391,6 +43527,12 @@ impl WaTimeInputHourFormat {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Preferred popup placement.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -37405,6 +43547,11 @@ pub enum WaTimeInputPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInputPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -37420,6 +43567,11 @@ impl WaTimeInputPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Time pickers let users enter a time through a segmented field or select one visually from a popup column
 /// picker. They support 12- and 24-hour formats, optional seconds, and locale-aware segment order.
 ///
@@ -37640,6 +43792,11 @@ pub struct WaTimeInput {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInput {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -37859,6 +44016,11 @@ __sofi_globals!(
     WaTimeInput; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaTimeInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-time-input")?;
@@ -38033,6 +44195,11 @@ impl core::fmt::Display for WaTimeInput {
         f.write_str("</wa-time-input>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInput {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -38138,6 +44305,11 @@ impl WaTimeInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInput {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -38304,6 +44476,12 @@ impl WaTimeInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTimeInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTimeInputPart {
@@ -38336,6 +44514,11 @@ pub enum WaTimeInputPart {
     ColumnItemSelected,
     NowButton,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTimeInputPart {
     /// The name as CSS spells it.
@@ -38367,6 +44550,11 @@ impl WaTimeInputPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInputPart {
     /// `host::part(name)`.
     #[must_use]
@@ -38374,6 +44562,12 @@ impl WaTimeInputPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTimeInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTimeInputCssVar {
@@ -38382,6 +44576,11 @@ pub enum WaTimeInputCssVar {
     ColumnItemHeight,
     ColumnWidth,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInputCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -38394,6 +44593,12 @@ impl WaTimeInputCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTimeInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTimeInputState {
@@ -38401,6 +44606,11 @@ pub enum WaTimeInputState {
     Open,
     Disabled,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInputState {
     /// The name as CSS spells it.
     #[must_use]
@@ -38412,6 +44622,11 @@ impl WaTimeInputState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInputState {
     /// `host:state(name)`.
     #[must_use]
@@ -38419,9 +44634,19 @@ impl WaTimeInputState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaTimeInput`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaTimeInputStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInputStyle {
     /// No declarations.
     #[must_use]
@@ -38517,16 +44742,32 @@ impl WaTimeInputStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaTimeInputStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaTimeInputStyle> for Option<String> {
     fn from(style: WaTimeInputStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The toast item's variant.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -38540,6 +44781,11 @@ pub enum WaToastItemVariant {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastItemVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -38554,6 +44800,12 @@ impl WaToastItemVariant {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The toast item's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -38570,6 +44822,11 @@ pub enum WaToastItemSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastItemSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -38587,6 +44844,11 @@ impl WaToastItemSize {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Toast items are individual notifications displayed within a toast container.
 ///
 ///
@@ -38680,6 +44942,11 @@ pub struct WaToastItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastItem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -38750,6 +45017,11 @@ __sofi_globals!(
     WaToastItem; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaToastItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-toast-item")?;
@@ -38819,6 +45091,11 @@ impl core::fmt::Display for WaToastItem {
         f.write_str("</wa-toast-item>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastItem {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -38839,6 +45116,11 @@ impl WaToastItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastItem {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -38930,6 +45212,12 @@ impl WaToastItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaToastItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaToastItemPart {
@@ -38946,6 +45234,11 @@ pub enum WaToastItemPart {
     CloseIcon,
     CloseIconSvg,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastItemPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -38966,6 +45259,11 @@ impl WaToastItemPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastItemPart {
     /// `host::part(name)`.
     #[must_use]
@@ -38973,6 +45271,12 @@ impl WaToastItemPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaToastItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaToastItemCssVar {
@@ -38981,6 +45285,11 @@ pub enum WaToastItemCssVar {
     ShowDuration,
     HideDuration,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastItemCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -38993,9 +45302,19 @@ impl WaToastItemCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaToastItem`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaToastItemStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastItemStyle {
     /// No declarations.
     #[must_use]
@@ -39087,16 +45406,32 @@ impl WaToastItemStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaToastItemStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaToastItemStyle> for Option<String> {
     fn from(style: WaToastItemStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The placement of the toast stack on the screen.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -39111,6 +45446,11 @@ pub enum WaToastPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -39126,6 +45466,11 @@ impl WaToastPlacement {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Toasts display brief, non-blocking notifications that appear temporarily above the page content.
 ///
 ///
@@ -39180,6 +45525,11 @@ pub struct WaToast {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToast {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -39222,6 +45572,11 @@ __sofi_globals!(
     WaToast; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaToast {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-toast")?;
@@ -39273,6 +45628,11 @@ impl core::fmt::Display for WaToast {
         f.write_str("</wa-toast>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToast {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -39293,6 +45653,11 @@ impl WaToast {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToast {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -39331,11 +45696,22 @@ impl WaToast {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaToast`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaToastPart {
     Stack,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -39345,6 +45721,11 @@ impl WaToastPart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastPart {
     /// `host::part(name)`.
     #[must_use]
@@ -39352,12 +45733,23 @@ impl WaToastPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaToast`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaToastCssVar {
     Gap,
     Width,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -39368,11 +45760,22 @@ impl WaToastCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaToast`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaToastState {
     Visible,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastState {
     /// The name as CSS spells it.
     #[must_use]
@@ -39382,6 +45785,11 @@ impl WaToastState {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastState {
     /// `host:state(name)`.
     #[must_use]
@@ -39389,9 +45797,19 @@ impl WaToastState {
         format!("{host}:state({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaToast`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaToastStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastStyle {
     /// No declarations.
     #[must_use]
@@ -39443,16 +45861,32 @@ impl WaToastStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaToastStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaToastStyle> for Option<String> {
     fn from(style: WaToastStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// The selection behavior of the tree. Single selection allows only one node to be selected at a time. Multiple
 /// displays checkboxes and allows more than one node to be selected. Leaf allows only leaf nodes to be selected.
 /// Leaf-multiple allows multiple leaf nodes to be selected while parent nodes only expand and collapse.
@@ -39467,6 +45901,11 @@ pub enum WaTreeSelection {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeSelection {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -39480,6 +45919,11 @@ impl WaTreeSelection {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Trees allow you to display a hierarchical list of selectable tree items. Items with children can be expanded
 /// and collapsed as desired by the user.
 ///
@@ -39556,6 +46000,11 @@ pub struct WaTree {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTree {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -39628,6 +46077,11 @@ __sofi_globals!(
     WaTree; text : id, class, style, slot, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaTree {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tree")?;
@@ -39698,6 +46152,11 @@ impl core::fmt::Display for WaTree {
         f.write_str("</wa-tree>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTree {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -39728,6 +46187,11 @@ impl WaTree {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTree {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -39789,6 +46253,12 @@ impl WaTree {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTreePart {
@@ -39798,6 +46268,11 @@ pub enum WaTreePart {
     Base,
     Tree,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 #[expect(deprecated, reason = "the manifest deprecates it")]
 impl WaTreePart {
     /// The name as CSS spells it.
@@ -39809,6 +46284,11 @@ impl WaTreePart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreePart {
     /// `host::part(name)`.
     #[must_use]
@@ -39816,6 +46296,12 @@ impl WaTreePart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTreeCssVar {
@@ -39825,6 +46311,11 @@ pub enum WaTreeCssVar {
     IndentGuideStyle,
     IndentGuideWidth,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -39838,9 +46329,19 @@ impl WaTreeCssVar {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// CSS custom properties of [`WaTree`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WaTreeStyle(String);
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeStyle {
     /// No declarations.
     #[must_use]
@@ -39958,16 +46459,32 @@ impl WaTreeStyle {
         self
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl ::core::fmt::Display for WaTreeStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl From<WaTreeStyle> for Option<String> {
     fn from(style: WaTreeStyle) -> Self {
         Some(style.0)
     }
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Controls iframe loading behavior.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -39978,6 +46495,11 @@ pub enum WaZoomableFrameLoading {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaZoomableFrameLoading {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -39989,6 +46511,11 @@ impl WaZoomableFrameLoading {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Zoomable frames embed iframe content with built-in controls for zooming, panning, and managing interaction.
 ///
 ///
@@ -40097,6 +46624,11 @@ pub struct WaZoomableFrame {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaZoomableFrame {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -40234,6 +46766,11 @@ __sofi_globals!(
     WaZoomableFrame; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl core::fmt::Display for WaZoomableFrame {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-zoomable-frame")?;
@@ -40348,6 +46885,11 @@ impl core::fmt::Display for WaZoomableFrame {
         f.write_str("</wa-zoomable-frame>")
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaZoomableFrame {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -40378,6 +46920,11 @@ impl WaZoomableFrame {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaZoomableFrame {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -40410,6 +46957,12 @@ impl WaZoomableFrame {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Names of [`WaZoomableFrame`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaZoomableFramePart {
@@ -40418,6 +46971,11 @@ pub enum WaZoomableFramePart {
     ZoomInButton,
     ZoomOutButton,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaZoomableFramePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -40430,6 +46988,11 @@ impl WaZoomableFramePart {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaZoomableFramePart {
     /// `host::part(name)`.
     #[must_use]
@@ -40437,6 +47000,11 @@ impl WaZoomableFramePart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIcon {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -40452,12 +47020,23 @@ impl WaIcon {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaIcon`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaIconEvent {
     WaLoad,
     WaError,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIconEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -40468,6 +47047,11 @@ impl WaIconEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckbox {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -40498,6 +47082,12 @@ impl WaCheckbox {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaCheckbox`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCheckboxEvent {
@@ -40507,6 +47097,11 @@ pub enum WaCheckboxEvent {
     Input,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -40520,6 +47115,11 @@ impl WaCheckboxEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeItem {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -40555,6 +47155,12 @@ impl WaTreeItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaTreeItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTreeItemEvent {
@@ -40565,6 +47171,11 @@ pub enum WaTreeItemEvent {
     WaLazyChange,
     WaLazyLoad,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeItemEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -40579,6 +47190,11 @@ impl WaTreeItemEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordion {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -40604,6 +47220,12 @@ impl WaAccordion {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaAccordion`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAccordionEvent {
@@ -40612,6 +47234,11 @@ pub enum WaAccordionEvent {
     WaCollapse,
     WaAfterCollapse,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordionEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -40624,6 +47251,11 @@ impl WaAccordionEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimatedImage {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -40639,12 +47271,23 @@ impl WaAnimatedImage {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAnimatedImageEvent {
     WaLoad,
     WaError,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimatedImageEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -40655,6 +47298,11 @@ impl WaAnimatedImageEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimation {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -40675,6 +47323,12 @@ impl WaAnimation {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaAnimation`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAnimationEvent {
@@ -40682,6 +47336,11 @@ pub enum WaAnimationEvent {
     WaFinish,
     WaStart,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimationEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -40693,6 +47352,11 @@ impl WaAnimationEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAvatar {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -40703,11 +47367,22 @@ impl WaAvatar {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAvatarEvent {
     WaError,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAvatarEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -40717,6 +47392,11 @@ impl WaAvatarEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -40737,6 +47417,12 @@ impl WaButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaButtonEvent {
@@ -40744,6 +47430,11 @@ pub enum WaButtonEvent {
     Focus,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -40755,6 +47446,11 @@ impl WaButtonEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarousel {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -40765,11 +47461,22 @@ impl WaCarousel {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCarouselEvent {
     WaSlideChange,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarouselEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -40779,6 +47486,11 @@ impl WaCarouselEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInput {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -40814,6 +47526,12 @@ impl WaInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaInputEvent {
@@ -40824,6 +47542,11 @@ pub enum WaInputEvent {
     WaClear,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInputEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -40838,6 +47561,11 @@ impl WaInputEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopup {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -40848,11 +47576,22 @@ impl WaPopup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPopupEvent {
     WaReposition,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopupEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -40862,6 +47601,11 @@ impl WaPopupEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaColorPicker {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -40912,6 +47656,12 @@ impl WaColorPicker {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaColorPickerEvent {
@@ -40925,6 +47675,11 @@ pub enum WaColorPickerEvent {
     Focus,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaColorPickerEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -40942,6 +47697,11 @@ impl WaColorPickerEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaComparison {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -40952,11 +47712,22 @@ impl WaComparison {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaComparison`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaComparisonEvent {
     Change,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaComparisonEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -40966,6 +47737,11 @@ impl WaComparisonEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTooltip {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -40991,6 +47767,12 @@ impl WaTooltip {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTooltipEvent {
@@ -40999,6 +47781,11 @@ pub enum WaTooltipEvent {
     WaHide,
     WaAfterHide,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTooltipEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41011,6 +47798,11 @@ impl WaTooltipEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCopyButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41026,12 +47818,23 @@ impl WaCopyButton {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaCopyButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCopyButtonEvent {
     WaCopy,
     WaError,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCopyButtonEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41042,6 +47845,11 @@ impl WaCopyButtonEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDetails {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41067,6 +47875,12 @@ impl WaDetails {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaDetails`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDetailsEvent {
@@ -41075,6 +47889,11 @@ pub enum WaDetailsEvent {
     WaHide,
     WaAfterHide,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDetailsEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41087,6 +47906,11 @@ impl WaDetailsEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDialog {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41112,6 +47936,12 @@ impl WaDialog {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDialogEvent {
@@ -41120,6 +47950,11 @@ pub enum WaDialogEvent {
     WaHide,
     WaAfterHide,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDialogEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41132,6 +47967,11 @@ impl WaDialogEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDrawer {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41157,6 +47997,12 @@ impl WaDrawer {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDrawerEvent {
@@ -41165,6 +48011,11 @@ pub enum WaDrawerEvent {
     WaHide,
     WaAfterHide,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDrawerEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41177,6 +48028,11 @@ impl WaDrawerEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownItem {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41192,12 +48048,23 @@ impl WaDropdownItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaDropdownItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDropdownItemEvent {
     Blur,
     Focus,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownItemEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41208,6 +48075,11 @@ impl WaDropdownItemEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdown {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41238,6 +48110,12 @@ impl WaDropdown {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaDropdown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDropdownEvent {
@@ -41247,6 +48125,11 @@ pub enum WaDropdownEvent {
     WaAfterHide,
     WaSelect,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41260,6 +48143,11 @@ impl WaDropdownEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInclude {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41275,6 +48163,12 @@ impl WaInclude {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaInclude`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaIncludeEvent {
@@ -41282,6 +48176,11 @@ pub enum WaIncludeEvent {
     /// Detail: [`WaIncludeWaIncludeErrorDetail`].
     WaIncludeError,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIncludeEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41292,6 +48191,11 @@ impl WaIncludeEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIntersectionObserver {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41302,11 +48206,22 @@ impl WaIntersectionObserver {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaIntersectionObserver`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaIntersectionObserverEvent {
     WaIntersect,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIntersectionObserverEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41316,6 +48231,11 @@ impl WaIntersectionObserverEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaKnownDate {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41346,6 +48266,12 @@ impl WaKnownDate {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaKnownDate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaKnownDateEvent {
@@ -41355,6 +48281,11 @@ pub enum WaKnownDateEvent {
     Focus,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaKnownDateEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41368,6 +48299,11 @@ impl WaKnownDateEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaMutationObserver {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41378,11 +48314,22 @@ impl WaMutationObserver {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaMutationObserver`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaMutationObserverEvent {
     WaMutation,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaMutationObserverEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41392,6 +48339,11 @@ impl WaMutationObserverEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaNumberInput {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41427,6 +48379,12 @@ impl WaNumberInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaNumberInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaNumberInputEvent {
@@ -41437,6 +48395,11 @@ pub enum WaNumberInputEvent {
     Beforeinput,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaNumberInputEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41451,6 +48414,11 @@ impl WaNumberInputEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTag {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41461,11 +48429,22 @@ impl WaTag {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaTag`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTagEvent {
     WaRemove,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41475,6 +48454,11 @@ impl WaTagEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSelect {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41530,6 +48514,12 @@ impl WaSelect {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSelectEvent {
@@ -41544,6 +48534,11 @@ pub enum WaSelectEvent {
     WaAfterHide,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSelectEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41562,6 +48557,11 @@ impl WaSelectEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInput {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41602,6 +48602,12 @@ impl WaOtpInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaOtpInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaOtpInputEvent {
@@ -41613,6 +48619,11 @@ pub enum WaOtpInputEvent {
     WaClear,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInputEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41628,6 +48639,11 @@ impl WaOtpInputEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPagination {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41643,12 +48659,23 @@ impl WaPagination {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaPagination`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPaginationEvent {
     WaBeforePageChange,
     WaPageChange,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPaginationEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41659,6 +48686,11 @@ impl WaPaginationEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopover {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41684,6 +48716,12 @@ impl WaPopover {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaPopover`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPopoverEvent {
@@ -41692,6 +48730,11 @@ pub enum WaPopoverEvent {
     WaHide,
     WaAfterHide,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopoverEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41704,6 +48747,11 @@ impl WaPopoverEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadio {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41719,12 +48767,23 @@ impl WaRadio {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaRadio`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRadioEvent {
     Blur,
     Focus,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41735,6 +48794,11 @@ impl WaRadioEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioGroup {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41755,6 +48819,12 @@ impl WaRadioGroup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaRadioGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRadioGroupEvent {
@@ -41762,6 +48832,11 @@ pub enum WaRadioGroupEvent {
     Change,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioGroupEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41773,6 +48848,11 @@ impl WaRadioGroupEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRandomContent {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41783,11 +48863,22 @@ impl WaRandomContent {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaRandomContent`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRandomContentEvent {
     WaContentChange,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRandomContentEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41797,6 +48888,11 @@ impl WaRandomContentEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRating {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41817,6 +48913,12 @@ impl WaRating {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRatingEvent {
@@ -41825,6 +48927,11 @@ pub enum WaRatingEvent {
     WaHover,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRatingEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41836,6 +48943,11 @@ impl WaRatingEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaResizeObserver {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41846,11 +48958,22 @@ impl WaResizeObserver {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaResizeObserver`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaResizeObserverEvent {
     WaResize,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaResizeObserverEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41860,6 +48983,11 @@ impl WaResizeObserverEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSlider {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41890,6 +49018,12 @@ impl WaSlider {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaSlider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSliderEvent {
@@ -41899,6 +49033,11 @@ pub enum WaSliderEvent {
     Input,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSliderEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41912,6 +49051,11 @@ impl WaSliderEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSplitPanel {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41922,11 +49066,22 @@ impl WaSplitPanel {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSplitPanelEvent {
     WaReposition,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSplitPanelEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41936,6 +49091,11 @@ impl WaSplitPanelEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepper {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -41956,6 +49116,12 @@ impl WaStepper {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaStepper`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaStepperEvent {
@@ -41963,6 +49129,11 @@ pub enum WaStepperEvent {
     WaBeforeStepChange,
     WaStepChange,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepperEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -41974,6 +49145,11 @@ impl WaStepperEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSwitch {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -42004,6 +49180,12 @@ impl WaSwitch {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSwitchEvent {
@@ -42013,6 +49195,11 @@ pub enum WaSwitchEvent {
     Focus,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSwitchEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -42026,6 +49213,11 @@ impl WaSwitchEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabGroup {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -42041,6 +49233,12 @@ impl WaTabGroup {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTabGroupEvent {
@@ -42049,6 +49247,11 @@ pub enum WaTabGroupEvent {
     /// Detail: [`WaTabGroupWaTabHideDetail`].
     WaTabHide,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabGroupEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -42059,6 +49262,11 @@ impl WaTabGroupEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInput {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -42099,6 +49307,12 @@ impl WaTagInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaTagInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTagInputEvent {
@@ -42110,6 +49324,11 @@ pub enum WaTagInputEvent {
     WaClear,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInputEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -42125,6 +49344,11 @@ impl WaTagInputEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextarea {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -42155,6 +49379,12 @@ impl WaTextarea {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaTextarea`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTextareaEvent {
@@ -42164,6 +49394,11 @@ pub enum WaTextareaEvent {
     Input,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextareaEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -42177,6 +49412,11 @@ impl WaTextareaEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInput {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -42232,6 +49472,12 @@ impl WaTimeInput {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaTimeInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTimeInputEvent {
@@ -42246,6 +49492,11 @@ pub enum WaTimeInputEvent {
     WaAfterHide,
     WaInvalid,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInputEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -42264,6 +49515,11 @@ impl WaTimeInputEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastItem {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -42289,6 +49545,12 @@ impl WaToastItem {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaToastItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaToastItemEvent {
@@ -42297,6 +49559,11 @@ pub enum WaToastItemEvent {
     WaHide,
     WaAfterHide,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastItemEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -42309,6 +49576,11 @@ impl WaToastItemEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTree {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -42319,11 +49591,22 @@ impl WaTree {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTreeEvent {
     WaSelectionChange,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -42333,6 +49616,11 @@ impl WaTreeEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaZoomableFrame {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -42348,12 +49636,23 @@ impl WaZoomableFrame {
         },
     ];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// Events of [`WaZoomableFrame`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaZoomableFrameEvent {
     Load,
     Error,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaZoomableFrameEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -42364,6 +49663,11 @@ impl WaZoomableFrameEvent {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIcon {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/icon/icon.js";
@@ -42371,6 +49675,11 @@ impl WaIcon {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordionItem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/accordion-item/accordion-item.js";
@@ -42378,6 +49687,11 @@ impl WaAccordionItem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSpinner {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/spinner/spinner.js";
@@ -42385,6 +49699,11 @@ impl WaSpinner {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStep {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/step/step.js";
@@ -42392,6 +49711,11 @@ impl WaStep {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon", "wa-spinner"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckbox {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/checkbox/checkbox.js";
@@ -42399,6 +49723,11 @@ impl WaCheckbox {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTreeItem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/tree-item/tree-item.js";
@@ -42406,6 +49735,11 @@ impl WaTreeItem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-checkbox", "wa-icon", "wa-spinner"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarouselItem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/carousel-item/carousel-item.js";
@@ -42413,6 +49747,11 @@ impl WaCarouselItem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAccordion {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/accordion/accordion.js";
@@ -42420,6 +49759,11 @@ impl WaAccordion {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-accordion-item"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimatedImage {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/animated-image/animated-image.js";
@@ -42427,6 +49771,11 @@ impl WaAnimatedImage {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAnimation {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/animation/animation.js";
@@ -42434,6 +49783,11 @@ impl WaAnimation {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaAvatar {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/avatar/avatar.js";
@@ -42441,6 +49795,11 @@ impl WaAvatar {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBadge {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/badge/badge.js";
@@ -42448,6 +49807,11 @@ impl WaBadge {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBreadcrumbItem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/breadcrumb-item/breadcrumb-item.js";
@@ -42455,6 +49819,11 @@ impl WaBreadcrumbItem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaBreadcrumb {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/breadcrumb/breadcrumb.js";
@@ -42462,6 +49831,11 @@ impl WaBreadcrumb {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/button/button.js";
@@ -42469,6 +49843,11 @@ impl WaButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon", "wa-spinner"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaButtonGroup {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/button-group/button-group.js";
@@ -42476,6 +49855,11 @@ impl WaButtonGroup {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCallout {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/callout/callout.js";
@@ -42483,6 +49867,11 @@ impl WaCallout {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCard {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/card/card.js";
@@ -42490,6 +49879,11 @@ impl WaCard {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCarousel {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/carousel/carousel.js";
@@ -42497,6 +49891,11 @@ impl WaCarousel {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCheckboxGroup {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/checkbox-group/checkbox-group.js";
@@ -42504,6 +49903,11 @@ impl WaCheckboxGroup {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-checkbox"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInput {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/input/input.js";
@@ -42511,6 +49915,11 @@ impl WaInput {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopup {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/popup/popup.js";
@@ -42518,6 +49927,11 @@ impl WaPopup {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaColorPicker {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/color-picker/color-picker.js";
@@ -42531,6 +49945,11 @@ impl WaColorPicker {
         "wa-visually-hidden",
     ];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaComparison {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/comparison/comparison.js";
@@ -42538,6 +49957,11 @@ impl WaComparison {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTooltip {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/tooltip/tooltip.js";
@@ -42545,6 +49969,11 @@ impl WaTooltip {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-popup"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaCopyButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/copy-button/copy-button.js";
@@ -42552,6 +49981,11 @@ impl WaCopyButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon", "wa-tooltip"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDetails {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/details/details.js";
@@ -42559,6 +49993,11 @@ impl WaDetails {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDialog {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/dialog/dialog.js";
@@ -42566,6 +50005,11 @@ impl WaDialog {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-button"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDivider {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/divider/divider.js";
@@ -42573,6 +50017,11 @@ impl WaDivider {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDrawer {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/drawer/drawer.js";
@@ -42580,6 +50029,11 @@ impl WaDrawer {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-button"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdownItem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/dropdown-item/dropdown-item.js";
@@ -42587,6 +50041,11 @@ impl WaDropdownItem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaDropdown {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/dropdown/dropdown.js";
@@ -42594,6 +50053,11 @@ impl WaDropdown {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-dropdown-item", "wa-popup"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatBytes {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/format-bytes/format-bytes.js";
@@ -42601,6 +50065,11 @@ impl WaFormatBytes {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatDate {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/format-date/format-date.js";
@@ -42608,6 +50077,11 @@ impl WaFormatDate {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaFormatNumber {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/format-number/format-number.js";
@@ -42615,6 +50089,11 @@ impl WaFormatNumber {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaInclude {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/include/include.js";
@@ -42622,6 +50101,11 @@ impl WaInclude {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaIntersectionObserver {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/intersection-observer/intersection-observer.js";
@@ -42629,6 +50113,11 @@ impl WaIntersectionObserver {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaKnownDate {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/known-date/known-date.js";
@@ -42636,6 +50125,11 @@ impl WaKnownDate {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaMarkdown {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/markdown/markdown.js";
@@ -42643,6 +50137,11 @@ impl WaMarkdown {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaMutationObserver {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/mutation-observer/mutation-observer.js";
@@ -42650,6 +50149,11 @@ impl WaMutationObserver {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaNumberInput {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/number-input/number-input.js";
@@ -42657,6 +50161,11 @@ impl WaNumberInput {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTag {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/tag/tag.js";
@@ -42664,6 +50173,11 @@ impl WaTag {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-button"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSelect {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/select/select.js";
@@ -42671,6 +50185,11 @@ impl WaSelect {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon", "wa-popup", "wa-tag", "wa-option"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOption {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/option/option.js";
@@ -42678,6 +50197,11 @@ impl WaOption {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaOtpInput {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/otp-input/otp-input.js";
@@ -42685,6 +50209,11 @@ impl WaOtpInput {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPage {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/page/page.js";
@@ -42692,6 +50221,11 @@ impl WaPage {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPagination {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/pagination/pagination.js";
@@ -42699,6 +50233,11 @@ impl WaPagination {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaPopover {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/popover/popover.js";
@@ -42706,6 +50245,11 @@ impl WaPopover {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-popup"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaProgressBar {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/progress-bar/progress-bar.js";
@@ -42713,6 +50257,11 @@ impl WaProgressBar {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaProgressRing {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/progress-ring/progress-ring.js";
@@ -42720,6 +50269,11 @@ impl WaProgressRing {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaQrCode {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/qr-code/qr-code.js";
@@ -42727,6 +50281,11 @@ impl WaQrCode {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadio {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/radio/radio.js";
@@ -42734,6 +50293,11 @@ impl WaRadio {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRadioGroup {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/radio-group/radio-group.js";
@@ -42741,6 +50305,11 @@ impl WaRadioGroup {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-radio"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRandomContent {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/random-content/random-content.js";
@@ -42748,6 +50317,11 @@ impl WaRandomContent {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRating {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/rating/rating.js";
@@ -42755,6 +50329,11 @@ impl WaRating {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaRelativeTime {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/relative-time/relative-time.js";
@@ -42762,6 +50341,11 @@ impl WaRelativeTime {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaResizeObserver {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/resize-observer/resize-observer.js";
@@ -42769,6 +50353,11 @@ impl WaResizeObserver {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaScroller {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/scroller/scroller.js";
@@ -42776,6 +50365,11 @@ impl WaScroller {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSkeleton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/skeleton/skeleton.js";
@@ -42783,6 +50377,11 @@ impl WaSkeleton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSlider {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/slider/slider.js";
@@ -42790,6 +50389,11 @@ impl WaSlider {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-tooltip"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSplitPanel {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/split-panel/split-panel.js";
@@ -42797,6 +50401,11 @@ impl WaSplitPanel {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaStepper {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/stepper/stepper.js";
@@ -42804,6 +50413,11 @@ impl WaStepper {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-step"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaSwitch {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/switch/switch.js";
@@ -42811,6 +50425,11 @@ impl WaSwitch {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabPanel {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/tab-panel/tab-panel.js";
@@ -42818,6 +50437,11 @@ impl WaTabPanel {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTab {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/tab/tab.js";
@@ -42825,6 +50449,11 @@ impl WaTab {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTabGroup {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/tab-group/tab-group.js";
@@ -42832,6 +50461,11 @@ impl WaTabGroup {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-button", "wa-tab", "wa-tab-panel"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTagInput {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/tag-input/tag-input.js";
@@ -42839,6 +50473,11 @@ impl WaTagInput {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon", "wa-tag"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTextarea {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/textarea/textarea.js";
@@ -42846,6 +50485,11 @@ impl WaTextarea {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTimeInput {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/time-input/time-input.js";
@@ -42853,6 +50497,11 @@ impl WaTimeInput {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon", "wa-popup"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToastItem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/toast-item/toast-item.js";
@@ -42860,6 +50509,11 @@ impl WaToastItem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon", "wa-progress-ring"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaToast {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/toast/toast.js";
@@ -42867,6 +50521,11 @@ impl WaToast {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-toast-item"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaTree {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/tree/tree.js";
@@ -42874,6 +50533,11 @@ impl WaTree {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-tree-item"];
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl WaZoomableFrame {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/zoomable-frame/zoomable-frame.js";
@@ -42881,6 +50545,12 @@ impl WaZoomableFrame {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["wa-icon"];
 }
+#[allow(
+    dead_code,
+    clippy::enum_variant_names,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements; variants follow the manifest's names"
+)]
 /// A tag of the file, then each tag they render that the file leaves
 /// out: the tags whose modules [`script_tags`] can load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -43032,6 +50702,11 @@ pub enum Tag {
     #[doc = concat!("The `", "wa-zoomable-frame", "` element.")]
     WaZoomableFrame,
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl Tag {
     /// The tag as a page writes it.
     #[must_use]
@@ -43547,6 +51222,11 @@ impl Tag {
         }
     }
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// The modules that define `tags` and the tags they render,
 /// deduplicated, in first-use order.
 #[must_use]
@@ -43576,6 +51256,11 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
         .last()
         .map_or_else(Vec::new, |(_, _, modules)| modules)
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// One `<script type="module" src="{base}/{module}">` per module of
 /// [`module_imports`], attribute-escaped.
 #[must_use]
@@ -43600,6 +51285,11 @@ pub fn script_tags(tags: &[Tag], base: &str) -> String {
         })
         .collect()
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes ` name="value"` for each set value, the value escaped.
 fn write_texts(
     f: &mut core::fmt::Formatter<'_>,
@@ -43616,6 +51306,11 @@ fn write_texts(
     }
     Ok(())
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Whether `name` can sit in markup as an attribute name: not empty, no
 /// whitespace or control character, none of `"'<>/=`.
 fn is_name(name: &str) -> bool {
@@ -43624,6 +51319,11 @@ fn is_name(name: &str) -> bool {
             .chars()
             .any(|c| { c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c) })
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Writes `{start}name="value"` for each pair with a valid name, both
 /// escaped.
 fn write_pairs(
@@ -43640,6 +51340,11 @@ fn write_pairs(
     }
     Ok(())
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {
@@ -43653,6 +51358,11 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
     }
     Ok(())
 }
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 fn js_number(value: f64) -> String {
     let magnitude = value.abs();
     if value.is_nan() {

@@ -16,7 +16,7 @@ mod split;
 
 pub use markup::{Bodies, dioxus as dioxus_markup, leptos as leptos_markup};
 pub(crate) use scripts::specifiers;
-pub(crate) use split::{Link, features, split, split_with};
+pub(crate) use split::{Link, features, split_with};
 
 /// A module printed with its `view!` and `rsx!` bodies still placeholders:
 /// printing flattens a macro body onto one line, so each file of the module
@@ -292,8 +292,8 @@ pub(crate) fn file(
     let globals = (!elements.is_empty() && backend.setters() == Setters::Included)
         .then(globals_macro);
     let tokens = quote! { #globals #tokens #write_escaped #js_number };
-    let file: syn::File = syn::parse2(tokens.clone())?;
     json.bodies.verify(&tokens)?;
+    let file = quiet(&syn::parse2(tokens)?)?;
     let code = prettyplease::unparse(&file);
     Ok((
         Printed {
@@ -305,6 +305,54 @@ pub(crate) fn file(
         },
         structs,
     ))
+}
+
+/// The attribute of every generated item a binary crate may leave unused.
+/// `clippy::allow_attributes` is allowed too, for crates that warn on `allow`.
+fn unused() -> TokenStream {
+    quote! {
+        #[allow(
+            dead_code,
+            clippy::allow_attributes,
+            reason = "a crate may use only some of the elements"
+        )]
+    }
+}
+
+/// The attribute of every generated enum: `unused`, and its variants are the
+/// manifest's tag and event names, which often share a prefix.
+fn named_variants() -> TokenStream {
+    quote! {
+        #[allow(
+            dead_code,
+            clippy::enum_variant_names,
+            clippy::allow_attributes,
+            reason = "a crate may use only some of the elements; variants follow the manifest's names"
+        )]
+    }
+}
+
+/// `file` with every top-level item allowed to be unused: a crate may use only
+/// some of the elements, and `include!` cannot carry an inner attribute. An
+/// `allow` on a `mod` or an `impl` covers what it holds.
+fn quiet(file: &syn::File) -> Result<syn::File, Error> {
+    let items = file.items.iter().map(|item| {
+        // An attribute on a macro invocation is ignored, and unused.
+        if matches!(item, syn::Item::Macro(_)) {
+            quote! { #item }
+        } else {
+            let unused = if matches!(item, syn::Item::Enum(_)) {
+                named_variants()
+            } else {
+                unused()
+            };
+            quote! {
+                #unused
+                #item
+            }
+        }
+    });
+    Ok(syn::parse2(quote! { #(#items)* })?)
 }
 
 /// The event detail types of every element. They come last and carry no
@@ -1208,11 +1256,13 @@ fn globals(
 /// global attributes: one `macro_rules!` instead of a copy of each setter per
 /// element.
 fn globals_macro() -> TokenStream {
+    let unused = unused();
     quote! {
         /// Setters for the HTML global attributes an element struct has.
         macro_rules! __sofi_globals {
             ($(#[$allow:meta])* $ty:ident; text: $($text:ident),*; flag: $($flag:ident),*; pairs: $($pairs:ident),*) => {
                 $(#[$allow])*
+                #unused
                 impl $ty {
                     $(
                         #[doc = concat!("Sets the global `", stringify!($text), "` attribute.")]
