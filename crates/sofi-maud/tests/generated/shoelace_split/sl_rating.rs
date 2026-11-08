@@ -58,6 +58,7 @@ pub struct SlRatingSlHoverDetail {
 /// - `focus`: Sets focus on the rating.
 /// - `blur`: Removes focus from the rating.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[must_use]
 pub struct SlRating {
     /// A label that describes the rating to assistive devices.
     ///
@@ -112,6 +113,62 @@ pub struct SlRating {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlRating {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// A label that describes the rating to assistive devices.
+    pub fn label(self, label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
+        }
+    }
+    /// The current rating.
+    pub fn value(self, value: impl Into<f64>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// The highest rating to show.
+    pub fn max(self, max: impl Into<f64>) -> Self {
+        Self {
+            max: Some(max.into()),
+            ..self
+        }
+    }
+    /// The precision at which the rating will increase and decrease. For example, to allow half-star ratings, set this
+    /// attribute to `0.5`.
+    pub fn precision(self, precision: impl Into<f64>) -> Self {
+        Self {
+            precision: Some(precision.into()),
+            ..self
+        }
+    }
+    /// Makes the rating readonly.
+    pub fn readonly(self, readonly: bool) -> Self {
+        Self { readonly, ..self }
+    }
+    /// Disables the rating.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// A function that customizes the symbol to be rendered. The first and only argument is the rating's current value.
+    /// The function should return a string containing trusted HTML of the symbol to render at the specified value. Works
+    /// well with `<sl-icon>` elements.
+    pub fn get_symbol(self, get_symbol: impl Into<String>) -> Self {
+        Self {
+            get_symbol: Some(get_symbol.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlRating; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlRating {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-rating")?;

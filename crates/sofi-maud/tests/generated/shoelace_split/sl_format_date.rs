@@ -226,6 +226,7 @@ impl SlFormatDateHourFormat {
 /// Formats a date/time using the specified locale and options.
 ///
 #[derive(Debug, Clone, Default, PartialEq)]
+#[must_use]
 pub struct SlFormatDate {
     /// The date/time to format. If not set, the current date and time will be used. When passing a string, it's strongly
     /// recommended to use the ISO 8601 format to ensure timezones are handled correctly. To convert a date to this format
@@ -281,6 +282,105 @@ pub struct SlFormatDate {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlFormatDate {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The date/time to format. If not set, the current date and time will be used. When passing a string, it's strongly
+    /// recommended to use the ISO 8601 format to ensure timezones are handled correctly. To convert a date to this format
+    /// in JavaScript, use [`date.toISOString()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString).
+    pub fn date(self, date: impl Into<String>) -> Self {
+        Self {
+            date: Some(date.into()),
+            ..self
+        }
+    }
+    /// The format for displaying the weekday.
+    pub fn weekday(self, weekday: impl Into<SlFormatDateWeekday>) -> Self {
+        Self {
+            weekday: Some(weekday.into()),
+            ..self
+        }
+    }
+    /// The format for displaying the era.
+    pub fn era(self, era: impl Into<SlFormatDateEra>) -> Self {
+        Self {
+            era: Some(era.into()),
+            ..self
+        }
+    }
+    /// The format for displaying the year.
+    pub fn year(self, year: impl Into<SlFormatDateYear>) -> Self {
+        Self {
+            year: Some(year.into()),
+            ..self
+        }
+    }
+    /// The format for displaying the month.
+    pub fn month(self, month: impl Into<SlFormatDateMonth>) -> Self {
+        Self {
+            month: Some(month.into()),
+            ..self
+        }
+    }
+    /// The format for displaying the day.
+    pub fn day(self, day: impl Into<SlFormatDateDay>) -> Self {
+        Self {
+            day: Some(day.into()),
+            ..self
+        }
+    }
+    /// The format for displaying the hour.
+    pub fn hour(self, hour: impl Into<SlFormatDateHour>) -> Self {
+        Self {
+            hour: Some(hour.into()),
+            ..self
+        }
+    }
+    /// The format for displaying the minute.
+    pub fn minute(self, minute: impl Into<SlFormatDateMinute>) -> Self {
+        Self {
+            minute: Some(minute.into()),
+            ..self
+        }
+    }
+    /// The format for displaying the second.
+    pub fn second(self, second: impl Into<SlFormatDateSecond>) -> Self {
+        Self {
+            second: Some(second.into()),
+            ..self
+        }
+    }
+    /// The format for displaying the time.
+    pub fn time_zone_name(
+        self,
+        time_zone_name: impl Into<SlFormatDateTimeZoneName>,
+    ) -> Self {
+        Self {
+            time_zone_name: Some(time_zone_name.into()),
+            ..self
+        }
+    }
+    /// The time zone to express the time in.
+    pub fn time_zone(self, time_zone: impl Into<String>) -> Self {
+        Self {
+            time_zone: Some(time_zone.into()),
+            ..self
+        }
+    }
+    /// The format for displaying the hour.
+    pub fn hour_format(self, hour_format: impl Into<SlFormatDateHourFormat>) -> Self {
+        Self {
+            hour_format: Some(hour_format.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlFormatDate; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
+    : aria, data, extra
+);
 impl core::fmt::Display for SlFormatDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-format-date")?;

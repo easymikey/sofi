@@ -1,0 +1,18 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [{
+    "kind": "javascript-module",
+    "path": "x.js",
+    "declarations": [{
+      "kind": "class",
+      "name": "XA",
+      "customElement": true,
+      "tagName": "x-a",
+      "attributes": [
+        { "name": "mode", "type": { "text": "'a&<>\"b' | 'c'" } },
+        { "name": "loose", "type": { "text": "'a&<>\"b' | string" } },
+        { "name": "count", "type": { "text": "number" } }
+      ]
+    }]
+  }]
+}

@@ -1,0 +1,4 @@
+{"modules": [{"path": "a.js", "declarations": [
+    {"name": "A", "customElement": true, "tagName": "x-a", "dependencies": ["x-b"]},
+    {"name": "B", "customElement": true, "tagName": "x-b"}
+]}]}

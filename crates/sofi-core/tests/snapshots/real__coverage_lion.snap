@@ -2,9 +2,9 @@
 source: crates/sofi-core/tests/real.rs
 expression: report
 ---
-attributes: 182
-mapped: 168
-unknown: 14
+attributes: 164
+mapped: 152
+unknown: 12
 
    2  AwesomePhoneNumber
    2  CurrencyCode[]
@@ -12,19 +12,17 @@ unknown: 14
    2  array
    1  LionOption
    1  LionSelectRich
-   1  LitHTMLRenderable
-   1  ScopedElementsMap
    1  UploadResponse[]
    1  {[key: string]: any}
 
-properties: 135
+properties: 124
 mapped: 21
 host: 2
-unknown: 112
+unknown: 101
 
-events: 48
+events: 45
 detail: 0
-host: 48
+host: 45
 none: 0
 
 slots: 14

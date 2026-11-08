@@ -13,6 +13,7 @@ use super::{CssProperty, Slot, write_pairs, write_texts};
 ///
 /// - `--aspect-ratio`: The slide's aspect ratio. Inherited from the carousel by default.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlCarouselItem {
     pub children: maud::Markup,
     /// The global `id` attribute.
@@ -38,6 +39,23 @@ pub struct SlCarouselItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlCarouselItem {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlCarouselItem; text : id, class, style, slot, role, title; flag : hidden, inert;
+    pairs : aria, data, extra
+);
 impl core::fmt::Display for SlCarouselItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-carousel-item")?;

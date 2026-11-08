@@ -53,11 +53,11 @@ impl Bodies {
         self.0.iter().any(|(_, body)| body.contains(name))
     }
 
-    /// `code`, the printed `tokens`, with each `{ placeholder }` replaced by
-    /// its body, indented one level deeper than the placeholder's line.
+    /// Checks the printed `tokens` against the bodies.
     ///
-    /// A text occurrence of a placeholder is then always the identifier in
-    /// the macro: `tokens` has none in a doc or a string, and no body has one.
+    /// A text occurrence of a placeholder in printed code is then always the
+    /// identifier in the macro: `tokens` has none in a doc or a string, and no
+    /// body has one.
     ///
     /// # Errors
     ///
@@ -66,15 +66,27 @@ impl Bodies {
     /// one, [`Error::UnmatchedPlaceholder`] when a body's placeholder is not
     /// exactly one identifier of `tokens` or a placeholder identifier has no
     /// body.
-    pub(super) fn splice(
-        &self,
-        tokens: &TokenStream,
-        code: String,
-    ) -> Result<String, Error> {
-        self.check(&Scan::of(tokens))?;
-        Ok(self.0.iter().fold(code, |code, (placeholder, body)| {
+    pub(super) fn verify(&self, tokens: &TokenStream) -> Result<(), Error> {
+        self.check(&Scan::of(tokens))
+    }
+
+    /// `code`, the printed module or a file of it, with each
+    /// `{ placeholder }` replaced by its body, indented one level deeper than
+    /// the placeholder's line. A placeholder `code` lacks is skipped.
+    pub(super) fn apply(&self, code: String) -> String {
+        self.0.iter().fold(code, |code, (placeholder, body)| {
             splice_one(code, placeholder, body)
-        }))
+        })
+    }
+
+    /// The tokens of the body behind `placeholder`; none for any other name,
+    /// or for a body that does not lex.
+    pub(super) fn tokens(&self, placeholder: &str) -> TokenStream {
+        self.0
+            .iter()
+            .find(|(name, _)| name == placeholder)
+            .and_then(|(_, body)| body.parse().ok())
+            .unwrap_or_default()
     }
 
     fn check(&self, scan: &Scan) -> Result<(), Error> {
@@ -325,9 +337,10 @@ mod tests {
     /// `code` spliced, its tokens and `extra` the tokens checked.
     fn spliced(bodies: &Bodies, extra: &TokenStream, code: &str) -> String {
         let tokens: TokenStream = code.parse().unwrap_or_default();
-        bodies
-            .splice(&quote! { #extra #tokens }, code.to_owned())
-            .unwrap_or_else(|error| error.to_string())
+        bodies.verify(&quote! { #extra #tokens }).map_or_else(
+            |error| error.to_string(),
+            |()| bodies.apply(code.to_owned()),
+        )
     }
 
     #[test]

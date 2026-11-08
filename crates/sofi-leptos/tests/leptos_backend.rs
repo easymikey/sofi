@@ -3,8 +3,8 @@
 
 mod common;
 
-use sofi_core::{Backend as _, Diagnostic};
-use sofi_leptos::LeptosBackend;
+use sofi_core::{Backend, Diagnostic, Effect, port::Unsupported};
+use sofi_leptos::{Elements, Leptos, Plan};
 
 /// Fixture name, checked-in leptos-backend file.
 const FIXTURES: [(&str, &str); 3] = [
@@ -17,101 +17,148 @@ const FIXTURES: [(&str, &str); 3] = [
 fn checked_in_files_are_current() {
     let stale: Vec<&str> = FIXTURES
         .into_iter()
-        .filter(|(name, checked_in)| common::fixture_code(name) != *checked_in)
+        .filter(|(name, checked_in)| {
+            common::code(&common::core_fixture(name)) != common::from_here(checked_in)
+        })
         .map(|(name, _)| name)
         .collect();
     assert!(stale.is_empty(), "stale generated files: {stale:?}");
 }
 
 #[test]
+fn generating_twice_gives_equal_text() {
+    let unequal: Vec<&str> = FIXTURES
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| {
+            let elements = common::core_fixture(name);
+            common::code(&elements) != common::code(&elements)
+        })
+        .collect();
+    assert!(unequal.is_empty(), "nondeterministic: {unequal:?}");
+}
+
+#[test]
 fn checked_in_renamed_file_is_current() {
-    let options = sofi_core::Options {
-        backend: &LeptosBackend,
-        tag_prefix_from: "sl-",
-        tag_prefix_to: "acme-",
-        ..sofi_core::Options::default()
-    };
+    let elements = common::core_fixture("button").rename("sl-*", "acme-*");
     assert!(
-        common::fixture_code_with("button", &options)
-            == include_str!("generated/button_acme.rs"),
+        common::code(&elements)
+            == common::from_here(include_str!("generated/button_acme.rs")),
         "stale generated file: button_acme.rs"
     );
 }
 
-fn generate(
-    json: &str,
-    split: sofi_core::Split,
-) -> Result<sofi_core::Generated, String> {
-    let options = sofi_core::Options {
-        split,
-        backend: &LeptosBackend,
-        ..sofi_core::Options::default()
-    };
-    sofi_core::generate_with(json, "x.json", &options)
-        .map_err(|error| error.to_string())
+/// This crate's fixture `name` (without `.json`).
+fn fixture(name: &str) -> Elements {
+    Elements::new(format!("tests/fixtures/{name}.json"))
 }
 
-fn code(json: &str) -> String {
-    generate(json, sofi_core::Split::Off)
-        .map_or_else(|error| error, |generated| generated.code)
+/// The code for this crate's fixture `name`, else the error text.
+fn code(name: &str) -> String {
+    common::code(&fixture(name))
 }
 
 #[test]
 fn names_itself_leptos() {
-    assert_eq!(LeptosBackend.name(), "leptos");
-    let diagnostic = Diagnostic::InvalidMarkupTag {
-        backend: LeptosBackend.name(),
+    assert_eq!(<Leptos as Backend>::NAME, "leptos");
+    let diagnostic = Diagnostic::Unsupported {
+        backend: <Leptos as Backend>::NAME,
         tag: "x-\"c".to_owned(),
+        what: Unsupported::Tag,
     };
     assert!(diagnostic.to_string().contains("Leptos"), "{diagnostic}");
 }
 
-/// A description that spells the placeholder of the body of `XA`.
-const PLACEHOLDER_IN_DOC: &str = r#"{"modules": [{"path": "a.js", "declarations": [
-    {"name": "A", "customElement": true, "tagName": "x-a",
-     "description": "see __sofi_body_XA_view"}
-]}]}"#;
-
 #[test]
 fn placeholder_text_in_a_description_is_an_error_not_a_miscompile() {
     assert_eq!(
-        generate(PLACEHOLDER_IN_DOC, sofi_core::Split::Off)
-            .map(|generated| generated.code),
-        Err("a doc, a string or a body contains the markup placeholder \
+        code("placeholder-in-doc"),
+        "a doc, a string or a body contains the markup placeholder \
              __sofi_body_XA_view"
-            .to_owned())
+            .to_owned()
     );
+}
+
+/// The `pub mod components { .. }` block of `text`, up to its closing brace.
+fn components(text: &str) -> Option<&str> {
+    let (_, from) = text.split_once("pub mod components {")?;
+    let (inside, _) = from.split_once("\n}\n")?;
+    Some(inside)
+}
+
+/// Whether the `components` of the shoelace modules layout are the ones of the
+/// one-file module, with their `view!` bodies on many lines, else why not.
+fn modules_keep_bodies() -> Result<(), String> {
+    let manifest = format!(
+        "{}/../sofi-core/tests/fixtures/shoelace-2.20.1.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let root = std::env::temp_dir().join(format!("sofi-leptos-{}", std::process::id()));
+    let one = Elements::new(&manifest)
+        .generate()
+        .map_err(|errors| errors.to_string())?
+        .to_string();
+    let effects = Plan::modules("elements", Elements::new(&manifest))
+        .check(&root)
+        .map_err(|errors| errors.to_string())?;
+    let mod_rs = effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Write { path, new, .. } if path.ends_with("elements/mod.rs") => {
+                Some(new)
+            }
+            Effect::Write { .. }
+            | Effect::Remove { .. }
+            | Effect::Keep { .. }
+            | Effect::Warn { .. }
+            | Effect::Features { .. } => None,
+        })
+        .ok_or("no mod.rs")?;
+    let block = components(&mod_rs).ok_or("no components in mod.rs")?;
+    if !one.contains(block) {
+        return Err("the components of mod.rs differ from the one-file ones".to_owned());
+    }
+    block
+        .contains("view! {\n            <sl-button\n")
+        .then_some(())
+        .ok_or_else(|| "the view! bodies are not formatted".to_owned())
 }
 
 #[test]
-fn rejects_split() {
-    assert_eq!(
-        generate(&common::fixture_json("shoelace-2.20.1"), sofi_core::Split::Modules)
-            .err(),
-        Some(
-            "split output is not supported for the Leptos backend; write one file (drop \
-             --split / Builder::split)"
-                .to_owned()
-        )
-    );
+fn modules_layout_keeps_formatted_view_bodies() {
+    assert_eq!(modules_keep_bodies(), Ok(()));
 }
 
-/// `x-a` with an attribute that is no markup name, and an invalid tag.
-const BAD_NAMES: &str = r#"{"modules": [{"path": "x.js", "declarations": [
-    {"name": "XA", "customElement": true, "tagName": "x-a",
-     "attributes": [{"name": "foo.bar", "type": {"text": "string"}}]},
-    {"name": "XC", "customElement": true, "tagName": "x-\"c"}
-]}]}"#;
+#[test]
+fn renaming_an_unemitted_dependency_is_a_warning_not_an_error() {
+    let elements = fixture("dependent").only(["x-a"]).rename("x-b", "b");
+    let unused = elements
+        .generate()
+        .map(|generated| {
+            generated
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| {
+                    matches!(diagnostic, Diagnostic::UnusedRename { .. })
+                })
+                .count()
+        })
+        .map_err(|error| error.to_string());
+    assert_eq!(unused, Ok(1));
+}
 
 #[test]
 fn reports_skipped_names_and_invalid_tags() {
-    let messages = generate(BAD_NAMES, sofi_core::Split::Off).map(|generated| {
-        generated
-            .diagnostics
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-    });
+    let messages = fixture("bad-names")
+        .generate()
+        .map(|generated| {
+            generated
+                .diagnostics
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        })
+        .map_err(|errors| errors.to_string());
     assert_eq!(
         messages,
         Ok(vec![
@@ -121,28 +168,21 @@ fn reports_skipped_names_and_invalid_tags() {
     );
 }
 
-/// `x-a` with a `key` attribute and `x-a-props`: the component `XA` makes
-/// `XAProps`.
-const CLASH: &str = r#"{"modules": [{"path": "a.js", "declarations": [
-    {"name": "A", "customElement": true, "tagName": "x-a",
-     "attributes": [{"name": "key", "type": {"text": "string"}}]},
-    {"name": "B", "customElement": true, "tagName": "x-a-props"}
-]}]}"#;
-
 #[test]
 fn reserved_names_do_not_clash() {
-    let code = code(CLASH);
+    let code = code("clash");
     assert!(!code.contains("pub struct XAProps {"), "{code}");
 }
 
-/// A literal union with characters HTML would escape.
-const RAW: &str = r#"{"modules": [{"path": "x.js", "declarations": [
-    {"name": "XA", "customElement": true, "tagName": "x-a",
-     "attributes": [{"name": "mode", "type": {"text": "'a&<>\"b' | 'c'"}}]}
-]}]}"#;
-
 #[test]
 fn passes_raw_values() {
-    let code = code(RAW);
+    let code = code("raw");
     assert!(!code.contains("a&amp;"), "{code}");
+}
+
+#[test]
+fn element_structs_have_no_setters() {
+    let button = include_str!("generated/button.rs");
+    assert!(!button.contains("pub fn new"), "{button}");
+    assert!(!button.contains("__sofi_globals"), "{button}");
 }

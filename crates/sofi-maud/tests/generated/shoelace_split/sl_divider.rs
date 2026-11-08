@@ -15,6 +15,7 @@ use super::{CssProperty, write_pairs, write_texts};
 ///
 /// - `handleVerticalChange`
 #[derive(Debug, Clone, Default, PartialEq)]
+#[must_use]
 pub struct SlDivider {
     /// Draws the divider in a vertical orientation.
     ///
@@ -43,6 +44,20 @@ pub struct SlDivider {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlDivider {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Draws the divider in a vertical orientation.
+    pub fn vertical(self, vertical: bool) -> Self {
+        Self { vertical, ..self }
+    }
+}
+__sofi_globals!(
+    SlDivider; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlDivider {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-divider")?;

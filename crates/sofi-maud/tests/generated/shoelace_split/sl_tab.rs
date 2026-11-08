@@ -24,6 +24,7 @@ use super::{Event, Part, Property, Slot, write_escaped, write_pairs, write_texts
 /// - `handleActiveChange`
 /// - `handleDisabledChange`
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlTab {
     /// The name of the tab panel this tab is associated with. The panel must be located in the same tab group.
     ///
@@ -65,6 +66,42 @@ pub struct SlTab {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlTab {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The name of the tab panel this tab is associated with. The panel must be located in the same tab group.
+    pub fn panel(self, panel: impl Into<String>) -> Self {
+        Self {
+            panel: Some(panel.into()),
+            ..self
+        }
+    }
+    /// Draws the tab in an active state.
+    pub fn active(self, active: bool) -> Self {
+        Self { active, ..self }
+    }
+    /// Makes the tab closable and shows a close button.
+    pub fn closable(self, closable: bool) -> Self {
+        Self { closable, ..self }
+    }
+    /// Disables the tab and prevents selection.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlTab; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlTab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tab")?;

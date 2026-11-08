@@ -38,6 +38,7 @@ impl SlQrCodeErrorCorrection {
 ///
 /// - `generate`
 #[derive(Debug, Clone, Default, PartialEq)]
+#[must_use]
 pub struct SlQrCode {
     /// The QR code's value.
     ///
@@ -90,6 +91,68 @@ pub struct SlQrCode {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlQrCode {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The QR code's value.
+    pub fn value(self, value: impl Into<String>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// The label for assistive devices to announce. If unspecified, the value will be used instead.
+    pub fn label(self, label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
+        }
+    }
+    /// The size of the QR code, in pixels.
+    pub fn size(self, size: impl Into<f64>) -> Self {
+        Self {
+            size: Some(size.into()),
+            ..self
+        }
+    }
+    /// The fill color. This can be any valid CSS color, but not a CSS custom property.
+    pub fn fill(self, fill: impl Into<String>) -> Self {
+        Self {
+            fill: Some(fill.into()),
+            ..self
+        }
+    }
+    /// The background color. This can be any valid CSS color or `transparent`. It cannot be a CSS custom property.
+    pub fn background(self, background: impl Into<String>) -> Self {
+        Self {
+            background: Some(background.into()),
+            ..self
+        }
+    }
+    /// The edge radius of each module. Must be between 0 and 0.5.
+    pub fn radius(self, radius: impl Into<f64>) -> Self {
+        Self {
+            radius: Some(radius.into()),
+            ..self
+        }
+    }
+    /// The level of error correction to use. [Learn more](https://www.qrcode.com/en/about/error_correction.html)
+    pub fn error_correction(
+        self,
+        error_correction: impl Into<SlQrCodeErrorCorrection>,
+    ) -> Self {
+        Self {
+            error_correction: Some(error_correction.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlQrCode; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlQrCode {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-qr-code")?;

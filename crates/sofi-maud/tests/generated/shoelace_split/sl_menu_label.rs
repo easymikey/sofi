@@ -13,6 +13,7 @@ use super::{Part, Slot, write_pairs, write_texts};
 ///
 /// - `base`: The component's base wrapper.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlMenuLabel {
     pub children: maud::Markup,
     /// The global `id` attribute.
@@ -38,6 +39,23 @@ pub struct SlMenuLabel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlMenuLabel {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlMenuLabel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
+    : aria, data, extra
+);
 impl core::fmt::Display for SlMenuLabel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-menu-label")?;

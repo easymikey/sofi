@@ -39,6 +39,7 @@ impl SlSkeletonEffect {
 /// - `base`: The component's base wrapper.
 /// - `indicator`: The skeleton's indicator which is responsible for its color and animation.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[must_use]
 pub struct SlSkeleton {
     /// Determines which effect the skeleton will use.
     ///
@@ -67,6 +68,23 @@ pub struct SlSkeleton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlSkeleton {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Determines which effect the skeleton will use.
+    pub fn effect(self, effect: impl Into<SlSkeletonEffect>) -> Self {
+        Self {
+            effect: Some(effect.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlSkeleton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlSkeleton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-skeleton")?;

@@ -39,6 +39,88 @@ impl core::fmt::Display for Html {
         }
     }
 }
+/// Marks the element structs of this file; they convert into raw
+/// content, already escaped by their own `Display`.
+pub trait Renders: core::fmt::Display {}
+impl Renders for SlAlert {}
+impl Renders for SlAnimatedImage {}
+impl Renders for SlAnimation {}
+impl Renders for SlAvatar {}
+impl Renders for SlBadge {}
+impl Renders for SlBreadcrumb {}
+impl Renders for SlButton {}
+impl Renders for SlBreadcrumbItem {}
+impl Renders for SlButtonGroup {}
+impl Renders for SlCard {}
+impl Renders for SlCarousel {}
+impl Renders for SlCarouselItem {}
+impl Renders for SlCheckbox {}
+impl Renders for SlColorPicker {}
+impl Renders for SlCopyButton {}
+impl Renders for SlDetails {}
+impl Renders for SlDialog {}
+impl Renders for SlDivider {}
+impl Renders for SlDrawer {}
+impl Renders for SlDropdown {}
+impl Renders for SlFormatBytes {}
+impl Renders for SlFormatDate {}
+impl Renders for SlFormatNumber {}
+impl Renders for SlIcon {}
+impl Renders for SlInclude {}
+impl Renders for SlIconButton {}
+impl Renders for SlImageComparer {}
+impl Renders for SlInput {}
+impl Renders for SlMenu {}
+impl Renders for SlMenuLabel {}
+impl Renders for SlMutationObserver {}
+impl Renders for SlMenuItem {}
+impl Renders for SlOption {}
+impl Renders for SlPopup {}
+impl Renders for SlProgressBar {}
+impl Renders for SlProgressRing {}
+impl Renders for SlRadio {}
+impl Renders for SlQrCode {}
+impl Renders for SlRadioButton {}
+impl Renders for SlRadioGroup {}
+impl Renders for SlRange {}
+impl Renders for SlRating {}
+impl Renders for SlRelativeTime {}
+impl Renders for SlResizeObserver {}
+impl Renders for SlSkeleton {}
+impl Renders for SlSelect {}
+impl Renders for SlSpinner {}
+impl Renders for SlSwitch {}
+impl Renders for SlSplitPanel {}
+impl Renders for SlTabGroup {}
+impl Renders for SlTab {}
+impl Renders for SlTabPanel {}
+impl Renders for SlTextarea {}
+impl Renders for SlTag {}
+impl Renders for SlTooltip {}
+impl Renders for SlTree {}
+impl Renders for SlTreeItem {}
+impl Renders for SlVisuallyHidden {}
+impl<T: Renders> From<T> for Html {
+    fn from(element: T) -> Self {
+        Self::Raw(element.to_string())
+    }
+}
+/// Concatenates the parts in order, text escaped and elements raw;
+/// no parts is the default.
+impl<T: Into<Html>> FromIterator<T> for Html {
+    fn from_iter<I: IntoIterator<Item = T>>(parts: I) -> Self {
+        parts
+            .into_iter()
+            .map(Into::<Self>::into)
+            .reduce(|head, part| Self::Raw(format!("{head}{part}")))
+            .unwrap_or_default()
+    }
+}
+impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
+    fn from(parts: [T; N]) -> Self {
+        parts.into_iter().collect()
+    }
+}
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {

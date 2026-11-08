@@ -6,12 +6,13 @@
 
 #[path = "generated/bare.rs"] pub mod bare;
 
-const FIXTURE: &str = include_str!("fixtures/bare.json");
+use sofi_core::html::Elements;
 
 #[test]
 fn checked_in_file_is_current() {
-    let fresh = sofi_core::generate(FIXTURE, "tests/fixtures/bare.json", None)
-        .unwrap_or_else(|error| error.to_string());
+    let fresh = Elements::new("tests/fixtures/bare.json")
+        .generate()
+        .map_or_else(|error| error.to_string(), |generated| generated.to_string());
     assert_eq!(fresh, include_str!("generated/bare.rs"));
 }
 

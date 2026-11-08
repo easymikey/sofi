@@ -56,6 +56,7 @@ impl SlMenuItemType {
 /// - `getTextLabel`: Returns a text label based on the contents of the menu item's default slot.
 /// - `isSubmenu`
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlMenuItem {
     /// The type of menu item to render. To use `checked`, this value must be set to `checkbox`.
     ///
@@ -110,6 +111,73 @@ pub struct SlMenuItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlMenuItem {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The type of menu item to render. To use `checked`, this value must be set to `checkbox`.
+    pub fn r#type(self, r#type: impl Into<SlMenuItemType>) -> Self {
+        Self {
+            r#type: Some(r#type.into()),
+            ..self
+        }
+    }
+    /// Draws the item in a checked state.
+    pub fn checked(self, checked: bool) -> Self {
+        Self { checked, ..self }
+    }
+    /// A unique value to store in the menu item. This can be used as a way to identify menu items when selected.
+    pub fn value(self, value: impl Into<String>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// Draws the menu item in a loading state.
+    pub fn loading(self, loading: bool) -> Self {
+        Self { loading, ..self }
+    }
+    /// Draws the menu item in a disabled state, preventing selection.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// Used to prepend an icon or similar element to the menu item.
+    /// Markup that already carries slot="prefix".
+    pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
+        Self {
+            prefix: Some(prefix.into()),
+            ..self
+        }
+    }
+    /// Used to append an icon or similar element to the menu item.
+    /// Markup that already carries slot="suffix".
+    pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
+        Self {
+            suffix: Some(suffix.into()),
+            ..self
+        }
+    }
+    /// Used to denote a nested menu.
+    /// Markup that already carries slot="submenu".
+    pub fn submenu(self, submenu: impl Into<maud::Markup>) -> Self {
+        Self {
+            submenu: Some(submenu.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlMenuItem; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlMenuItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-menu-item")?;

@@ -50,6 +50,7 @@ impl SlBreadcrumbItemTarget {
 /// - `hrefChanged`
 /// - `handleSlotChange`
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlBreadcrumbItem {
     /// Optional URL to direct the user to when the breadcrumb item is activated. When set, a link will be rendered
     /// internally. When unset, a button will be rendered instead.
@@ -93,6 +94,69 @@ pub struct SlBreadcrumbItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlBreadcrumbItem {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Optional URL to direct the user to when the breadcrumb item is activated. When set, a link will be rendered
+    /// internally. When unset, a button will be rendered instead.
+    pub fn href(self, href: impl Into<String>) -> Self {
+        Self {
+            href: Some(href.into()),
+            ..self
+        }
+    }
+    /// Tells the browser where to open the link. Only used when `href` is set.
+    pub fn target(self, target: impl Into<SlBreadcrumbItemTarget>) -> Self {
+        Self {
+            target: Some(target.into()),
+            ..self
+        }
+    }
+    /// The `rel` attribute to use on the link. Only used when `href` is set.
+    pub fn rel(self, rel: impl Into<String>) -> Self {
+        Self {
+            rel: Some(rel.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// An optional prefix, usually an icon or icon button.
+    /// Markup that already carries slot="prefix".
+    pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
+        Self {
+            prefix: Some(prefix.into()),
+            ..self
+        }
+    }
+    /// An optional suffix, usually an icon or icon button.
+    /// Markup that already carries slot="suffix".
+    pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
+        Self {
+            suffix: Some(suffix.into()),
+            ..self
+        }
+    }
+    /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
+    /// Markup that already carries slot="separator".
+    pub fn separator(self, separator: impl Into<maud::Markup>) -> Self {
+        Self {
+            separator: Some(separator.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlBreadcrumbItem; text : id, class, style, slot, role, title; flag : hidden, inert;
+    pairs : aria, data, extra
+);
 impl core::fmt::Display for SlBreadcrumbItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-breadcrumb-item")?;

@@ -1,0 +1,4 @@
+{"modules": [{"path": "p.js", "declarations": [
+    {"name": "P", "customElement": true, "tagName": "x-p",
+     "members": [{"kind": "field", "name": "value", "type": {"text": "string"}}]}
+]}]}

@@ -13,6 +13,7 @@ use super::{Event, Property, Slot, write_pairs, write_texts};
 ///
 /// - `sl-select`: Emitted when a menu item is selected.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlMenu {
     pub children: maud::Markup,
     /// The global `id` attribute.
@@ -38,6 +39,23 @@ pub struct SlMenu {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlMenu {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlMenu; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlMenu {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-menu")?;

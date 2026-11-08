@@ -96,6 +96,7 @@ impl SlTabGroupActivation {
 /// - `syncIndicator`
 /// - `show`: Shows the specified tab panel.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlTabGroup {
     /// The placement of the tabs.
     ///
@@ -141,6 +142,57 @@ pub struct SlTabGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlTabGroup {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The placement of the tabs.
+    pub fn placement(self, placement: impl Into<SlTabGroupPlacement>) -> Self {
+        Self {
+            placement: Some(placement.into()),
+            ..self
+        }
+    }
+    /// When set to auto, navigating tabs with the arrow keys will instantly show the corresponding tab panel. When set to
+    /// manual, the tab will receive focus but will not show until the user presses spacebar or enter.
+    pub fn activation(self, activation: impl Into<SlTabGroupActivation>) -> Self {
+        Self {
+            activation: Some(activation.into()),
+            ..self
+        }
+    }
+    /// Disables the scroll arrows that appear when tabs overflow.
+    pub fn no_scroll_controls(self, no_scroll_controls: bool) -> Self {
+        Self { no_scroll_controls, ..self }
+    }
+    /// Prevent scroll buttons from being hidden when inactive.
+    pub fn fixed_scroll_controls(self, fixed_scroll_controls: bool) -> Self {
+        Self {
+            fixed_scroll_controls,
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
+    /// Markup that already carries slot="nav".
+    pub fn nav(self, nav: impl Into<maud::Markup>) -> Self {
+        Self {
+            nav: Some(nav.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlTabGroup; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlTabGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tab-group")?;

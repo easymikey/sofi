@@ -1,9 +1,9 @@
 // style: legacy
 //! `sofi lint`: custom elements in HTML and maud files against a manifest.
 
-use std::{io::Write as _, path::PathBuf, process::ExitCode};
+use std::{io::Write as _, path::PathBuf};
 
-use crate::{Format, read};
+use crate::{Format, Outcome, read};
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct Lint {
@@ -35,7 +35,7 @@ pub(crate) struct Lint {
 
 /// Prints every finding on stdout; failure when there is one or a file
 /// cannot be read.
-pub(crate) fn lint(args: &Lint, stderr: &mut impl std::io::Write) -> ExitCode {
+pub(crate) fn lint(args: &Lint, stderr: &mut impl std::io::Write) -> Outcome {
     let options = sofi_core::Options {
         tag_prefix_from: &args.tag_prefix_from,
         tag_prefix_to: &args.tag_prefix_to,
@@ -46,11 +46,11 @@ pub(crate) fn lint(args: &Lint, stderr: &mut impl std::io::Write) -> ExitCode {
         Ok(manifest) => manifest,
         Err(error) => {
             drop(writeln!(stderr, "sofi: {error}"));
-            return ExitCode::FAILURE;
+            return Outcome::Failed;
         }
     };
     let mut stdout = std::io::stdout().lock();
-    let mut code = ExitCode::SUCCESS;
+    let mut code = Outcome::Clean;
     for file in &args.files {
         let syntax = if file.extension().is_some_and(|ext| ext == "rs") {
             sofi_core::Syntax::Maud
@@ -70,11 +70,11 @@ pub(crate) fn lint(args: &Lint, stderr: &mut impl std::io::Write) -> ExitCode {
             Ok(findings) => findings,
             Err(error) => {
                 drop(writeln!(stderr, "sofi: {error}"));
-                return ExitCode::FAILURE;
+                return Outcome::Failed;
             }
         };
         for finding in &findings {
-            code = ExitCode::FAILURE;
+            code = Outcome::Drift;
             let line = match args.format {
                 Format::Json => serde_json::json!({
                     "file": file,

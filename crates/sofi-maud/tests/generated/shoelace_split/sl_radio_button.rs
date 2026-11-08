@@ -55,6 +55,7 @@ impl SlRadioButtonSize {
 /// - `focus`: Sets focus on the radio button.
 /// - `blur`: Removes focus from the radio button.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlRadioButton {
     /// The radio's value. When selected, the radio group will receive this value.
     pub value: Option<String>,
@@ -101,6 +102,62 @@ pub struct SlRadioButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlRadioButton {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The radio's value. When selected, the radio group will receive this value.
+    pub fn value(self, value: impl Into<String>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// Disables the radio button.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// The radio button's size. When used inside a radio group, the size will be determined by the radio group's size so
+    /// this attribute can typically be omitted.
+    pub fn size(self, size: impl Into<SlRadioButtonSize>) -> Self {
+        Self {
+            size: Some(size.into()),
+            ..self
+        }
+    }
+    /// Draws a pill-style radio button with rounded edges.
+    pub fn pill(self, pill: bool) -> Self {
+        Self { pill, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// A presentational prefix icon or similar element.
+    /// Markup that already carries slot="prefix".
+    pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
+        Self {
+            prefix: Some(prefix.into()),
+            ..self
+        }
+    }
+    /// A presentational suffix icon or similar element.
+    /// Markup that already carries slot="suffix".
+    pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
+        Self {
+            suffix: Some(suffix.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlRadioButton; text : id, class, style, slot, role, title; flag : hidden, inert;
+    pairs : aria, data, extra
+);
 impl core::fmt::Display for SlRadioButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-radio-button")?;

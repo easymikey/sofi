@@ -72,6 +72,7 @@ impl SlTagSize {
 /// - `remove-button`: The tag's remove button, an `<sl-icon-button>`.
 /// - `remove-button__base`: The remove button's exported `base` part.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlTag {
     /// The tag's theme variant.
     ///
@@ -113,6 +114,45 @@ pub struct SlTag {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlTag {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The tag's theme variant.
+    pub fn variant(self, variant: impl Into<SlTagVariant>) -> Self {
+        Self {
+            variant: Some(variant.into()),
+            ..self
+        }
+    }
+    /// The tag's size.
+    pub fn size(self, size: impl Into<SlTagSize>) -> Self {
+        Self {
+            size: Some(size.into()),
+            ..self
+        }
+    }
+    /// Draws a pill-style tag with rounded edges.
+    pub fn pill(self, pill: bool) -> Self {
+        Self { pill, ..self }
+    }
+    /// Makes the tag removable and shows a remove button.
+    pub fn removable(self, removable: bool) -> Self {
+        Self { removable, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlTag; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlTag {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tag")?;

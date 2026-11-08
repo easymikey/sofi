@@ -14,11 +14,7 @@ use shoelace::{SlButton, SlButtonVariant};
 fn ready() -> maud::Markup {
     maud::html! {
         p { "Ready?" }
-        (SlButton {
-            variant: Some(SlButtonVariant::Danger),
-            children: maud::html! { "Go" },
-            ..Default::default()
-        })
+        (SlButton::new().variant(SlButtonVariant::Danger).children(maud::html! { "Go" }))
     }
 }
 

@@ -21,6 +21,7 @@ pub use crate::{
         property_type,
         slot_base,
     },
+    error::Unsupported,
     ir::{
         Access,
         Attribute,
@@ -114,21 +115,15 @@ pub struct ModuleCode<'a> {
     pub elements: &'a [ElementCode<'a>],
 }
 
-/// The diagnostic for an `element` whose tag is not a token sequence, so the
-/// markup of `backend` has to omit it.
+/// [`Unsupported::Tag`] for an `element` whose tag is not a token sequence, so
+/// markup has to omit it.
 #[must_use]
-pub fn invalid_markup_tag(
-    element: &Element,
-    backend: &'static str,
-) -> Option<Diagnostic> {
+pub fn invalid_markup_tag(element: &Element) -> Option<Unsupported> {
     element
         .tag
         .parse::<TokenStream>()
         .is_err()
-        .then(|| Diagnostic::InvalidMarkupTag {
-            backend,
-            tag: element.tag.clone(),
-        })
+        .then_some(Unsupported::Tag)
 }
 
 /// Statements appending the reference `value` of `shape` as JSON to the

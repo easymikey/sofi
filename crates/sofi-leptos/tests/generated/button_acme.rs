@@ -30,6 +30,31 @@ impl core::fmt::Display for Html {
         }
     }
 }
+/// Marks the element structs of this file; they convert into raw
+/// content, already escaped by their own `Display`.
+pub trait Renders: core::fmt::Display {}
+impl Renders for SlButton {}
+impl<T: Renders> From<T> for Html {
+    fn from(element: T) -> Self {
+        Self::Raw(element.to_string())
+    }
+}
+/// Concatenates the parts in order, text escaped and elements raw;
+/// no parts is the default.
+impl<T: Into<Html>> FromIterator<T> for Html {
+    fn from_iter<I: IntoIterator<Item = T>>(parts: I) -> Self {
+        parts
+            .into_iter()
+            .map(Into::<Self>::into)
+            .reduce(|head, part| Self::Raw(format!("{head}{part}")))
+            .unwrap_or_default()
+    }
+}
+impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
+    fn from(parts: [T; N]) -> Self {
+        parts.into_iter().collect()
+    }
+}
 /// A slot; `""` is the default one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slot {

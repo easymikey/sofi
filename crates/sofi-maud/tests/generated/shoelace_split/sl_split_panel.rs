@@ -61,6 +61,7 @@ impl SlSplitPanelPrimary {
 /// - `handlePositionInPixelsChange`
 /// - `handleVerticalChange`
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlSplitPanel {
     /// The current position of the divider from the primary panel's edge as a percentage 0-100. Defaults to 50% of the
     /// container's initial size.
@@ -121,6 +122,87 @@ pub struct SlSplitPanel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlSplitPanel {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The current position of the divider from the primary panel's edge as a percentage 0-100. Defaults to 50% of the
+    /// container's initial size.
+    pub fn position(self, position: impl Into<f64>) -> Self {
+        Self {
+            position: Some(position.into()),
+            ..self
+        }
+    }
+    /// The current position of the divider from the primary panel's edge in pixels.
+    pub fn position_in_pixels(self, position_in_pixels: impl Into<f64>) -> Self {
+        Self {
+            position_in_pixels: Some(position_in_pixels.into()),
+            ..self
+        }
+    }
+    /// Draws the split panel in a vertical orientation with the start and end panels stacked.
+    pub fn vertical(self, vertical: bool) -> Self {
+        Self { vertical, ..self }
+    }
+    /// Disables resizing. Note that the position may still change as a result of resizing the host element.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// If no primary panel is designated, both panels will resize proportionally when the host element is resized. If a
+    /// primary panel is designated, it will maintain its size and the other panel will grow or shrink as needed when the
+    /// host element is resized.
+    pub fn primary(self, primary: impl Into<SlSplitPanelPrimary>) -> Self {
+        Self {
+            primary: Some(primary.into()),
+            ..self
+        }
+    }
+    /// Either one or more space-separated values at which the divider should snap, in pixels, percentages, or repeat expressions e.g. `'100px 50% 500px' or `repeat(50%) 10px`,
+    /// or a function which takes in a `SnapFunctionParams`, and returns a position to snap to, e.g. `({ pos }) => Math.round(pos / 8) * 8`.
+    pub fn snap(self, snap: impl Into<String>) -> Self {
+        Self {
+            snap: Some(snap.into()),
+            ..self
+        }
+    }
+    /// How close the divider must be to a snap point until snapping occurs.
+    pub fn snap_threshold(self, snap_threshold: impl Into<f64>) -> Self {
+        Self {
+            snap_threshold: Some(snap_threshold.into()),
+            ..self
+        }
+    }
+    /// Content to place in the start panel.
+    /// Markup that already carries slot="start".
+    pub fn start(self, start: impl Into<maud::Markup>) -> Self {
+        Self {
+            start: Some(start.into()),
+            ..self
+        }
+    }
+    /// Content to place in the end panel.
+    /// Markup that already carries slot="end".
+    pub fn end(self, end: impl Into<maud::Markup>) -> Self {
+        Self {
+            end: Some(end.into()),
+            ..self
+        }
+    }
+    /// The divider. Useful for slotting in a custom icon that renders as a handle.
+    /// Markup that already carries slot="divider".
+    pub fn divider(self, divider: impl Into<maud::Markup>) -> Self {
+        Self {
+            divider: Some(divider.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlSplitPanel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
+    : aria, data, extra
+);
 impl core::fmt::Display for SlSplitPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-split-panel")?;

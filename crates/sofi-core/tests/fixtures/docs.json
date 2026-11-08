@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [{
+    "kind": "javascript-module",
+    "path": "x.js",
+    "declarations": [{
+      "kind": "class",
+      "name": "XOld",
+      "customElement": true,
+      "tagName": "x-old",
+      "summary": "Short.",
+      "description": "Long.",
+      "deprecated": "Use x-new.",
+      "attributes": [
+        { "name": "size", "type": { "text": "string" }, "deprecated": true },
+        { "name": "mode", "type": { "text": "string" }, "deprecated": false }
+      ],
+      "slots": [{ "name": "icon", "description": "An icon." }],
+      "events": [{ "name": "x-go", "description": "Goes." }],
+      "cssProperties": [{ "name": "--x-gap", "description": "Gap." }],
+      "cssParts": [
+        { "name": "base", "description": "Base.", "deprecated": "Use x-old." }
+      ],
+      "members": [
+        { "kind": "method", "name": "focus", "description": "Focuses." },
+        { "kind": "method", "name": "secret", "privacy": "private" }
+      ]
+    }]
+  }]
+}

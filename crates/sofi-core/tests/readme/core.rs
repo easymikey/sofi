@@ -12,13 +12,11 @@ pub mod shoelace;
 use shoelace::{SlButton, SlButtonVariant};
 
 fn save_button() -> String {
-    SlButton {
-        variant: Some(SlButtonVariant::Primary),
-        disabled: true,
-        children: "Save".into(),
-        ..Default::default()
-    }
-    .to_string()
+    SlButton::new()
+        .variant(SlButtonVariant::Primary)
+        .disabled(true)
+        .children("Save")
+        .to_string()
     // <sl-button variant="primary" disabled>Save</sl-button>
 }
 
@@ -28,5 +26,19 @@ fn renders_the_button() {
     assert_eq!(
         html,
         r#"<sl-button variant="primary" disabled>Save</sl-button>"#
+    );
+}
+
+/// The readme's `dead_code`-quiet include for binary crates compiles.
+pub mod quiet {
+    #![allow(dead_code, reason = "a binary crate uses only some elements")]
+    include!("../generated/button.rs");
+}
+
+#[test]
+fn quiet_include_builds_an_element() {
+    assert_eq!(
+        quiet::SlButton::new().to_string(),
+        "<sl-button></sl-button>"
     );
 }

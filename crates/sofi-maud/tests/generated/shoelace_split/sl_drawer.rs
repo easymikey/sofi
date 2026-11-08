@@ -101,6 +101,7 @@ impl SlDrawerPlacement {
 /// - `show`: Shows the drawer.
 /// - `hide`: Hides the drawer
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlDrawer {
     /// Indicates whether or not the drawer is open. You can toggle this attribute to show and hide the drawer, or you can
     /// use the `show()` and `hide()` methods and this attribute will reflect the drawer's open state.
@@ -159,6 +160,77 @@ pub struct SlDrawer {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlDrawer {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Indicates whether or not the drawer is open. You can toggle this attribute to show and hide the drawer, or you can
+    /// use the `show()` and `hide()` methods and this attribute will reflect the drawer's open state.
+    pub fn open(self, open: bool) -> Self {
+        Self { open, ..self }
+    }
+    /// The drawer's label as displayed in the header. You should always include a relevant label even when using
+    /// `no-header`, as it is required for proper accessibility. If you need to display HTML, use the `label` slot instead.
+    pub fn label(self, label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
+        }
+    }
+    /// The direction from which the drawer will open.
+    pub fn placement(self, placement: impl Into<SlDrawerPlacement>) -> Self {
+        Self {
+            placement: Some(placement.into()),
+            ..self
+        }
+    }
+    /// By default, the drawer slides out of its containing block (usually the viewport). To make the drawer slide out of
+    /// its parent element, set this attribute and add `position: relative` to the parent.
+    pub fn contained(self, contained: bool) -> Self {
+        Self { contained, ..self }
+    }
+    /// Removes the header. This will also remove the default close button, so please ensure you provide an easy,
+    /// accessible way for users to dismiss the drawer.
+    pub fn no_header(self, no_header: bool) -> Self {
+        Self { no_header, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// The drawer's label. Alternatively, you can use the `label` attribute.
+    /// Markup that already carries slot="label".
+    pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            label_slot: Some(label_slot.into()),
+            ..self
+        }
+    }
+    /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
+    /// Markup that already carries slot="header-actions".
+    pub fn header_actions(self, header_actions: impl Into<maud::Markup>) -> Self {
+        Self {
+            header_actions: Some(header_actions.into()),
+            ..self
+        }
+    }
+    /// The drawer's footer, usually one or more buttons representing various options.
+    /// Markup that already carries slot="footer".
+    pub fn footer(self, footer: impl Into<maud::Markup>) -> Self {
+        Self {
+            footer: Some(footer.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlDrawer; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlDrawer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-drawer")?;

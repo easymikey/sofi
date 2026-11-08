@@ -1,16 +1,47 @@
 # Changelog
 
 ## Unreleased
-- maud backend moved to `sofi_maud::MaudBackend` in the new `sofi-maud` crate; build scripts call `sofi_maud::builder(..)` and need only `sofi-maud` as a build-dependency.
-- Ports re-export `Builder` and `Error`: `sofi_maud::Error`, `sofi_leptos::Error`, `sofi_dioxus::Error`.
-- leptos backend moved to `sofi_leptos::LeptosBackend` in the new `sofi-leptos` crate; build scripts call `sofi_leptos::builder(..)` and need only `sofi-leptos` as a build-dependency.
-- dioxus backend moved to `sofi_dioxus::DioxusBackend` in the new `sofi-dioxus` crate; build scripts call `sofi_dioxus::builder(..)` and need only `sofi-dioxus` as a build-dependency.
-- `Error::SplitBackend` names the backend capitalised and says to write one file (drop `--split` / `Builder::split`).
-- Breaking: `--backend core` and `backend = "core"` in the config are now `html`; `Options::backend` is a `&dyn Backend` (default `&HtmlBackend`) and `BackendKind` is gone; `Builder::backend` takes `impl Backend + 'static`; IR enums are no longer `#[non_exhaustive]`.
-- JSON diagnostics: `skipped_name` is `invalid_markup_name` and `invalid_tag` is `invalid_markup_tag`, both with `backend`.
-- Library: `Error` is `#[non_exhaustive]`; new `Error::DuplicateBody` (a port emitted two markup bodies under one placeholder), `Error::PlaceholderInText` (a doc, a string or a body contains a placeholder) and `Error::UnmatchedPlaceholder` (a placeholder missing, repeated or without a body); `Backend` requires `Send`.
 
-- Dioxus backend: slot fields keep their plain name when a property has the same name (`SlCopyButton` ×3, `SlDropdown::trigger`, `SlImageComparer::handle`, `SlSplitPanel::divider`, `SlTabGroup::nav`; they were `*_slot`), because props have their own namespace.
+### Library
+- Breaking: `Builder` is gone; a build script describes elements with `Elements` and places them with `Plan`, or calls `build(manifest)` for the defaults.
+- Ports `sofi-maud`, `sofi-leptos` and `sofi-dioxus` export `Elements`, `build`, `Errors` and `Plan`; a build script needs only the port as a build-dependency.
+- `Elements::only` and `Elements::except` take tag globs, `Elements::rename(from, to)` renames tags (the first matching rule wins, patterns hold zero or one `*`), `Elements::types` sets the `.d.ts` directory.
+- `Plan::file`, `Plan::modules` and `Plan::features` place a module; `Plan::run` writes under `OUT_DIR` (split modules linked with `include!`), `Plan::write_to` under a directory, `Plan::check` writes nothing; each returns the `Effect`s (`Write`, `Remove`, `Keep`, `Warn`, `Features`).
+- A file that sofi did not generate is never overwritten.
+- `Errors` holds every problem of a plan at once (bad glob, bad rename, placement, missing manifest), each naming its manifest; nothing is written when any failed.
+- Breaking: backends are `Html`, `Maud`, `Leptos` and `Dioxus` (`HtmlBackend`, `MaudBackend`, `LeptosBackend`, `DioxusBackend` are gone); `Backend` describes its profile with associated consts and requires `Debug` and `Send`.
+- Breaking: `Backend::diagnostics` is `Backend::unsupported(&self, &Element) -> Vec<Unsupported>`; core adds the tag and backend name; `Unsupported` is at the crate root.
+- `Error` and `Diagnostic` are `#[non_exhaustive]`; new `Error::DuplicateBody`, `Error::PlaceholderInText` and `Error::UnmatchedPlaceholder`.
+- Breaking: `BackendKind` is gone; IR enums are no longer `#[non_exhaustive]`.
+- Breaking: `LayoutSupport`, `Backend::layouts` and `Error::SplitBackend` are gone: every backend supports every layout. Leptos and dioxus work with `Plan::modules`, `Plan::features` and `--layout modules`; each file gets the formatted `view!` and `rsx!` bodies of its components.
+- A rename of a dependency that a backend without scripts (leptos, dioxus) does not emit is a `UnusedRename` warning, no longer a `RenamedTag` error.
+
+### Generated code
+- Html and maud element structs have `new()` and one setter per field; leptos and dioxus structs have neither (`Backend::SETTERS`, `Setters::Omitted`), so their generated files shrink by about 3.8k lines each for shoelace.
+- Every element struct converts into `Html`; `Html` collects from an iterator or an array of parts, concatenated in order (`SlButton::new().children([Html::from("Inbox "), badge.into()])`); a marker trait `Renders` backs the blanket `From`.
+- Dioxus: slot fields keep their plain name when a property has the same name (were `*_slot`).
+- An attribute named `default` gets the setter `default_2` (it shadowed `Default::default`, so `new()` failed to compile); the generated macro is `__sofi_globals!` and is `#[allow(unused_macros)]` in the features layout.
+
+### CLI
+- Breaking: `--backend core` and `backend = "core"` are `html`.
+- Breaking, `sofi gen`: `--only`, `--except` and `--rename 'sl-*=acme-*'` (repeatable) replace `--tags`, `--exclude-tags`, `--tag-prefix-from`, `--tag-prefix-to` and `--tag-suffix`; `sofi diff` takes `--only` and `--except`.
+- Breaking, `sofi gen`: `--layout file|modules|features` replaces `--split` and `--features`; `--print-features` needs the `features` layout, in `sofi.toml` mode for every entry.
+- Breaking, `sofi.toml`: keys `only`, `except`, `rename` (a list of `"from=to"`) and `layout` replace `tags`, `exclude_tags`, `tag_prefix_from`, `tag_prefix_to`, `tag_suffix`, `split` and `features`.
+- `sofi gen` reports every problem together and writes nothing when any failed; `sofi.toml` problems name the entry (`sofi.toml [[gen]] #2: ..`) and say `output` and `layout`.
+- Breaking, `--format json` lines: `{"kind":"write","path":..,"diff":..}`, `{"kind":"remove","path":..}`, `{"kind":"keep","path":..}`, `{"kind":"warn","manifest":..,"diagnostic":{..}}`, `{"kind":"error","message":..}`; `skipped_name` and `invalid_tag` are one `unsupported` diagnostic with `backend`, `tag` and `what`; an invalid package.json is diagnostic `invalid_package_json`.
+- Breaking: exit status of every subcommand is 0 clean, 1 drift under `--check`, a breaking change or a lint finding, 2 error (was 1).
+- `sofi gen --check` lists each file to be written or removed.
+
+### Migration
+- `sofi_core::builder(m).backend(HtmlBackend).write()` → `sofi_core::html::build(m)?` or `Plan::file("elements.rs", html::Elements::new(m)).run()?`
+- `sofi_maud::builder(m)..` → `sofi_maud::build(m)?` or `sofi_maud::Plan::file(.., sofi_maud::Elements::new(m)).run()?` (same for leptos and dioxus)
+- `Builder::tags(g)` / `exclude_tags(g)` → `Elements::only(g)` / `Elements::except(g)`
+- `Builder::tag_prefix(from, to)` / `tag_suffix` → `Elements::rename("from*", "to*")`
+- `Builder::split()` → `Plan::modules(..)`; features → `Plan::features(..)`
+- `HtmlBackend` / `MaudBackend` / `LeptosBackend` / `DioxusBackend` → `Html` / `Maud` / `Leptos` / `Dioxus`
+- `--tags` / `--exclude-tags` → `--only` / `--except`; `--tag-prefix-from a --tag-prefix-to b` → `--rename 'a*=b*'`
+- `--split` / `--features` → `--layout modules` / `--layout features`
+- `backend = "core"` → `backend = "html"`
 
 ## 0.1.0
 

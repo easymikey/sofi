@@ -60,6 +60,7 @@ impl SlCopyButtonTooltipPlacement {
 /// - `tooltip__base__arrow`: The tooltip's exported `arrow` part.
 /// - `tooltip__body`: The tooltip's exported `body` part.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlCopyButton {
     /// The text value to copy.
     ///
@@ -134,6 +135,105 @@ pub struct SlCopyButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlCopyButton {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The text value to copy.
+    pub fn value(self, value: impl Into<String>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// An id that references an element in the same document from which data will be copied. If both this and `value` are
+    /// present, this value will take precedence. By default, the target element's `textContent` will be copied. To copy an
+    /// attribute, append the attribute name wrapped in square brackets, e.g. `from="el[value]"`. To copy a property,
+    /// append a dot and the property name, e.g. `from="el.value"`.
+    pub fn from(self, from: impl Into<String>) -> Self {
+        Self {
+            from: Some(from.into()),
+            ..self
+        }
+    }
+    /// Disables the copy button.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// A custom label to show in the tooltip.
+    pub fn copy_label(self, copy_label: impl Into<String>) -> Self {
+        Self {
+            copy_label: Some(copy_label.into()),
+            ..self
+        }
+    }
+    /// A custom label to show in the tooltip after copying.
+    pub fn success_label(self, success_label: impl Into<String>) -> Self {
+        Self {
+            success_label: Some(success_label.into()),
+            ..self
+        }
+    }
+    /// A custom label to show in the tooltip when a copy error occurs.
+    pub fn error_label(self, error_label: impl Into<String>) -> Self {
+        Self {
+            error_label: Some(error_label.into()),
+            ..self
+        }
+    }
+    /// The length of time to show feedback before restoring the default trigger.
+    pub fn feedback_duration(self, feedback_duration: impl Into<f64>) -> Self {
+        Self {
+            feedback_duration: Some(feedback_duration.into()),
+            ..self
+        }
+    }
+    /// The preferred placement of the tooltip.
+    pub fn tooltip_placement(
+        self,
+        tooltip_placement: impl Into<SlCopyButtonTooltipPlacement>,
+    ) -> Self {
+        Self {
+            tooltip_placement: Some(tooltip_placement.into()),
+            ..self
+        }
+    }
+    /// Enable this option to prevent the tooltip from being clipped when the component is placed inside a container with
+    /// `overflow: auto|hidden|scroll`. Hoisting uses a fixed positioning strategy that works in many, but not all,
+    /// scenarios.
+    pub fn hoist(self, hoist: bool) -> Self {
+        Self { hoist, ..self }
+    }
+    /// The icon to show in the default copy state. Works best with `<sl-icon>`.
+    /// Markup that already carries slot="copy-icon".
+    pub fn copy_icon(self, copy_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            copy_icon: Some(copy_icon.into()),
+            ..self
+        }
+    }
+    /// The icon to show when the content is copied. Works best with `<sl-icon>`.
+    /// Markup that already carries slot="success-icon".
+    pub fn success_icon(self, success_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            success_icon: Some(success_icon.into()),
+            ..self
+        }
+    }
+    /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
+    /// Markup that already carries slot="error-icon".
+    pub fn error_icon(self, error_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            error_icon: Some(error_icon.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlCopyButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
+    : aria, data, extra
+);
 impl core::fmt::Display for SlCopyButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-copy-button")?;

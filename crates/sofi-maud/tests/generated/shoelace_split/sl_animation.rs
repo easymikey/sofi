@@ -23,6 +23,7 @@ use super::{Event, Property, Slot, js_number, write_escaped, write_pairs, write_
 /// - `cancel`: Clears all keyframe effects caused by this animation and aborts its playback.
 /// - `finish`: Sets the playback time to the end of the animation corresponding to the current playback direction.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlAnimation {
     /// The name of the built-in animation to use. For custom animations, use the `keyframes` prop.
     ///
@@ -99,6 +100,102 @@ pub struct SlAnimation {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlAnimation {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The name of the built-in animation to use. For custom animations, use the `keyframes` prop.
+    pub fn name(self, name: impl Into<String>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..self
+        }
+    }
+    /// Plays the animation. When omitted, the animation will be paused. This attribute will be automatically removed when
+    /// the animation finishes or gets canceled.
+    pub fn play(self, play: bool) -> Self {
+        Self { play, ..self }
+    }
+    /// The number of milliseconds to delay the start of the animation.
+    pub fn delay(self, delay: impl Into<f64>) -> Self {
+        Self {
+            delay: Some(delay.into()),
+            ..self
+        }
+    }
+    /// Determines the direction of playback as well as the behavior when reaching the end of an iteration.
+    /// [Learn more](https://developer.mozilla.org/en-US/docs/Web/CSS/animation-direction)
+    pub fn direction(self, direction: impl Into<String>) -> Self {
+        Self {
+            direction: Some(direction.into()),
+            ..self
+        }
+    }
+    /// The number of milliseconds each iteration of the animation takes to complete.
+    pub fn duration(self, duration: impl Into<f64>) -> Self {
+        Self {
+            duration: Some(duration.into()),
+            ..self
+        }
+    }
+    /// The easing function to use for the animation. This can be a Shoelace easing function or a custom easing function
+    /// such as `cubic-bezier(0, 1, .76, 1.14)`.
+    pub fn easing(self, easing: impl Into<String>) -> Self {
+        Self {
+            easing: Some(easing.into()),
+            ..self
+        }
+    }
+    /// The number of milliseconds to delay after the active period of an animation sequence.
+    pub fn end_delay(self, end_delay: impl Into<f64>) -> Self {
+        Self {
+            end_delay: Some(end_delay.into()),
+            ..self
+        }
+    }
+    /// Sets how the animation applies styles to its target before and after its execution.
+    pub fn fill(self, fill: impl Into<String>) -> Self {
+        Self {
+            fill: Some(fill.into()),
+            ..self
+        }
+    }
+    /// The number of iterations to run before the animation completes. Defaults to `Infinity`, which loops.
+    pub fn iterations(self, iterations: impl Into<String>) -> Self {
+        Self {
+            iterations: Some(iterations.into()),
+            ..self
+        }
+    }
+    /// The offset at which to start the animation, usually between 0 (start) and 1 (end).
+    pub fn iteration_start(self, iteration_start: impl Into<f64>) -> Self {
+        Self {
+            iteration_start: Some(iteration_start.into()),
+            ..self
+        }
+    }
+    /// Sets the animation's playback rate. The default is `1`, which plays the animation at a normal speed. Setting this
+    /// to `2`, for example, will double the animation's speed. A negative value can be used to reverse the animation. This
+    /// value can be changed without causing the animation to restart.
+    pub fn playback_rate(self, playback_rate: impl Into<f64>) -> Self {
+        Self {
+            playback_rate: Some(playback_rate.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlAnimation; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
+    : aria, data, extra
+);
 impl core::fmt::Display for SlAnimation {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-animation")?;

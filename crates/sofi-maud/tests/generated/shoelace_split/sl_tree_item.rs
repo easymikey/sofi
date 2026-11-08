@@ -53,6 +53,7 @@ use super::{Event, Part, Property, Slot, write_pairs, write_texts};
 /// - `handleLazyChange`
 /// - `getChildrenItems`: Gets all the nested tree items in this node.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlTreeItem {
     /// Expands the tree item.
     ///
@@ -100,6 +101,55 @@ pub struct SlTreeItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlTreeItem {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Expands the tree item.
+    pub fn expanded(self, expanded: bool) -> Self {
+        Self { expanded, ..self }
+    }
+    /// Draws the tree item in a selected state.
+    pub fn selected(self, selected: bool) -> Self {
+        Self { selected, ..self }
+    }
+    /// Disables the tree item.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// Enables lazy loading behavior.
+    pub fn lazy(self, lazy: bool) -> Self {
+        Self { lazy, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// The icon to show when the tree item is expanded.
+    /// Markup that already carries slot="expand-icon".
+    pub fn expand_icon(self, expand_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            expand_icon: Some(expand_icon.into()),
+            ..self
+        }
+    }
+    /// The icon to show when the tree item is collapsed.
+    /// Markup that already carries slot="collapse-icon".
+    pub fn collapse_icon(self, collapse_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            collapse_icon: Some(collapse_icon.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlTreeItem; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlTreeItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tree-item")?;

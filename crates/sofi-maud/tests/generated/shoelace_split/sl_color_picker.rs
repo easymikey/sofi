@@ -149,6 +149,7 @@ impl SlColorPickerSize {
 /// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
 /// - `setCustomValidity`: Sets a custom validation message. Pass an empty string to restore validity.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlColorPicker {
     /// The current value of the color picker. The value's format will vary based the `format` attribute. To get the value
     /// in a specific format, use the `getFormattedValue()` method. The value is submitted as a name/value pair with form
@@ -241,6 +242,110 @@ pub struct SlColorPicker {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlColorPicker {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The current value of the color picker. The value's format will vary based the `format` attribute. To get the value
+    /// in a specific format, use the `getFormattedValue()` method. The value is submitted as a name/value pair with form
+    /// data.
+    pub fn value(self, value: impl Into<String>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// The color picker's label. This will not be displayed, but it will be announced by assistive devices. If you need to
+    /// display HTML, you can use the `label` slot` instead.
+    pub fn label(self, label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
+        }
+    }
+    /// The format to use. If opacity is enabled, these will translate to HEXA, RGBA, HSLA, and HSVA respectively. The color
+    /// picker will accept user input in any format (including CSS color names) and convert it to the desired format.
+    pub fn format(self, format: impl Into<SlColorPickerFormat>) -> Self {
+        Self {
+            format: Some(format.into()),
+            ..self
+        }
+    }
+    /// Renders the color picker inline rather than in a dropdown.
+    pub fn inline(self, inline: bool) -> Self {
+        Self { inline, ..self }
+    }
+    /// Determines the size of the color picker's trigger. This has no effect on inline color pickers.
+    pub fn size(self, size: impl Into<SlColorPickerSize>) -> Self {
+        Self {
+            size: Some(size.into()),
+            ..self
+        }
+    }
+    /// Removes the button that lets users toggle between format.
+    pub fn no_format_toggle(self, no_format_toggle: bool) -> Self {
+        Self { no_format_toggle, ..self }
+    }
+    /// The name of the form control, submitted as a name/value pair with form data.
+    pub fn name(self, name: impl Into<String>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..self
+        }
+    }
+    /// Disables the color picker.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// Enable this option to prevent the panel from being clipped when the component is placed inside a container with
+    /// `overflow: auto|scroll`. Hoisting uses a fixed positioning strategy that works in many, but not all, scenarios.
+    pub fn hoist(self, hoist: bool) -> Self {
+        Self { hoist, ..self }
+    }
+    /// Shows the opacity slider. Enabling this will cause the formatted value to be HEXA, RGBA, or HSLA.
+    pub fn opacity(self, opacity: bool) -> Self {
+        Self { opacity, ..self }
+    }
+    /// By default, values are lowercase. With this attribute, values will be uppercase instead.
+    pub fn uppercase(self, uppercase: bool) -> Self {
+        Self { uppercase, ..self }
+    }
+    /// One or more predefined color swatches to display as presets in the color picker. Can include any format the color
+    /// picker can parse, including HEX(A), RGB(A), HSL(A), HSV(A), and CSS color names. Each color must be separated by a
+    /// semicolon (`;`). Alternatively, you can pass an array of color values to this property using JavaScript.
+    pub fn swatches(self, swatches: impl Into<SlColorPickerSwatches>) -> Self {
+        Self {
+            swatches: Some(swatches.into()),
+            ..self
+        }
+    }
+    /// By default, form controls are associated with the nearest containing `<form>` element. This attribute allows you
+    /// to place the form control outside of a form and associate it with the form that has this `id`. The form must be in
+    /// the same document or shadow root for this to work.
+    pub fn form(self, form: impl Into<String>) -> Self {
+        Self {
+            form: Some(form.into()),
+            ..self
+        }
+    }
+    /// Makes the color picker a required field.
+    pub fn required(self, required: bool) -> Self {
+        Self { required, ..self }
+    }
+    /// The color picker's form label. Alternatively, you can use the `label` attribute.
+    /// Markup that already carries slot="label".
+    pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            label_slot: Some(label_slot.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlColorPicker; text : id, class, style, slot, role, title; flag : hidden, inert;
+    pairs : aria, data, extra
+);
 impl core::fmt::Display for SlColorPicker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-color-picker")?;

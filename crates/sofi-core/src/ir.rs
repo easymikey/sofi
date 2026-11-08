@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::{
     manifest::{self, Manifest},
     named,
+    tag::TagName,
 };
 
 #[derive(Debug)]
@@ -229,11 +230,11 @@ pub enum Slot {
 /// `diagnostics`.
 pub(crate) fn elements(
     manifest: &Manifest,
-    package: Option<&named::Package>,
+    package: Option<&named::Declarations>,
     diagnostics: &mut Vec<crate::Diagnostic>,
 ) -> Vec<Element> {
     let index = Index::new(manifest, package);
-    let mut tags = std::collections::HashSet::new();
+    let mut tags = std::collections::HashSet::<TagName>::new();
     let definitions: std::collections::HashMap<&str, &str> = manifest
         .modules
         .iter()
@@ -256,10 +257,17 @@ pub(crate) fn elements(
         })
         .filter(|(_, declaration)| declaration.custom_element)
         .filter_map(|(path, declaration)| {
-            let tag = declaration.tag_name.clone()?;
+            let text = declaration.tag_name.as_deref()?;
+            let Some(tag) = TagName::parse(text) else {
+                diagnostics.push(crate::Diagnostic::InvalidTag {
+                    tag: text.to_owned(),
+                    module: path.to_owned(),
+                });
+                return None;
+            };
             if !tags.insert(tag.clone()) {
                 diagnostics.push(crate::Diagnostic::DuplicateTag {
-                    tag,
+                    tag: tag.into(),
                     module: path.to_owned(),
                 });
                 return None;
@@ -287,8 +295,8 @@ pub(crate) fn elements(
                     .unwrap_or(path)
                     .to_owned(),
                 dependencies: declaration.dependencies.clone().unwrap_or_default(),
-                name: tag.clone(),
-                tag,
+                name: tag.to_string(),
+                tag: tag.into(),
             })
         })
         .collect()
@@ -318,11 +326,11 @@ struct Index<'m> {
         (&'m str, &'m manifest::Declaration),
     >,
     by_name: std::collections::HashMap<&'m str, (&'m str, &'m manifest::Declaration)>,
-    package: Option<&'m named::Package>,
+    package: Option<&'m named::Declarations>,
 }
 
 impl<'m> Index<'m> {
-    fn new(manifest: &'m Manifest, package: Option<&'m named::Package>) -> Self {
+    fn new(manifest: &'m Manifest, package: Option<&'m named::Declarations>) -> Self {
         let mut by_path = std::collections::HashMap::new();
         let mut by_name = std::collections::HashMap::new();
         for module in &manifest.modules {
@@ -472,7 +480,11 @@ impl<'m> Index<'m> {
                 })
                 .and_then(|inner| {
                     let scope = self.package.map(|package| {
-                        Scope::new(package, &package.entry(path), &ty.references)
+                        Scope::new(
+                            package,
+                            &named::entry(&package.root, path),
+                            &ty.references,
+                        )
                     });
                     match parse_in(&inner, scope.as_ref()).kind {
                         Kind::String => Some(Shape::String),
@@ -506,7 +518,11 @@ impl<'m> Index<'m> {
             || Kind::Unknown(String::new()),
             |ty| {
                 let scope = self.package.map(|package| {
-                    Scope::new(package, &package.entry(path), &ty.references)
+                    Scope::new(
+                        package,
+                        &named::entry(&package.root, path),
+                        &ty.references,
+                    )
                 });
                 let kind = parse_typed(ty, scope.as_ref()).kind;
                 if let Kind::Unknown(unmodelled) = &kind
@@ -558,9 +574,9 @@ impl<'m> Index<'m> {
                 deprecated: deprecated.cloned(),
             };
         };
-        let scope = self
-            .package
-            .map(|package| Scope::new(package, &package.entry(path), &ty.references));
+        let scope = self.package.map(|package| {
+            Scope::new(package, &named::entry(&package.root, path), &ty.references)
+        });
         let mut parsed = parse_typed(ty, scope.as_ref());
         let mut dropped = None;
         if matches!(parsed.kind, Kind::Unknown(_))
@@ -591,14 +607,16 @@ impl<'m> Index<'m> {
 /// manifest's `type.references`.
 #[derive(Debug)]
 pub(crate) struct Scope<'p> {
-    package: &'p named::Package,
+    package: &'p named::Declarations,
     file: PathBuf,
     references: &'p [manifest::Reference],
+    /// The lookups that led here, when this scope reads an alias's text.
+    chain: Option<&'p named::Chain<'p>>,
 }
 
 impl<'p> Scope<'p> {
     pub(crate) fn new(
-        package: &'p named::Package,
+        package: &'p named::Declarations,
         file: &Path,
         references: &'p [manifest::Reference],
     ) -> Self {
@@ -606,6 +624,19 @@ impl<'p> Scope<'p> {
             package,
             file: file.to_path_buf(),
             references,
+            chain: None,
+        }
+    }
+
+    /// The scope of the text that the lookup `chain` found in `file`.
+    pub(crate) fn in_lookup(
+        package: &'p named::Declarations,
+        file: &Path,
+        chain: &'p named::Chain<'p>,
+    ) -> Self {
+        Self {
+            chain: Some(chain),
+            ..Self::new(package, file, &[])
         }
     }
 
@@ -615,15 +646,19 @@ impl<'p> Scope<'p> {
             .iter()
             .find(|reference| reference.name == name && reference.package.is_none())
             .and_then(|reference| reference.module.as_deref())
-            .map_or_else(|| self.file.clone(), |module| self.package.entry(module))
+            .map_or_else(
+                || self.file.clone(),
+                |module| named::entry(&self.package.root, module),
+            )
     }
 
     fn lookup(&self, name: &str, arguments: &[String]) -> Option<named::Resolved> {
-        self.package.lookup(&self.file(name), name, arguments)
+        self.package
+            .lookup(&self.file(name), name, arguments, self.chain)
     }
 
     fn declares(&self, name: &str) -> bool {
-        self.package.declares(&self.file(name), name)
+        self.package.declares(&self.file(name), name, self.chain)
     }
 }
 

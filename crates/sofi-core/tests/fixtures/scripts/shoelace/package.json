@@ -1,0 +1,3 @@
+{"name": "@shoelace-style/shoelace",
+ "customElements": "dist/custom-elements.json",
+ "exports": {".": {"import": "./dist/shoelace.js"}, "./dist/*": "./dist/*"}}

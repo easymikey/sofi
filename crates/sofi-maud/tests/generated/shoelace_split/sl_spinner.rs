@@ -16,6 +16,7 @@ use super::{CssProperty, Part, write_pairs, write_texts};
 ///
 /// - `base`: The component's base wrapper.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[must_use]
 pub struct SlSpinner {
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -40,6 +41,16 @@ pub struct SlSpinner {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlSpinner {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+__sofi_globals!(
+    SlSpinner; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlSpinner {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-spinner")?;

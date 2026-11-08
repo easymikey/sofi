@@ -1,11 +1,56 @@
 //! Named types resolved from the hand-written `named` package fixture.
 
+use sofi_core::{Diagnostic, Generated, html::Elements};
+
 const FIXTURE: &str = include_str!("fixtures/named.json");
 const PACKAGE: &str = "tests/fixtures/named";
 
+/// The fixture manifest with its `.d.ts` files under `types`.
+fn elements(types: &str) -> Elements {
+    Elements::new("tests/fixtures/named.json").types(types)
+}
+
 fn generated() -> String {
-    sofi_core::generate(FIXTURE, "tests/fixtures/named.json", Some(PACKAGE.as_ref()))
-        .unwrap_or_else(|error| error.to_string())
+    elements(PACKAGE).generate().map_or_else(
+        |errors| errors.to_string(),
+        |generated| generated.to_string(),
+    )
+}
+
+/// A module can be shared between threads, so a build script or a test
+/// harness may generate several at once.
+const _: fn() = || {
+    fn is_send_sync<T: Send + Sync>() {}
+    is_send_sync::<Generated>();
+};
+
+#[test]
+fn named_types_come_from_the_types_directory() {
+    let empty = elements("tests/fixtures/no-such-directory")
+        .generate()
+        .map_or_else(
+            |errors| errors.to_string(),
+            |generated| generated.to_string(),
+        );
+    assert_eq!(empty.matches("pub enum Size {").count(), 0);
+    assert_eq!(generated().matches("pub enum Size {").count(), 1);
+}
+
+#[test]
+fn unmodelled_types_are_counted_once_each() {
+    let counts: Vec<usize> = elements(PACKAGE)
+        .generate()
+        .iter()
+        .flat_map(Generated::diagnostics)
+        .filter_map(|diagnostic| {
+            if let Diagnostic::Unresolved { count } = diagnostic {
+                Some(*count)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(counts, vec![3]);
 }
 
 #[test]
@@ -58,5 +103,23 @@ fn generic_instances_are_lowered() {
             .iter()
             .any(|(name, _)| name.starts_with("Box") || name.starts_with("Choice"))),
         "{unknown:?}"
+    );
+}
+
+/// A plan can be built on one thread and run on another.
+const _: fn() = || {
+    fn is_send_sync<T: Send + Sync>() {}
+    is_send_sync::<sofi_core::Plan>();
+};
+
+#[test]
+fn inputs_list_the_d_ts_files_generation_reads() {
+    let inputs = sofi_core::Plan::file("named.rs", elements(PACKAGE)).inputs();
+    assert!(inputs.contains(std::path::Path::new("tests/fixtures/named.json")));
+    assert!(
+        inputs
+            .iter()
+            .any(|path| path.extension().is_some_and(|ext| ext == "ts")),
+        "{inputs:?}"
     );
 }

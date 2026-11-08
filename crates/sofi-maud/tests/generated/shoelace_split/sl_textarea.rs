@@ -185,6 +185,7 @@ impl SlTextareaInputmode {
 /// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
 /// - `setCustomValidity`: Sets a custom validation message. Pass an empty string to restore validity.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlTextarea {
     /// Default: "".
     pub title: Option<String>,
@@ -291,6 +292,181 @@ pub struct SlTextarea {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlTextarea {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn title(self, title: impl Into<String>) -> Self {
+        Self {
+            title: Some(title.into()),
+            ..self
+        }
+    }
+    /// The name of the textarea, submitted as a name/value pair with form data.
+    pub fn name(self, name: impl Into<String>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..self
+        }
+    }
+    /// The current value of the textarea, submitted as a name/value pair with form data.
+    pub fn value(self, value: impl Into<String>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// The textarea's size.
+    pub fn size(self, size: impl Into<SlTextareaSize>) -> Self {
+        Self {
+            size: Some(size.into()),
+            ..self
+        }
+    }
+    /// Draws a filled textarea.
+    pub fn filled(self, filled: bool) -> Self {
+        Self { filled, ..self }
+    }
+    /// The textarea's label. If you need to display HTML, use the `label` slot instead.
+    pub fn label(self, label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
+        }
+    }
+    /// The textarea's help text. If you need to display HTML, use the `help-text` slot instead.
+    pub fn help_text(self, help_text: impl Into<String>) -> Self {
+        Self {
+            help_text: Some(help_text.into()),
+            ..self
+        }
+    }
+    /// Placeholder text to show as a hint when the input is empty.
+    pub fn placeholder(self, placeholder: impl Into<String>) -> Self {
+        Self {
+            placeholder: Some(placeholder.into()),
+            ..self
+        }
+    }
+    /// The number of rows to display by default.
+    pub fn rows(self, rows: impl Into<f64>) -> Self {
+        Self {
+            rows: Some(rows.into()),
+            ..self
+        }
+    }
+    /// Controls how the textarea can be resized.
+    pub fn resize(self, resize: impl Into<SlTextareaResize>) -> Self {
+        Self {
+            resize: Some(resize.into()),
+            ..self
+        }
+    }
+    /// Disables the textarea.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// Makes the textarea readonly.
+    pub fn readonly(self, readonly: bool) -> Self {
+        Self { readonly, ..self }
+    }
+    /// By default, form controls are associated with the nearest containing `<form>` element. This attribute allows you
+    /// to place the form control outside of a form and associate it with the form that has this `id`. The form must be in
+    /// the same document or shadow root for this to work.
+    pub fn form(self, form: impl Into<String>) -> Self {
+        Self {
+            form: Some(form.into()),
+            ..self
+        }
+    }
+    /// Makes the textarea a required field.
+    pub fn required(self, required: bool) -> Self {
+        Self { required, ..self }
+    }
+    /// The minimum length of input that will be considered valid.
+    pub fn minlength(self, minlength: impl Into<f64>) -> Self {
+        Self {
+            minlength: Some(minlength.into()),
+            ..self
+        }
+    }
+    /// The maximum length of input that will be considered valid.
+    pub fn maxlength(self, maxlength: impl Into<f64>) -> Self {
+        Self {
+            maxlength: Some(maxlength.into()),
+            ..self
+        }
+    }
+    /// Controls whether and how text input is automatically capitalized as it is entered by the user.
+    pub fn autocapitalize(
+        self,
+        autocapitalize: impl Into<SlTextareaAutocapitalize>,
+    ) -> Self {
+        Self {
+            autocapitalize: Some(autocapitalize.into()),
+            ..self
+        }
+    }
+    /// Indicates whether the browser's autocorrect feature is on or off.
+    pub fn autocorrect(self, autocorrect: impl Into<String>) -> Self {
+        Self {
+            autocorrect: Some(autocorrect.into()),
+            ..self
+        }
+    }
+    /// Specifies what permission the browser has to provide assistance in filling out form field values. Refer to
+    /// [this page on MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/autocomplete) for available values.
+    pub fn autocomplete(self, autocomplete: impl Into<String>) -> Self {
+        Self {
+            autocomplete: Some(autocomplete.into()),
+            ..self
+        }
+    }
+    /// Indicates that the input should receive focus on page load.
+    pub fn autofocus(self, autofocus: bool) -> Self {
+        Self { autofocus, ..self }
+    }
+    /// Used to customize the label or icon of the Enter key on virtual keyboards.
+    pub fn enterkeyhint(self, enterkeyhint: impl Into<SlTextareaEnterkeyhint>) -> Self {
+        Self {
+            enterkeyhint: Some(enterkeyhint.into()),
+            ..self
+        }
+    }
+    /// Enables spell checking on the textarea.
+    pub fn spellcheck(self, spellcheck: bool) -> Self {
+        Self { spellcheck, ..self }
+    }
+    /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
+    /// keyboard on supportive devices.
+    pub fn inputmode(self, inputmode: impl Into<SlTextareaInputmode>) -> Self {
+        Self {
+            inputmode: Some(inputmode.into()),
+            ..self
+        }
+    }
+    /// The textarea's label. Alternatively, you can use the `label` attribute.
+    /// Markup that already carries slot="label".
+    pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            label_slot: Some(label_slot.into()),
+            ..self
+        }
+    }
+    /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+    /// Markup that already carries slot="help-text".
+    pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            help_text_slot: Some(help_text_slot.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlTextarea; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
+    data, extra
+);
 impl core::fmt::Display for SlTextarea {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-textarea")?;

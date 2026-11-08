@@ -6,6 +6,7 @@ B=../../target/debug/sofi
 g() { $B gen "$@" >/dev/null; }
 F=tests/fixtures; G=tests/generated; M=../sofi-maud/tests/generated; L=../sofi-leptos/tests/generated; D=../sofi-dioxus/tests/generated
 g $F/bare.json -o $G/bare.rs
+g $F/reserved.json -o $G/reserved.rs
 g $F/css.json -o $G/css.rs
 g $F/json.json -o $G/json.rs
 g $F/properties.json -o $G/properties.rs
@@ -20,13 +21,15 @@ g $F/shoelace-2.20.1.json -o $G/shoelace.rs
 g $F/webawesome-3.14.0.json -o $G/webawesome.rs --package $F/webawesome
 g $F/button.json -o $M/button.rs --backend maud
 g $F/shoelace-2.20.1.json -o $M/shoelace.rs --backend maud
-g $F/button.json -o $M/button_acme.rs --backend maud --tag-prefix-from sl- --tag-prefix-to acme-
-g $F/shoelace-2.20.1.json -o $M/shoelace_split --backend maud --split
+g $F/button.json -o $M/button_acme.rs --backend maud --rename 'sl-*=acme-*'
+g $F/shoelace-2.20.1.json -o $M/shoelace_split --backend maud --layout modules
 g $F/button.json -o $D/button.rs --backend dioxus
 g $F/shoelace-2.20.1.json -o $D/shoelace.rs --backend dioxus
-g $F/button.json -o $D/button_acme.rs --backend dioxus --tag-prefix-from sl- --tag-prefix-to acme-
+g $F/button.json -o $D/button_acme.rs --backend dioxus --rename 'sl-*=acme-*'
 g $F/details.json -o $D/details.rs --backend dioxus
+g $F/shoelace-2.20.1.json -o $D/shoelace_split --backend dioxus --layout modules
 g $F/button.json -o $L/button.rs --backend leptos
 g $F/shoelace-2.20.1.json -o $L/shoelace.rs --backend leptos
-g $F/button.json -o $L/button_acme.rs --backend leptos --tag-prefix-from sl- --tag-prefix-to acme-
+g $F/button.json -o $L/button_acme.rs --backend leptos --rename 'sl-*=acme-*'
 g $F/details.json -o $L/details.rs --backend leptos
+g $F/shoelace-2.20.1.json -o $L/shoelace_split --backend leptos --layout modules

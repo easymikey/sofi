@@ -26,6 +26,7 @@ use super::{Part, Property, Slot, write_escaped, write_pairs, write_texts};
 /// - `handleValueChange`
 /// - `getTextLabel`: Returns a plain text label based on the option's content.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlOption {
     /// The option's value. When selected, the containing form control will receive this value. The value must be unique
     /// from other options in the same group. Values may not contain spaces, as spaces are used as delimiters when listing
@@ -67,6 +68,52 @@ pub struct SlOption {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlOption {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The option's value. When selected, the containing form control will receive this value. The value must be unique
+    /// from other options in the same group. Values may not contain spaces, as spaces are used as delimiters when listing
+    /// multiple values.
+    pub fn value(self, value: impl Into<String>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// Draws the option in a disabled state, preventing selection.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// Used to prepend an icon or similar element to the menu item.
+    /// Markup that already carries slot="prefix".
+    pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
+        Self {
+            prefix: Some(prefix.into()),
+            ..self
+        }
+    }
+    /// Used to append an icon or similar element to the menu item.
+    /// Markup that already carries slot="suffix".
+    pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
+        Self {
+            suffix: Some(suffix.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlOption; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlOption {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-option")?;

@@ -1,0 +1,608 @@
+//! [`Elements`]: a description of one generation run, interpreted by
+//! [`Elements::generate`].
+
+use std::{collections::BTreeSet, iter::once, path::PathBuf};
+
+use crate::{
+    Backend,
+    Diagnostic,
+    Error,
+    Errors,
+    Generated,
+    GlobProblem,
+    Options,
+    RenameProblem,
+    Scripts,
+    TagName,
+    disk,
+    error::{all, both},
+    ir,
+};
+
+/// What to generate: the manifest, which elements to keep, how to rename
+/// their tags and what the code plugs into. A value, not a procedure: every
+/// combinator returns a new description and nothing is read until
+/// [`generate`](Self::generate).
+///
+/// Every setting matches the tags of the manifest, so [`only`](Self::only),
+/// [`except`](Self::except) and [`rename`](Self::rename) can be called in any
+/// order.
+///
+/// ```no_run
+/// let generated =
+///     sofi_core::html::Elements::new("node_modules/x-kit/custom-elements.json")
+///         .only(["x-*"])
+///         .except(["x-icon"])
+///         .rename("x-*", "acme-*")
+///         .generate()?;
+/// println!("{generated}");
+/// # Ok::<(), sofi_core::Errors>(())
+/// ```
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct Elements<B> {
+    pub(crate) manifest: PathBuf,
+    types: Option<PathBuf>,
+    tags: Tags,
+    rename: Rename,
+    backend: B,
+}
+
+/// [`Elements`] for the dependency-free HTML port.
+pub mod html {
+    /// Generates the dependency-free HTML port.
+    pub type Elements = super::Elements<crate::Html>;
+
+    /// Writes `$OUT_DIR/elements.rs` for the `custom-elements.json` at
+    /// `manifest` with the HTML port, and prints the cargo lines.
+    ///
+    /// ```no_run
+    /// // build.rs
+    /// fn main() -> Result<(), sofi_core::Errors> {
+    ///     sofi_core::html::build("custom-elements.json")
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Every failure of reading, generating or writing, together.
+    pub fn build(manifest: impl Into<std::path::PathBuf>) -> Result<(), crate::Errors> {
+        crate::Plan::file("elements.rs", Elements::new(manifest)).run()
+    }
+}
+
+impl<B: Backend + Default> Elements<B> {
+    /// A description of the elements of the `custom-elements.json` at
+    /// `manifest`, all kept, tags unchanged, written for `B`.
+    pub fn new(manifest: impl Into<PathBuf>) -> Self {
+        Self {
+            manifest: manifest.into(),
+            types: None,
+            tags: Tags::default(),
+            rename: Rename::default(),
+            backend: B::default(),
+        }
+    }
+
+    /// Keeps only the elements whose tag matches one of `globs` (`*` stands
+    /// for any run of characters), besides those already asked for. Without
+    /// any such call every element is kept, and no globs change nothing.
+    pub fn only(self, globs: impl IntoIterator<Item: Into<String>>) -> Self {
+        Self {
+            tags: self.tags.only(globs),
+            ..self
+        }
+    }
+
+    /// Drops the elements whose tag matches one of `globs`, besides those
+    /// already dropped.
+    pub fn except(self, globs: impl IntoIterator<Item: Into<String>>) -> Self {
+        Self {
+            tags: self.tags.except(globs),
+            ..self
+        }
+    }
+
+    /// Renames the tags that match the pattern `from` to `to`. Both hold the
+    /// same number of `*`, zero (one exact tag) or one (the rest of the tag):
+    /// `.rename("x-*", "acme-*")` swaps a prefix, `.rename("sl-*", "sl-*-v2")`
+    /// adds a suffix. Rules are tried in call order, the first that matches
+    /// renames the tag and a tag no rule matches keeps its name.
+    ///
+    /// Rust struct names keep the original tag: after `.rename("sl-*",
+    /// "acme-*")`, `SlButton::new()` renders `<acme-button>`. `MODULE` and
+    /// `script_tags` still register the element under the old tag, so register
+    /// it under the new tag yourself.
+    pub fn rename(self, from: impl Into<String>, to: impl Into<String>) -> Self {
+        Self {
+            rename: self.rename.rule(from.into(), to.into()),
+            ..self
+        }
+    }
+
+    /// The directory searched for `.d.ts` files; default: the directory of
+    /// package.json `types` next to the manifest, else the manifest's
+    /// directory.
+    pub fn types(self, dir: impl Into<PathBuf>) -> Self {
+        Self {
+            types: Some(dir.into()),
+            ..self
+        }
+    }
+
+    /// Reads the manifest, package.json and `.d.ts` files, then generates
+    /// the module. The header names the manifest path as given.
+    ///
+    /// # Errors
+    ///
+    /// Every problem the settings and the inputs have together: a glob that
+    /// can match no tag, a `rename` whose patterns have different or too many
+    /// `*`, a tag that renaming makes invalid, an unreadable or malformed
+    /// manifest.
+    pub fn generate(&self) -> Result<Generated, Errors> {
+        match disk::read(&self.manifest, self.types.as_deref()) {
+            Ok(inputs) => crate::generate_core(
+                &inputs.manifest,
+                &self.manifest.display().to_string(),
+                &Options {
+                    backend: &self.backend,
+                    package_json: inputs.package_json.as_deref(),
+                    ..Options::default()
+                },
+                inputs.declarations.as_ref(),
+                &self.tags,
+                &self.rename,
+            )
+            .map(|generated| generated.watching(inputs.package_json_path)),
+            Err(read) => Err(match both(self.tags.parse(), self.rename.parse()) {
+                Ok(_) => Errors::from(read),
+                Err(settings) => settings.combine(Errors::from(read)),
+            }),
+        }
+    }
+}
+
+/// Which elements to keep, by tag glob. Globs are kept as given and parsed
+/// once by [`Elements::generate`], which reports all bad ones together.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Tags {
+    only: Vec<String>,
+    except: Vec<String>,
+}
+
+impl Tags {
+    /// `globs` added to the ones that select.
+    fn only(self, globs: impl IntoIterator<Item: Into<String>>) -> Self {
+        Self {
+            only: self
+                .only
+                .into_iter()
+                .chain(globs.into_iter().map(Into::into))
+                .collect(),
+            ..self
+        }
+    }
+
+    /// `globs` added to the ones that drop.
+    fn except(self, globs: impl IntoIterator<Item: Into<String>>) -> Self {
+        Self {
+            except: self
+                .except
+                .into_iter()
+                .chain(globs.into_iter().map(Into::into))
+                .collect(),
+            ..self
+        }
+    }
+
+    /// The globs parsed, or every bad one.
+    pub(crate) fn parse(&self) -> Result<Selection, Errors> {
+        both(parse_globs(&self.only), parse_globs(&self.except))
+            .map(|(only, except)| Selection { only, except })
+    }
+
+    /// What the tag fields of `options` select; no globs there keep all.
+    pub(crate) fn from_options(options: &Options<'_>) -> Self {
+        Self {
+            only: options.tags.to_vec(),
+            except: options.exclude_tags.to_vec(),
+        }
+    }
+}
+
+fn parse_globs(globs: &[String]) -> Result<Vec<Glob>, Errors> {
+    all(globs
+        .iter()
+        .map(|glob| Glob::parse(glob).map_err(Errors::from)))
+}
+
+/// [`Tags`] with every glob parsed.
+pub(crate) struct Selection {
+    only: Vec<Glob>,
+    except: Vec<Glob>,
+}
+
+impl Selection {
+    /// Whether the element with the manifest tag `tag` is kept: no `only`
+    /// glob was given or one matches, and no `except` glob matches.
+    pub(crate) fn keeps(&self, tag: &str) -> bool {
+        let matches = |globs: &[Glob]| globs.iter().any(|glob| glob.matches(tag));
+        (self.only.is_empty() || matches(&self.only)) && !matches(&self.except)
+    }
+}
+
+/// A tag glob, split at its `*`s.
+struct Glob {
+    parts: Vec<String>,
+}
+
+impl Glob {
+    fn parse(text: &str) -> Result<Self, Error> {
+        text.chars()
+            .find(|c| c.is_uppercase() || c.is_whitespace())
+            .map(GlobProblem::Character)
+            .or_else(|| text.is_empty().then_some(GlobProblem::Empty))
+            .map_or_else(
+                || {
+                    Ok(Self {
+                        parts: text.split('*').map(str::to_owned).collect(),
+                    })
+                },
+                |problem| {
+                    Err(Error::Glob {
+                        glob: text.to_owned(),
+                        problem,
+                    })
+                },
+            )
+    }
+
+    /// Whether `text` matches: the first part is a prefix, the last a suffix
+    /// and the parts between follow in order without overlapping.
+    fn matches(&self, text: &str) -> bool {
+        let Some((first, between)) = self.parts.split_first() else {
+            return text.is_empty();
+        };
+        let Some(after) = text.strip_prefix(first.as_str()) else {
+            return false;
+        };
+        match between.split_last() {
+            None => after.is_empty(),
+            Some((last, middle)) => middle
+                .iter()
+                .try_fold(after, |remaining, part| {
+                    remaining
+                        .find(part.as_str())
+                        .and_then(|at| remaining.get(at + part.len()..))
+                })
+                .is_some_and(|tail| tail.ends_with(last.as_str())),
+        }
+    }
+}
+
+/// How tags are renamed in the generated code: pattern pairs, as given,
+/// parsed once by [`Elements::generate`].
+///
+/// The default renames nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Rename {
+    rules: Vec<(String, String)>,
+}
+
+impl Rename {
+    /// `from` and `to` added as the last rule.
+    fn rule(self, from: String, to: String) -> Self {
+        Self {
+            rules: self.rules.into_iter().chain(once((from, to))).collect(),
+        }
+    }
+
+    /// The rename the tag fields of `options` describe: one rule from the
+    /// prefix to the new prefix and the suffix, none when all are empty.
+    pub(crate) fn from_options(options: &Options<'_>) -> Self {
+        let (from, to, suffix) = (
+            options.tag_prefix_from,
+            options.tag_prefix_to,
+            options.tag_suffix,
+        );
+        let identity = from.is_empty() && to.is_empty() && suffix.is_empty();
+        Self {
+            rules: (!identity)
+                .then(|| (format!("{from}*"), format!("{to}*{suffix}")))
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// The rules parsed, or every bad one.
+    pub(crate) fn parse(&self) -> Result<Rules, Errors> {
+        all(self
+            .rules
+            .iter()
+            .map(|(from, to)| Rule::parse(from, to).map_err(Errors::from)))
+        .map(Rules)
+    }
+}
+
+/// [`Rename`] with every pattern parsed.
+#[derive(Default)]
+pub(crate) struct Rules(Vec<Rule>);
+
+/// One parsed rule.
+enum Rule {
+    /// `from` is one tag, which becomes `to`.
+    Exact { from: String, to: String },
+    /// Tags that start with `from.before` and end with `from.after` keep what
+    /// is between, inside `to.before` and `to.after`.
+    Star { from: Affixes, to: Affixes },
+}
+
+/// What surrounds the `*` of a pattern.
+struct Affixes {
+    before: String,
+    after: String,
+}
+
+impl Affixes {
+    fn split(pattern: &str) -> Self {
+        let (before, after) = pattern.split_once('*').unwrap_or((pattern, ""));
+        Self {
+            before: before.to_owned(),
+            after: after.to_owned(),
+        }
+    }
+}
+
+impl Rule {
+    fn parse(from: &str, to: &str) -> Result<Self, Error> {
+        let problem = |problem| Error::Rename {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            problem,
+        };
+        match (from.matches('*').count(), to.matches('*').count()) {
+            (0, 0) => Ok(Self::Exact {
+                from: from.to_owned(),
+                to: to.to_owned(),
+            }),
+            (1, 1) => Ok(Self::Star {
+                from: Affixes::split(from),
+                to: Affixes::split(to),
+            }),
+            (most_from, most_to) if most_from > 1 || most_to > 1 => {
+                Err(problem(RenameProblem::MoreThanOneStar))
+            }
+            _ => Err(problem(RenameProblem::UnequalStars)),
+        }
+    }
+
+    /// The part of `tag` that the `*` of `from` covers, `None` when `tag`
+    /// does not match.
+    fn captures<'tag>(&self, tag: &'tag str) -> Option<&'tag str> {
+        match self {
+            Self::Exact { from, .. } => (tag == from).then_some(""),
+            Self::Star { from, .. } => tag
+                .strip_prefix(from.before.as_str())?
+                .strip_suffix(from.after.as_str()),
+        }
+    }
+
+    /// The new tag when `rest` stood for the `*`.
+    fn rewrite(&self, rest: &str) -> String {
+        match self {
+            Self::Exact { to, .. } => to.clone(),
+            Self::Star { to, .. } => format!("{}{rest}{}", to.before, to.after),
+        }
+    }
+
+    /// The `from` pattern as given.
+    fn pattern_text(&self) -> String {
+        match self {
+            Self::Exact { from, .. } => from.clone(),
+            Self::Star { from, .. } => format!("{}*{}", from.before, from.after),
+        }
+    }
+}
+
+impl Rules {
+    /// The first rule that matches `tag`, and the tag it makes.
+    fn first(&self, tag: &str) -> Option<(usize, String)> {
+        self.0.iter().enumerate().find_map(|(at, rule)| {
+            rule.captures(tag).map(|rest| (at, rule.rewrite(rest)))
+        })
+    }
+
+    /// `tag` renamed, `None` when no rule matches it.
+    fn renamed(&self, tag: &str) -> Option<String> {
+        self.first(tag).map(|(_, renamed)| renamed)
+    }
+
+    /// `tag` as the generated code names it.
+    pub(crate) fn apply(&self, tag: &str) -> String {
+        self.renamed(tag).unwrap_or_else(|| tag.to_owned())
+    }
+
+    /// The renamed `tag` when it is not a valid custom element name.
+    fn invalid(&self, tag: &str) -> Option<String> {
+        self.renamed(tag)
+            .filter(|renamed| TagName::parse(renamed).is_none())
+    }
+
+    /// A diagnostic for each rule that is not the first match of any of
+    /// `tags`.
+    pub(crate) fn unused<'tag>(
+        &self,
+        tags: impl Iterator<Item = &'tag str>,
+    ) -> Vec<Diagnostic> {
+        let used: BTreeSet<usize> = tags
+            .filter_map(|tag| self.first(tag).map(|(at, _)| at))
+            .collect();
+        self.0
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !used.contains(at))
+            .map(|(_, rule)| Diagnostic::UnusedRename {
+                from: rule.pattern_text(),
+            })
+            .collect()
+    }
+}
+
+/// `elements` with their tags and dependencies renamed, or every renamed tag
+/// that is invalid, once each, in order. Dependencies count: `diff` compares
+/// them.
+pub(crate) fn rename_elements(
+    elements: Vec<ir::Element>,
+    rules: &Rules,
+) -> Result<Vec<ir::Element>, Errors> {
+    invalid_tags(elements.iter(), Scripts::Included, rules)?;
+    Ok(elements
+        .into_iter()
+        .map(|element| rename_element(element, rules))
+        .collect())
+}
+
+/// Every renamed tag among the tags and dependencies of `elements` that is
+/// invalid, once each, in order.
+pub(crate) fn invalid_tags<'a>(
+    elements: impl Iterator<Item = &'a ir::Element>,
+    scripts: Scripts,
+    rules: &Rules,
+) -> Result<(), Errors> {
+    let invalid: BTreeSet<String> = elements
+        .flat_map(|element| once(&element.tag).chain(dependencies(element, scripts)))
+        .filter_map(|tag| rules.invalid(tag))
+        .collect();
+    Errors::from_vec(invalid.into_iter().map(Error::RenamedTag).collect())
+        .map_or(Ok(()), Err)
+}
+
+/// The dependencies of `element` that the module names: with `scripts`
+/// omitted it names none.
+fn dependencies(element: &ir::Element, scripts: Scripts) -> &[String] {
+    match scripts {
+        Scripts::Included => &element.dependencies,
+        Scripts::Omitted => &[],
+    }
+}
+
+/// `element` with its tag and dependencies renamed.
+pub(crate) fn rename_element(element: ir::Element, rules: &Rules) -> ir::Element {
+    let tag = rules.apply(&element.tag);
+    let dependencies = element
+        .dependencies
+        .iter()
+        .map(|dependency| rules.apply(dependency))
+        .collect();
+    ir::Element {
+        tag,
+        dependencies,
+        ..element
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Glob, Rename, Rules, Tags};
+    use crate::Diagnostic;
+
+    fn matches(glob: &str, text: &str) -> bool {
+        Glob::parse(glob).is_ok_and(|glob| glob.matches(text))
+    }
+
+    #[test]
+    fn glob_matches_stars() {
+        assert!(matches("sl-*", "sl-button"));
+        assert!(matches("*-button", "sl-button"));
+        assert!(matches("sl-*-*", "sl-icon-button"));
+        assert!(matches("sl-button", "sl-button"));
+        assert!(!matches("sl-button", "sl-buttons"));
+        assert!(!matches("md-*", "sl-button"));
+        assert!(!matches("x-*-x", "x-x"));
+    }
+
+    #[test]
+    fn glob_rejects_what_no_tag_has() {
+        assert!(Glob::parse("X Y").is_err());
+        assert!(Glob::parse("").is_err());
+        assert!(Glob::parse("*").is_ok());
+    }
+
+    #[test]
+    fn tags_only_then_except() {
+        let keeps = |tags: Tags, tag: &str| {
+            tags.parse().is_ok_and(|selection| selection.keeps(tag))
+        };
+        let tags = Tags::default().only(["sl-*"]).except(["sl-icon*"]);
+        assert!(keeps(tags.clone(), "sl-button"));
+        assert!(!keeps(tags.clone(), "sl-icon-button"));
+        assert!(!keeps(tags, "md-button"));
+        assert!(keeps(
+            Tags::default().only(Vec::<String>::new()),
+            "sl-button"
+        ));
+        assert!(keeps(Tags::default(), "sl-button"));
+    }
+
+    fn rules(pairs: &[(&str, &str)]) -> Rules {
+        pairs
+            .iter()
+            .fold(Rename::default(), |rename, (from, to)| {
+                rename.rule((*from).to_owned(), (*to).to_owned())
+            })
+            .parse()
+            .ok()
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn rename_keeps_tags_it_does_not_match() {
+        let rules = rules(&[("sl-*", "acme-*-v2")]);
+        assert_eq!(rules.apply("sl-button"), "acme-button-v2");
+        assert_eq!(rules.apply("md-button"), "md-button");
+        assert_eq!(rules.invalid("sl-button"), None);
+        assert_eq!(
+            self::rules(&[("sl-*", "*")])
+                .invalid("sl-button")
+                .as_deref(),
+            Some("button")
+        );
+        assert_eq!(Rules::default().apply("button"), "button");
+    }
+
+    #[test]
+    fn rename_exact_and_first_match() {
+        let rules = rules(&[("sl-button", "acme-btn"), ("sl-*", "acme-*")]);
+        assert_eq!(rules.apply("sl-button"), "acme-btn");
+        assert_eq!(rules.apply("sl-buttons"), "acme-buttons");
+        assert_eq!(rules.apply("sl-"), "acme-");
+        assert_eq!(self::rules(&[("a-*-b", "*")]).apply("a-b"), "a-b");
+    }
+
+    #[test]
+    fn rename_rejects_unequal_and_repeated_stars() {
+        let parsed = |from: &str, to: &str| {
+            Rename::default()
+                .rule(from.to_owned(), to.to_owned())
+                .parse()
+                .is_ok()
+        };
+        assert!(parsed("a-*", "b-*"));
+        assert!(parsed("a", "b"));
+        assert!(!parsed("a-*", "b"));
+        assert!(!parsed("a", "b-*"));
+        assert!(!parsed("a-*-*", "b-*-*"));
+    }
+
+    #[test]
+    fn a_shadowed_rule_is_unused() {
+        let rules = rules(&[("sl-*", "a-*"), ("sl-button", "b"), ("md-*", "c-*")]);
+        let unused = rules.unused(["sl-button", "sl-badge"].into_iter());
+        assert_eq!(
+            unused,
+            ["sl-button", "md-*"].map(|from| Diagnostic::UnusedRename {
+                from: from.to_owned()
+            })
+        );
+    }
+}

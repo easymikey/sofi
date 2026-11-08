@@ -4,48 +4,19 @@
     reason = "a failed setup step should fail the test"
 )]
 
-use sofi_core::{Backend, Diagnostic, HtmlBackend};
-
-const MANIFEST: &str = r#"{
-  "schemaVersion": "1.0.0",
-  "modules": [{
-    "kind": "javascript-module",
-    "path": "x.js",
-    "declarations": [
-      {
-        "kind": "class",
-        "name": "XA",
-        "customElement": true,
-        "tagName": "x-a",
-        "attributes": [
-          { "name": "foo.bar", "type": { "text": "string" } },
-          { "name": "mystery", "type": { "text": "Mystery" } }
-        ]
-      },
-      { "kind": "class", "name": "XB", "customElement": true, "tagName": "x-a" },
-      { "kind": "class", "name": "XC", "customElement": true, "tagName": "x-\"c" }
-    ]
-  }]
-}"#;
-
-fn diagnostics(backend: &dyn Backend) -> Vec<Diagnostic> {
-    let options = sofi_core::Options {
-        backend,
-        ..sofi_core::Options::default()
-    };
-    sofi_core::generate_with(MANIFEST, "x.json", &options)
-        .unwrap()
-        .diagnostics
-}
+use sofi_core::{Diagnostic, html::Elements, port::Unsupported};
 
 #[test]
 fn duplicate_tag_and_unresolved_for_every_backend() {
-    let found = diagnostics(&HtmlBackend);
-    assert!(found.contains(&Diagnostic::DuplicateTag {
+    let generated = Elements::new("tests/fixtures/diagnostics.json")
+        .generate()
+        .unwrap();
+    let found: Vec<&Diagnostic> = generated.diagnostics().collect();
+    assert!(found.contains(&&Diagnostic::DuplicateTag {
         tag: "x-a".to_owned(),
         module: "x.js".to_owned(),
     }));
-    assert!(found.contains(&Diagnostic::Unresolved { count: 1 }));
+    assert!(found.contains(&&Diagnostic::Unresolved { count: 1 }));
     assert_eq!(found.len(), 2, "{found:?}");
 }
 
@@ -53,9 +24,28 @@ fn duplicate_tag_and_unresolved_for_every_backend() {
 fn messages_name_the_backend_as_they_did_before_the_trait() {
     let tag =
         |name: &str| format!("<x-\"c> is not a valid {name} tag, no component markup");
-    let maud = Diagnostic::InvalidMarkupTag {
+    let maud = Diagnostic::Unsupported {
         backend: "maud",
         tag: "x-\"c".to_owned(),
+        what: Unsupported::Tag,
     };
     assert_eq!(maud.to_string(), tag("Maud"));
+}
+
+#[test]
+fn a_tag_that_is_no_custom_element_name_is_reported_and_skipped() {
+    let generated = Elements::new("tests/fixtures/invalid-tag.json")
+        .generate()
+        .unwrap();
+    let found: Vec<&Diagnostic> = generated.diagnostics().collect();
+    assert_eq!(
+        found,
+        [&Diagnostic::InvalidTag {
+            tag: "Plain".to_owned(),
+            module: "x.js".to_owned(),
+        }]
+    );
+    let code = generated.to_string();
+    assert!(code.contains("XA"), "{code}");
+    assert!(!code.contains("Plain"), "{code}");
 }

@@ -16,17 +16,15 @@ use events::{
     XEventsSlSizeDetail,
 };
 
-const FIXTURE: &str = include_str!("fixtures/events.json");
-const PACKAGE: &str = "tests/fixtures/events";
-
 #[test]
 fn checked_in_file_is_current() {
-    let fresh = sofi_core::generate(
-        FIXTURE,
-        "tests/fixtures/events.json",
-        Some(PACKAGE.as_ref()),
-    )
-    .unwrap_or_else(|error| error.to_string());
+    let fresh = sofi_core::html::Elements::new("tests/fixtures/events.json")
+        .types("tests/fixtures/events")
+        .generate()
+        .map_or_else(
+            |errors| errors.to_string(),
+            |generated| generated.to_string(),
+        );
     assert_eq!(fresh, include_str!("generated/events.rs"));
 }
 

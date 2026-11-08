@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "src/tabs.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "XTabs",
+          "customElement": true,
+          "tagName": "x-tabs",
+          "description": "Tabs with an attribute named like `Default::default`.",
+          "attributes": [{ "name": "default", "type": { "text": "string" } }]
+        }
+      ]
+    }
+  ]
+}

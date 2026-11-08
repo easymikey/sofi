@@ -75,6 +75,7 @@ pub struct SlDialogSlRequestCloseDetail {
 /// - `show`: Shows the dialog.
 /// - `hide`: Hides the dialog
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlDialog {
     /// Indicates whether or not the dialog is open. You can toggle this attribute to show and hide the dialog, or you can
     /// use the `show()` and `hide()` methods and this attribute will reflect the dialog's open state.
@@ -124,6 +125,65 @@ pub struct SlDialog {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlDialog {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Indicates whether or not the dialog is open. You can toggle this attribute to show and hide the dialog, or you can
+    /// use the `show()` and `hide()` methods and this attribute will reflect the dialog's open state.
+    pub fn open(self, open: bool) -> Self {
+        Self { open, ..self }
+    }
+    /// The dialog's label as displayed in the header. You should always include a relevant label even when using
+    /// `no-header`, as it is required for proper accessibility. If you need to display HTML, use the `label` slot instead.
+    pub fn label(self, label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
+        }
+    }
+    /// Disables the header. This will also remove the default close button, so please ensure you provide an easy,
+    /// accessible way for users to dismiss the dialog.
+    pub fn no_header(self, no_header: bool) -> Self {
+        Self { no_header, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// The dialog's label. Alternatively, you can use the `label` attribute.
+    /// Markup that already carries slot="label".
+    pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            label_slot: Some(label_slot.into()),
+            ..self
+        }
+    }
+    /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
+    /// Markup that already carries slot="header-actions".
+    pub fn header_actions(self, header_actions: impl Into<maud::Markup>) -> Self {
+        Self {
+            header_actions: Some(header_actions.into()),
+            ..self
+        }
+    }
+    /// The dialog's footer, usually one or more buttons representing various options.
+    /// Markup that already carries slot="footer".
+    pub fn footer(self, footer: impl Into<maud::Markup>) -> Self {
+        Self {
+            footer: Some(footer.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlDialog; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlDialog {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-dialog")?;

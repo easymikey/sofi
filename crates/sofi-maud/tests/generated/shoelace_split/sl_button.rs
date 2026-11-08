@@ -206,6 +206,7 @@ impl core::fmt::Display for SlButtonFormtarget {
 /// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
 /// - `setCustomValidity`: Sets a custom validation message. Pass an empty string to restore validity.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlButton {
     /// Default: "".
     pub title: Option<String>,
@@ -313,6 +314,179 @@ pub struct SlButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlButton {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn title(self, title: impl Into<String>) -> Self {
+        Self {
+            title: Some(title.into()),
+            ..self
+        }
+    }
+    /// The button's theme variant.
+    pub fn variant(self, variant: impl Into<SlButtonVariant>) -> Self {
+        Self {
+            variant: Some(variant.into()),
+            ..self
+        }
+    }
+    /// The button's size.
+    pub fn size(self, size: impl Into<SlButtonSize>) -> Self {
+        Self {
+            size: Some(size.into()),
+            ..self
+        }
+    }
+    /// Draws the button with a caret. Used to indicate that the button triggers a dropdown menu or similar behavior.
+    pub fn caret(self, caret: bool) -> Self {
+        Self { caret, ..self }
+    }
+    /// Disables the button.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// Draws the button in a loading state.
+    pub fn loading(self, loading: bool) -> Self {
+        Self { loading, ..self }
+    }
+    /// Draws an outlined button.
+    pub fn outline(self, outline: bool) -> Self {
+        Self { outline, ..self }
+    }
+    /// Draws a pill-style button with rounded edges.
+    pub fn pill(self, pill: bool) -> Self {
+        Self { pill, ..self }
+    }
+    /// Draws a circular icon button. When this attribute is present, the button expects a single `<sl-icon>` in the
+    /// default slot.
+    pub fn circle(self, circle: bool) -> Self {
+        Self { circle, ..self }
+    }
+    /// The type of button. Note that the default value is `button` instead of `submit`, which is opposite of how native
+    /// `<button>` elements behave. When the type is `submit`, the button will submit the surrounding form.
+    pub fn r#type(self, r#type: impl Into<SlButtonType>) -> Self {
+        Self {
+            r#type: Some(r#type.into()),
+            ..self
+        }
+    }
+    /// The name of the button, submitted as a name/value pair with form data, but only when this button is the submitter.
+    /// This attribute is ignored when `href` is present.
+    pub fn name(self, name: impl Into<String>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..self
+        }
+    }
+    /// The value of the button, submitted as a pair with the button's name as part of the form data, but only when this
+    /// button is the submitter. This attribute is ignored when `href` is present.
+    pub fn value(self, value: impl Into<String>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// When set, the underlying button will be rendered as an `<a>` with this `href` instead of a `<button>`.
+    pub fn href(self, href: impl Into<String>) -> Self {
+        Self {
+            href: Some(href.into()),
+            ..self
+        }
+    }
+    /// Tells the browser where to open the link. Only used when `href` is present.
+    pub fn target(self, target: impl Into<SlButtonTarget>) -> Self {
+        Self {
+            target: Some(target.into()),
+            ..self
+        }
+    }
+    /// When using `href`, this attribute will map to the underlying link's `rel` attribute. Unlike regular links, the
+    /// default is `noreferrer noopener` to prevent security exploits. However, if you're using `target` to point to a
+    /// specific tab/window, this will prevent that from working correctly. You can remove or change the default value by
+    /// setting the attribute to an empty string or a value of your choice, respectively.
+    pub fn rel(self, rel: impl Into<String>) -> Self {
+        Self {
+            rel: Some(rel.into()),
+            ..self
+        }
+    }
+    /// Tells the browser to download the linked file as this filename. Only used when `href` is present.
+    pub fn download(self, download: impl Into<String>) -> Self {
+        Self {
+            download: Some(download.into()),
+            ..self
+        }
+    }
+    /// The "form owner" to associate the button with. If omitted, the closest containing form will be used instead. The
+    /// value of this attribute must be an id of a form in the same document or shadow root as the button.
+    pub fn form(self, form: impl Into<String>) -> Self {
+        Self {
+            form: Some(form.into()),
+            ..self
+        }
+    }
+    /// Used to override the form owner's `action` attribute.
+    pub fn formaction(self, formaction: impl Into<String>) -> Self {
+        Self {
+            formaction: Some(formaction.into()),
+            ..self
+        }
+    }
+    /// Used to override the form owner's `enctype` attribute.
+    pub fn formenctype(self, formenctype: impl Into<SlButtonFormenctype>) -> Self {
+        Self {
+            formenctype: Some(formenctype.into()),
+            ..self
+        }
+    }
+    /// Used to override the form owner's `method` attribute.
+    pub fn formmethod(self, formmethod: impl Into<SlButtonFormmethod>) -> Self {
+        Self {
+            formmethod: Some(formmethod.into()),
+            ..self
+        }
+    }
+    /// Used to override the form owner's `novalidate` attribute.
+    pub fn formnovalidate(self, formnovalidate: bool) -> Self {
+        Self { formnovalidate, ..self }
+    }
+    /// Used to override the form owner's `target` attribute.
+    pub fn formtarget(self, formtarget: impl Into<SlButtonFormtarget>) -> Self {
+        Self {
+            formtarget: Some(formtarget.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// A presentational prefix icon or similar element.
+    /// Markup that already carries slot="prefix".
+    pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
+        Self {
+            prefix: Some(prefix.into()),
+            ..self
+        }
+    }
+    /// A presentational suffix icon or similar element.
+    /// Markup that already carries slot="suffix".
+    pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
+        Self {
+            suffix: Some(suffix.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlButton; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
+    data, extra
+);
 impl core::fmt::Display for SlButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-button")?;

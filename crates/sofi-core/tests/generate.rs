@@ -16,12 +16,14 @@ use button::{
     SlButtonVariant,
 };
 
-const FIXTURE: &str = include_str!("fixtures/button.json");
-const SOURCE: &str = "tests/fixtures/button.json";
-
 /// The generated source, or the error text so a failure shows in the diff.
 fn generated() -> String {
-    sofi_core::generate(FIXTURE, SOURCE, None).unwrap_or_else(|error| error.to_string())
+    sofi_core::html::Elements::new("tests/fixtures/button.json")
+        .generate()
+        .map_or_else(
+            |errors| errors.to_string(),
+            |generated| generated.to_string(),
+        )
 }
 
 #[test]

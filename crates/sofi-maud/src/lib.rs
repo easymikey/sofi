@@ -1,15 +1,41 @@
-//! The maud port of sofi: [`MaudBackend`] adds `maud::Render` for each
+//! The maud port of sofi: [`Maud`] adds `maud::Render` for each
 //! generated element and `script_markup`.
 //!
 //! A build script needs only `sofi-maud` as a build-dependency:
 //!
 //! ```no_run
-//! // build.rs
-//! fn main() -> Result<(), sofi_maud::Error> {
-//!     sofi_maud::builder("node_modules/x-kit/custom-elements.json")
-//!         .tags(["x-*"])
-//!         .run()?;
-//!     Ok(())
+//! // build.rs: one file, every element
+//! fn main() -> Result<(), sofi_maud::Errors> {
+//!     sofi_maud::build("node_modules/x-kit/custom-elements.json")
+//! }
+//! ```
+//!
+//! With settings; a bad glob, a bad rename pattern and a missing manifest
+//! arrive together:
+//!
+//! ```no_run
+//! use sofi_maud::{Elements, Errors, Plan};
+//!
+//! fn main() -> Result<(), Errors> {
+//!     let elements = Elements::new("node_modules/x-kit/custom-elements.json")
+//!         .only(["x-*"])
+//!         .except(["x-icon"])
+//!         .rename("x-*", "acme-*");
+//!     Plan::file("elements.rs", elements).run()
+//! }
+//! ```
+//!
+//! Two libraries in one crate; nothing is written when either fails:
+//!
+//! ```no_run
+//! use sofi_maud::{Elements, Errors, Plan};
+//!
+//! fn main() -> Result<(), Errors> {
+//!     Plan::from([
+//!         Plan::file("shoelace.rs", Elements::new("vendor/shoelace.json")),
+//!         Plan::file("material.rs", Elements::new("vendor/material.json")),
+//!     ])
+//!     .run()
 //! }
 //! ```
 //!
@@ -19,31 +45,75 @@
 //! ```ignore
 //! include!(concat!(env!("OUT_DIR"), "/elements.rs"));
 //! ```
+//!
+//! Each generated element struct has `new()` and one setter per attribute:
+//!
+//! ```
+//! # mod elements { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/generated/button.rs")); }
+//! # use elements::{SlButton, SlButtonVariant};
+//! let markup = maud::html! { form { (SlButton::new().variant(SlButtonVariant::Danger).children(maud::html! { "Delete" })) } };
+//! assert_eq!(markup.into_string(), r#"<form><sl-button variant="danger">Delete</sl-button></form>"#);
+//! ```
+//!
+//! A set attribute has a value of its type; an absent one is not set:
+//!
+//! ```compile_fail
+//! # mod elements { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/generated/button.rs")); }
+//! # use elements::SlButton;
+//! let _ = SlButton::new().label(None::<String>);
+//! ```
+//!
+//! Generated enums are not built from text:
+//!
+//! ```compile_fail
+//! # mod elements { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/generated/button.rs")); }
+//! # use elements::SlButton;
+//! let _ = SlButton::new().variant("primary");
+//! ```
+//!
+//! A boolean attribute states its value:
+//!
+//! ```compile_fail
+//! # mod elements { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/generated/button.rs")); }
+//! # use elements::SlButton;
+//! let _ = SlButton::new().disabled();
+//! ```
+//!
+//! A built element is used:
+//!
+//! ```compile_fail
+//! #![deny(unused_must_use)]
+//! # mod elements { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/generated/button.rs")); }
+//! # use elements::SlButton;
+//! SlButton::new().disabled(true);
+//! ```
 
 use std::path::PathBuf;
 
 use quote::quote;
-pub use sofi_core::{self, Builder, Error};
-use sofi_core::{Backend, Content, Equality, Interop, LayoutSupport, Scripts, port};
+use sofi_core::{Backend, Content, Equality, port};
+pub use sofi_core::{Errors, Plan};
 
-/// A [`Builder`] for the `custom-elements.json` at `manifest`,
-/// with [`MaudBackend`].
-pub fn builder(manifest: impl Into<PathBuf>) -> Builder {
-    Builder::new(manifest).backend(MaudBackend)
+/// The elements of a manifest, generated with [`Maud`].
+pub type Elements = sofi_core::Elements<Maud>;
+
+/// Writes `$OUT_DIR/elements.rs` for the `custom-elements.json` at
+/// `manifest` with [`Maud`], and prints the cargo lines.
+///
+/// # Errors
+///
+/// Every failure of reading, generating or writing, together.
+pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
+    Plan::file("elements.rs", Elements::new(manifest)).run()
 }
 
 /// `maud::Render` for each element, and `script_markup`.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct MaudBackend;
+pub struct Maud;
 
-impl Backend for MaudBackend {
-    fn name(&self) -> &'static str {
-        "maud"
-    }
-
-    fn header_note(&self) -> &'static str {
-        " Needs the `maud` crate."
-    }
+impl Backend for Maud {
+    const NAME: &'static str = "maud";
+    const NOTE: &'static str = " Needs the `maud` crate.";
 
     fn content(&self) -> Content {
         // `maud::Markup` is already escaped.
@@ -52,18 +122,6 @@ impl Backend for MaudBackend {
             write: quote! { f.write_str(&value.0)?; },
             equality: Equality::NotComparable,
         }
-    }
-
-    fn interop(&self) -> Interop {
-        Interop::ServerOnly
-    }
-
-    fn scripts(&self) -> Scripts {
-        Scripts::Included
-    }
-
-    fn layouts(&self) -> LayoutSupport {
-        LayoutSupport::AnyLayout
     }
 
     fn element_items(&self, element: &port::ElementCode<'_>) -> port::Emitted {

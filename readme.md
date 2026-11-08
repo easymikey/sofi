@@ -20,19 +20,17 @@ Every example uses Shoelace 2.20.1 (`npm install @shoelace-style/shoelace`, whic
 sofi gen node_modules/@shoelace-style/shoelace/dist/custom-elements.json -o src/shoelace.rs --tags 'sl-*'
 ```
 
-With `mod shoelace;` in the crate root:
+With `mod shoelace;` in the crate root (a binary crate that uses only some elements keeps `dead_code` quiet with `mod shoelace { #![allow(dead_code)] include!("shoelace.rs"); }` instead, or with `include!(concat!(env!("OUT_DIR"), "/elements.rs"))` from a build script):
 
 ```rust
 use shoelace::{SlButton, SlButtonVariant};
 
 fn save_button() -> String {
-    SlButton {
-        variant: Some(SlButtonVariant::Primary),
-        disabled: true,
-        children: "Save".into(),
-        ..Default::default()
-    }
-    .to_string()
+    SlButton::new()
+        .variant(SlButtonVariant::Primary)
+        .disabled(true)
+        .children("Save")
+        .to_string()
     // <sl-button variant="primary" disabled>Save</sl-button>
 }
 ```
@@ -49,11 +47,7 @@ use shoelace::{SlButton, SlButtonVariant};
 fn ready() -> maud::Markup {
     maud::html! {
         p { "Ready?" }
-        (SlButton {
-            variant: Some(SlButtonVariant::Danger),
-            children: maud::html! { "Go" },
-            ..Default::default()
-        })
+        (SlButton::new().variant(SlButtonVariant::Danger).children(maud::html! { "Go" }))
     }
 }
 ```

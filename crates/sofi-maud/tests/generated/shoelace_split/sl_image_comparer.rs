@@ -34,6 +34,7 @@ use super::{
 ///
 /// - `handlePositionChange`
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlImageComparer {
     /// The position of the divider as a percentage.
     ///
@@ -71,6 +72,47 @@ pub struct SlImageComparer {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlImageComparer {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The position of the divider as a percentage.
+    pub fn position(self, position: impl Into<f64>) -> Self {
+        Self {
+            position: Some(position.into()),
+            ..self
+        }
+    }
+    /// The before image, an `<img>` or `<svg>` element.
+    /// Markup that already carries slot="before".
+    pub fn before(self, before: impl Into<maud::Markup>) -> Self {
+        Self {
+            before: Some(before.into()),
+            ..self
+        }
+    }
+    /// The after image, an `<img>` or `<svg>` element.
+    /// Markup that already carries slot="after".
+    pub fn after(self, after: impl Into<maud::Markup>) -> Self {
+        Self {
+            after: Some(after.into()),
+            ..self
+        }
+    }
+    /// The icon used inside the handle.
+    /// Markup that already carries slot="handle".
+    pub fn handle(self, handle: impl Into<maud::Markup>) -> Self {
+        Self {
+            handle: Some(handle.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlImageComparer; text : id, class, style, slot, role, title; flag : hidden, inert;
+    pairs : aria, data, extra
+);
 impl core::fmt::Display for SlImageComparer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-image-comparer")?;

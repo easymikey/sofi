@@ -1,5 +1,5 @@
 // style: legacy
-//! The leptos port of sofi: [`LeptosBackend`] adds a `components` module with
+//! The leptos port of sofi: [`Leptos`] adds a `components` module with
 //! one `#[component]` per element, wrapping the custom element for client-side
 //! rendering. Named slots are `ViewFn` props, so a closure can be passed.
 //!
@@ -11,12 +11,38 @@
 //! A build script needs only `sofi-leptos` as a build-dependency:
 //!
 //! ```no_run
-//! // build.rs
-//! fn main() -> Result<(), sofi_leptos::Error> {
-//!     sofi_leptos::builder("node_modules/x-kit/custom-elements.json")
-//!         .tags(["x-*"])
-//!         .run()?;
-//!     Ok(())
+//! // build.rs: one file, every element
+//! fn main() -> Result<(), sofi_leptos::Errors> {
+//!     sofi_leptos::build("node_modules/x-kit/custom-elements.json")
+//! }
+//! ```
+//!
+//! With settings; a bad glob, a bad rename pattern and a missing manifest
+//! arrive together:
+//!
+//! ```no_run
+//! use sofi_leptos::{Elements, Errors, Plan};
+//!
+//! fn main() -> Result<(), Errors> {
+//!     let elements = Elements::new("node_modules/x-kit/custom-elements.json")
+//!         .only(["x-*"])
+//!         .except(["x-icon"])
+//!         .rename("x-*", "acme-*");
+//!     Plan::file("elements.rs", elements).run()
+//! }
+//! ```
+//!
+//! Two libraries in one crate; nothing is written when either fails:
+//!
+//! ```no_run
+//! use sofi_leptos::{Elements, Errors, Plan};
+//!
+//! fn main() -> Result<(), Errors> {
+//!     Plan::from([
+//!         Plan::file("shoelace.rs", Elements::new("vendor/shoelace.json")),
+//!         Plan::file("material.rs", Elements::new("vendor/material.json")),
+//!     ])
+//!     .run()
 //! }
 //! ```
 //!
@@ -40,18 +66,15 @@ use std::{collections::BTreeSet, path::PathBuf};
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-pub use sofi_core::{self, Builder, Error};
 use sofi_core::{
     Backend,
-    Content,
     Interop,
-    LayoutSupport,
     Scripts,
+    Setters,
     port::{
         Access,
         Bodies,
         Children,
-        Diagnostic,
         Element,
         ElementCode,
         Emitted,
@@ -62,6 +85,7 @@ use sofi_core::{
         Slot,
         TypeKind as Kind,
         UnionMember as Member,
+        Unsupported,
         doc_attributes as docs,
         field_base,
         field_ident,
@@ -72,6 +96,7 @@ use sofi_core::{
         slot_base,
     },
 };
+pub use sofi_core::{Errors, Plan};
 
 /// The crates the generated file needs, for its header.
 const NOTE: &str = " Needs the `leptos` (0.8, `csr`), `wasm-bindgen`, \
@@ -79,59 +104,38 @@ const NOTE: &str = " Needs the `leptos` (0.8, `csr`), `wasm-bindgen`, \
                     `Element`) crates. Event details \
                     read themselves: `SomeDetail::from_event(&event)`.";
 
-/// A [`Builder`] for the `custom-elements.json` at `manifest`,
-/// with [`LeptosBackend`]. The port writes one file: `split(true)` makes `run`
-/// return [`Error::SplitBackend`].
-pub fn builder(manifest: impl Into<PathBuf>) -> Builder {
-    Builder::new(manifest).backend(LeptosBackend)
+/// The elements of a manifest, generated with [`Leptos`].
+pub type Elements = sofi_core::Elements<Leptos>;
+
+/// Writes `$OUT_DIR/elements.rs` for the `custom-elements.json` at
+/// `manifest` with [`Leptos`], and prints the cargo lines.
+///
+/// # Errors
+///
+/// Every failure of reading, generating or writing, together.
+pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
+    Plan::file("elements.rs", Elements::new(manifest)).run()
 }
 
 /// Components for client-side rendering with leptos.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct LeptosBackend;
+pub struct Leptos;
 
-impl Backend for LeptosBackend {
-    fn name(&self) -> &'static str {
-        "leptos"
-    }
+impl Backend for Leptos {
+    const NAME: &'static str = "leptos";
+    const NOTE: &'static str = NOTE;
+    const INTEROP: Interop = Interop::ClientReaders;
+    const SCRIPTS: Scripts = Scripts::Omitted;
+    const SETTERS: Setters = Setters::Omitted;
+    // `#[component] fn X` defines `XProps` next to the component.
+    const RESERVED_SUFFIXES: &'static [&'static str] = &["Props"];
 
-    fn header_note(&self) -> &'static str {
-        NOTE
-    }
-
-    fn content(&self) -> Content {
-        Content::Html
-    }
-
-    fn interop(&self) -> Interop {
-        Interop::ClientReaders
-    }
-
-    fn scripts(&self) -> Scripts {
-        Scripts::Omitted
-    }
-
-    fn layouts(&self) -> LayoutSupport {
-        LayoutSupport::SingleFileOnly
-    }
-
-    fn reserved_type_names(&self, struct_base: &str) -> Vec<String> {
-        // `#[component] fn X` defines `XProps` next to the component.
-        vec![format!("{struct_base}Props")]
-    }
-
-    fn diagnostics(&self, elements: &[Element]) -> Vec<Diagnostic> {
-        elements
-            .iter()
-            .flat_map(|element| {
-                invalid_markup_tag(element, self.name()).into_iter().chain(
-                    skipped_names(element).map(|name| Diagnostic::InvalidMarkupName {
-                        backend: self.name(),
-                        tag: element.tag.clone(),
-                        name: name.to_owned(),
-                    }),
-                )
-            })
+    fn unsupported(&self, element: &Element) -> Vec<Unsupported> {
+        invalid_markup_tag(element)
+            .into_iter()
+            .chain(
+                skipped_names(element).map(|name| Unsupported::Name(name.to_owned())),
+            )
             .collect()
     }
 

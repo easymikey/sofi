@@ -18,6 +18,7 @@ use super::{Event, Slot, write_escaped, write_pairs, write_texts};
 /// - `handleDisabledChange`
 /// - `handleChange`
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlMutationObserver {
     /// Watches for changes to attributes. To watch only specific attributes, separate them by a space, e.g.
     /// `attr="class id title"`. To watch all attributes, use `*`.
@@ -66,6 +67,54 @@ pub struct SlMutationObserver {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlMutationObserver {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Watches for changes to attributes. To watch only specific attributes, separate them by a space, e.g.
+    /// `attr="class id title"`. To watch all attributes, use `*`.
+    pub fn attr(self, attr: impl Into<String>) -> Self {
+        Self {
+            attr: Some(attr.into()),
+            ..self
+        }
+    }
+    /// Indicates whether or not the attribute's previous value should be recorded when monitoring changes.
+    pub fn attr_old_value(self, attr_old_value: bool) -> Self {
+        Self { attr_old_value, ..self }
+    }
+    /// Watches for changes to the character data contained within the node.
+    pub fn char_data(self, char_data: bool) -> Self {
+        Self { char_data, ..self }
+    }
+    /// Indicates whether or not the previous value of the node's text should be recorded.
+    pub fn char_data_old_value(self, char_data_old_value: bool) -> Self {
+        Self {
+            char_data_old_value,
+            ..self
+        }
+    }
+    /// Watches for the addition or removal of new child nodes.
+    pub fn child_list(self, child_list: bool) -> Self {
+        Self { child_list, ..self }
+    }
+    /// Disables the observer.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlMutationObserver; text : id, class, style, slot, role, title; flag : hidden, inert;
+    pairs : aria, data, extra
+);
 impl core::fmt::Display for SlMutationObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-mutation-observer")?;

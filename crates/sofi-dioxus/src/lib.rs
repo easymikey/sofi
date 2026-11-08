@@ -1,5 +1,5 @@
 // style: legacy
-//! The dioxus port of sofi: [`DioxusBackend`] adds Dioxus components
+//! The dioxus port of sofi: [`Dioxus`] adds Dioxus components
 //! wrapping the custom elements (web renderer).
 //!
 //! `rsx!` in Dioxus 0.7 has no listener for arbitrary custom-element
@@ -11,12 +11,38 @@
 //! A build script needs only `sofi-dioxus` as a build-dependency:
 //!
 //! ```no_run
-//! // build.rs
-//! fn main() -> Result<(), sofi_dioxus::Error> {
-//!     sofi_dioxus::builder("node_modules/x-kit/custom-elements.json")
-//!         .tags(["x-*"])
-//!         .run()?;
-//!     Ok(())
+//! // build.rs: one file, every element
+//! fn main() -> Result<(), sofi_dioxus::Errors> {
+//!     sofi_dioxus::build("node_modules/x-kit/custom-elements.json")
+//! }
+//! ```
+//!
+//! With settings; a bad glob, a bad rename pattern and a missing manifest
+//! arrive together:
+//!
+//! ```no_run
+//! use sofi_dioxus::{Elements, Errors, Plan};
+//!
+//! fn main() -> Result<(), Errors> {
+//!     let elements = Elements::new("node_modules/x-kit/custom-elements.json")
+//!         .only(["x-*"])
+//!         .except(["x-icon"])
+//!         .rename("x-*", "acme-*");
+//!     Plan::file("elements.rs", elements).run()
+//! }
+//! ```
+//!
+//! Two libraries in one crate; nothing is written when either fails:
+//!
+//! ```no_run
+//! use sofi_dioxus::{Elements, Errors, Plan};
+//!
+//! fn main() -> Result<(), Errors> {
+//!     Plan::from([
+//!         Plan::file("shoelace.rs", Elements::new("vendor/shoelace.json")),
+//!         Plan::file("material.rs", Elements::new("vendor/material.json")),
+//!     ])
+//!     .run()
 //! }
 //! ```
 //!
@@ -40,19 +66,16 @@ use std::{collections::BTreeSet, path::PathBuf};
 
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
-pub use sofi_core::{self, Builder, Error};
 use sofi_core::{
     Backend,
-    Content,
     Interop,
-    LayoutSupport,
     Scripts,
+    Setters,
     port::{
         Access,
         Attribute,
         Bodies,
         Children,
-        Diagnostic,
         Element,
         ElementCode,
         Emitted,
@@ -60,6 +83,7 @@ use sofi_core::{
         ModuleCode,
         TypeKind as Kind,
         UnionMember as Member,
+        Unsupported,
         dioxus_markup,
         doc_attributes as docs,
         field_base,
@@ -69,6 +93,7 @@ use sofi_core::{
         property_type,
     },
 };
+pub use sofi_core::{Errors, Plan};
 
 /// The crates the generated file needs, for its header.
 const NOTE: &str = " Needs the `dioxus` (`web` feature), `wasm-bindgen`, \
@@ -80,56 +105,35 @@ const NOTE: &str = " Needs the `dioxus` (`web` feature), `wasm-bindgen`, \
 /// `key` prop as the list key.
 const RESERVED_FIELDS: &[&str] = &["key"];
 
-/// A [`Builder`] for the `custom-elements.json` at `manifest`,
-/// with [`DioxusBackend`]. The port writes one file: `split(true)` makes `run`
-/// return [`Error::SplitBackend`].
-pub fn builder(manifest: impl Into<PathBuf>) -> Builder {
-    Builder::new(manifest).backend(DioxusBackend)
+/// The elements of a manifest, generated with [`Dioxus`].
+pub type Elements = sofi_core::Elements<Dioxus>;
+
+/// Writes `$OUT_DIR/elements.rs` for the `custom-elements.json` at
+/// `manifest` with [`Dioxus`], and prints the cargo lines.
+///
+/// # Errors
+///
+/// Every failure of reading, generating or writing, together.
+pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
+    Plan::file("elements.rs", Elements::new(manifest)).run()
 }
 
 /// Components for the web renderer of dioxus.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct DioxusBackend;
+pub struct Dioxus;
 
-impl Backend for DioxusBackend {
-    fn name(&self) -> &'static str {
-        "dioxus"
-    }
+impl Backend for Dioxus {
+    const NAME: &'static str = "dioxus";
+    const NOTE: &'static str = NOTE;
+    const INTEROP: Interop = Interop::ClientReaders;
+    const SCRIPTS: Scripts = Scripts::Omitted;
+    const SETTERS: Setters = Setters::Omitted;
+    // `#[component] fn X` defines `XProps` next to the component.
+    const RESERVED_SUFFIXES: &'static [&'static str] = &["Props"];
+    const RESERVED_FIELDS: &'static [&'static str] = RESERVED_FIELDS;
 
-    fn header_note(&self) -> &'static str {
-        NOTE
-    }
-
-    fn content(&self) -> Content {
-        Content::Html
-    }
-
-    fn interop(&self) -> Interop {
-        Interop::ClientReaders
-    }
-
-    fn scripts(&self) -> Scripts {
-        Scripts::Omitted
-    }
-
-    fn layouts(&self) -> LayoutSupport {
-        LayoutSupport::SingleFileOnly
-    }
-
-    fn reserved_type_names(&self, struct_base: &str) -> Vec<String> {
-        // `#[component] fn X` defines `XProps` next to the component.
-        vec![format!("{struct_base}Props")]
-    }
-
-    fn reserved_field_names(&self) -> &'static [&'static str] {
-        RESERVED_FIELDS
-    }
-
-    fn diagnostics(&self, elements: &[Element]) -> Vec<Diagnostic> {
-        elements
-            .iter()
-            .filter_map(|element| invalid_markup_tag(element, self.name()))
-            .collect()
+    fn unsupported(&self, element: &Element) -> Vec<Unsupported> {
+        invalid_markup_tag(element).into_iter().collect()
     }
 
     fn element_items(&self, _element: &ElementCode<'_>) -> Emitted {

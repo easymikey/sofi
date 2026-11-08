@@ -1,0 +1,3 @@
+{"name": "@awesome.me/webawesome",
+ "customElements": "dist/custom-elements.json",
+ "exports": {"./dist/*": "./dist/*"}}

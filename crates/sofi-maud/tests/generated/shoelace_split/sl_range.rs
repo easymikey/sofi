@@ -77,6 +77,7 @@ impl SlRangeTooltip {
 /// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
 /// - `setCustomValidity`: Sets a custom validation message. Pass an empty string to restore validity.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlRange {
     /// Default: "".
     pub title: Option<String>,
@@ -149,6 +150,107 @@ pub struct SlRange {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlRange {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn title(self, title: impl Into<String>) -> Self {
+        Self {
+            title: Some(title.into()),
+            ..self
+        }
+    }
+    /// The name of the range, submitted as a name/value pair with form data.
+    pub fn name(self, name: impl Into<String>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..self
+        }
+    }
+    /// The current value of the range, submitted as a name/value pair with form data.
+    pub fn value(self, value: impl Into<f64>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// The range's label. If you need to display HTML, use the `label` slot instead.
+    pub fn label(self, label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
+        }
+    }
+    /// The range's help text. If you need to display HTML, use the help-text slot instead.
+    pub fn help_text(self, help_text: impl Into<String>) -> Self {
+        Self {
+            help_text: Some(help_text.into()),
+            ..self
+        }
+    }
+    /// Disables the range.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// The minimum acceptable value of the range.
+    pub fn min(self, min: impl Into<f64>) -> Self {
+        Self {
+            min: Some(min.into()),
+            ..self
+        }
+    }
+    /// The maximum acceptable value of the range.
+    pub fn max(self, max: impl Into<f64>) -> Self {
+        Self {
+            max: Some(max.into()),
+            ..self
+        }
+    }
+    /// The interval at which the range will increase and decrease.
+    pub fn step(self, step: impl Into<f64>) -> Self {
+        Self {
+            step: Some(step.into()),
+            ..self
+        }
+    }
+    /// The preferred placement of the range's tooltip.
+    pub fn tooltip(self, tooltip: impl Into<SlRangeTooltip>) -> Self {
+        Self {
+            tooltip: Some(tooltip.into()),
+            ..self
+        }
+    }
+    /// By default, form controls are associated with the nearest containing `<form>` element. This attribute allows you
+    /// to place the form control outside of a form and associate it with the form that has this `id`. The form must be in
+    /// the same document or shadow root for this to work.
+    pub fn form(self, form: impl Into<String>) -> Self {
+        Self {
+            form: Some(form.into()),
+            ..self
+        }
+    }
+    /// The range's label. Alternatively, you can use the `label` attribute.
+    /// Markup that already carries slot="label".
+    pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            label_slot: Some(label_slot.into()),
+            ..self
+        }
+    }
+    /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+    /// Markup that already carries slot="help-text".
+    pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            help_text_slot: Some(help_text_slot.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlRange; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
+    data, extra
+);
 impl core::fmt::Display for SlRange {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-range")?;

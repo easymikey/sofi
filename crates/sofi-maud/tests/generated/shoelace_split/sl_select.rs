@@ -140,6 +140,7 @@ impl SlSelectPlacement {
 /// - `focus`: Sets focus on the control.
 /// - `blur`: Removes focus from the control.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlSelect {
     /// The name of the select, submitted as a name/value pair with form data.
     ///
@@ -262,6 +263,181 @@ pub struct SlSelect {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlSelect {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The name of the select, submitted as a name/value pair with form data.
+    pub fn name(self, name: impl Into<String>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..self
+        }
+    }
+    /// The default value of the form control. Primarily used for resetting the form control.
+    pub fn value(self, value: impl Into<SlSelectValue>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// The select's size.
+    pub fn size(self, size: impl Into<SlSelectSize>) -> Self {
+        Self {
+            size: Some(size.into()),
+            ..self
+        }
+    }
+    /// Placeholder text to show as a hint when the select is empty.
+    pub fn placeholder(self, placeholder: impl Into<String>) -> Self {
+        Self {
+            placeholder: Some(placeholder.into()),
+            ..self
+        }
+    }
+    /// Allows more than one option to be selected.
+    pub fn multiple(self, multiple: bool) -> Self {
+        Self { multiple, ..self }
+    }
+    /// The maximum number of selected options to show when `multiple` is true. After the maximum, "+n" will be shown to
+    /// indicate the number of additional items that are selected. Set to 0 to remove the limit.
+    pub fn max_options_visible(self, max_options_visible: impl Into<f64>) -> Self {
+        Self {
+            max_options_visible: Some(max_options_visible.into()),
+            ..self
+        }
+    }
+    /// Disables the select control.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// Adds a clear button when the select is not empty.
+    pub fn clearable(self, clearable: bool) -> Self {
+        Self { clearable, ..self }
+    }
+    /// Indicates whether or not the select is open. You can toggle this attribute to show and hide the menu, or you can
+    /// use the `show()` and `hide()` methods and this attribute will reflect the select's open state.
+    pub fn open(self, open: bool) -> Self {
+        Self { open, ..self }
+    }
+    /// Enable this option to prevent the listbox from being clipped when the component is placed inside a container with
+    /// `overflow: auto|scroll`. Hoisting uses a fixed positioning strategy that works in many, but not all, scenarios.
+    pub fn hoist(self, hoist: bool) -> Self {
+        Self { hoist, ..self }
+    }
+    /// Draws a filled select.
+    pub fn filled(self, filled: bool) -> Self {
+        Self { filled, ..self }
+    }
+    /// Draws a pill-style select with rounded edges.
+    pub fn pill(self, pill: bool) -> Self {
+        Self { pill, ..self }
+    }
+    /// The select's label. If you need to display HTML, use the `label` slot instead.
+    pub fn label(self, label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
+        }
+    }
+    /// The preferred placement of the select's menu. Note that the actual placement may vary as needed to keep the listbox
+    /// inside of the viewport.
+    pub fn placement(self, placement: impl Into<SlSelectPlacement>) -> Self {
+        Self {
+            placement: Some(placement.into()),
+            ..self
+        }
+    }
+    /// The select's help text. If you need to display HTML, use the `help-text` slot instead.
+    pub fn help_text(self, help_text: impl Into<String>) -> Self {
+        Self {
+            help_text: Some(help_text.into()),
+            ..self
+        }
+    }
+    /// By default, form controls are associated with the nearest containing `<form>` element. This attribute allows you
+    /// to place the form control outside of a form and associate it with the form that has this `id`. The form must be in
+    /// the same document or shadow root for this to work.
+    pub fn form(self, form: impl Into<String>) -> Self {
+        Self {
+            form: Some(form.into()),
+            ..self
+        }
+    }
+    /// The select's required attribute.
+    pub fn required(self, required: bool) -> Self {
+        Self { required, ..self }
+    }
+    /// A function that customizes the tags to be rendered when multiple=true. The first argument is the option, the second
+    /// is the current tag's index.  The function should return either a Lit TemplateResult or a string containing trusted HTML of the symbol to render at
+    /// the specified value.
+    pub fn get_tag(self, get_tag: impl Into<String>) -> Self {
+        Self {
+            get_tag: Some(get_tag.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// The input's label. Alternatively, you can use the `label` attribute.
+    /// Markup that already carries slot="label".
+    pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            label_slot: Some(label_slot.into()),
+            ..self
+        }
+    }
+    /// Used to prepend a presentational icon or similar element to the combobox.
+    /// Markup that already carries slot="prefix".
+    pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
+        Self {
+            prefix: Some(prefix.into()),
+            ..self
+        }
+    }
+    /// Used to append a presentational icon or similar element to the combobox.
+    /// Markup that already carries slot="suffix".
+    pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
+        Self {
+            suffix: Some(suffix.into()),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default clear icon.
+    /// Markup that already carries slot="clear-icon".
+    pub fn clear_icon(self, clear_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            clear_icon: Some(clear_icon.into()),
+            ..self
+        }
+    }
+    /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
+    /// Markup that already carries slot="expand-icon".
+    pub fn expand_icon(self, expand_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            expand_icon: Some(expand_icon.into()),
+            ..self
+        }
+    }
+    /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+    /// Markup that already carries slot="help-text".
+    pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            help_text_slot: Some(help_text_slot.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlSelect; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-select")?;

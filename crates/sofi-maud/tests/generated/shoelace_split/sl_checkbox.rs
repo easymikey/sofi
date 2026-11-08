@@ -64,6 +64,7 @@ impl SlCheckboxSize {
 /// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
 /// - `setCustomValidity`: Sets a custom validation message. The value provided will be shown to the user when the form is submitted. To clear
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlCheckbox {
     /// Default: "".
     pub title: Option<String>,
@@ -129,6 +130,91 @@ pub struct SlCheckbox {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlCheckbox {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn title(self, title: impl Into<String>) -> Self {
+        Self {
+            title: Some(title.into()),
+            ..self
+        }
+    }
+    /// The name of the checkbox, submitted as a name/value pair with form data.
+    pub fn name(self, name: impl Into<String>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..self
+        }
+    }
+    /// The current value of the checkbox, submitted as a name/value pair with form data.
+    pub fn value(self, value: impl Into<String>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// The checkbox's size.
+    pub fn size(self, size: impl Into<SlCheckboxSize>) -> Self {
+        Self {
+            size: Some(size.into()),
+            ..self
+        }
+    }
+    /// Disables the checkbox.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// Draws the checkbox in a checked state.
+    pub fn checked(self, checked: bool) -> Self {
+        Self { checked, ..self }
+    }
+    /// Draws the checkbox in an indeterminate state. This is usually applied to checkboxes that represents a "select
+    /// all/none" behavior when associated checkboxes have a mix of checked and unchecked states.
+    pub fn indeterminate(self, indeterminate: bool) -> Self {
+        Self { indeterminate, ..self }
+    }
+    /// By default, form controls are associated with the nearest containing `<form>` element. This attribute allows you
+    /// to place the form control outside of a form and associate it with the form that has this `id`. The form must be in
+    /// the same document or shadow root for this to work.
+    pub fn form(self, form: impl Into<String>) -> Self {
+        Self {
+            form: Some(form.into()),
+            ..self
+        }
+    }
+    /// Makes the checkbox a required field.
+    pub fn required(self, required: bool) -> Self {
+        Self { required, ..self }
+    }
+    /// The checkbox's help text. If you need to display HTML, use the `help-text` slot instead.
+    pub fn help_text(self, help_text: impl Into<String>) -> Self {
+        Self {
+            help_text: Some(help_text.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// Text that describes how to use the checkbox. Alternatively, you can use the `help-text` attribute.
+    /// Markup that already carries slot="help-text".
+    pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            help_text_slot: Some(help_text_slot.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlCheckbox; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
+    data, extra
+);
 impl core::fmt::Display for SlCheckbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-checkbox")?;

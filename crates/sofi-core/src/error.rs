@@ -1,0 +1,420 @@
+//! Errors that stop a run, [`Errors`] that accumulate them, and the
+//! [`Diagnostic`]s that do not stop it.
+
+use std::{
+    fmt,
+    iter::{Chain, Once, once},
+    path::PathBuf,
+};
+
+/// Everything that can stop a `sofi gen` run.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The manifest file could not be read.
+    #[error("cannot read {}: {source}", path.display())]
+    Read {
+        /// The manifest path.
+        path: PathBuf,
+        /// Why reading failed.
+        source: std::io::Error,
+    },
+    /// The output file could not be written.
+    #[error("cannot write {}: {source}", path.display())]
+    Write {
+        /// The output path.
+        path: PathBuf,
+        /// Why writing failed.
+        source: std::io::Error,
+    },
+    /// The manifest is not valid JSON of the expected shape.
+    #[error("invalid manifest {}: {source}", path.display())]
+    Json {
+        /// The manifest path, or a stand-in such as `<manifest>` when the
+        /// JSON came as text.
+        path: PathBuf,
+        /// What is wrong with it.
+        source: serde_json::Error,
+    },
+    /// An error of the placement of one manifest in a plan, with the manifest
+    /// it is about. [`Json`](Self::Json) and [`Read`](Self::Read) name their
+    /// path themselves and are not wrapped.
+    #[error("{}: {error}", manifest.display())]
+    In {
+        /// The manifest as given.
+        manifest: PathBuf,
+        /// What went wrong with it.
+        error: Box<Error>,
+    },
+    /// A name in the manifest produced Rust that does not parse.
+    #[error("cannot emit Rust: {0}")]
+    Emit(#[from] syn::Error),
+    /// `OUT_DIR` is not set: the build was not started by cargo's build script
+    /// runner.
+    #[error("OUT_DIR is not set, run from a build script")]
+    OutDir,
+    /// A tag glob of `only` or `except` can match no custom element name.
+    #[error("tag glob {glob:?} {problem}")]
+    Glob {
+        /// The glob as given.
+        glob: String,
+        /// What is wrong with it.
+        problem: GlobProblem,
+    },
+    /// A pair of patterns given to `rename` cannot rename tags.
+    #[error("cannot rename {from:?} to {to:?}: {problem}")]
+    Rename {
+        /// The pattern a tag must match, as given.
+        from: String,
+        /// The pattern of the new tag, as given.
+        to: String,
+        /// What is wrong with the pair.
+        problem: RenameProblem,
+    },
+    /// A module path of a plan cannot be placed under an output root.
+    #[error("cannot place {}: {problem}", path.display())]
+    Placement {
+        /// The path as given.
+        path: PathBuf,
+        /// What is wrong with it.
+        problem: PlacementProblem,
+    },
+    /// Renaming produced a tag that is not a valid custom element name.
+    #[error("renamed tag <{0}> is not a valid custom element name")]
+    RenamedTag(String),
+    /// A shared item names an element struct, so it cannot stay when the
+    /// element's feature is off.
+    #[error("cannot put elements behind features: {0} names them")]
+    SharedNamesElement(String),
+    /// A port emitted two markup bodies under one placeholder.
+    #[error("two markup bodies for {0}")]
+    DuplicateBody(String),
+    /// A doc, a string or a markup body contains the text of a placeholder.
+    #[error("a doc, a string or a body contains the markup placeholder {0}")]
+    PlaceholderInText(String),
+    /// A markup body's placeholder is not exactly one identifier of the
+    /// code, or a placeholder identifier has no body.
+    #[error("markup placeholder {0} must occur once in the code, with one body")]
+    UnmatchedPlaceholder(String),
+}
+
+/// What is wrong with a tag glob.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum GlobProblem {
+    /// The glob is empty, so it matches no tag.
+    #[error("is empty")]
+    Empty,
+    /// The glob has a character that no custom element name has: an upper
+    /// case letter or white space.
+    #[error("has {0:?}, which a custom element name cannot have")]
+    Character(char),
+}
+
+/// What is wrong with the patterns of a `rename`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RenameProblem {
+    /// A pattern has more than one `*`, so the rest of the tag is ambiguous.
+    #[error("a pattern has more than one `*`")]
+    MoreThanOneStar,
+    /// One pattern has a `*` and the other has none, so the rest of the tag
+    /// is either lost or from nowhere.
+    #[error("the patterns need the same number of `*`")]
+    UnequalStars,
+}
+
+/// What is wrong with a path of a plan.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum PlacementProblem {
+    /// The path is absolute; placements are relative to the output root.
+    #[error("is absolute, give a path relative to the output root")]
+    Absolute,
+    /// The path has a `..` component, so it could leave the output root.
+    #[error("has a `..` component")]
+    Parent,
+    /// The path is empty, so it would be the output root itself.
+    #[error("is empty")]
+    Empty,
+    /// The path equals or contains another placement's path, or is contained
+    /// in it.
+    #[error("overlaps {}", .0.display())]
+    Overlaps(PathBuf),
+    /// A file the placement writes exists without the generated header, so
+    /// sofi did not write it and will not overwrite it.
+    #[error("{} exists and was not written by sofi; move it or pick another path", .0.display())]
+    NotGenerated(PathBuf),
+}
+
+/// One or more [`Error`]s, never none: what a run that can fail in several
+/// independent ways returns, so the user fixes them together.
+///
+/// `Debug` shows the same text as `Display` (one line per error), so
+/// `fn main() -> Result<(), Errors>` prints readably.
+#[must_use]
+pub struct Errors(NonEmpty<Error>);
+
+/// A list with at least one item.
+struct NonEmpty<T> {
+    first: T,
+    rest: Vec<T>,
+}
+
+impl<T> NonEmpty<T> {
+    fn iter(&self) -> Chain<Once<&T>, std::slice::Iter<'_, T>> {
+        once(&self.first).chain(&self.rest)
+    }
+}
+
+impl Errors {
+    /// All of `errors`, or `None` when there are none.
+    pub(crate) fn from_vec(errors: Vec<Error>) -> Option<Self> {
+        errors.into_iter().map(Self::from).reduce(Self::combine)
+    }
+
+    /// The errors of `self`, then those of `other`.
+    pub(crate) fn combine(self, other: Self) -> Self {
+        Self(NonEmpty {
+            first: self.0.first,
+            rest: self.0.rest.into_iter().chain(other).collect(),
+        })
+    }
+
+    /// Each error replaced by `f` of it.
+    pub(crate) fn map(self, mut f: impl FnMut(Error) -> Error) -> Self {
+        Self(NonEmpty {
+            first: f(self.0.first),
+            rest: self.0.rest.into_iter().map(f).collect(),
+        })
+    }
+
+    /// The error that came first.
+    pub(crate) fn first(self) -> Error {
+        self.0.first
+    }
+}
+
+/// Both results when both succeed, else every error of both.
+pub(crate) fn both<A, B>(
+    a: Result<A, Errors>,
+    b: Result<B, Errors>,
+) -> Result<(A, B), Errors> {
+    match (a, b) {
+        (Ok(a), Ok(b)) => Ok((a, b)),
+        (Err(errors), Ok(_)) | (Ok(_), Err(errors)) => Err(errors),
+        (Err(a), Err(b)) => Err(a.combine(b)),
+    }
+}
+
+/// All values when every result succeeds, else every error of every result.
+pub(crate) fn all<T>(
+    results: impl IntoIterator<Item = Result<T, Errors>>,
+) -> Result<Vec<T>, Errors> {
+    let (values, errors): (Vec<_>, Vec<_>) =
+        results.into_iter().partition(Result::is_ok);
+    errors
+        .into_iter()
+        .filter_map(Result::err)
+        .reduce(Errors::combine)
+        .map_or_else(
+            || Ok(values.into_iter().filter_map(Result::ok).collect()),
+            Err,
+        )
+}
+
+impl From<Error> for Errors {
+    fn from(error: Error) -> Self {
+        Self(NonEmpty {
+            first: error,
+            rest: Vec::new(),
+        })
+    }
+}
+
+impl IntoIterator for Errors {
+    type Item = Error;
+    type IntoIter = Chain<Once<Error>, std::vec::IntoIter<Error>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        once(self.0.first).chain(self.0.rest)
+    }
+}
+
+impl fmt::Display for Errors {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.rest.is_empty() {
+            write!(f, "{}", self.0.first)
+        } else {
+            write!(f, "{} errors:", self.0.rest.len() + 1)?;
+            self.0.iter().try_for_each(|error| write!(f, "\n  {error}"))
+        }
+    }
+}
+
+impl fmt::Debug for Errors {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for Errors {}
+
+/// Something the person running sofi should hear about; the code is still
+/// generated.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Diagnostic {
+    /// A later declaration of `tag` in `module`; it is skipped.
+    DuplicateTag {
+        /// The repeated tag.
+        tag: String,
+        /// The module path of the skipped declaration.
+        module: String,
+    },
+    /// A declaration whose `tag` in `module` is not a custom element name; it
+    /// is skipped.
+    InvalidTag {
+        /// The tag as the manifest gives it.
+        tag: String,
+        /// The module path of the skipped declaration.
+        module: String,
+    },
+    /// Something of the element `tag` that `backend` cannot express, so its
+    /// output omits it. Core builds it from what the backend returns in
+    /// [`Backend::unsupported`](crate::Backend::unsupported), adding `tag` and
+    /// `backend`.
+    Unsupported {
+        /// The lower-case name of the backend that cannot express it.
+        backend: &'static str,
+        /// The element's tag.
+        tag: String,
+        /// What is omitted.
+        what: Unsupported,
+    },
+    /// A dependency of `tag` that the manifest does not declare, so
+    /// `script_tags` cannot load its module.
+    UnknownDependency {
+        /// The element that renders it.
+        tag: String,
+        /// The undeclared tag.
+        dependency: String,
+    },
+    /// Attributes and properties of the kept elements typed `Unknown`.
+    Unresolved {
+        /// How many there are.
+        count: usize,
+    },
+    /// A `rename` rule that renames no kept tag: no tag matches its `from`
+    /// pattern, or an earlier rule renames them first.
+    UnusedRename {
+        /// The pattern of the rule as given.
+        from: String,
+    },
+}
+
+/// What a [`Backend`](crate::Backend) cannot express of an element. A backend
+/// returns it; core adds the tag and the backend's name to make the
+/// [`Diagnostic::Unsupported`], so a backend cannot forge other diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unsupported {
+    /// The tag is not a token sequence, so the markup has no component for
+    /// the element.
+    Tag,
+    /// The attribute, property or event of this name is not a markup name, so
+    /// the component has no prop for it.
+    Name(String),
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnusedRename { from } => {
+                write!(f, "rename {from:?} renames no kept tag")
+            }
+            Self::DuplicateTag { tag, module } => {
+                write!(f, "duplicate tag <{tag}> in {module}, keeping the first")
+            }
+            Self::InvalidTag { tag, module } => {
+                write!(
+                    f,
+                    "tag {tag:?} in {module} is not a custom element name, skipping it"
+                )
+            }
+            Self::Unsupported {
+                backend,
+                tag,
+                what: Unsupported::Name(name),
+            } => {
+                write!(f, "<{tag}> {name} is not a {backend} markup name, no prop")
+            }
+            Self::Unsupported {
+                backend,
+                tag,
+                what: Unsupported::Tag,
+            } => {
+                write!(
+                    f,
+                    "<{tag}> is not a valid {} tag, no component markup",
+                    capitalised(backend)
+                )
+            }
+            Self::UnknownDependency { tag, dependency } => {
+                write!(
+                    f,
+                    "<{tag}> depends on <{dependency}>, which the manifest does not declare"
+                )
+            }
+            Self::Unresolved { count } => {
+                write!(f, "{count} attributes and properties typed Unknown")
+            }
+        }
+    }
+}
+
+/// `name` with a capital first letter: how messages name a backend.
+fn capitalised(name: &str) -> String {
+    name.chars()
+        .take(1)
+        .flat_map(char::to_uppercase)
+        .chain(name.chars().skip(1))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Error, Errors, all, capitalised};
+
+    #[test]
+    fn capitalised_keeps_non_ascii_and_empty_names() {
+        assert_eq!(capitalised("maud"), "Maud");
+        assert_eq!(capitalised("éclair"), "Éclair");
+        assert_eq!(capitalised("ß"), "SS");
+        assert_eq!(capitalised(""), "");
+    }
+
+    fn bad(text: &str) -> Result<(), Errors> {
+        Err(Error::RenamedTag(text.to_owned()).into())
+    }
+
+    #[test]
+    fn all_keeps_every_error_in_order() {
+        let shown = all([Ok(1), bad("a").map(|()| 2), Ok(3), bad("b").map(|()| 4)])
+            .map_err(|errors| errors.to_string());
+        assert_eq!(
+            shown,
+            Err("2 errors:\n  \
+                 renamed tag <a> is not a valid custom element name\n  \
+                 renamed tag <b> is not a valid custom element name"
+                .to_owned())
+        );
+    }
+
+    #[test]
+    fn all_keeps_every_value_in_order() {
+        let values = all([Ok(1), Ok(2), Ok(3)]).ok();
+        assert_eq!(values, Some(vec![1, 2, 3]));
+    }
+}

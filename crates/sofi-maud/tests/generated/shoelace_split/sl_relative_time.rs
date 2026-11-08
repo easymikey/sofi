@@ -49,6 +49,7 @@ impl SlRelativeTimeNumeric {
 /// Outputs a localized time phrase relative to the current date and time.
 ///
 #[derive(Debug, Clone, Default, PartialEq)]
+#[must_use]
 pub struct SlRelativeTime {
     /// The date from which to calculate time from. If not set, the current date and time will be used. When passing a
     /// string, it's strongly recommended to use the ISO 8601 format to ensure timezones are handled correctly. To convert
@@ -93,6 +94,44 @@ pub struct SlRelativeTime {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlRelativeTime {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The date from which to calculate time from. If not set, the current date and time will be used. When passing a
+    /// string, it's strongly recommended to use the ISO 8601 format to ensure timezones are handled correctly. To convert
+    /// a date to this format in JavaScript, use [`date.toISOString()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString).
+    pub fn date(self, date: impl Into<String>) -> Self {
+        Self {
+            date: Some(date.into()),
+            ..self
+        }
+    }
+    /// The formatting style to use.
+    pub fn format(self, format: impl Into<SlRelativeTimeFormat>) -> Self {
+        Self {
+            format: Some(format.into()),
+            ..self
+        }
+    }
+    /// When `auto`, values such as "yesterday" and "tomorrow" will be shown when possible. When `always`, values such as
+    /// "1 day ago" and "in 1 day" will be shown.
+    pub fn numeric(self, numeric: impl Into<SlRelativeTimeNumeric>) -> Self {
+        Self {
+            numeric: Some(numeric.into()),
+            ..self
+        }
+    }
+    /// Keep the displayed value up to date as time passes.
+    pub fn sync(self, sync: bool) -> Self {
+        Self { sync, ..self }
+    }
+}
+__sofi_globals!(
+    SlRelativeTime; text : id, class, style, slot, role, title; flag : hidden, inert;
+    pairs : aria, data, extra
+);
 impl core::fmt::Display for SlRelativeTime {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-relative-time")?;

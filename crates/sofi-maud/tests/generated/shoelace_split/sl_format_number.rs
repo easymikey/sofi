@@ -52,6 +52,7 @@ impl SlFormatNumberCurrencyDisplay {
 /// Formats a number using the specified locale and options.
 ///
 #[derive(Debug, Clone, Default, PartialEq)]
+#[must_use]
 pub struct SlFormatNumber {
     /// The number to format.
     ///
@@ -106,6 +107,98 @@ pub struct SlFormatNumber {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlFormatNumber {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The number to format.
+    pub fn value(self, value: impl Into<f64>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// The formatting style to use.
+    pub fn r#type(self, r#type: impl Into<SlFormatNumberType>) -> Self {
+        Self {
+            r#type: Some(r#type.into()),
+            ..self
+        }
+    }
+    /// Turns off grouping separators.
+    pub fn no_grouping(self, no_grouping: bool) -> Self {
+        Self { no_grouping, ..self }
+    }
+    /// The [ISO 4217](https://en.wikipedia.org/wiki/ISO_4217) currency code to use when formatting.
+    pub fn currency(self, currency: impl Into<String>) -> Self {
+        Self {
+            currency: Some(currency.into()),
+            ..self
+        }
+    }
+    /// How to display the currency.
+    pub fn currency_display(
+        self,
+        currency_display: impl Into<SlFormatNumberCurrencyDisplay>,
+    ) -> Self {
+        Self {
+            currency_display: Some(currency_display.into()),
+            ..self
+        }
+    }
+    /// The minimum number of integer digits to use. Possible values are 1-21.
+    pub fn minimum_integer_digits(self, minimum_integer_digits: impl Into<f64>) -> Self {
+        Self {
+            minimum_integer_digits: Some(minimum_integer_digits.into()),
+            ..self
+        }
+    }
+    /// The minimum number of fraction digits to use. Possible values are 0-20.
+    pub fn minimum_fraction_digits(
+        self,
+        minimum_fraction_digits: impl Into<f64>,
+    ) -> Self {
+        Self {
+            minimum_fraction_digits: Some(minimum_fraction_digits.into()),
+            ..self
+        }
+    }
+    /// The maximum number of fraction digits to use. Possible values are 0-0.
+    pub fn maximum_fraction_digits(
+        self,
+        maximum_fraction_digits: impl Into<f64>,
+    ) -> Self {
+        Self {
+            maximum_fraction_digits: Some(maximum_fraction_digits.into()),
+            ..self
+        }
+    }
+    /// The minimum number of significant digits to use. Possible values are 1-21.
+    pub fn minimum_significant_digits(
+        self,
+        minimum_significant_digits: impl Into<f64>,
+    ) -> Self {
+        Self {
+            minimum_significant_digits: Some(minimum_significant_digits.into()),
+            ..self
+        }
+    }
+    /// The maximum number of significant digits to use,. Possible values are 1-21.
+    pub fn maximum_significant_digits(
+        self,
+        maximum_significant_digits: impl Into<f64>,
+    ) -> Self {
+        Self {
+            maximum_significant_digits: Some(maximum_significant_digits.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlFormatNumber; text : id, class, style, slot, role, title; flag : hidden, inert;
+    pairs : aria, data, extra
+);
 impl core::fmt::Display for SlFormatNumber {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-format-number")?;

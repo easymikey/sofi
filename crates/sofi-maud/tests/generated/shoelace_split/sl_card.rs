@@ -27,6 +27,7 @@ use super::{CssProperty, Part, Slot, write_pairs, write_texts};
 /// - `body`: The container that wraps the card's main content.
 /// - `footer`: The container that wraps the card's footer.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlCard {
     pub children: maud::Markup,
     /// An optional header for the card.
@@ -61,6 +62,47 @@ pub struct SlCard {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlCard {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// An optional header for the card.
+    /// Markup that already carries slot="header".
+    pub fn header(self, header: impl Into<maud::Markup>) -> Self {
+        Self {
+            header: Some(header.into()),
+            ..self
+        }
+    }
+    /// An optional footer for the card.
+    /// Markup that already carries slot="footer".
+    pub fn footer(self, footer: impl Into<maud::Markup>) -> Self {
+        Self {
+            footer: Some(footer.into()),
+            ..self
+        }
+    }
+    /// An optional image to render at the start of the card.
+    /// Markup that already carries slot="image".
+    pub fn image(self, image: impl Into<maud::Markup>) -> Self {
+        Self {
+            image: Some(image.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlCard; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-card")?;

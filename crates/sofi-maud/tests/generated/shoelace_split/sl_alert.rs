@@ -82,6 +82,7 @@ impl SlAlertCountdown {
 /// - `hide`: Hides the alert
 /// - `toast`: Displays the alert as a toast notification. This will move the alert out of its position in the DOM and, when
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlAlert {
     /// Indicates whether or not the alert is open. You can toggle this attribute to show and hide the alert, or you can
     /// use the `show()` and `hide()` methods and this attribute will reflect the alert's open state.
@@ -132,6 +133,64 @@ pub struct SlAlert {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlAlert {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Indicates whether or not the alert is open. You can toggle this attribute to show and hide the alert, or you can
+    /// use the `show()` and `hide()` methods and this attribute will reflect the alert's open state.
+    pub fn open(self, open: bool) -> Self {
+        Self { open, ..self }
+    }
+    /// Enables a close button that allows the user to dismiss the alert.
+    pub fn closable(self, closable: bool) -> Self {
+        Self { closable, ..self }
+    }
+    /// The alert's theme variant.
+    pub fn variant(self, variant: impl Into<SlAlertVariant>) -> Self {
+        Self {
+            variant: Some(variant.into()),
+            ..self
+        }
+    }
+    /// The length of time, in milliseconds, the alert will show before closing itself. If the user interacts with
+    /// the alert before it closes (e.g. moves the mouse over it), the timer will restart. Defaults to `Infinity`, meaning
+    /// the alert will not close on its own.
+    pub fn duration(self, duration: impl Into<String>) -> Self {
+        Self {
+            duration: Some(duration.into()),
+            ..self
+        }
+    }
+    /// Enables a countdown that indicates the remaining time the alert will be displayed.
+    /// Typically used to indicate the remaining time before a whole app refresh.
+    pub fn countdown(self, countdown: impl Into<SlAlertCountdown>) -> Self {
+        Self {
+            countdown: Some(countdown.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// An icon to show in the alert. Works best with `<sl-icon>`.
+    /// Markup that already carries slot="icon".
+    pub fn icon(self, icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            icon: Some(icon.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlAlert; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlAlert {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-alert")?;

@@ -21,6 +21,7 @@ use super::{CssProperty, Part, Slot, write_escaped, write_pairs, write_texts};
 ///
 /// - `handleActiveChange`
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlTabPanel {
     /// The tab panel's name.
     ///
@@ -54,6 +55,34 @@ pub struct SlTabPanel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlTabPanel {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The tab panel's name.
+    pub fn name(self, name: impl Into<String>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..self
+        }
+    }
+    /// When true, the tab panel will be shown.
+    pub fn active(self, active: bool) -> Self {
+        Self { active, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlTabPanel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlTabPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tab-panel")?;

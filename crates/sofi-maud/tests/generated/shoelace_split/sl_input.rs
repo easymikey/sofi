@@ -294,6 +294,7 @@ impl SlInputInputmode {
 /// - `reportValidity`: Checks for validity and shows the browser's validation message if the control is invalid.
 /// - `setCustomValidity`: Sets a custom validation message. Pass an empty string to restore validity.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlInput {
     /// Default: "".
     pub title: Option<String>,
@@ -441,6 +442,270 @@ pub struct SlInput {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlInput {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn title(self, title: impl Into<String>) -> Self {
+        Self {
+            title: Some(title.into()),
+            ..self
+        }
+    }
+    /// The type of input. Works the same as a native `<input>` element, but only a subset of types are supported. Defaults
+    /// to `text`.
+    pub fn r#type(self, r#type: impl Into<SlInputType>) -> Self {
+        Self {
+            r#type: Some(r#type.into()),
+            ..self
+        }
+    }
+    /// The name of the input, submitted as a name/value pair with form data.
+    pub fn name(self, name: impl Into<String>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..self
+        }
+    }
+    /// The current value of the input, submitted as a name/value pair with form data.
+    pub fn value(self, value: impl Into<String>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// The input's size.
+    pub fn size(self, size: impl Into<SlInputSize>) -> Self {
+        Self {
+            size: Some(size.into()),
+            ..self
+        }
+    }
+    /// Draws a filled input.
+    pub fn filled(self, filled: bool) -> Self {
+        Self { filled, ..self }
+    }
+    /// Draws a pill-style input with rounded edges.
+    pub fn pill(self, pill: bool) -> Self {
+        Self { pill, ..self }
+    }
+    /// The input's label. If you need to display HTML, use the `label` slot instead.
+    pub fn label(self, label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
+        }
+    }
+    /// The input's help text. If you need to display HTML, use the `help-text` slot instead.
+    pub fn help_text(self, help_text: impl Into<String>) -> Self {
+        Self {
+            help_text: Some(help_text.into()),
+            ..self
+        }
+    }
+    /// Adds a clear button when the input is not empty.
+    pub fn clearable(self, clearable: bool) -> Self {
+        Self { clearable, ..self }
+    }
+    /// Disables the input.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// Placeholder text to show as a hint when the input is empty.
+    pub fn placeholder(self, placeholder: impl Into<String>) -> Self {
+        Self {
+            placeholder: Some(placeholder.into()),
+            ..self
+        }
+    }
+    /// Makes the input readonly.
+    pub fn readonly(self, readonly: bool) -> Self {
+        Self { readonly, ..self }
+    }
+    /// Adds a button to toggle the password's visibility. Only applies to password types.
+    pub fn password_toggle(self, password_toggle: bool) -> Self {
+        Self { password_toggle, ..self }
+    }
+    /// Determines whether or not the password is currently visible. Only applies to password input types.
+    pub fn password_visible(self, password_visible: bool) -> Self {
+        Self { password_visible, ..self }
+    }
+    /// Hides the browser's built-in increment/decrement spin buttons for number inputs.
+    pub fn no_spin_buttons(self, no_spin_buttons: bool) -> Self {
+        Self { no_spin_buttons, ..self }
+    }
+    /// By default, form controls are associated with the nearest containing `<form>` element. This attribute allows you
+    /// to place the form control outside of a form and associate it with the form that has this `id`. The form must be in
+    /// the same document or shadow root for this to work.
+    pub fn form(self, form: impl Into<String>) -> Self {
+        Self {
+            form: Some(form.into()),
+            ..self
+        }
+    }
+    /// Makes the input a required field.
+    pub fn required(self, required: bool) -> Self {
+        Self { required, ..self }
+    }
+    /// A regular expression pattern to validate input against.
+    pub fn pattern(self, pattern: impl Into<String>) -> Self {
+        Self {
+            pattern: Some(pattern.into()),
+            ..self
+        }
+    }
+    /// The minimum length of input that will be considered valid.
+    pub fn minlength(self, minlength: impl Into<f64>) -> Self {
+        Self {
+            minlength: Some(minlength.into()),
+            ..self
+        }
+    }
+    /// The maximum length of input that will be considered valid.
+    pub fn maxlength(self, maxlength: impl Into<f64>) -> Self {
+        Self {
+            maxlength: Some(maxlength.into()),
+            ..self
+        }
+    }
+    /// The input's minimum value. Only applies to date and number input types.
+    pub fn min(self, min: impl Into<SlInputMin>) -> Self {
+        Self {
+            min: Some(min.into()),
+            ..self
+        }
+    }
+    /// The input's maximum value. Only applies to date and number input types.
+    pub fn max(self, max: impl Into<SlInputMax>) -> Self {
+        Self {
+            max: Some(max.into()),
+            ..self
+        }
+    }
+    /// Specifies the granularity that the value must adhere to, or the special value `any` which means no stepping is
+    /// implied, allowing any numeric value. Only applies to date and number input types.
+    pub fn step(self, step: impl Into<SlInputStep>) -> Self {
+        Self {
+            step: Some(step.into()),
+            ..self
+        }
+    }
+    /// Controls whether and how text input is automatically capitalized as it is entered by the user.
+    pub fn autocapitalize(
+        self,
+        autocapitalize: impl Into<SlInputAutocapitalize>,
+    ) -> Self {
+        Self {
+            autocapitalize: Some(autocapitalize.into()),
+            ..self
+        }
+    }
+    /// Indicates whether the browser's autocorrect feature is on or off.
+    pub fn autocorrect(self, autocorrect: impl Into<SlInputAutocorrect>) -> Self {
+        Self {
+            autocorrect: Some(autocorrect.into()),
+            ..self
+        }
+    }
+    /// Specifies what permission the browser has to provide assistance in filling out form field values. Refer to
+    /// [this page on MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/autocomplete) for available values.
+    pub fn autocomplete(self, autocomplete: impl Into<String>) -> Self {
+        Self {
+            autocomplete: Some(autocomplete.into()),
+            ..self
+        }
+    }
+    /// Indicates that the input should receive focus on page load.
+    pub fn autofocus(self, autofocus: bool) -> Self {
+        Self { autofocus, ..self }
+    }
+    /// Used to customize the label or icon of the Enter key on virtual keyboards.
+    pub fn enterkeyhint(self, enterkeyhint: impl Into<SlInputEnterkeyhint>) -> Self {
+        Self {
+            enterkeyhint: Some(enterkeyhint.into()),
+            ..self
+        }
+    }
+    /// Enables spell checking on the input.
+    pub fn spellcheck(self, spellcheck: bool) -> Self {
+        Self { spellcheck, ..self }
+    }
+    /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
+    /// keyboard on supportive devices.
+    pub fn inputmode(self, inputmode: impl Into<SlInputInputmode>) -> Self {
+        Self {
+            inputmode: Some(inputmode.into()),
+            ..self
+        }
+    }
+    /// The input's label. Alternatively, you can use the `label` attribute.
+    /// Markup that already carries slot="label".
+    pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            label_slot: Some(label_slot.into()),
+            ..self
+        }
+    }
+    /// Used to prepend a presentational icon or similar element to the input.
+    /// Markup that already carries slot="prefix".
+    pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
+        Self {
+            prefix: Some(prefix.into()),
+            ..self
+        }
+    }
+    /// Used to append a presentational icon or similar element to the input.
+    /// Markup that already carries slot="suffix".
+    pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
+        Self {
+            suffix: Some(suffix.into()),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default clear icon.
+    /// Markup that already carries slot="clear-icon".
+    pub fn clear_icon(self, clear_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            clear_icon: Some(clear_icon.into()),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default show password icon.
+    /// Markup that already carries slot="show-password-icon".
+    pub fn show_password_icon(
+        self,
+        show_password_icon: impl Into<maud::Markup>,
+    ) -> Self {
+        Self {
+            show_password_icon: Some(show_password_icon.into()),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default hide password icon.
+    /// Markup that already carries slot="hide-password-icon".
+    pub fn hide_password_icon(
+        self,
+        hide_password_icon: impl Into<maud::Markup>,
+    ) -> Self {
+        Self {
+            hide_password_icon: Some(hide_password_icon.into()),
+            ..self
+        }
+    }
+    /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+    /// Markup that already carries slot="help-text".
+    pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            help_text_slot: Some(help_text_slot.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlInput; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
+    data, extra
+);
 impl core::fmt::Display for SlInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-input")?;

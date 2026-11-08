@@ -58,6 +58,7 @@ impl SlTreeSelection {
 /// - `handleMouseDown`
 /// - `handleSelectionChange`
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlTree {
     /// The selection behavior of the tree. Single selection allows only one node to be selected at a time. Multiple
     /// displays checkboxes and allows more than one node to be selected. Leaf allows only leaf nodes to be selected.
@@ -94,6 +95,47 @@ pub struct SlTree {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlTree {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The selection behavior of the tree. Single selection allows only one node to be selected at a time. Multiple
+    /// displays checkboxes and allows more than one node to be selected. Leaf allows only leaf nodes to be selected.
+    pub fn selection(self, selection: impl Into<SlTreeSelection>) -> Self {
+        Self {
+            selection: Some(selection.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
+    /// Markup that already carries slot="expand-icon".
+    pub fn expand_icon(self, expand_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            expand_icon: Some(expand_icon.into()),
+            ..self
+        }
+    }
+    /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
+    /// Markup that already carries slot="collapse-icon".
+    pub fn collapse_icon(self, collapse_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            collapse_icon: Some(collapse_icon.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlTree; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlTree {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tree")?;

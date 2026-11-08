@@ -1,0 +1,4 @@
+{"modules": [{"path": "a.js", "declarations": [
+    {"name": "A", "customElement": true, "tagName": "x-a",
+     "description": "see __sofi_body_XA_view"}
+]}]}

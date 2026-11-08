@@ -194,6 +194,7 @@ impl SlPopupSync {
 ///
 /// - `reposition`: Forces the popup to recalculate and reposition itself.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlPopup {
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can provide the anchor
     /// element `id`, a DOM element reference, or a `VirtualElement`. If the anchor lives inside the popup, use the
@@ -326,6 +327,203 @@ pub struct SlPopup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlPopup {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can provide the anchor
+    /// element `id`, a DOM element reference, or a `VirtualElement`. If the anchor lives inside the popup, use the
+    /// `anchor` slot instead.
+    pub fn anchor(self, anchor: impl Into<String>) -> Self {
+        Self {
+            anchor: Some(anchor.into()),
+            ..self
+        }
+    }
+    /// Activates the positioning logic and shows the popup. When this attribute is removed, the positioning logic is torn
+    /// down and the popup will be hidden.
+    pub fn active(self, active: bool) -> Self {
+        Self { active, ..self }
+    }
+    /// The preferred placement of the popup. Note that the actual placement will vary as configured to keep the
+    /// panel inside of the viewport.
+    pub fn placement(self, placement: impl Into<SlPopupPlacement>) -> Self {
+        Self {
+            placement: Some(placement.into()),
+            ..self
+        }
+    }
+    /// Determines how the popup is positioned. The `absolute` strategy works well in most cases, but if overflow is
+    /// clipped, using a `fixed` position strategy can often workaround it.
+    pub fn strategy(self, strategy: impl Into<SlPopupStrategy>) -> Self {
+        Self {
+            strategy: Some(strategy.into()),
+            ..self
+        }
+    }
+    /// The distance in pixels from which to offset the panel away from its anchor.
+    pub fn distance(self, distance: impl Into<f64>) -> Self {
+        Self {
+            distance: Some(distance.into()),
+            ..self
+        }
+    }
+    /// The distance in pixels from which to offset the panel along its anchor.
+    pub fn skidding(self, skidding: impl Into<f64>) -> Self {
+        Self {
+            skidding: Some(skidding.into()),
+            ..self
+        }
+    }
+    /// Attaches an arrow to the popup. The arrow's size and color can be customized using the `--arrow-size` and
+    /// `--arrow-color` custom properties. For additional customizations, you can also target the arrow using
+    /// `::part(arrow)` in your stylesheet.
+    pub fn arrow(self, arrow: bool) -> Self {
+        Self { arrow, ..self }
+    }
+    /// The placement of the arrow. The default is `anchor`, which will align the arrow as close to the center of the
+    /// anchor as possible, considering available space and `arrow-padding`. A value of `start`, `end`, or `center` will
+    /// align the arrow to the start, end, or center of the popover instead.
+    pub fn arrow_placement(
+        self,
+        arrow_placement: impl Into<SlPopupArrowPlacement>,
+    ) -> Self {
+        Self {
+            arrow_placement: Some(arrow_placement.into()),
+            ..self
+        }
+    }
+    /// The amount of padding between the arrow and the edges of the popup. If the popup has a border-radius, for example,
+    /// this will prevent it from overflowing the corners.
+    pub fn arrow_padding(self, arrow_padding: impl Into<f64>) -> Self {
+        Self {
+            arrow_padding: Some(arrow_padding.into()),
+            ..self
+        }
+    }
+    /// When set, placement of the popup will flip to the opposite site to keep it in view. You can use
+    /// `flipFallbackPlacements` to further configure how the fallback placement is determined.
+    pub fn flip(self, flip: bool) -> Self {
+        Self { flip, ..self }
+    }
+    /// If the preferred placement doesn't fit, popup will be tested in these fallback placements until one fits. Must be a
+    /// string of any number of placements separated by a space, e.g. "top bottom left". If no placement fits, the flip
+    /// fallback strategy will be used instead.
+    pub fn flip_fallback_placements(
+        self,
+        flip_fallback_placements: impl Into<String>,
+    ) -> Self {
+        Self {
+            flip_fallback_placements: Some(flip_fallback_placements.into()),
+            ..self
+        }
+    }
+    /// When neither the preferred placement nor the fallback placements fit, this value will be used to determine whether
+    /// the popup should be positioned using the best available fit based on available space or as it was initially
+    /// preferred.
+    pub fn flip_fallback_strategy(
+        self,
+        flip_fallback_strategy: impl Into<SlPopupFlipFallbackStrategy>,
+    ) -> Self {
+        Self {
+            flip_fallback_strategy: Some(flip_fallback_strategy.into()),
+            ..self
+        }
+    }
+    /// The flip boundary describes clipping element(s) that overflow will be checked relative to when flipping. By
+    /// default, the boundary includes overflow ancestors that will cause the element to be clipped. If needed, you can
+    /// change the boundary by passing a reference to one or more elements to this property.
+    pub fn flip_boundary(self, flip_boundary: impl Into<String>) -> Self {
+        Self {
+            flip_boundary: Some(flip_boundary.into()),
+            ..self
+        }
+    }
+    /// The amount of padding, in pixels, to exceed before the flip behavior will occur.
+    pub fn flip_padding(self, flip_padding: impl Into<f64>) -> Self {
+        Self {
+            flip_padding: Some(flip_padding.into()),
+            ..self
+        }
+    }
+    /// Moves the popup along the axis to keep it in view when clipped.
+    pub fn shift(self, shift: bool) -> Self {
+        Self { shift, ..self }
+    }
+    /// The shift boundary describes clipping element(s) that overflow will be checked relative to when shifting. By
+    /// default, the boundary includes overflow ancestors that will cause the element to be clipped. If needed, you can
+    /// change the boundary by passing a reference to one or more elements to this property.
+    pub fn shift_boundary(self, shift_boundary: impl Into<String>) -> Self {
+        Self {
+            shift_boundary: Some(shift_boundary.into()),
+            ..self
+        }
+    }
+    /// The amount of padding, in pixels, to exceed before the shift behavior will occur.
+    pub fn shift_padding(self, shift_padding: impl Into<f64>) -> Self {
+        Self {
+            shift_padding: Some(shift_padding.into()),
+            ..self
+        }
+    }
+    /// When set, this will cause the popup to automatically resize itself to prevent it from overflowing.
+    pub fn auto_size(self, auto_size: impl Into<SlPopupAutoSize>) -> Self {
+        Self {
+            auto_size: Some(auto_size.into()),
+            ..self
+        }
+    }
+    /// Syncs the popup's width or height to that of the anchor element.
+    pub fn sync(self, sync: impl Into<SlPopupSync>) -> Self {
+        Self {
+            sync: Some(sync.into()),
+            ..self
+        }
+    }
+    /// The auto-size boundary describes clipping element(s) that overflow will be checked relative to when resizing. By
+    /// default, the boundary includes overflow ancestors that will cause the element to be clipped. If needed, you can
+    /// change the boundary by passing a reference to one or more elements to this property.
+    pub fn auto_size_boundary(self, auto_size_boundary: impl Into<String>) -> Self {
+        Self {
+            auto_size_boundary: Some(auto_size_boundary.into()),
+            ..self
+        }
+    }
+    /// The amount of padding, in pixels, to exceed before the auto-size behavior will occur.
+    pub fn auto_size_padding(self, auto_size_padding: impl Into<f64>) -> Self {
+        Self {
+            auto_size_padding: Some(auto_size_padding.into()),
+            ..self
+        }
+    }
+    /// When a gap exists between the anchor and the popup element, this option will add a "hover bridge" that fills the
+    /// gap using an invisible element. This makes listening for events such as `mouseenter` and `mouseleave` more sane
+    /// because the pointer never technically leaves the element. The hover bridge will only be drawn when the popover is
+    /// active.
+    pub fn hover_bridge(self, hover_bridge: bool) -> Self {
+        Self { hover_bridge, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
+    /// Markup that already carries slot="anchor".
+    pub fn anchor_slot(self, anchor_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            anchor_slot: Some(anchor_slot.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlPopup; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlPopup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-popup")?;

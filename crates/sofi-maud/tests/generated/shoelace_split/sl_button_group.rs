@@ -13,6 +13,7 @@ use super::{Part, Property, Slot, write_escaped, write_pairs, write_texts};
 ///
 /// - `base`: The component's base wrapper.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlButtonGroup {
     /// A label to use for the button group. This won't be displayed on the screen, but it will be announced by assistive
     /// devices when interacting with the control and is strongly recommended.
@@ -43,6 +44,31 @@ pub struct SlButtonGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlButtonGroup {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// A label to use for the button group. This won't be displayed on the screen, but it will be announced by assistive
+    /// devices when interacting with the control and is strongly recommended.
+    pub fn label(self, label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlButtonGroup; text : id, class, style, slot, role, title; flag : hidden, inert;
+    pairs : aria, data, extra
+);
 impl core::fmt::Display for SlButtonGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-button-group")?;

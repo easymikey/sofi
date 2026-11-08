@@ -42,6 +42,20 @@ pub mod details;
 )]
 #[path = "generated/shoelace.rs"]
 pub mod shoelace;
+#[expect(
+    missing_docs,
+    clippy::allow_attributes,
+    clippy::cognitive_complexity,
+    clippy::doc_markdown,
+    clippy::must_use_candidate,
+    clippy::same_name_method,
+    clippy::shadow_unrelated,
+    clippy::struct_excessive_bools,
+    clippy::too_many_lines,
+    reason = "generated code is not yet held to the workspace lints"
+)]
+#[path = "generated/shoelace_split/mod.rs"]
+pub mod shoelace_split;
 
 /// The readme example.
 #[expect(
@@ -74,5 +88,16 @@ pub fn demo() -> impl IntoView {
             "Save"
         </SlButton>
         <SlAlert base=base open=true />
+    }
+}
+
+/// The modules layout: the component is in `mod.rs`, its variant type in the
+/// element file.
+#[must_use]
+pub fn modules_demo() -> impl IntoView {
+    view! {
+        <shoelace_split::components::SlButton variant=shoelace_split::SlButtonVariant::Primary>
+            "Save"
+        </shoelace_split::components::SlButton>
     }
 }

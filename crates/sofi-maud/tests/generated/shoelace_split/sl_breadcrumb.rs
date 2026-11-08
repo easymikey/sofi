@@ -14,6 +14,7 @@ use super::{Part, Property, Slot, write_escaped, write_pairs, write_texts};
 ///
 /// - `base`: The component's base wrapper.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlBreadcrumb {
     /// The label to use for the breadcrumb control. This will not be shown on the screen, but it will be announced by
     /// screen readers and other assistive devices to provide more context for users.
@@ -47,6 +48,39 @@ pub struct SlBreadcrumb {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlBreadcrumb {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The label to use for the breadcrumb control. This will not be shown on the screen, but it will be announced by
+    /// screen readers and other assistive devices to provide more context for users.
+    pub fn label(self, label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
+    /// Markup that already carries slot="separator".
+    pub fn separator(self, separator: impl Into<maud::Markup>) -> Self {
+        Self {
+            separator: Some(separator.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlBreadcrumb; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
+    : aria, data, extra
+);
 impl core::fmt::Display for SlBreadcrumb {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-breadcrumb")?;

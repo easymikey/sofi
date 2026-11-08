@@ -107,6 +107,7 @@ impl SlDropdownSync {
 /// - `removeOpenListeners`
 /// - `handleOpenChange`
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlDropdown {
     /// Indicates whether or not the dropdown is open. You can toggle this attribute to show and hide the dropdown, or you
     /// can use the `show()` and `hide()` methods and this attribute will reflect the dropdown's open state.
@@ -169,6 +170,82 @@ pub struct SlDropdown {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlDropdown {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Indicates whether or not the dropdown is open. You can toggle this attribute to show and hide the dropdown, or you
+    /// can use the `show()` and `hide()` methods and this attribute will reflect the dropdown's open state.
+    pub fn open(self, open: bool) -> Self {
+        Self { open, ..self }
+    }
+    /// The preferred placement of the dropdown panel. Note that the actual placement may vary as needed to keep the panel
+    /// inside of the viewport.
+    pub fn placement(self, placement: impl Into<SlDropdownPlacement>) -> Self {
+        Self {
+            placement: Some(placement.into()),
+            ..self
+        }
+    }
+    /// Disables the dropdown so the panel will not open.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// By default, the dropdown is closed when an item is selected. This attribute will keep it open instead. Useful for
+    /// dropdowns that allow for multiple interactions.
+    pub fn stay_open_on_select(self, stay_open_on_select: bool) -> Self {
+        Self {
+            stay_open_on_select,
+            ..self
+        }
+    }
+    /// The distance in pixels from which to offset the panel away from its trigger.
+    pub fn distance(self, distance: impl Into<f64>) -> Self {
+        Self {
+            distance: Some(distance.into()),
+            ..self
+        }
+    }
+    /// The distance in pixels from which to offset the panel along its trigger.
+    pub fn skidding(self, skidding: impl Into<f64>) -> Self {
+        Self {
+            skidding: Some(skidding.into()),
+            ..self
+        }
+    }
+    /// Enable this option to prevent the panel from being clipped when the component is placed inside a container with
+    /// `overflow: auto|scroll`. Hoisting uses a fixed positioning strategy that works in many, but not all, scenarios.
+    pub fn hoist(self, hoist: bool) -> Self {
+        Self { hoist, ..self }
+    }
+    /// Syncs the popup width or height to that of the trigger element.
+    pub fn sync(self, sync: impl Into<SlDropdownSync>) -> Self {
+        Self {
+            sync: Some(sync.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// The dropdown's trigger, usually a `<sl-button>` element.
+    /// Markup that already carries slot="trigger".
+    pub fn trigger(self, trigger: impl Into<maud::Markup>) -> Self {
+        Self {
+            trigger: Some(trigger.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlDropdown; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-dropdown")?;

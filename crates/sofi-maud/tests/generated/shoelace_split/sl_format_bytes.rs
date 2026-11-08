@@ -48,6 +48,7 @@ impl SlFormatBytesDisplay {
 /// Formats a number as a human readable bytes value.
 ///
 #[derive(Debug, Clone, Default, PartialEq)]
+#[must_use]
 pub struct SlFormatBytes {
     /// The number to format in bytes.
     ///
@@ -84,6 +85,37 @@ pub struct SlFormatBytes {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlFormatBytes {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The number to format in bytes.
+    pub fn value(self, value: impl Into<f64>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// The type of unit to display.
+    pub fn unit(self, unit: impl Into<SlFormatBytesUnit>) -> Self {
+        Self {
+            unit: Some(unit.into()),
+            ..self
+        }
+    }
+    /// Determines how to display the result, e.g. "100 bytes", "100 b", or "100b".
+    pub fn display(self, display: impl Into<SlFormatBytesDisplay>) -> Self {
+        Self {
+            display: Some(display.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlFormatBytes; text : id, class, style, slot, role, title; flag : hidden, inert;
+    pairs : aria, data, extra
+);
 impl core::fmt::Display for SlFormatBytes {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-format-bytes")?;

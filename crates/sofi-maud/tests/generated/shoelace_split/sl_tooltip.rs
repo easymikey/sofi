@@ -83,6 +83,7 @@ impl SlTooltipPlacement {
 /// - `show`: Shows the tooltip.
 /// - `hide`: Hides the tooltip
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlTooltip {
     /// The tooltip's content. If you need to display HTML, use the `content` slot instead.
     ///
@@ -148,6 +149,83 @@ pub struct SlTooltip {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlTooltip {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The tooltip's content. If you need to display HTML, use the `content` slot instead.
+    pub fn content(self, content: impl Into<String>) -> Self {
+        Self {
+            content: Some(content.into()),
+            ..self
+        }
+    }
+    /// The preferred placement of the tooltip. Note that the actual placement may vary as needed to keep the tooltip
+    /// inside of the viewport.
+    pub fn placement(self, placement: impl Into<SlTooltipPlacement>) -> Self {
+        Self {
+            placement: Some(placement.into()),
+            ..self
+        }
+    }
+    /// Disables the tooltip so it won't show when triggered.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// The distance in pixels from which to offset the tooltip away from its target.
+    pub fn distance(self, distance: impl Into<f64>) -> Self {
+        Self {
+            distance: Some(distance.into()),
+            ..self
+        }
+    }
+    /// Indicates whether or not the tooltip is open. You can use this in lieu of the show/hide methods.
+    pub fn open(self, open: bool) -> Self {
+        Self { open, ..self }
+    }
+    /// The distance in pixels from which to offset the tooltip along its target.
+    pub fn skidding(self, skidding: impl Into<f64>) -> Self {
+        Self {
+            skidding: Some(skidding.into()),
+            ..self
+        }
+    }
+    /// Controls how the tooltip is activated. Possible options include `click`, `hover`, `focus`, and `manual`. Multiple
+    /// options can be passed by separating them with a space. When manual is used, the tooltip must be activated
+    /// programmatically.
+    pub fn trigger(self, trigger: impl Into<String>) -> Self {
+        Self {
+            trigger: Some(trigger.into()),
+            ..self
+        }
+    }
+    /// Enable this option to prevent the tooltip from being clipped when the component is placed inside a container with
+    /// `overflow: auto|hidden|scroll`. Hoisting uses a fixed positioning strategy that works in many, but not all,
+    /// scenarios.
+    pub fn hoist(self, hoist: bool) -> Self {
+        Self { hoist, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
+    /// Markup that already carries slot="content".
+    pub fn content_slot(self, content_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            content_slot: Some(content_slot.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlTooltip; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlTooltip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tooltip")?;

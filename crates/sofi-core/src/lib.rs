@@ -1,38 +1,34 @@
 // style: legacy
 //! Rust types from a Custom Elements Manifest.
 //!
-//! [`generate_with`] reads a `custom-elements.json` and returns a Rust module
-//! with a struct per element whose `Display` writes the element's HTML.
+//! A build script describes the elements to generate with [`Elements`] and
+//! places the module with [`Plan`]; [`Plan::run`] writes it under `OUT_DIR`.
 //!
+//! ```no_run
+//! use sofi_core::{Plan, html};
+//!
+//! Plan::file(
+//!     "elements.rs",
+//!     html::Elements::new(
+//!         "node_modules/@shoelace-style/shoelace/dist/custom-elements.json",
+//!     )
+//!     .only(["sl-*"]),
+//! )
+//! .run()?;
+//! # Ok::<(), sofi_core::Errors>(())
 //! ```
-//! let manifest = r#"{
-//!   "schemaVersion": "1.0.0",
-//!   "modules": [{
-//!     "kind": "javascript-module",
-//!     "path": "greet.js",
-//!     "declarations": [{
-//!       "kind": "class",
-//!       "name": "XGreet",
-//!       "tagName": "x-greet",
-//!       "customElement": true,
-//!       "attributes": [{ "name": "name", "type": { "text": "string" } }]
-//!     }]
-//!   }]
-//! }"#;
-//! let generated = sofi_core::generate_with(
-//!     manifest,
-//!     "greet.json",
-//!     &sofi_core::Options::default(),
-//! )?;
-//! assert!(generated.code.contains("pub struct XGreet"));
-//! assert!(generated.diagnostics.is_empty());
-//! # Ok::<(), sofi_core::Error>(())
-//! ```
+//!
+//! [`Plan::write_to`] writes under another directory and [`Plan::check`]
+//! reports the [`Effect`]s without writing; [`Elements::generate`] returns the
+//! module of one manifest, whose `Display` is the code.
 
 mod backend;
-mod builder;
+mod cargo;
 mod diff;
+mod disk;
+mod elements;
 mod emit;
+mod error;
 #[expect(
     missing_docs,
     reason = "model types for ports, named after the manifest fields"
@@ -41,74 +37,29 @@ mod ir;
 mod lint;
 mod manifest;
 mod named;
+mod plan;
+mod tag;
 
 use std::path::{Path, PathBuf};
 
-pub use backend::{
-    Backend,
-    Content,
-    Equality,
-    HtmlBackend,
-    Interop,
-    LayoutSupport,
-    Scripts,
-};
-pub use builder::Builder;
+pub use backend::{Backend, Content, Equality, Html, Interop, Scripts, Setters};
 pub use diff::{Change, Impact};
-pub use emit::GENERATED_HEADER;
+pub use elements::{Elements, html};
+use elements::{Rename, Tags};
+use emit::GENERATED_HEADER;
+pub use error::{
+    Diagnostic,
+    Error,
+    Errors,
+    GlobProblem,
+    PlacementProblem,
+    RenameProblem,
+};
 pub use lint::{Finding, FindingKind, Syntax};
+pub use plan::{Effect, FeatureTable, Plan};
+pub use tag::TagName;
 pub mod port;
-
-/// Everything that can stop a `sofi gen` run.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum Error {
-    /// The manifest file could not be read.
-    #[error("cannot read {}: {source}", path.display())]
-    Read {
-        /// The manifest path.
-        path: PathBuf,
-        /// Why reading failed.
-        source: std::io::Error,
-    },
-    /// The output file could not be written.
-    #[error("cannot write {}: {source}", path.display())]
-    Write {
-        /// The output path.
-        path: PathBuf,
-        /// Why writing failed.
-        source: std::io::Error,
-    },
-    /// The manifest is not valid JSON of the expected shape.
-    #[error("invalid manifest: {0}")]
-    Manifest(#[from] serde_json::Error),
-    /// A name in the manifest produced Rust that does not parse.
-    #[error("cannot emit Rust: {0}")]
-    Emit(#[from] syn::Error),
-    /// Renaming produced a tag that is not a valid custom element name.
-    #[error("renamed tag <{0}> is not a valid custom element name")]
-    RenamedTag(String),
-    /// Split output is only for ports whose `layouts()` allows it.
-    #[error(
-        "split output is not supported for the {} backend; write one file (drop --split / Builder::split)",
-        capitalised(.0)
-    )]
-    SplitBackend(&'static str),
-    /// A shared item names an element struct, so it cannot stay when the
-    /// element's feature is off.
-    #[error("cannot put elements behind features: {0} names them")]
-    SharedNamesElement(String),
-    /// A port emitted two markup bodies under one placeholder.
-    #[error("two markup bodies for {0}")]
-    DuplicateBody(String),
-    /// A doc, a string or a markup body contains the text of a placeholder.
-    #[error("a doc, a string or a body contains the markup placeholder {0}")]
-    PlaceholderInText(String),
-    /// A markup body's placeholder is not exactly one identifier of the
-    /// code, or a placeholder identifier has no body.
-    #[error("markup placeholder {0} must occur once in the code, with one body")]
-    UnmatchedPlaceholder(String),
-}
+pub use port::Unsupported;
 
 /// Generates the Rust module for the manifest JSON; `source` names it in the
 /// header. Named types are looked up in the `.d.ts` files under `package`, the
@@ -117,7 +68,7 @@ pub enum Error {
 ///
 /// # Errors
 ///
-/// [`Error::Manifest`] for malformed JSON, [`Error::Emit`] when a name yields
+/// [`Error::Json`] for malformed JSON, [`Error::Emit`] when a name yields
 /// invalid Rust.
 pub fn generate(
     manifest_json: &str,
@@ -142,7 +93,7 @@ pub struct Options<'a> {
     /// Drop elements whose tag matches one of these `*` globs.
     pub exclude_tags: &'a [String],
     /// What the generated module plugs into.
-    pub backend: &'a dyn Backend,
+    pub backend: &'a dyn backend::Erased,
     /// The package.json text; its `name`, `customElements` and `exports`
     /// turn module paths into import specifiers.
     pub package_json: Option<&'a str>,
@@ -180,7 +131,7 @@ impl Default for Options<'_> {
             package: None,
             tags: &[],
             exclude_tags: &[],
-            backend: &HtmlBackend,
+            backend: &Html,
             package_json: None,
             tag_prefix_from: "",
             tag_prefix_to: "",
@@ -188,49 +139,6 @@ impl Default for Options<'_> {
             split: Split::Off,
         }
     }
-}
-
-/// Something the person running sofi should hear about; the code is still
-/// generated.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Diagnostic {
-    /// A later declaration of `tag` in `module`; it is skipped.
-    DuplicateTag {
-        /// The repeated tag.
-        tag: String,
-        /// The module path of the skipped declaration.
-        module: String,
-    },
-    /// An attribute, property or event of `tag` whose name `backend` markup
-    /// cannot express; the component has no prop for it.
-    InvalidMarkupName {
-        /// The backend whose markup omits it.
-        backend: &'static str,
-        /// The element's tag.
-        tag: String,
-        /// The skipped attribute, property or event name.
-        name: String,
-    },
-    /// A tag that is not a token sequence, so `backend` markup omits it.
-    InvalidMarkupTag {
-        /// The lower-case name of the backend whose markup omits it.
-        backend: &'static str,
-        /// The invalid tag.
-        tag: String,
-    },
-    /// A dependency of `tag` that the manifest does not declare, so
-    /// `script_tags` cannot load its module.
-    UnknownDependency {
-        /// The element that renders it.
-        tag: String,
-        /// The undeclared tag.
-        dependency: String,
-    },
-    /// Attributes and properties of the kept elements typed `Unknown`.
-    Unresolved {
-        /// How many there are.
-        count: usize,
-    },
 }
 
 /// The generated module and what the person running sofi should hear about.
@@ -247,62 +155,61 @@ pub struct Generated {
     pub files: Vec<(String, String)>,
     /// With [`Split::Features`], each feature and the features it enables.
     pub features: Vec<(String, Vec<String>)>,
+    /// What a [`Plan`] needs to place the module.
+    parts: plan::Parts,
 }
 
-impl std::fmt::Display for Diagnostic {
+impl std::fmt::Display for Generated {
+    /// The one-file Rust module.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::DuplicateTag { tag, module } => {
-                write!(f, "duplicate tag <{tag}> in {module}, keeping the first")
-            }
-            Self::InvalidMarkupName { backend, tag, name } => {
-                write!(f, "<{tag}> {name} is not a {backend} markup name, no prop")
-            }
-            Self::InvalidMarkupTag { backend, tag } => {
-                write!(
-                    f,
-                    "<{tag}> is not a valid {} tag, no component markup",
-                    capitalised(backend)
-                )
-            }
-            Self::UnknownDependency { tag, dependency } => {
-                write!(
-                    f,
-                    "<{tag}> depends on <{dependency}>, which the manifest does not declare"
-                )
-            }
-            Self::Unresolved { count } => {
-                write!(f, "{count} attributes and properties typed Unknown")
-            }
-        }
+        f.write_str(self.module())
     }
 }
 
-/// `name` with a capital first letter: how messages name a backend.
-fn capitalised(name: &str) -> String {
-    name.chars()
-        .take(1)
-        .flat_map(char::to_uppercase)
-        .chain(name.chars().skip(1))
-        .collect()
+impl Generated {
+    /// What went wrong without stopping generation.
+    pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.diagnostics.iter()
+    }
 }
 
-/// The elements of the manifest JSON that `options` keeps.
-fn kept_elements(
+/// The manifest JSON parsed; `path` names it in the error.
+fn parse_manifest(
     manifest_json: &str,
-    package: Option<&named::Package>,
-    options: &Options<'_>,
+    path: &Path,
+) -> Result<manifest::Manifest, Error> {
+    serde_json::from_str(manifest_json).map_err(|source| Error::Json {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+/// What names a manifest that came as text, in an [`Error::Json`].
+const UNNAMED: &str = "<manifest>";
+
+/// Every element of the manifest JSON, which `path` names.
+fn lowered(
+    manifest_json: &str,
+    path: &Path,
+    package: Option<&named::Declarations>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Vec<ir::Element>, Error> {
-    let manifest: manifest::Manifest = serde_json::from_str(manifest_json)?;
-    let mut elements = ir::elements(&manifest, package, diagnostics);
-    elements.retain(|element| {
-        let matches =
-            |globs: &[String]| globs.iter().any(|glob| glob_match(glob, &element.tag));
-        (options.tags.is_empty() || matches(options.tags))
-            && !matches(options.exclude_tags)
-    });
-    Ok(elements)
+    let manifest = parse_manifest(manifest_json, path)?;
+    Ok(ir::elements(&manifest, package, diagnostics))
+}
+
+/// The elements of the manifest JSON that `selection` keeps.
+fn kept_elements(
+    manifest_json: &str,
+    path: &Path,
+    package: Option<&named::Declarations>,
+    selection: &elements::Selection,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<Vec<ir::Element>, Error> {
+    Ok(lowered(manifest_json, path, package, diagnostics)?
+        .into_iter()
+        .filter(|element| selection.keeps(&element.tag))
+        .collect())
 }
 
 /// What changes for Rust users between the elements of two manifests that
@@ -310,60 +217,46 @@ fn kept_elements(
 ///
 /// # Errors
 ///
-/// [`Error::Manifest`] when either manifest is malformed.
+/// [`Error::Json`] when either manifest is malformed.
 pub fn diff(
     old_json: &str,
     new_json: &str,
     options: &Options<'_>,
 ) -> Result<Vec<Change>, Error> {
-    let package = options.package.map(named::Package::new);
+    let selection = Tags::from_options(options).parse().map_err(Errors::first)?;
     let mut ignored = Vec::new();
-    let old = kept_elements(old_json, package.as_ref(), options, &mut ignored)?;
-    let new = kept_elements(new_json, package.as_ref(), options, &mut ignored)?;
+    let old_package = declarations(old_json, options.package);
+    let new_package = declarations(new_json, options.package);
+    let old = kept_elements(
+        old_json,
+        Path::new("<old>"),
+        old_package.as_ref(),
+        &selection,
+        &mut ignored,
+    )?;
+    let new = kept_elements(
+        new_json,
+        Path::new("<new>"),
+        new_package.as_ref(),
+        &selection,
+        &mut ignored,
+    )?;
     Ok(diff::elements(&old, &new))
 }
 
 /// Applies the tag rename of `options` to tags and dependencies.
 fn rename_tags(
-    elements: &mut [ir::Element],
+    elements: Vec<ir::Element>,
     options: &Options<'_>,
-) -> Result<(), Error> {
-    if options.tag_prefix_from.is_empty()
-        && options.tag_prefix_to.is_empty()
-        && options.tag_suffix.is_empty()
-    {
-        return Ok(());
-    }
-    let rename = |tag: &str| -> Result<Option<String>, Error> {
-        let Some(rest) = tag.strip_prefix(options.tag_prefix_from) else {
-            return Ok(None);
-        };
-        let renamed = format!("{}{rest}{}", options.tag_prefix_to, options.tag_suffix);
-        let valid = renamed.starts_with(|c: char| c.is_ascii_lowercase())
-            && renamed.contains('-')
-            && !renamed
-                .chars()
-                .any(|c| c.is_uppercase() || c.is_whitespace());
-        if valid {
-            Ok(Some(renamed))
-        } else {
-            Err(Error::RenamedTag(renamed))
-        }
-    };
-    for element in elements {
-        if let Some(tag) = rename(&element.tag)? {
-            element.tag = tag;
-        }
-        for dependency in &mut element.dependencies {
-            if let Some(tag) = rename(dependency)? {
-                *dependency = tag;
-            }
-        }
-    }
-    Ok(())
+) -> Result<Vec<ir::Element>, Error> {
+    Rename::from_options(options)
+        .parse()
+        .and_then(|rules| elements::rename_elements(elements, &rules))
+        .map_err(Errors::first)
 }
 
-/// [`generate`] with tag filters, returning diagnostics as data.
+/// [`generate`] with tag filters, returning diagnostics as data. Of several
+/// problems only the first is returned; [`Elements::generate`] returns all.
 ///
 /// # Errors
 ///
@@ -373,14 +266,59 @@ pub fn generate_with(
     source: &str,
     options: &Options<'_>,
 ) -> Result<Generated, Error> {
-    let package = options.package.map(named::Package::new);
+    generate_core(
+        manifest_json,
+        source,
+        options,
+        declarations(manifest_json, options.package).as_ref(),
+        &Tags::from_options(options),
+        &Rename::from_options(options),
+    )
+    .map_err(Errors::first)
+}
+
+/// The `.d.ts` files under `package` that the types of the manifest JSON
+/// come from; none without a package or when the manifest is malformed,
+/// which generation reports.
+fn declarations(
+    manifest_json: &str,
+    package: Option<&Path>,
+) -> Option<named::Declarations> {
+    let manifest = serde_json::from_str(manifest_json).ok()?;
+    package.map(|root| disk::load(root, &manifest))
+}
+
+/// The generation both [`generate_with`] and [`Elements::generate`] run:
+/// `options` supplies everything but the tag filter and the rename, which
+/// come as `tags` and `rename`, and the `.d.ts` files as `package`. A bad
+/// glob, an invalid renamed tag and a malformed manifest are all reported
+/// together.
+pub(crate) fn generate_core(
+    manifest_json: &str,
+    source: &str,
+    options: &Options<'_>,
+    package: Option<&named::Declarations>,
+    tags: &Tags,
+    rename: &Rename,
+) -> Result<Generated, Errors> {
     let mut diagnostics = Vec::new();
-    let mut elements =
-        kept_elements(manifest_json, package.as_ref(), options, &mut diagnostics)?;
-    rename_tags(&mut elements, options)?;
-    let manifest: manifest::Manifest = serde_json::from_str(manifest_json)?;
-    let mut all = ir::elements(&manifest, package.as_ref(), &mut Vec::new());
-    rename_tags(&mut all, options)?;
+    let all = lowered(manifest_json, Path::new(source), package, &mut diagnostics)
+        .map_err(Errors::from);
+    let rules = rename.parse();
+    let selection = tags.parse();
+    let backend = options.backend;
+    // Without a selection nothing says what the module emits: check every tag.
+    let checked = match (&all, &selection, &rules) {
+        (Ok(all), Err(_), Ok(rules)) => {
+            elements::invalid_tags(all.iter(), backend.scripts(), rules)
+        }
+        _ => Ok(()),
+    };
+    let (((all, selection), rules), ()) =
+        error::both(error::both(error::both(all, selection), rules), checked)?;
+    let (mut elements, mut dependencies, rename_diagnostics) =
+        emitted(all, &selection, &rules, backend.scripts())?;
+    diagnostics.extend(rename_diagnostics);
     let count = elements
         .iter()
         .map(|element| {
@@ -401,37 +339,37 @@ pub fn generate_with(
         .and_then(|text| serde_json::from_str(text).ok())
     {
         emit::specifiers(&mut elements, &package_json);
-        emit::specifiers(&mut all, &package_json);
+        emit::specifiers(&mut dependencies, &package_json);
     }
-    let backend = options.backend;
-    let (dependencies, unknown) = match backend.scripts() {
-        Scripts::Included => dependency_elements(&elements, &all),
-        Scripts::Omitted => (Vec::new(), Vec::new()),
-    };
-    diagnostics.extend(unknown);
     if count > 0 {
         diagnostics.push(Diagnostic::Unresolved { count });
     }
     diagnostics.extend(backend.diagnostics(&elements));
-    if options.split != Split::Off && backend.layouts() == LayoutSupport::SingleFileOnly
-    {
-        return Err(Error::SplitBackend(backend.name()));
-    }
-    let (mut code, structs) = emit::file(&elements, &dependencies, source, backend)?;
+    let (printed, structs) = emit::file(
+        &elements,
+        &dependencies.iter().collect::<Vec<_>>(),
+        source,
+        backend,
+    )?;
+    let mut code = printed.code();
+    let whole = (options.split != Split::Off).then(|| code.clone());
     let mut files = Vec::new();
     let mut features = Vec::new();
     if options.split == Split::Features {
-        features = emit::features(&code, &elements, &structs)?;
+        features = emit::features(&printed, &elements, &structs)?;
     }
     if options.split != Split::Off {
-        let split =
-            emit::split(&code, &elements, &structs, options.split == Split::Features)?;
+        let split = emit::split(
+            &printed,
+            &elements,
+            &structs,
+            options.split == Split::Features,
+        )?;
         code = split.shared;
         files = split.files;
     }
     let read_files = package
-        .as_ref()
-        .map(named::Package::read_files)
+        .map(named::Declarations::read_files)
         .unwrap_or_default();
     Ok(Generated {
         code,
@@ -439,18 +377,68 @@ pub fn generate_with(
         read_files,
         files,
         features,
+        parts: plan::Parts::new(whole, printed, elements, &structs),
     })
 }
 
+/// The elements, the dependencies and the rename diagnostics of [`emitted`].
+type Emitted = (Vec<ir::Element>, Vec<ir::Element>, Vec<Diagnostic>);
+
+/// What the module emits of the `all` elements: those `selection` keeps and,
+/// with `scripts` included, the dependencies reached from them, all renamed
+/// by `rules`, the dependencies in tag order; with the diagnostics for rules
+/// that rename none of them and for dependencies `all` lacks. A tag that
+/// `rules` make invalid is an error only when the module emits it.
+fn emitted(
+    all: Vec<ir::Element>,
+    selection: &elements::Selection,
+    rules: &elements::Rules,
+    scripts: Scripts,
+) -> Result<Emitted, Errors> {
+    let (kept, others): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|element| selection.keeps(&element.tag));
+    let (reached, unknown) = match scripts {
+        Scripts::Included => dependency_elements(kept.iter(), &others),
+        Scripts::Omitted => (Vec::new(), Vec::new()),
+    };
+    let tags = || kept.iter().chain(reached.iter().copied());
+    elements::invalid_tags(tags(), scripts, rules)?;
+    let mut diagnostics = rules.unused(tags().map(|element| element.tag.as_str()));
+    diagnostics.extend(unknown.into_iter().map(|(tag, dependency)| {
+        Diagnostic::UnknownDependency {
+            tag: rules.apply(&tag),
+            dependency: rules.apply(&dependency),
+        }
+    }));
+    let reached: std::collections::BTreeSet<String> =
+        reached.iter().map(|element| element.tag.clone()).collect();
+    let mut dependencies: Vec<ir::Element> = others
+        .into_iter()
+        .filter(|element| reached.contains(&element.tag))
+        .map(|element| elements::rename_element(element, rules))
+        .collect();
+    dependencies.sort_by(|a, b| a.tag.cmp(&b.tag));
+    dependencies.dedup_by(|a, b| a.tag == b.tag);
+    let elements = kept
+        .into_iter()
+        .map(|element| elements::rename_element(element, rules))
+        .collect();
+    Ok((elements, dependencies, diagnostics))
+}
+
+/// An element tag and a dependency of it that the manifest lacks.
+type Unknown = (String, String);
+
 /// The elements of `all` that `kept` elements render, directly or through
-/// each other, and are not kept themselves, by tag; a diagnostic per
-/// dependency `all` lacks.
+/// each other, and are not kept themselves, by tag, and the
+/// dependencies `all` lacks.
 fn dependency_elements<'a>(
-    kept: &[ir::Element],
+    kept: impl Iterator<Item = &'a ir::Element> + Clone,
     all: &'a [ir::Element],
-) -> (Vec<&'a ir::Element>, Vec<Diagnostic>) {
-    let seen = kept.iter().map(|element| element.tag.clone()).collect();
-    let (found, unknown) = reachable(edges(kept.iter()), seen, all);
+) -> (Vec<&'a ir::Element>, Vec<Unknown>) {
+    let seen = kept.clone().map(|element| element.tag.clone()).collect();
+    let (found, unknown) = reachable(edges(kept), seen, all);
     let found: std::collections::BTreeMap<&str, &ir::Element> = found
         .into_iter()
         .map(|element| (element.tag.as_str(), element))
@@ -478,7 +466,7 @@ fn reachable(
     pending: std::collections::BTreeMap<String, String>,
     seen: std::collections::BTreeSet<String>,
     all: &[ir::Element],
-) -> (Vec<&ir::Element>, Vec<Diagnostic>) {
+) -> (Vec<&ir::Element>, Vec<Unknown>) {
     let fresh: Vec<(String, String)> = pending
         .into_iter()
         .filter(|(dependency, _)| !seen.contains(dependency))
@@ -495,7 +483,7 @@ fn reachable(
         .map(|(dependency, tag)| {
             all.iter()
                 .find(|element| element.tag == dependency)
-                .ok_or(Diagnostic::UnknownDependency { tag, dependency })
+                .ok_or((tag, dependency))
         })
         .partition(Result::is_ok);
     let found: Vec<&ir::Element> = found.into_iter().filter_map(Result::ok).collect();
@@ -508,56 +496,6 @@ fn reachable(
             .chain(more_unknown)
             .collect(),
     )
-}
-
-/// Whether `text` matches `glob`, where `*` stands for any run of characters.
-fn glob_match(glob: &str, text: &str) -> bool {
-    let mut parts = glob.split('*');
-    let first = parts.next().unwrap_or_default();
-    let Some(mut rest) = text.strip_prefix(first) else {
-        return false;
-    };
-    let parts: Vec<&str> = parts.collect();
-    let Some((last, middle)) = parts.split_last() else {
-        return rest.is_empty();
-    };
-    for part in middle {
-        match rest.find(part) {
-            Some(at) => rest = rest.get(at + part.len()..).unwrap_or_default(),
-            None => return false,
-        }
-    }
-    rest.ends_with(last)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Builder, capitalised, glob_match};
-
-    #[test]
-    fn capitalised_keeps_non_ascii_and_empty_names() {
-        assert_eq!(capitalised("maud"), "Maud");
-        assert_eq!(capitalised("éclair"), "Éclair");
-        assert_eq!(capitalised("ß"), "SS");
-        assert_eq!(capitalised(""), "");
-    }
-
-    #[test]
-    fn builder_is_send() {
-        fn assert_send<T: Send>() {}
-        assert_send::<Builder>();
-    }
-
-    #[test]
-    fn glob_matches_stars() {
-        assert!(glob_match("sl-*", "sl-button"));
-        assert!(glob_match("*-button", "sl-button"));
-        assert!(glob_match("sl-*-*", "sl-icon-button"));
-        assert!(glob_match("sl-button", "sl-button"));
-        assert!(!glob_match("sl-button", "sl-buttons"));
-        assert!(!glob_match("md-*", "sl-button"));
-        assert!(!glob_match("x-*-x", "x-x"));
-    }
 }
 
 /// How many attributes the manifest has and which type texts fall back to
@@ -589,13 +527,13 @@ pub struct TypeCoverage {
 /// [`generate`].
 ///
 /// # Errors
-/// [`Error::Manifest`] for malformed JSON.
+/// [`Error::Json`] for malformed JSON.
 pub fn type_coverage(
     manifest_json: &str,
     package: Option<&Path>,
 ) -> Result<TypeCoverage, Error> {
-    let manifest: manifest::Manifest = serde_json::from_str(manifest_json)?;
-    let package = package.map(named::Package::new);
+    let manifest = parse_manifest(manifest_json, Path::new(UNNAMED))?;
+    let package = package.map(|root| disk::load(root, &manifest));
     let elements = ir::elements(&manifest, package.as_ref(), &mut Vec::new());
     let mut counts = std::collections::BTreeMap::<String, usize>::new();
     let mut attributes = 0;
@@ -688,17 +626,17 @@ pub struct EditorName {
 /// them to; `package` as in [`generate`].
 ///
 /// # Errors
-/// [`Error::Manifest`] for malformed JSON, [`Error::RenamedTag`] as in
+/// [`Error::Json`] for malformed JSON, [`Error::RenamedTag`] as in
 /// [`generate_with`].
 pub fn editor_data(
     manifest_json: &str,
     package: Option<&Path>,
     options: &Options<'_>,
 ) -> Result<Vec<EditorElement>, Error> {
-    let manifest: manifest::Manifest = serde_json::from_str(manifest_json)?;
-    let package = package.map(named::Package::new);
-    let mut elements = ir::elements(&manifest, package.as_ref(), &mut Vec::new());
-    rename_tags(&mut elements, options)?;
+    let manifest = parse_manifest(manifest_json, Path::new(UNNAMED))?;
+    let package = package.map(|root| disk::load(root, &manifest));
+    let elements = ir::elements(&manifest, package.as_ref(), &mut Vec::new());
+    let elements = rename_tags(elements, options)?;
     let names = |list: &[ir::Named]| {
         list.iter()
             .map(|item| EditorName {
@@ -763,7 +701,7 @@ pub fn editor_data(
 /// slots; tags as `options` renames them, `package` as in [`generate`].
 ///
 /// # Errors
-/// [`Error::Manifest`] for malformed JSON, [`Error::RenamedTag`] as in
+/// [`Error::Json`] for malformed JSON, [`Error::RenamedTag`] as in
 /// [`generate_with`].
 pub fn lint(
     manifest_json: &str,
@@ -772,10 +710,10 @@ pub fn lint(
     source: &str,
     syntax: Syntax,
 ) -> Result<Vec<Finding>, Error> {
-    let manifest: manifest::Manifest = serde_json::from_str(manifest_json)?;
-    let package = package.map(named::Package::new);
-    let mut elements = ir::elements(&manifest, package.as_ref(), &mut Vec::new());
-    rename_tags(&mut elements, options)?;
+    let manifest = parse_manifest(manifest_json, Path::new(UNNAMED))?;
+    let package = package.map(|root| disk::load(root, &manifest));
+    let elements = ir::elements(&manifest, package.as_ref(), &mut Vec::new());
+    let elements = rename_tags(elements, options)?;
     Ok(lint::Checker::new(&elements).check(source, syntax))
 }
 

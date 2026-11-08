@@ -40,6 +40,7 @@ impl SlBadgeVariant {
 ///
 /// - `base`: The component's base wrapper.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlBadge {
     /// The badge's theme variant.
     ///
@@ -77,6 +78,38 @@ pub struct SlBadge {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlBadge {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The badge's theme variant.
+    pub fn variant(self, variant: impl Into<SlBadgeVariant>) -> Self {
+        Self {
+            variant: Some(variant.into()),
+            ..self
+        }
+    }
+    /// Draws a pill-style badge with rounded edges.
+    pub fn pill(self, pill: bool) -> Self {
+        Self { pill, ..self }
+    }
+    /// Makes the badge pulsate to draw attention.
+    pub fn pulse(self, pulse: bool) -> Self {
+        Self { pulse, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlBadge; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlBadge {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-badge")?;

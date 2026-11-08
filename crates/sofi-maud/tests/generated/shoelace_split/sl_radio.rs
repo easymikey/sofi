@@ -51,6 +51,7 @@ impl SlRadioSize {
 /// - `handleCheckedChange`
 /// - `handleDisabledChange`
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlRadio {
     /// The radio's value. When selected, the radio group will receive this value.
     pub value: Option<String>,
@@ -87,6 +88,42 @@ pub struct SlRadio {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlRadio {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The radio's value. When selected, the radio group will receive this value.
+    pub fn value(self, value: impl Into<String>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// The radio's size. When used inside a radio group, the size will be determined by the radio group's size so this
+    /// attribute can typically be omitted.
+    pub fn size(self, size: impl Into<SlRadioSize>) -> Self {
+        Self {
+            size: Some(size.into()),
+            ..self
+        }
+    }
+    /// Disables the radio.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlRadio; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlRadio {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-radio")?;

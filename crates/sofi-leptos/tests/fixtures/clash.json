@@ -1,0 +1,5 @@
+{"modules": [{"path": "a.js", "declarations": [
+    {"name": "A", "customElement": true, "tagName": "x-a",
+     "attributes": [{"name": "key", "type": {"text": "string"}}]},
+    {"name": "B", "customElement": true, "tagName": "x-a-props"}
+]}]}

@@ -67,6 +67,7 @@ impl SlCarouselOrientation {
 /// - `next`: Move the carousel forward by `slides-per-move` slides.
 /// - `goToSlide`: Scrolls the carousel to the slide specified by `index`.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlCarousel {
     /// When set, allows the user to navigate the carousel in the same direction indefinitely.
     ///
@@ -135,6 +136,88 @@ pub struct SlCarousel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlCarousel {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// When set, allows the user to navigate the carousel in the same direction indefinitely.
+    pub fn r#loop(self, r#loop: bool) -> Self {
+        Self { r#loop, ..self }
+    }
+    /// When set, show the carousel's navigation.
+    pub fn navigation(self, navigation: bool) -> Self {
+        Self { navigation, ..self }
+    }
+    /// When set, show the carousel's pagination indicators.
+    pub fn pagination(self, pagination: bool) -> Self {
+        Self { pagination, ..self }
+    }
+    /// When set, the slides will scroll automatically when the user is not interacting with them.
+    pub fn autoplay(self, autoplay: bool) -> Self {
+        Self { autoplay, ..self }
+    }
+    /// Specifies the amount of time, in milliseconds, between each automatic scroll.
+    pub fn autoplay_interval(self, autoplay_interval: impl Into<f64>) -> Self {
+        Self {
+            autoplay_interval: Some(autoplay_interval.into()),
+            ..self
+        }
+    }
+    /// Specifies how many slides should be shown at a given time.
+    pub fn slides_per_page(self, slides_per_page: impl Into<f64>) -> Self {
+        Self {
+            slides_per_page: Some(slides_per_page.into()),
+            ..self
+        }
+    }
+    /// Specifies the number of slides the carousel will advance when scrolling, useful when specifying a `slides-per-page`
+    /// greater than one. It can't be higher than `slides-per-page`.
+    pub fn slides_per_move(self, slides_per_move: impl Into<f64>) -> Self {
+        Self {
+            slides_per_move: Some(slides_per_move.into()),
+            ..self
+        }
+    }
+    /// Specifies the orientation in which the carousel will lay out.
+    pub fn orientation(self, orientation: impl Into<SlCarouselOrientation>) -> Self {
+        Self {
+            orientation: Some(orientation.into()),
+            ..self
+        }
+    }
+    /// When set, it is possible to scroll through the slides by dragging them with the mouse.
+    pub fn mouse_dragging(self, mouse_dragging: bool) -> Self {
+        Self { mouse_dragging, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
+    /// Markup that already carries slot="next-icon".
+    pub fn next_icon(self, next_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            next_icon: Some(next_icon.into()),
+            ..self
+        }
+    }
+    /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
+    /// Markup that already carries slot="previous-icon".
+    pub fn previous_icon(self, previous_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            previous_icon: Some(previous_icon.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlCarousel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlCarousel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-carousel")?;

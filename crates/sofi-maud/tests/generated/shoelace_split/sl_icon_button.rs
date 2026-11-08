@@ -45,6 +45,7 @@ impl SlIconButtonTarget {
 /// - `focus`: Sets focus on the icon button.
 /// - `blur`: Removes focus from the icon button.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[must_use]
 pub struct SlIconButton {
     /// The name of the icon to draw. Available names depend on the icon library being used.
     pub name: Option<String>,
@@ -91,6 +92,71 @@ pub struct SlIconButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlIconButton {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The name of the icon to draw. Available names depend on the icon library being used.
+    pub fn name(self, name: impl Into<String>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..self
+        }
+    }
+    /// The name of a registered custom icon library.
+    pub fn library(self, library: impl Into<String>) -> Self {
+        Self {
+            library: Some(library.into()),
+            ..self
+        }
+    }
+    /// An external URL of an SVG file. Be sure you trust the content you are including, as it will be executed as code and
+    /// can result in XSS attacks.
+    pub fn src(self, src: impl Into<String>) -> Self {
+        Self {
+            src: Some(src.into()),
+            ..self
+        }
+    }
+    /// When set, the underlying button will be rendered as an `<a>` with this `href` instead of a `<button>`.
+    pub fn href(self, href: impl Into<String>) -> Self {
+        Self {
+            href: Some(href.into()),
+            ..self
+        }
+    }
+    /// Tells the browser where to open the link. Only used when `href` is set.
+    pub fn target(self, target: impl Into<SlIconButtonTarget>) -> Self {
+        Self {
+            target: Some(target.into()),
+            ..self
+        }
+    }
+    /// Tells the browser to download the linked file as this filename. Only used when `href` is set.
+    pub fn download(self, download: impl Into<String>) -> Self {
+        Self {
+            download: Some(download.into()),
+            ..self
+        }
+    }
+    /// A description that gets read by assistive devices. For optimal accessibility, you should always include a label
+    /// that describes what the icon button does.
+    pub fn label(self, label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
+        }
+    }
+    /// Disables the button.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+}
+__sofi_globals!(
+    SlIconButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
+    : aria, data, extra
+);
 impl core::fmt::Display for SlIconButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-icon-button")?;

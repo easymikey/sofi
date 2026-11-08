@@ -41,6 +41,7 @@ impl SlIncludeMode {
 ///
 /// - `handleSrcChange`
 #[derive(Debug, Clone, Default, PartialEq)]
+#[must_use]
 pub struct SlInclude {
     /// The location of the HTML file to include. Be sure you trust the content you are including as it will be executed as
     /// code and can result in XSS attacks.
@@ -77,6 +78,36 @@ pub struct SlInclude {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlInclude {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The location of the HTML file to include. Be sure you trust the content you are including as it will be executed as
+    /// code and can result in XSS attacks.
+    pub fn src(self, src: impl Into<String>) -> Self {
+        Self {
+            src: Some(src.into()),
+            ..self
+        }
+    }
+    /// The fetch mode to use.
+    pub fn mode(self, mode: impl Into<SlIncludeMode>) -> Self {
+        Self {
+            mode: Some(mode.into()),
+            ..self
+        }
+    }
+    /// Allows included scripts to be executed. Be sure you trust the content you are including as it will be executed as
+    /// code and can result in XSS attacks.
+    pub fn allow_scripts(self, allow_scripts: bool) -> Self {
+        Self { allow_scripts, ..self }
+    }
+}
+__sofi_globals!(
+    SlInclude; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlInclude {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-include")?;

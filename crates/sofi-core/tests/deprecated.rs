@@ -7,16 +7,13 @@
 
 #[path = "generated/deprecated.rs"] pub mod core;
 
-const FIXTURE: &str = include_str!("fixtures/deprecated.json");
+use sofi_core::html::Elements;
 
 #[test]
 fn checked_in_file_is_current() {
-    let fresh = sofi_core::generate_with(
-        FIXTURE,
-        "tests/fixtures/deprecated.json",
-        &sofi_core::Options::default(),
-    )
-    .map_or_else(|error| error.to_string(), |generated| generated.code);
+    let fresh = Elements::new("tests/fixtures/deprecated.json")
+        .generate()
+        .map_or_else(|error| error.to_string(), |generated| generated.to_string());
     assert_eq!(fresh, include_str!("generated/deprecated.rs"));
 }
 

@@ -1,0 +1,517 @@
+//! build.rs author, core: plans of manifests written into a temporary
+//! `OUT_DIR` or a directory, and announced to cargo.
+//!
+//! `OUT_DIR` is read from the environment, which a test cannot set safely, so
+//! the build scripts below are `#[ignore]`d tests that the real tests run as
+//! child processes with `OUT_DIR` set.
+#![expect(
+    clippy::panic_in_result_fn,
+    reason = "tests assert and use `?` for setup"
+)]
+use std::{
+    error::Error,
+    path::{Path, PathBuf},
+    process::Command,
+    time::SystemTime,
+};
+
+use sofi_core::{Effect, Errors, Plan, html::Elements};
+
+type Test = Result<(), Box<dyn Error>>;
+
+/// A new empty directory for `name`.
+fn scratch(name: &str) -> Result<PathBuf, std::io::Error> {
+    let dir =
+        std::env::temp_dir().join(format!("sofi-build-{}-{name}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).map(|()| dir)
+}
+
+/// What the child printed, and whether it succeeded.
+struct Ran {
+    success: bool,
+    /// The `cargo::` lines of stdout.
+    cargo: Vec<String>,
+    /// Everything either stream held.
+    output: String,
+}
+
+/// Runs the ignored test `build_script` with `OUT_DIR` set to `out`.
+fn run(out: &Path, build_script: &str) -> Result<Ran, Box<dyn Error>> {
+    let ran = Command::new(std::env::current_exe()?)
+        .args(["--ignored", "--exact", "--nocapture", build_script])
+        .env("OUT_DIR", out)
+        .output()?;
+    let stdout = String::from_utf8(ran.stdout)?;
+    Ok(Ran {
+        success: ran.status.success(),
+        cargo: stdout
+            .lines()
+            .filter_map(|line| line.split_once("cargo::"))
+            .map(|(_, line)| format!("cargo::{line}"))
+            .collect(),
+        output: stdout + &String::from_utf8(ran.stderr)?,
+    })
+}
+
+/// The paths of the `Write` effects.
+fn written(effects: &[Effect]) -> Vec<&Path> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Write { path, .. } => Some(path.as_path()),
+            Effect::Remove { .. }
+            | Effect::Keep { .. }
+            | Effect::Warn { .. }
+            | Effect::Features { .. } => None,
+        })
+        .collect()
+}
+
+/// `effects` without the warnings.
+fn without_warnings(effects: Vec<Effect>) -> Vec<Effect> {
+    effects
+        .into_iter()
+        .filter(|effect| !matches!(effect, Effect::Warn { .. }))
+        .collect()
+}
+
+/// Two shoelace elements in a module directory, placed at `shoelace`.
+fn shoelace() -> Plan {
+    Plan::modules(
+        "shoelace",
+        Elements::new("tests/fixtures/shoelace-2.20.1.json")
+            .only(["sl-button", "sl-badge"]),
+    )
+}
+
+#[test]
+#[ignore = "run by `two_libraries_in_one_crate` with OUT_DIR set"]
+fn two_libraries_script() -> Result<(), Errors> {
+    Plan::from([
+        Plan::file("shoelace.rs", Elements::new("tests/fixtures/button.json")),
+        Plan::file("material.rs", Elements::new("tests/fixtures/css.json")),
+    ])
+    .run()
+}
+
+#[test]
+#[ignore = "run by `build_writes_elements_rs` with OUT_DIR set"]
+fn build_script() -> Result<(), Errors> {
+    Plan::file(
+        "elements.rs",
+        Elements::new("tests/fixtures/named.json").types("tests/fixtures/named"),
+    )
+    .run()
+}
+
+#[test]
+#[ignore = "run by `a_failed_build_still_watches_the_manifest` with OUT_DIR set"]
+fn failing_build_script() -> Result<(), Errors> {
+    Plan::file(
+        "elements.rs",
+        Elements::new("tests/fixtures/missing.json").only(["X Y"]),
+    )
+    .run()
+}
+
+#[test]
+#[ignore = "run by `a_rejected_plan_writes_nothing` with OUT_DIR set"]
+fn rejected_plan_script() -> Result<(), Errors> {
+    Plan::from([
+        Plan::file("/abs.rs", Elements::new("tests/fixtures/button.json")),
+        Plan::file("a.rs", Elements::new("tests/fixtures/button.json")),
+        Plan::file("a.rs", Elements::new("tests/fixtures/missing.json")),
+    ])
+    .run()
+}
+
+#[test]
+#[ignore = "run by `a_crate_includes_the_modules_from_out_dir` with OUT_DIR set"]
+fn components_script() -> Result<(), Errors> {
+    Plan::features(
+        "elements",
+        Elements::new("tests/fixtures/shoelace-2.20.1.json")
+            .only(["sl-button", "sl-badge"]),
+    )
+    .run()
+}
+
+#[test]
+fn two_libraries_in_one_crate() -> Test {
+    let out = scratch("two")?;
+    let ran = run(&out, "two_libraries_script")?;
+    assert!(ran.success, "{}", ran.output);
+    assert_eq!(
+        ran.cargo,
+        [
+            "cargo::rerun-if-changed=tests/fixtures/button.json",
+            "cargo::rerun-if-changed=tests/fixtures/css.json",
+            "cargo::warning=tests/fixtures/button.json: 1 attributes and properties typed Unknown",
+        ]
+    );
+    assert!(
+        std::fs::read_to_string(out.join("shoelace.rs"))?
+            .contains("pub struct SlButton")
+    );
+    assert!(
+        std::fs::read_to_string(out.join("material.rs"))?.contains("pub struct XCss")
+    );
+    Ok(())
+}
+
+#[test]
+fn build_writes_elements_rs() -> Test {
+    let out = scratch("one")?;
+    let ran = run(&out, "build_script")?;
+    assert!(ran.success, "{}", ran.output);
+    assert!(
+        ran.cargo
+            .iter()
+            .any(|line| line == "cargo::rerun-if-changed=tests/fixtures/named.json"),
+        "{:?}",
+        ran.cargo
+    );
+    assert!(
+        ran.cargo
+            .iter()
+            .any(|line| line.starts_with("cargo::rerun-if-changed=")
+                && line.ends_with(".d.ts")),
+        "{:?}",
+        ran.cargo
+    );
+    assert!(std::fs::read_to_string(out.join("elements.rs"))?.contains("pub struct"));
+    Ok(())
+}
+
+#[test]
+fn a_failed_build_still_watches_the_manifest() -> Test {
+    let out = scratch("failed")?;
+    let ran = run(&out, "failing_build_script")?;
+    assert!(!ran.success);
+    assert_eq!(
+        ran.cargo,
+        ["cargo::rerun-if-changed=tests/fixtures/missing.json"]
+    );
+    assert!(ran.output.contains("cannot read"), "{}", ran.output);
+    assert!(ran.output.contains("tag glob"), "{}", ran.output);
+    Ok(())
+}
+
+#[test]
+fn a_rejected_plan_writes_nothing() -> Test {
+    let out = scratch("rejected")?;
+    let ran = run(&out, "rejected_plan_script")?;
+    assert!(!ran.success);
+    assert_eq!(
+        ran.cargo,
+        [
+            "cargo::rerun-if-changed=tests/fixtures/button.json",
+            "cargo::rerun-if-changed=tests/fixtures/missing.json",
+        ]
+    );
+    let errors = [
+        "cannot place /abs.rs: is absolute",
+        "overlaps a.rs",
+        "cannot read",
+    ];
+    assert!(
+        errors.iter().all(|error| ran.output.contains(error)),
+        "{}",
+        ran.output
+    );
+    assert!(std::fs::read_dir(&out)?.next().is_none());
+    Ok(())
+}
+
+#[test]
+fn a_missing_out_dir_is_an_error() -> Test {
+    let ran = Command::new(std::env::current_exe()?)
+        .args(["--ignored", "--exact", "build_script"])
+        .env_remove("OUT_DIR")
+        .output()?;
+    assert!(!ran.status.success());
+    assert!(String::from_utf8(ran.stdout)?.contains("OUT_DIR is not set"));
+    Ok(())
+}
+
+#[test]
+fn every_bad_placement_is_reported_together() -> Test {
+    let root = scratch("placements")?;
+    let button = || Elements::new("tests/fixtures/button.json");
+    let errors = Plan::from([
+        Plan::file("/abs.rs", button()),
+        Plan::file("../up.rs", button()),
+        Plan::file("", button()),
+        Plan::modules("lib", button()),
+        Plan::file("lib/x.rs", button()),
+    ])
+    .write_to(&root)
+    .err()
+    .ok_or("the plan was accepted")?;
+    let text = errors.to_string();
+    assert_eq!(text.lines().count(), 5, "{text}");
+    assert!(text.starts_with("4 errors:\n"), "{text}");
+    let problems = [
+        "is absolute",
+        "has a `..` component",
+        "is empty",
+        "overlaps lib",
+    ];
+    assert!(
+        problems.iter().all(|problem| text.contains(problem)),
+        "{text}"
+    );
+    assert!(std::fs::read_dir(&root)?.next().is_none());
+    Ok(())
+}
+
+#[test]
+fn modules_are_written_checked_and_cleaned() -> Test {
+    let root = scratch("modules")?;
+    let dir = root.join("shoelace");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(
+        dir.join("sl_old.rs"),
+        "// Generated by sofi from old.json. Do not edit.\n",
+    )?;
+    std::fs::write(dir.join("mine.rs"), "fn mine() {}\n")?;
+    let plan = shoelace();
+    let effects = plan.write_to(&root)?;
+    assert!(effects.contains(&Effect::Remove {
+        path: dir.join("sl_old.rs"),
+        old: "// Generated by sofi from old.json. Do not edit.\n".to_owned(),
+    }));
+    assert!(effects.contains(&Effect::Keep {
+        path: dir.join("mine.rs")
+    }));
+    assert!(dir.join("mod.rs").is_file() && dir.join("sl_button.rs").is_file());
+    assert!(!dir.join("sl_old.rs").exists());
+    assert!(dir.join("mine.rs").exists());
+    assert_eq!(
+        without_warnings(plan.check(&root)?),
+        [Effect::Keep {
+            path: dir.join("mine.rs")
+        }]
+    );
+    std::fs::write(dir.join("sl_button.rs"), "// Generated by sofi, changed")?;
+    let drift = without_warnings(plan.check(&root)?);
+    assert!(matches!(
+        drift.as_slice(),
+        [
+            Effect::Write { path, old: Some(old), .. },
+            Effect::Keep { .. }
+        ] if path.ends_with("sl_button.rs") && old == "// Generated by sofi, changed"
+    ));
+    Ok(())
+}
+
+#[test]
+fn check_returns_what_write_to_would_and_writes_nothing() -> Test {
+    let root = scratch("law")?;
+    let plan = shoelace();
+    let due = plan.check(&root)?;
+    assert!(!root.join("shoelace").exists());
+    assert_eq!(plan.write_to(&root)?, due);
+    assert!(written(&due).iter().any(|path| path.ends_with("mod.rs")));
+    assert!(!plan.check(&root)?.iter().any(Effect::changes_disk));
+    Ok(())
+}
+
+#[test]
+fn unchanged_files_keep_their_mtime() -> Test {
+    let root = scratch("mtime")?;
+    let plan = shoelace();
+    let first = plan.write_to(&root)?;
+    let files = written(&first);
+    files.iter().try_for_each(|path| {
+        std::fs::File::options()
+            .write(true)
+            .open(path)?
+            .set_modified(SystemTime::UNIX_EPOCH)
+    })?;
+    assert!(!plan.write_to(&root)?.iter().any(Effect::changes_disk));
+    files.iter().try_for_each(|path| {
+        assert_eq!(std::fs::metadata(path)?.modified()?, SystemTime::UNIX_EPOCH);
+        Ok::<_, std::io::Error>(())
+    })?;
+    Ok(())
+}
+
+#[test]
+fn a_file_placement_is_the_display_text() -> Test {
+    let root = scratch("file")?;
+    let manifest = "tests/fixtures/button.json";
+    let effects =
+        Plan::file("out/button.rs", Elements::new(manifest)).write_to(&root)?;
+    let text = Elements::new(manifest).generate()?.to_string();
+    assert!(effects.contains(&Effect::Write {
+        path: root.join("out/button.rs"),
+        old: None,
+        new: text,
+    }));
+    Ok(())
+}
+
+#[test]
+fn features_list_each_element() -> Test {
+    let root = scratch("features")?;
+    let plan = Plan::features(
+        "shoelace",
+        Elements::new("tests/fixtures/shoelace-2.20.1.json")
+            .only(["sl-button", "sl-badge"]),
+    );
+    let table = plan
+        .check(&root)?
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Features { table, .. } => Some(table.to_string()),
+            Effect::Write { .. }
+            | Effect::Remove { .. }
+            | Effect::Keep { .. }
+            | Effect::Warn { .. } => None,
+        })
+        .ok_or("no feature table")?;
+    assert!(table.starts_with("[features]\n"), "{table}");
+    assert!(table.contains("\"sl-button\""), "{table}");
+    Ok(())
+}
+
+/// Whether `text` has an inner attribute or an inner doc comment, which an
+/// `include!`d file cannot hold.
+fn has_inner_attribute(text: &str) -> bool {
+    text.lines()
+        .any(|line| line.starts_with("#![") || line.starts_with("//!"))
+}
+
+#[test]
+fn a_crate_includes_the_modules_from_out_dir() -> Test {
+    let out = scratch("include")?;
+    let ran = run(&out, "components_script")?;
+    assert!(ran.success, "{}", ran.output);
+    let dir = out.join("elements");
+    let link = r#"include!(concat!(env!("OUT_DIR"), "/elements/sl_button.rs"));"#;
+    let mod_rs = std::fs::read_to_string(dir.join("mod.rs"))?;
+    assert!(mod_rs.contains(link), "{mod_rs}");
+    assert!(!mod_rs.contains("pub mod sl_button;"), "{mod_rs}");
+    let inner = std::fs::read_dir(&dir)?
+        .map(|entry| Ok(std::fs::read_to_string(entry?.path())?))
+        .collect::<Result<Vec<String>, Box<dyn Error>>>()?
+        .iter()
+        .any(|text| has_inner_attribute(text));
+    assert!(!inner, "a split file holds an inner attribute");
+    let lib = out.join("lib.rs");
+    std::fs::write(
+        &lib,
+        "mod elements { include!(concat!(env!(\"OUT_DIR\"), \"/elements/mod.rs\")); }\n",
+    )?;
+    let compiled = Command::new("rustc")
+        .args([
+            "--edition",
+            "2024",
+            "--crate-type",
+            "lib",
+            "--emit=metadata",
+        ])
+        .args([
+            "--cfg",
+            "feature=\"sl-button\"",
+            "--cfg",
+            "feature=\"sl-badge\"",
+        ])
+        .arg("--out-dir")
+        .arg(&out)
+        .arg(&lib)
+        .env("OUT_DIR", &out)
+        .output()?;
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn write_to_links_the_modules_with_mod_items() -> Test {
+    let root = scratch("beside")?;
+    shoelace().write_to(&root)?;
+    let mod_rs = std::fs::read_to_string(root.join("shoelace/mod.rs"))?;
+    assert!(mod_rs.contains("pub mod sl_button;"), "{mod_rs}");
+    assert!(!mod_rs.contains("include!"), "{mod_rs}");
+    Ok(())
+}
+
+#[test]
+fn a_hand_written_file_is_not_overwritten() -> Test {
+    let root = scratch("foreign")?;
+    std::fs::write(root.join("a.rs"), "// mine")?;
+    let plan = Plan::file("a.rs", Elements::new("tests/fixtures/button.json"));
+    let errors = plan.write_to(&root).err().ok_or("write_to succeeded")?;
+    assert!(
+        errors.to_string().contains("was not written by sofi"),
+        "{errors}"
+    );
+    assert!(plan.check(&root).is_err());
+    assert_eq!(std::fs::read_to_string(root.join("a.rs"))?, "// mine");
+    Ok(())
+}
+
+#[test]
+fn each_error_names_its_manifest() -> Test {
+    let errors = Plan::from([
+        Plan::file(
+            "a.rs",
+            Elements::new("tests/fixtures/button.json").only(["X Y"]),
+        ),
+        Plan::file("b.rs", Elements::new("tests/fixtures/css.json").only([""])),
+    ])
+    .check(scratch("named")?)
+    .err()
+    .ok_or("the plan should fail")?;
+    let text = errors.to_string();
+    let lines: Vec<&str> = text.lines().collect();
+    let [header, button, css] = lines.as_slice() else {
+        return Err(format!("expected three lines: {text}").into());
+    };
+    assert_eq!(*header, "2 errors:", "{text}");
+    assert!(
+        button.starts_with("  tests/fixtures/button.json: tag glob \"X Y\""),
+        "{text}"
+    );
+    assert!(
+        css.starts_with("  tests/fixtures/css.json: tag glob \"\""),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn placement_generation_and_hand_written_errors_come_together() -> Test {
+    let root = scratch("together")?;
+    std::fs::write(root.join("hand.rs"), "// mine\n")?;
+    let errors = Plan::from([
+        Plan::file("/abs.rs", Elements::new("tests/fixtures/button.json")),
+        Plan::file(
+            "glob.rs",
+            Elements::new("tests/fixtures/button.json").only(["X Y"]),
+        ),
+        Plan::file("hand.rs", Elements::new("tests/fixtures/css.json")),
+    ])
+    .check(&root)
+    .err()
+    .ok_or("the plan should fail")?;
+    let text = errors.to_string();
+    assert_eq!(text.lines().count(), 4, "{text}");
+    assert!(text.starts_with("3 errors:\n"), "{text}");
+    assert!(text.contains("cannot place /abs.rs"), "{text}");
+    assert!(
+        text.contains("tests/fixtures/button.json: tag glob \"X Y\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("hand.rs exists and was not written by sofi"),
+        "{text}"
+    );
+    Ok(())
+}

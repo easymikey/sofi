@@ -31,6 +31,7 @@ use super::{
 /// - `handlePlayChange`
 /// - `handleSrcChange`
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlAnimatedImage {
     /// The path to the image to load.
     pub src: Option<String>,
@@ -67,6 +68,50 @@ pub struct SlAnimatedImage {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlAnimatedImage {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The path to the image to load.
+    pub fn src(self, src: impl Into<String>) -> Self {
+        Self {
+            src: Some(src.into()),
+            ..self
+        }
+    }
+    /// A description of the image used by assistive devices.
+    pub fn alt(self, alt: impl Into<String>) -> Self {
+        Self {
+            alt: Some(alt.into()),
+            ..self
+        }
+    }
+    /// Plays the animation. When this attribute is remove, the animation will pause.
+    pub fn play(self, play: bool) -> Self {
+        Self { play, ..self }
+    }
+    /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
+    /// Markup that already carries slot="play-icon".
+    pub fn play_icon(self, play_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            play_icon: Some(play_icon.into()),
+            ..self
+        }
+    }
+    /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
+    /// Markup that already carries slot="pause-icon".
+    pub fn pause_icon(self, pause_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            pause_icon: Some(pause_icon.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlAnimatedImage; text : id, class, style, slot, role, title; flag : hidden, inert;
+    pairs : aria, data, extra
+);
 impl core::fmt::Display for SlAnimatedImage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-animated-image")?;

@@ -33,6 +33,7 @@ use super::{Event, Part, Property, Slot, write_escaped, write_pairs, write_texts
 /// - `show`: Shows the details.
 /// - `hide`: Hides the details
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlDetails {
     /// Indicates whether or not the details is open. You can toggle this attribute to show and hide the details, or you
     /// can use the `show()` and `hide()` methods and this attribute will reflect the details' open state.
@@ -78,6 +79,63 @@ pub struct SlDetails {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlDetails {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Indicates whether or not the details is open. You can toggle this attribute to show and hide the details, or you
+    /// can use the `show()` and `hide()` methods and this attribute will reflect the details' open state.
+    pub fn open(self, open: bool) -> Self {
+        Self { open, ..self }
+    }
+    /// The summary to show in the header. If you need to display HTML, use the `summary` slot instead.
+    pub fn summary(self, summary: impl Into<String>) -> Self {
+        Self {
+            summary: Some(summary.into()),
+            ..self
+        }
+    }
+    /// Disables the details so it can't be toggled.
+    pub fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+    /// The details' summary. Alternatively, you can use the `summary` attribute.
+    /// Markup that already carries slot="summary".
+    pub fn summary_slot(self, summary_slot: impl Into<maud::Markup>) -> Self {
+        Self {
+            summary_slot: Some(summary_slot.into()),
+            ..self
+        }
+    }
+    /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
+    /// Markup that already carries slot="expand-icon".
+    pub fn expand_icon(self, expand_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            expand_icon: Some(expand_icon.into()),
+            ..self
+        }
+    }
+    /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
+    /// Markup that already carries slot="collapse-icon".
+    pub fn collapse_icon(self, collapse_icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            collapse_icon: Some(collapse_icon.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlDetails; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlDetails {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-details")?;

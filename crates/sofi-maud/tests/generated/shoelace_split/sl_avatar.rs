@@ -72,6 +72,7 @@ impl SlAvatarShape {
 ///
 /// - `handleImageChange`
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlAvatar {
     /// The image source to use for the avatar.
     ///
@@ -119,6 +120,59 @@ pub struct SlAvatar {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlAvatar {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The image source to use for the avatar.
+    pub fn image(self, image: impl Into<String>) -> Self {
+        Self {
+            image: Some(image.into()),
+            ..self
+        }
+    }
+    /// A label to use to describe the avatar to assistive devices.
+    pub fn label(self, label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
+        }
+    }
+    /// Initials to use as a fallback when no image is available (1-2 characters max recommended).
+    pub fn initials(self, initials: impl Into<String>) -> Self {
+        Self {
+            initials: Some(initials.into()),
+            ..self
+        }
+    }
+    /// Indicates how the browser should load the image.
+    pub fn loading(self, loading: impl Into<SlAvatarLoading>) -> Self {
+        Self {
+            loading: Some(loading.into()),
+            ..self
+        }
+    }
+    /// The shape of the avatar.
+    pub fn shape(self, shape: impl Into<SlAvatarShape>) -> Self {
+        Self {
+            shape: Some(shape.into()),
+            ..self
+        }
+    }
+    /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
+    /// Markup that already carries slot="icon".
+    pub fn icon(self, icon: impl Into<maud::Markup>) -> Self {
+        Self {
+            icon: Some(icon.into()),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlAvatar; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
+    aria, data, extra
+);
 impl core::fmt::Display for SlAvatar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-avatar")?;

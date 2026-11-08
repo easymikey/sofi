@@ -25,6 +25,7 @@ use super::{
 /// - `base`: The component's base wrapper.
 /// - `label`: The progress ring label.
 #[derive(Debug, Clone, Default)]
+#[must_use]
 pub struct SlProgressRing {
     /// The current progress as a percentage, 0 to 100.
     ///
@@ -58,6 +59,37 @@ pub struct SlProgressRing {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl SlProgressRing {
+    /// An element with no attribute set; equals `Default`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The current progress as a percentage, 0 to 100.
+    pub fn value(self, value: impl Into<f64>) -> Self {
+        Self {
+            value: Some(value.into()),
+            ..self
+        }
+    }
+    /// A custom label for assistive devices.
+    pub fn label(self, label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
+}
+__sofi_globals!(
+    SlProgressRing; text : id, class, style, slot, role, title; flag : hidden, inert;
+    pairs : aria, data, extra
+);
 impl core::fmt::Display for SlProgressRing {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-progress-ring")?;
