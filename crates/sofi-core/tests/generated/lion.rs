@@ -240,13 +240,13 @@ pub struct LionAccordion {
     /// Default: false.
     pub exclusive: bool,
     /// The invoker element for the accordion
-    /// Markup that already carries slot="invoker".
+    /// Rendered inside `<span slot="invoker" style="display:contents">`.
     pub invoker: Option<Html>,
     /// The content element for the accordion
-    /// Markup that already carries slot="content".
+    /// Rendered inside `<span slot="content" style="display:contents">`.
     pub content: Option<Html>,
     /// The slot for the accordion, used to rearrange invokers and content
-    /// Markup that already carries slot="_accordion".
+    /// Rendered inside `<span slot="_accordion" style="display:contents">`.
     pub accordion: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -295,7 +295,7 @@ impl LionAccordion {
         Self { exclusive, ..self }
     }
     /// The invoker element for the accordion
-    /// Markup that already carries slot="invoker".
+    /// Rendered inside `<span slot="invoker" style="display:contents">`.
     pub fn invoker(self, invoker: impl Into<Html>) -> Self {
         Self {
             invoker: Some(invoker.into()),
@@ -303,7 +303,7 @@ impl LionAccordion {
         }
     }
     /// The content element for the accordion
-    /// Markup that already carries slot="content".
+    /// Rendered inside `<span slot="content" style="display:contents">`.
     pub fn content(self, content: impl Into<Html>) -> Self {
         Self {
             content: Some(content.into()),
@@ -311,7 +311,7 @@ impl LionAccordion {
         }
     }
     /// The slot for the accordion, used to rearrange invokers and content
-    /// Markup that already carries slot="_accordion".
+    /// Rendered inside `<span slot="_accordion" style="display:contents">`.
     pub fn accordion(self, accordion: impl Into<Html>) -> Self {
         Self {
             accordion: Some(accordion.into()),
@@ -361,13 +361,19 @@ impl core::fmt::Display for LionAccordion {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.invoker {
+            f.write_str("<span slot=\"invoker\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.content {
+            f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.accordion {
+            f.write_str("<span slot=\"_accordion\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</lion-accordion>")
     }
@@ -412,6 +418,7 @@ pub struct LionButton {
     pub active: bool,
     /// Default: "button".
     pub r#type: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -446,6 +453,13 @@ impl LionButton {
     pub fn r#type(self, r#type: impl Into<String>) -> Self {
         Self {
             r#type: Some(r#type.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -486,6 +500,10 @@ impl core::fmt::Display for LionButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-button>")
     }
 }
@@ -508,6 +526,7 @@ pub struct LionButtonReset {
     pub active: bool,
     /// Default: "button".
     pub r#type: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -542,6 +561,13 @@ impl LionButtonReset {
     pub fn r#type(self, r#type: impl Into<String>) -> Self {
         Self {
             r#type: Some(r#type.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -582,6 +608,10 @@ impl core::fmt::Display for LionButtonReset {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-button-reset>")
     }
 }
@@ -599,6 +629,7 @@ pub struct LionButtonSubmit {
     pub active: bool,
     /// Default: "button".
     pub r#type: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -633,6 +664,13 @@ impl LionButtonSubmit {
     pub fn r#type(self, r#type: impl Into<String>) -> Self {
         Self {
             r#type: Some(r#type.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -673,6 +711,10 @@ impl core::fmt::Display for LionButtonSubmit {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-button-submit>")
     }
 }
@@ -698,6 +740,7 @@ impl core::fmt::Display for LionButtonSubmit {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct LionCalendar {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -725,6 +768,13 @@ impl LionCalendar {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -755,6 +805,10 @@ impl core::fmt::Display for LionCalendar {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-calendar>")
     }
 }
@@ -817,6 +871,7 @@ impl LionCalendar {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct LionCheckboxGroup {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -844,6 +899,13 @@ impl LionCheckboxGroup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -874,6 +936,10 @@ impl core::fmt::Display for LionCheckboxGroup {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-checkbox-group>")
     }
 }
@@ -920,6 +986,7 @@ pub struct LionCheckboxIndeterminate {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -976,6 +1043,13 @@ impl LionCheckboxIndeterminate {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionCheckboxIndeterminate; text : id, class, style, slot, role, title; flag : hidden,
@@ -1024,6 +1098,10 @@ impl core::fmt::Display for LionCheckboxIndeterminate {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-checkbox-indeterminate>")
     }
 }
@@ -1064,6 +1142,7 @@ pub struct LionCheckbox {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1113,6 +1192,13 @@ impl LionCheckbox {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionCheckbox; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
@@ -1155,6 +1241,10 @@ impl core::fmt::Display for LionCheckbox {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-checkbox>")
     }
 }
@@ -1190,10 +1280,10 @@ pub struct LionCollapsible {
     /// Default: false.
     pub opened: bool,
     /// The invoker element for the collapsible
-    /// Markup that already carries slot="invoker".
+    /// Rendered inside `<span slot="invoker" style="display:contents">`.
     pub invoker: Option<Html>,
     /// The content element for the collapsible
-    /// Markup that already carries slot="content".
+    /// Rendered inside `<span slot="content" style="display:contents">`.
     pub content: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -1227,7 +1317,7 @@ impl LionCollapsible {
         Self { opened, ..self }
     }
     /// The invoker element for the collapsible
-    /// Markup that already carries slot="invoker".
+    /// Rendered inside `<span slot="invoker" style="display:contents">`.
     pub fn invoker(self, invoker: impl Into<Html>) -> Self {
         Self {
             invoker: Some(invoker.into()),
@@ -1235,7 +1325,7 @@ impl LionCollapsible {
         }
     }
     /// The content element for the collapsible
-    /// Markup that already carries slot="content".
+    /// Rendered inside `<span slot="content" style="display:contents">`.
     pub fn content(self, content: impl Into<Html>) -> Self {
         Self {
             content: Some(content.into()),
@@ -1275,10 +1365,14 @@ impl core::fmt::Display for LionCollapsible {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.invoker {
+            f.write_str("<span slot=\"invoker\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.content {
+            f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</lion-collapsible>")
     }
@@ -1404,10 +1498,10 @@ pub struct LionCombobox {
     /// Default: false.
     pub opened: bool,
     /// The listbox element for the combobox, e.g. <lion-options>
-    /// Markup that already carries slot="listbox".
+    /// Rendered inside `<span slot="listbox" style="display:contents">`.
     pub listbox: Option<Html>,
     /// The selection display element for the combobox, e.g. <lion-selection-display>
-    /// Markup that already carries slot="selection-display".
+    /// Rendered inside `<span slot="selection-display" style="display:contents">`.
     pub selection_display: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -1495,7 +1589,7 @@ impl LionCombobox {
         Self { opened, ..self }
     }
     /// The listbox element for the combobox, e.g. <lion-options>
-    /// Markup that already carries slot="listbox".
+    /// Rendered inside `<span slot="listbox" style="display:contents">`.
     pub fn listbox(self, listbox: impl Into<Html>) -> Self {
         Self {
             listbox: Some(listbox.into()),
@@ -1503,7 +1597,7 @@ impl LionCombobox {
         }
     }
     /// The selection display element for the combobox, e.g. <lion-selection-display>
-    /// Markup that already carries slot="selection-display".
+    /// Rendered inside `<span slot="selection-display" style="display:contents">`.
     pub fn selection_display(self, selection_display: impl Into<Html>) -> Self {
         Self {
             selection_display: Some(selection_display.into()),
@@ -1567,10 +1661,14 @@ impl core::fmt::Display for LionCombobox {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.listbox {
+            f.write_str("<span slot=\"listbox\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.selection_display {
+            f.write_str("<span slot=\"selection-display\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</lion-combobox>")
     }
@@ -1665,6 +1763,7 @@ pub struct LionDialog {
     ///
     /// Default: false.
     pub opened: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1701,6 +1800,13 @@ impl LionDialog {
     pub fn opened(self, opened: bool) -> Self {
         Self { opened, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionDialog; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -1736,6 +1842,10 @@ impl core::fmt::Display for LionDialog {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-dialog>")
     }
 }
@@ -1795,13 +1905,13 @@ pub struct LionDrawer {
     /// Setter for position property, available values are 'top', 'left' and 'right'
     pub position: Option<String>,
     /// The invoker element for the drawer
-    /// Markup that already carries slot="invoker".
+    /// Rendered inside `<span slot="invoker" style="display:contents">`.
     pub invoker: Option<Html>,
     /// The content element for the drawer
-    /// Markup that already carries slot="content".
+    /// Rendered inside `<span slot="content" style="display:contents">`.
     pub content: Option<Html>,
     /// The headline element for the drawer
-    /// Markup that already carries slot="headline".
+    /// Rendered inside `<span slot="headline" style="display:contents">`.
     pub headline: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -1845,7 +1955,7 @@ impl LionDrawer {
         }
     }
     /// The invoker element for the drawer
-    /// Markup that already carries slot="invoker".
+    /// Rendered inside `<span slot="invoker" style="display:contents">`.
     pub fn invoker(self, invoker: impl Into<Html>) -> Self {
         Self {
             invoker: Some(invoker.into()),
@@ -1853,7 +1963,7 @@ impl LionDrawer {
         }
     }
     /// The content element for the drawer
-    /// Markup that already carries slot="content".
+    /// Rendered inside `<span slot="content" style="display:contents">`.
     pub fn content(self, content: impl Into<Html>) -> Self {
         Self {
             content: Some(content.into()),
@@ -1861,7 +1971,7 @@ impl LionDrawer {
         }
     }
     /// The headline element for the drawer
-    /// Markup that already carries slot="headline".
+    /// Rendered inside `<span slot="headline" style="display:contents">`.
     pub fn headline(self, headline: impl Into<Html>) -> Self {
         Self {
             headline: Some(headline.into()),
@@ -1909,13 +2019,19 @@ impl core::fmt::Display for LionDrawer {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.invoker {
+            f.write_str("<span slot=\"invoker\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.content {
+            f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.headline {
+            f.write_str("<span slot=\"headline\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</lion-drawer>")
     }
@@ -1954,6 +2070,7 @@ impl LionDrawer {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct LionFieldset {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1981,6 +2098,13 @@ impl LionFieldset {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -2011,6 +2135,10 @@ impl core::fmt::Display for LionFieldset {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-fieldset>")
     }
 }
@@ -2041,6 +2169,7 @@ pub struct ChoiceInputFoo {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2087,6 +2216,13 @@ impl ChoiceInputFoo {
     pub fn placeholder(self, placeholder: impl Into<String>) -> Self {
         Self {
             placeholder: Some(placeholder.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -2132,6 +2268,10 @@ impl core::fmt::Display for ChoiceInputFoo {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</choice-input-foo>")
     }
 }
@@ -2172,6 +2312,7 @@ pub struct ChoiceInputBar {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2218,6 +2359,13 @@ impl ChoiceInputBar {
     pub fn placeholder(self, placeholder: impl Into<String>) -> Self {
         Self {
             placeholder: Some(placeholder.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -2263,6 +2411,10 @@ impl core::fmt::Display for ChoiceInputBar {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</choice-input-bar>")
     }
 }
@@ -2303,6 +2455,7 @@ pub struct ChoiceInput {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2352,6 +2505,13 @@ impl ChoiceInput {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     ChoiceInput; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
@@ -2394,6 +2554,10 @@ impl core::fmt::Display for ChoiceInput {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</choice-input>")
     }
 }
@@ -2410,6 +2574,7 @@ impl ChoiceInput {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct ChoiceInputGroup {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2437,6 +2602,13 @@ impl ChoiceInputGroup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -2467,6 +2639,10 @@ impl core::fmt::Display for ChoiceInputGroup {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</choice-input-group>")
     }
 }
@@ -2490,6 +2666,7 @@ impl core::fmt::Display for ChoiceInputGroup {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct LionField {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2517,6 +2694,13 @@ impl LionField {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -2547,12 +2731,17 @@ impl core::fmt::Display for LionField {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-field>")
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct LionValidationFeedback {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2580,6 +2769,13 @@ impl LionValidationFeedback {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -2610,6 +2806,10 @@ impl core::fmt::Display for LionValidationFeedback {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-validation-feedback>")
     }
 }
@@ -2637,6 +2837,7 @@ impl LionValidationFeedback {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct LionForm {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2664,6 +2865,13 @@ impl LionForm {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -2694,6 +2902,10 @@ impl core::fmt::Display for LionForm {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-form>")
     }
 }
@@ -2711,6 +2923,7 @@ pub struct SbActionLogger {
     pub simple: bool,
     /// Default: 0.
     pub log_counter: Option<f64>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2749,6 +2962,13 @@ impl SbActionLogger {
     pub fn log_counter(self, log_counter: impl Into<f64>) -> Self {
         Self {
             log_counter: Some(log_counter.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -2793,6 +3013,10 @@ impl core::fmt::Display for SbActionLogger {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sb-action-logger>")
     }
 }
@@ -2817,6 +3041,7 @@ pub struct SbLocaleSwitcher {
     /// Manifest type: `array`.
     /// Default: ['en-GB', 'en-US', 'en-AU', 'nl-NL', 'nl-BE'].
     pub show_locales: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2848,6 +3073,13 @@ impl SbLocaleSwitcher {
     pub fn show_locales(self, show_locales: impl Into<String>) -> Self {
         Self {
             show_locales: Some(show_locales.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -2885,6 +3117,10 @@ impl core::fmt::Display for SbLocaleSwitcher {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sb-locale-switcher>")
     }
 }
@@ -2896,6 +3132,7 @@ pub struct LionIcon {
     pub aria_label: Option<String>,
     /// Default: "".
     pub icon_id: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2933,6 +3170,13 @@ impl LionIcon {
     pub fn icon_id(self, icon_id: impl Into<String>) -> Self {
         Self {
             icon_id: Some(icon_id.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -2975,6 +3219,10 @@ impl core::fmt::Display for LionIcon {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-icon>")
     }
 }
@@ -3040,6 +3288,7 @@ pub struct LionInputAmountDropdown {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3128,6 +3377,13 @@ impl LionInputAmountDropdown {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionInputAmountDropdown; text : id, class, style, slot, role, title; flag : hidden,
@@ -3200,6 +3456,10 @@ impl core::fmt::Display for LionInputAmountDropdown {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-input-amount-dropdown>")
     }
 }
@@ -3292,6 +3552,7 @@ pub struct MyInputAmount {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3359,6 +3620,13 @@ impl MyInputAmount {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MyInputAmount; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -3416,6 +3684,10 @@ impl core::fmt::Display for MyInputAmount {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</my-input-amount>")
     }
 }
@@ -3521,6 +3793,7 @@ pub struct LionInputAmount {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3588,6 +3861,13 @@ impl LionInputAmount {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionInputAmount; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -3645,6 +3925,10 @@ impl core::fmt::Display for LionInputAmount {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-input-amount>")
     }
 }
@@ -3704,6 +3988,7 @@ pub struct LionInputDate {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3759,6 +4044,13 @@ impl LionInputDate {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionInputDate; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -3806,6 +4098,10 @@ impl core::fmt::Display for LionInputDate {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-input-date>")
     }
 }
@@ -3832,6 +4128,7 @@ impl LionInputDate {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MyCalendarOverlayFrame {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3859,6 +4156,13 @@ impl MyCalendarOverlayFrame {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -3889,6 +4193,10 @@ impl core::fmt::Display for MyCalendarOverlayFrame {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</my-calendar-overlay-frame>")
     }
 }
@@ -3936,6 +4244,7 @@ pub struct LionInputDatepicker {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4005,6 +4314,13 @@ impl LionInputDatepicker {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionInputDatepicker; text : id, class, style, slot, role, title; flag : hidden,
@@ -4060,6 +4376,10 @@ impl core::fmt::Display for LionInputDatepicker {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-input-datepicker>")
     }
 }
@@ -4135,6 +4455,7 @@ pub struct LionInputEmail {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4184,6 +4505,13 @@ impl LionInputEmail {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionInputEmail; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -4226,6 +4554,10 @@ impl core::fmt::Display for LionInputEmail {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-input-email>")
     }
 }
@@ -4291,10 +4623,10 @@ pub struct LionInputFile {
     /// Default: [].
     pub selected_files_meta_data: Option<String>,
     /// [private] The button to open the file dialog
-    /// Markup that already carries slot="file-select-button".
+    /// Rendered inside `<span slot="file-select-button" style="display:contents">`.
     pub file_select_button: Option<Html>,
     /// [private] The list of selected files
-    /// Markup that already carries slot="selected-file-list".
+    /// Rendered inside `<span slot="selected-file-list" style="display:contents">`.
     pub selected_file_list: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -4371,7 +4703,7 @@ impl LionInputFile {
         }
     }
     /// [private] The button to open the file dialog
-    /// Markup that already carries slot="file-select-button".
+    /// Rendered inside `<span slot="file-select-button" style="display:contents">`.
     pub fn file_select_button(self, file_select_button: impl Into<Html>) -> Self {
         Self {
             file_select_button: Some(file_select_button.into()),
@@ -4379,7 +4711,7 @@ impl LionInputFile {
         }
     }
     /// [private] The list of selected files
-    /// Markup that already carries slot="selected-file-list".
+    /// Rendered inside `<span slot="selected-file-list" style="display:contents">`.
     pub fn selected_file_list(self, selected_file_list: impl Into<Html>) -> Self {
         Self {
             selected_file_list: Some(selected_file_list.into()),
@@ -4453,10 +4785,18 @@ impl core::fmt::Display for LionInputFile {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.file_select_button {
+            f.write_str(
+                "<span slot=\"file-select-button\" style=\"display:contents\">",
+            )?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.selected_file_list {
+            f.write_str(
+                "<span slot=\"selected-file-list\" style=\"display:contents\">",
+            )?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</lion-input-file>")
     }
@@ -4512,6 +4852,7 @@ pub struct LionSelectedFileList {
     pub file_list: Option<String>,
     /// Default: false.
     pub multiple: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4548,6 +4889,13 @@ impl LionSelectedFileList {
     }
     pub fn multiple(self, multiple: bool) -> Self {
         Self { multiple, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -4586,6 +4934,10 @@ impl core::fmt::Display for LionSelectedFileList {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-selected-file-list>")
     }
 }
@@ -4616,6 +4968,7 @@ pub struct LionInputIban {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4665,6 +5018,13 @@ impl LionInputIban {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionInputIban; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -4707,6 +5067,10 @@ impl core::fmt::Display for LionInputIban {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-input-iban>")
     }
 }
@@ -4767,6 +5131,7 @@ pub struct LionInputStepper {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4844,6 +5209,13 @@ impl LionInputStepper {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionInputStepper; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -4917,6 +5289,10 @@ impl core::fmt::Display for LionInputStepper {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-input-stepper>")
     }
 }
@@ -5018,6 +5394,7 @@ pub struct LionInputTelDropdown {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5118,6 +5495,13 @@ impl LionInputTelDropdown {
     pub fn placeholder(self, placeholder: impl Into<String>) -> Self {
         Self {
             placeholder: Some(placeholder.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -5211,6 +5595,10 @@ impl core::fmt::Display for LionInputTelDropdown {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-input-tel-dropdown>")
     }
 }
@@ -5302,6 +5690,7 @@ pub struct LionInputTel {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5405,6 +5794,13 @@ impl LionInputTel {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionInputTel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
@@ -5495,6 +5891,10 @@ impl core::fmt::Display for LionInputTel {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-input-tel>")
     }
 }
@@ -5550,6 +5950,7 @@ pub struct LionInput {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5599,6 +6000,13 @@ impl LionInput {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionInput; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -5641,6 +6049,10 @@ impl core::fmt::Display for LionInput {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-input>")
     }
 }
@@ -5659,6 +6071,7 @@ impl LionInput {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct LionListbox {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5686,6 +6099,13 @@ impl LionListbox {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -5716,6 +6136,10 @@ impl core::fmt::Display for LionListbox {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-listbox>")
     }
 }
@@ -5733,6 +6157,7 @@ impl core::fmt::Display for LionListbox {
 pub struct LionOption {
     /// Default: false.
     pub active: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5763,6 +6188,13 @@ impl LionOption {
     }
     pub fn active(self, active: bool) -> Self {
         Self { active, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -5796,6 +6228,10 @@ impl core::fmt::Display for LionOption {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-option>")
     }
 }
@@ -5815,6 +6251,7 @@ impl LionOption {
 pub struct LionOptions {
     /// Default: 0.
     pub tabindex: Option<f64>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5846,6 +6283,13 @@ impl LionOptions {
     pub fn tabindex(self, tabindex: impl Into<f64>) -> Self {
         Self {
             tabindex: Some(tabindex.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -5883,6 +6327,10 @@ impl core::fmt::Display for LionOptions {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-options>")
     }
 }
@@ -5927,6 +6375,7 @@ pub struct LionMenu {
     ///
     /// Default: false.
     pub bar: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5966,6 +6415,13 @@ impl LionMenu {
     pub fn bar(self, bar: bool) -> Self {
         Self { bar, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionMenu; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -6003,6 +6459,10 @@ impl core::fmt::Display for LionMenu {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-menu>")
     }
 }
@@ -6071,6 +6531,7 @@ impl LionItemType {
 pub struct LionItem {
     /// Default: "".
     pub r#type: Option<LionItemType>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6102,6 +6563,13 @@ impl LionItem {
     pub fn r#type(self, r#type: impl Into<LionItemType>) -> Self {
         Self {
             r#type: Some(r#type.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -6139,6 +6607,10 @@ impl core::fmt::Display for LionItem {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-item>")
     }
 }
@@ -6179,6 +6651,7 @@ impl LionMenuitemType {
 pub struct LionMenuitem {
     /// Default: "".
     pub r#type: Option<LionMenuitemType>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6210,6 +6683,13 @@ impl LionMenuitem {
     pub fn r#type(self, r#type: impl Into<LionMenuitemType>) -> Self {
         Self {
             r#type: Some(r#type.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -6247,6 +6727,10 @@ impl core::fmt::Display for LionMenuitem {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-menuitem>")
     }
 }
@@ -6266,6 +6750,7 @@ pub struct LionPagination {
     pub current: Option<f64>,
     /// Default: 0.
     pub count: Option<f64>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6303,6 +6788,13 @@ impl LionPagination {
     pub fn count(self, count: impl Into<f64>) -> Self {
         Self {
             count: Some(count.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -6345,6 +6837,10 @@ impl core::fmt::Display for LionPagination {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-pagination>")
     }
 }
@@ -6366,6 +6862,7 @@ pub struct LionProgressIndicator {
     pub aria_label: Option<String>,
     /// Default: "".
     pub aria_labelledby: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6424,6 +6921,13 @@ impl LionProgressIndicator {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionProgressIndicator; text : id, class, style, slot, role, title; flag : hidden,
@@ -6478,6 +6982,10 @@ impl core::fmt::Display for LionProgressIndicator {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-progress-indicator>")
     }
 }
@@ -6499,6 +7007,7 @@ impl LionProgressIndicator {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct LionRadioGroup {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6526,6 +7035,13 @@ impl LionRadioGroup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -6556,6 +7072,10 @@ impl core::fmt::Display for LionRadioGroup {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-radio-group>")
     }
 }
@@ -6600,6 +7120,7 @@ pub struct LionRadio {
     pub r#type: Option<String>,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6649,6 +7170,13 @@ impl LionRadio {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionRadio; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -6691,6 +7219,10 @@ impl core::fmt::Display for LionRadio {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-radio>")
     }
 }
@@ -6763,6 +7295,7 @@ pub struct LionFieldWithSelect {
     ///
     /// Default: false.
     pub opened: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6818,6 +7351,13 @@ impl LionFieldWithSelect {
     pub fn opened(self, opened: bool) -> Self {
         Self { opened, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionFieldWithSelect; text : id, class, style, slot, role, title; flag : hidden,
@@ -6861,6 +7401,10 @@ impl core::fmt::Display for LionFieldWithSelect {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-field-with-select>")
     }
 }
@@ -6924,6 +7468,7 @@ pub struct LionSelectInvoker {
     pub active: bool,
     /// Default: "button".
     pub r#type: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6986,6 +7531,13 @@ impl LionSelectInvoker {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionSelectInvoker; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -7039,6 +7591,10 @@ impl core::fmt::Display for LionSelectInvoker {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-select-invoker>")
     }
 }
@@ -7090,6 +7646,7 @@ impl LionSelectInvoker {
 pub struct LionSelect {
     /// Delegates autocomplete to select
     pub autocomplete: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7122,6 +7679,13 @@ impl LionSelect {
     pub fn autocomplete(self, autocomplete: impl Into<String>) -> Self {
         Self {
             autocomplete: Some(autocomplete.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -7159,6 +7723,10 @@ impl core::fmt::Display for LionSelect {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-select>")
     }
 }
@@ -7195,6 +7763,7 @@ pub struct LionSteps {
     ///
     /// Default: 0.
     pub current: Option<f64>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7236,6 +7805,13 @@ impl LionSteps {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionSteps; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -7274,6 +7850,10 @@ impl core::fmt::Display for LionSteps {
         write_pairs(f, " aria-", &self.aria)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-steps>")
     }
 }
@@ -7323,6 +7903,7 @@ pub struct LionStep {
     ///
     /// Default: false.
     pub initial_step: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7373,6 +7954,13 @@ impl LionStep {
     pub fn initial_step(self, initial_step: bool) -> Self {
         Self { initial_step, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionStep; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -7416,6 +8004,10 @@ impl core::fmt::Display for LionStep {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-step>")
     }
 }
@@ -7443,6 +8035,7 @@ impl LionStep {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct LionSwitch {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7470,6 +8063,13 @@ impl LionSwitch {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -7500,6 +8100,10 @@ impl core::fmt::Display for LionSwitch {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-switch>")
     }
 }
@@ -7530,6 +8134,7 @@ pub struct LionSwitchButton {
     pub checked: bool,
     /// Default: false.
     pub readonly: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7563,6 +8168,13 @@ impl LionSwitchButton {
     }
     pub fn readonly(self, readonly: bool) -> Self {
         Self { readonly, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -7599,6 +8211,10 @@ impl core::fmt::Display for LionSwitchButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-switch-button>")
     }
 }
@@ -7630,10 +8246,10 @@ pub struct LionTabs {
     /// Default: 0.
     pub selected_index: Option<f64>,
     /// The tab elements for the tabs
-    /// Markup that already carries slot="tab".
+    /// Rendered inside `<span slot="tab" style="display:contents">`.
     pub tab: Option<Html>,
     /// The panel elements for the tabs
-    /// Markup that already carries slot="panel".
+    /// Rendered inside `<span slot="panel" style="display:contents">`.
     pub panel: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -7671,7 +8287,7 @@ impl LionTabs {
         }
     }
     /// The tab elements for the tabs
-    /// Markup that already carries slot="tab".
+    /// Rendered inside `<span slot="tab" style="display:contents">`.
     pub fn tab(self, tab: impl Into<Html>) -> Self {
         Self {
             tab: Some(tab.into()),
@@ -7679,7 +8295,7 @@ impl LionTabs {
         }
     }
     /// The panel elements for the tabs
-    /// Markup that already carries slot="panel".
+    /// Rendered inside `<span slot="panel" style="display:contents">`.
     pub fn panel(self, panel: impl Into<Html>) -> Self {
         Self {
             panel: Some(panel.into()),
@@ -7721,10 +8337,14 @@ impl core::fmt::Display for LionTabs {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.tab {
+            f.write_str("<span slot=\"tab\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.panel {
+            f.write_str("<span slot=\"panel\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</lion-tabs>")
     }
@@ -7781,6 +8401,7 @@ pub struct LionTextarea {
     pub readonly: bool,
     /// Default: "".
     pub placeholder: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7827,6 +8448,13 @@ impl LionTextarea {
     pub fn placeholder(self, placeholder: impl Into<String>) -> Self {
         Self {
             placeholder: Some(placeholder.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -7877,6 +8505,10 @@ impl core::fmt::Display for LionTextarea {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-textarea>")
     }
 }
@@ -7942,6 +8574,7 @@ pub struct LionTooltip {
     ///
     /// Default: false.
     pub opened: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7986,6 +8619,13 @@ impl LionTooltip {
     pub fn opened(self, opened: bool) -> Self {
         Self { opened, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     LionTooltip; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
@@ -8023,6 +8663,10 @@ impl core::fmt::Display for LionTooltip {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</lion-tooltip>")
     }
 }
@@ -8066,6 +8710,7 @@ impl LionTooltip {
 pub struct TestRouter {
     /// Default: "".
     pub path: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -8097,6 +8742,13 @@ impl TestRouter {
     pub fn path(self, path: impl Into<String>) -> Self {
         Self {
             path: Some(path.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -8134,6 +8786,10 @@ impl core::fmt::Display for TestRouter {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</test-router>")
     }
 }
@@ -9480,148 +10136,392 @@ impl TestRouter {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-/// Each tag of the file, then each tag they render that the file
-/// leaves out, with its module and its dependencies.
-const SCRIPTS: &[(&str, &str, &[&str])] = &[
-    ("lion-accordion", LionAccordion::MODULE, LionAccordion::DEPENDENCIES),
-    ("lion-button", LionButton::MODULE, LionButton::DEPENDENCIES),
-    ("lion-button-reset", LionButtonReset::MODULE, LionButtonReset::DEPENDENCIES),
-    ("lion-button-submit", LionButtonSubmit::MODULE, LionButtonSubmit::DEPENDENCIES),
-    ("lion-calendar", LionCalendar::MODULE, LionCalendar::DEPENDENCIES),
-    ("lion-checkbox-group", LionCheckboxGroup::MODULE, LionCheckboxGroup::DEPENDENCIES),
-    (
-        "lion-checkbox-indeterminate",
-        LionCheckboxIndeterminate::MODULE,
-        LionCheckboxIndeterminate::DEPENDENCIES,
-    ),
-    ("lion-checkbox", LionCheckbox::MODULE, LionCheckbox::DEPENDENCIES),
-    ("lion-collapsible", LionCollapsible::MODULE, LionCollapsible::DEPENDENCIES),
-    ("lion-combobox", LionCombobox::MODULE, LionCombobox::DEPENDENCIES),
-    ("lion-dialog", LionDialog::MODULE, LionDialog::DEPENDENCIES),
-    ("lion-drawer", LionDrawer::MODULE, LionDrawer::DEPENDENCIES),
-    ("lion-fieldset", LionFieldset::MODULE, LionFieldset::DEPENDENCIES),
-    ("choice-input-foo", ChoiceInputFoo::MODULE, ChoiceInputFoo::DEPENDENCIES),
-    ("choice-input-bar", ChoiceInputBar::MODULE, ChoiceInputBar::DEPENDENCIES),
-    ("choice-input", ChoiceInput::MODULE, ChoiceInput::DEPENDENCIES),
-    ("choice-input-group", ChoiceInputGroup::MODULE, ChoiceInputGroup::DEPENDENCIES),
-    ("lion-field", LionField::MODULE, LionField::DEPENDENCIES),
-    (
-        "lion-validation-feedback",
-        LionValidationFeedback::MODULE,
-        LionValidationFeedback::DEPENDENCIES,
-    ),
-    ("lion-form", LionForm::MODULE, LionForm::DEPENDENCIES),
-    ("sb-action-logger", SbActionLogger::MODULE, SbActionLogger::DEPENDENCIES),
-    ("sb-locale-switcher", SbLocaleSwitcher::MODULE, SbLocaleSwitcher::DEPENDENCIES),
-    ("lion-icon", LionIcon::MODULE, LionIcon::DEPENDENCIES),
-    (
-        "lion-input-amount-dropdown",
-        LionInputAmountDropdown::MODULE,
-        LionInputAmountDropdown::DEPENDENCIES,
-    ),
-    ("my-input-amount", MyInputAmount::MODULE, MyInputAmount::DEPENDENCIES),
-    ("lion-input-amount", LionInputAmount::MODULE, LionInputAmount::DEPENDENCIES),
-    ("lion-input-date", LionInputDate::MODULE, LionInputDate::DEPENDENCIES),
-    (
-        "my-calendar-overlay-frame",
-        MyCalendarOverlayFrame::MODULE,
-        MyCalendarOverlayFrame::DEPENDENCIES,
-    ),
-    (
-        "lion-input-datepicker",
-        LionInputDatepicker::MODULE,
-        LionInputDatepicker::DEPENDENCIES,
-    ),
-    ("lion-input-email", LionInputEmail::MODULE, LionInputEmail::DEPENDENCIES),
-    ("lion-input-file", LionInputFile::MODULE, LionInputFile::DEPENDENCIES),
-    (
-        "lion-selected-file-list",
-        LionSelectedFileList::MODULE,
-        LionSelectedFileList::DEPENDENCIES,
-    ),
-    ("lion-input-iban", LionInputIban::MODULE, LionInputIban::DEPENDENCIES),
-    ("lion-input-stepper", LionInputStepper::MODULE, LionInputStepper::DEPENDENCIES),
-    (
-        "lion-input-tel-dropdown",
-        LionInputTelDropdown::MODULE,
-        LionInputTelDropdown::DEPENDENCIES,
-    ),
-    ("lion-input-tel", LionInputTel::MODULE, LionInputTel::DEPENDENCIES),
-    ("lion-input", LionInput::MODULE, LionInput::DEPENDENCIES),
-    ("lion-listbox", LionListbox::MODULE, LionListbox::DEPENDENCIES),
-    ("lion-option", LionOption::MODULE, LionOption::DEPENDENCIES),
-    ("lion-options", LionOptions::MODULE, LionOptions::DEPENDENCIES),
-    ("lion-menu", LionMenu::MODULE, LionMenu::DEPENDENCIES),
-    ("lion-item", LionItem::MODULE, LionItem::DEPENDENCIES),
-    ("lion-menuitem", LionMenuitem::MODULE, LionMenuitem::DEPENDENCIES),
-    ("lion-pagination", LionPagination::MODULE, LionPagination::DEPENDENCIES),
-    (
-        "lion-progress-indicator",
-        LionProgressIndicator::MODULE,
-        LionProgressIndicator::DEPENDENCIES,
-    ),
-    ("lion-radio-group", LionRadioGroup::MODULE, LionRadioGroup::DEPENDENCIES),
-    ("lion-radio", LionRadio::MODULE, LionRadio::DEPENDENCIES),
-    (
-        "lion-field-with-select",
-        LionFieldWithSelect::MODULE,
-        LionFieldWithSelect::DEPENDENCIES,
-    ),
-    ("lion-select-invoker", LionSelectInvoker::MODULE, LionSelectInvoker::DEPENDENCIES),
-    ("lion-select", LionSelect::MODULE, LionSelect::DEPENDENCIES),
-    ("lion-steps", LionSteps::MODULE, LionSteps::DEPENDENCIES),
-    ("lion-step", LionStep::MODULE, LionStep::DEPENDENCIES),
-    ("lion-switch", LionSwitch::MODULE, LionSwitch::DEPENDENCIES),
-    ("lion-switch-button", LionSwitchButton::MODULE, LionSwitchButton::DEPENDENCIES),
-    ("lion-tabs", LionTabs::MODULE, LionTabs::DEPENDENCIES),
-    ("lion-textarea", LionTextarea::MODULE, LionTextarea::DEPENDENCIES),
-    ("lion-tooltip", LionTooltip::MODULE, LionTooltip::DEPENDENCIES),
-    ("test-router", TestRouter::MODULE, TestRouter::DEPENDENCIES),
-];
-/// The modules that define `tags` and the tags they render,
-/// deduplicated, in first-use order; unknown tags are skipped.
-#[must_use]
-pub fn module_imports(tags: &[&str]) -> Vec<&'static str> {
-    let mut modules: Vec<&'static str> = Vec::new();
-    let mut queue: std::collections::VecDeque<&str> = tags.iter().copied().collect();
-    let mut seen: Vec<&str> = Vec::new();
-    while let Some(tag) = queue.pop_front() {
-        if seen.contains(&tag) {
-            continue;
-        }
-        seen.push(tag);
-        if let Some(&(_, module, dependencies)) = SCRIPTS
-            .iter()
-            .find(|(known, ..)| *known == tag)
-        {
-            if !modules.contains(&module) {
-                modules.push(module);
+/// A tag of the file, then each tag they render that the file leaves
+/// out: the tags whose modules [`script_tags`] can load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tag {
+    #[doc = concat!("The `", "lion-accordion", "` element.")]
+    LionAccordion,
+    #[doc = concat!("The `", "lion-button", "` element.")]
+    LionButton,
+    #[doc = concat!("The `", "lion-button-reset", "` element.")]
+    LionButtonReset,
+    #[doc = concat!("The `", "lion-button-submit", "` element.")]
+    LionButtonSubmit,
+    #[doc = concat!("The `", "lion-calendar", "` element.")]
+    LionCalendar,
+    #[doc = concat!("The `", "lion-checkbox-group", "` element.")]
+    LionCheckboxGroup,
+    #[doc = concat!("The `", "lion-checkbox-indeterminate", "` element.")]
+    LionCheckboxIndeterminate,
+    #[doc = concat!("The `", "lion-checkbox", "` element.")]
+    LionCheckbox,
+    #[doc = concat!("The `", "lion-collapsible", "` element.")]
+    LionCollapsible,
+    #[doc = concat!("The `", "lion-combobox", "` element.")]
+    LionCombobox,
+    #[doc = concat!("The `", "lion-dialog", "` element.")]
+    LionDialog,
+    #[doc = concat!("The `", "lion-drawer", "` element.")]
+    LionDrawer,
+    #[doc = concat!("The `", "lion-fieldset", "` element.")]
+    LionFieldset,
+    #[doc = concat!("The `", "choice-input-foo", "` element.")]
+    ChoiceInputFoo,
+    #[doc = concat!("The `", "choice-input-bar", "` element.")]
+    ChoiceInputBar,
+    #[doc = concat!("The `", "choice-input", "` element.")]
+    ChoiceInput,
+    #[doc = concat!("The `", "choice-input-group", "` element.")]
+    ChoiceInputGroup,
+    #[doc = concat!("The `", "lion-field", "` element.")]
+    LionField,
+    #[doc = concat!("The `", "lion-validation-feedback", "` element.")]
+    LionValidationFeedback,
+    #[doc = concat!("The `", "lion-form", "` element.")]
+    LionForm,
+    #[doc = concat!("The `", "sb-action-logger", "` element.")]
+    SbActionLogger,
+    #[doc = concat!("The `", "sb-locale-switcher", "` element.")]
+    SbLocaleSwitcher,
+    #[doc = concat!("The `", "lion-icon", "` element.")]
+    LionIcon,
+    #[doc = concat!("The `", "lion-input-amount-dropdown", "` element.")]
+    LionInputAmountDropdown,
+    #[doc = concat!("The `", "my-input-amount", "` element.")]
+    MyInputAmount,
+    #[doc = concat!("The `", "lion-input-amount", "` element.")]
+    LionInputAmount,
+    #[doc = concat!("The `", "lion-input-date", "` element.")]
+    LionInputDate,
+    #[doc = concat!("The `", "my-calendar-overlay-frame", "` element.")]
+    MyCalendarOverlayFrame,
+    #[doc = concat!("The `", "lion-input-datepicker", "` element.")]
+    LionInputDatepicker,
+    #[doc = concat!("The `", "lion-input-email", "` element.")]
+    LionInputEmail,
+    #[doc = concat!("The `", "lion-input-file", "` element.")]
+    LionInputFile,
+    #[doc = concat!("The `", "lion-selected-file-list", "` element.")]
+    LionSelectedFileList,
+    #[doc = concat!("The `", "lion-input-iban", "` element.")]
+    LionInputIban,
+    #[doc = concat!("The `", "lion-input-stepper", "` element.")]
+    LionInputStepper,
+    #[doc = concat!("The `", "lion-input-tel-dropdown", "` element.")]
+    LionInputTelDropdown,
+    #[doc = concat!("The `", "lion-input-tel", "` element.")]
+    LionInputTel,
+    #[doc = concat!("The `", "lion-input", "` element.")]
+    LionInput,
+    #[doc = concat!("The `", "lion-listbox", "` element.")]
+    LionListbox,
+    #[doc = concat!("The `", "lion-option", "` element.")]
+    LionOption,
+    #[doc = concat!("The `", "lion-options", "` element.")]
+    LionOptions,
+    #[doc = concat!("The `", "lion-menu", "` element.")]
+    LionMenu,
+    #[doc = concat!("The `", "lion-item", "` element.")]
+    LionItem,
+    #[doc = concat!("The `", "lion-menuitem", "` element.")]
+    LionMenuitem,
+    #[doc = concat!("The `", "lion-pagination", "` element.")]
+    LionPagination,
+    #[doc = concat!("The `", "lion-progress-indicator", "` element.")]
+    LionProgressIndicator,
+    #[doc = concat!("The `", "lion-radio-group", "` element.")]
+    LionRadioGroup,
+    #[doc = concat!("The `", "lion-radio", "` element.")]
+    LionRadio,
+    #[doc = concat!("The `", "lion-field-with-select", "` element.")]
+    LionFieldWithSelect,
+    #[doc = concat!("The `", "lion-select-invoker", "` element.")]
+    LionSelectInvoker,
+    #[doc = concat!("The `", "lion-select", "` element.")]
+    LionSelect,
+    #[doc = concat!("The `", "lion-steps", "` element.")]
+    LionSteps,
+    #[doc = concat!("The `", "lion-step", "` element.")]
+    LionStep,
+    #[doc = concat!("The `", "lion-switch", "` element.")]
+    LionSwitch,
+    #[doc = concat!("The `", "lion-switch-button", "` element.")]
+    LionSwitchButton,
+    #[doc = concat!("The `", "lion-tabs", "` element.")]
+    LionTabs,
+    #[doc = concat!("The `", "lion-textarea", "` element.")]
+    LionTextarea,
+    #[doc = concat!("The `", "lion-tooltip", "` element.")]
+    LionTooltip,
+    #[doc = concat!("The `", "test-router", "` element.")]
+    TestRouter,
+}
+impl Tag {
+    /// The tag as a page writes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.row().0
+    }
+    /// The import specifier of the module that defines the tag.
+    const fn module(self) -> &'static str {
+        self.row().1
+    }
+    /// The tags the element renders internally.
+    const fn dependencies(self) -> &'static [Self] {
+        self.row().2
+    }
+    /// The tag, its module and its dependencies.
+    const fn row(self) -> (&'static str, &'static str, &'static [Self]) {
+        match self {
+            Self::LionAccordion => {
+                ("lion-accordion", "exports/define/lion-accordion.js", &[])
             }
-            queue.extend(dependencies);
+            Self::LionButton => ("lion-button", "exports/define/lion-button.js", &[]),
+            Self::LionButtonReset => {
+                ("lion-button-reset", "exports/define/lion-button-reset.js", &[])
+            }
+            Self::LionButtonSubmit => {
+                ("lion-button-submit", "exports/define/lion-button-submit.js", &[])
+            }
+            Self::LionCalendar => {
+                ("lion-calendar", "exports/define/lion-calendar.js", &[])
+            }
+            Self::LionCheckboxGroup => {
+                ("lion-checkbox-group", "exports/define/lion-checkbox-group.js", &[])
+            }
+            Self::LionCheckboxIndeterminate => {
+                (
+                    "lion-checkbox-indeterminate",
+                    "exports/define/lion-checkbox-indeterminate.js",
+                    &[],
+                )
+            }
+            Self::LionCheckbox => {
+                ("lion-checkbox", "exports/define/lion-checkbox.js", &[])
+            }
+            Self::LionCollapsible => {
+                ("lion-collapsible", "exports/define/lion-collapsible.js", &[])
+            }
+            Self::LionCombobox => {
+                ("lion-combobox", "exports/define/lion-combobox.js", &[])
+            }
+            Self::LionDialog => ("lion-dialog", "exports/define/lion-dialog.js", &[]),
+            Self::LionDrawer => ("lion-drawer", "exports/define/lion-drawer.js", &[]),
+            Self::LionFieldset => {
+                ("lion-fieldset", "exports/define/lion-fieldset.js", &[])
+            }
+            Self::ChoiceInputFoo => {
+                (
+                    "choice-input-foo",
+                    "components/form-core/test-suites/choice-group/ChoiceGroupMixin.suite.js",
+                    &[],
+                )
+            }
+            Self::ChoiceInputBar => {
+                (
+                    "choice-input-bar",
+                    "components/form-core/test-suites/choice-group/ChoiceGroupMixin.suite.js",
+                    &[],
+                )
+            }
+            Self::ChoiceInput => {
+                (
+                    "choice-input",
+                    "components/form-core/test-suites/choice-group/ChoiceGroupMixin.suite.js",
+                    &[],
+                )
+            }
+            Self::ChoiceInputGroup => {
+                (
+                    "choice-input-group",
+                    "components/form-core/test-suites/choice-group/ChoiceGroupMixin.suite.js",
+                    &[],
+                )
+            }
+            Self::LionField => ("lion-field", "exports/define/lion-field.js", &[]),
+            Self::LionValidationFeedback => {
+                (
+                    "lion-validation-feedback",
+                    "exports/define/lion-validation-feedback.js",
+                    &[],
+                )
+            }
+            Self::LionForm => ("lion-form", "exports/define/lion-form.js", &[]),
+            Self::SbActionLogger => {
+                ("sb-action-logger", "exports/define-helpers/sb-action-logger.js", &[])
+            }
+            Self::SbLocaleSwitcher => {
+                (
+                    "sb-locale-switcher",
+                    "exports/define-helpers/sb-locale-switcher.js",
+                    &[],
+                )
+            }
+            Self::LionIcon => ("lion-icon", "exports/define/lion-icon.js", &[]),
+            Self::LionInputAmountDropdown => {
+                (
+                    "lion-input-amount-dropdown",
+                    "exports/define/lion-input-amount-dropdown.js",
+                    &[],
+                )
+            }
+            Self::MyInputAmount => {
+                (
+                    "my-input-amount",
+                    "components/input-amount/test-suites/lion-input-amount.suite.js",
+                    &[],
+                )
+            }
+            Self::LionInputAmount => {
+                ("lion-input-amount", "exports/define/lion-input-amount.js", &[])
+            }
+            Self::LionInputDate => {
+                ("lion-input-date", "exports/define/lion-input-date.js", &[])
+            }
+            Self::MyCalendarOverlayFrame => {
+                (
+                    "my-calendar-overlay-frame",
+                    "components/input-datepicker/test-suites/LionInputDatepicker.suite.js",
+                    &[],
+                )
+            }
+            Self::LionInputDatepicker => {
+                ("lion-input-datepicker", "exports/define/lion-input-datepicker.js", &[])
+            }
+            Self::LionInputEmail => {
+                ("lion-input-email", "exports/define/lion-input-email.js", &[])
+            }
+            Self::LionInputFile => {
+                ("lion-input-file", "exports/define/lion-input-file.js", &[])
+            }
+            Self::LionSelectedFileList => {
+                (
+                    "lion-selected-file-list",
+                    "exports/define/lion-selected-file-list.js",
+                    &[],
+                )
+            }
+            Self::LionInputIban => {
+                ("lion-input-iban", "exports/define/lion-input-iban.js", &[])
+            }
+            Self::LionInputStepper => {
+                ("lion-input-stepper", "exports/define/lion-input-stepper.js", &[])
+            }
+            Self::LionInputTelDropdown => {
+                (
+                    "lion-input-tel-dropdown",
+                    "exports/define/lion-input-tel-dropdown.js",
+                    &[],
+                )
+            }
+            Self::LionInputTel => {
+                ("lion-input-tel", "exports/define/lion-input-tel.js", &[])
+            }
+            Self::LionInput => ("lion-input", "exports/define/lion-input.js", &[]),
+            Self::LionListbox => ("lion-listbox", "exports/define/lion-listbox.js", &[]),
+            Self::LionOption => ("lion-option", "exports/define/lion-option.js", &[]),
+            Self::LionOptions => ("lion-options", "exports/define/lion-options.js", &[]),
+            Self::LionMenu => ("lion-menu", "exports/define/lion-menu.js", &[]),
+            Self::LionItem => ("lion-item", "exports/define/lion-item.js", &[]),
+            Self::LionMenuitem => {
+                ("lion-menuitem", "exports/define/lion-menuitem.js", &[])
+            }
+            Self::LionPagination => {
+                ("lion-pagination", "exports/define/lion-pagination.js", &[])
+            }
+            Self::LionProgressIndicator => {
+                (
+                    "lion-progress-indicator",
+                    "exports/define/lion-progress-indicator.js",
+                    &[],
+                )
+            }
+            Self::LionRadioGroup => {
+                ("lion-radio-group", "exports/define/lion-radio-group.js", &[])
+            }
+            Self::LionRadio => ("lion-radio", "exports/define/lion-radio.js", &[]),
+            Self::LionFieldWithSelect => {
+                (
+                    "lion-field-with-select",
+                    "components/select-rich/src/LionSelectRich.js",
+                    &[],
+                )
+            }
+            Self::LionSelectInvoker => {
+                ("lion-select-invoker", "exports/define/lion-select-invoker.js", &[])
+            }
+            Self::LionSelect => ("lion-select", "exports/define/lion-select.js", &[]),
+            Self::LionSteps => ("lion-steps", "exports/define/lion-steps.js", &[]),
+            Self::LionStep => ("lion-step", "exports/define/lion-step.js", &[]),
+            Self::LionSwitch => ("lion-switch", "exports/define/lion-switch.js", &[]),
+            Self::LionSwitchButton => {
+                ("lion-switch-button", "exports/define/lion-switch-button.js", &[])
+            }
+            Self::LionTabs => ("lion-tabs", "exports/define/lion-tabs.js", &[]),
+            Self::LionTextarea => {
+                ("lion-textarea", "exports/define/lion-textarea.js", &[])
+            }
+            Self::LionTooltip => ("lion-tooltip", "exports/define/lion-tooltip.js", &[]),
+            Self::TestRouter => {
+                ("test-router", "components/dialog/test-helpers/test-router.js", &[])
+            }
         }
     }
-    modules
+}
+/// The modules that define `tags` and the tags they render,
+/// deduplicated, in first-use order.
+#[must_use]
+pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
+    fn walk(
+        queue: &[Tag],
+        seen: &[Tag],
+        modules: Vec<&'static str>,
+    ) -> Vec<&'static str> {
+        match queue.split_first() {
+            None => modules,
+            Some((tag, rest)) if seen.contains(tag) => walk(rest, seen, modules),
+            Some((tag, rest)) => {
+                let visited: Vec<Tag> = seen.iter().copied().chain([*tag]).collect();
+                let loaded = if modules.contains(&tag.module()) {
+                    modules
+                } else {
+                    modules.into_iter().chain([tag.module()]).collect()
+                };
+                let pending: Vec<Tag> = rest
+                    .iter()
+                    .chain(tag.dependencies())
+                    .copied()
+                    .collect();
+                walk(&pending, &visited, loaded)
+            }
+        }
+    }
+    walk(tags, &[], Vec::new())
 }
 /// One `<script type="module" src="{base}/{module}">` per module of
 /// [`module_imports`], attribute-escaped.
 #[must_use]
-pub fn script_tags(tags: &[&str], base: &str) -> String {
-    let mut html = String::new();
-    for module in module_imports(tags) {
-        html.push_str("<script type=\"module\" src=\"");
-        for c in base.chars().chain(core::iter::once('/')).chain(module.chars()) {
-            match c {
-                '&' => html.push_str("&amp;"),
-                '"' => html.push_str("&quot;"),
-                '<' => html.push_str("&lt;"),
-                '>' => html.push_str("&gt;"),
-                '\'' => html.push_str("&#39;"),
-                c => html.push(c),
-            }
-        }
-        html.push_str("\"></script>");
-    }
-    html
+pub fn script_tags(tags: &[Tag], base: &str) -> String {
+    module_imports(tags)
+        .into_iter()
+        .flat_map(|module| {
+            let src: String = base
+                .chars()
+                .chain(core::iter::once('/'))
+                .chain(module.chars())
+                .map(|c| match c {
+                    '&' => "&amp;".to_owned(),
+                    '"' => "&quot;".to_owned(),
+                    '<' => "&lt;".to_owned(),
+                    '>' => "&gt;".to_owned(),
+                    '\'' => "&#39;".to_owned(),
+                    c => c.to_string(),
+                })
+                .collect();
+            ["<script type=\"module\" src=\"".to_owned(), src, "\"></script>".to_owned()]
+        })
+        .collect()
 }
 fn write_json_str(out: &mut String, value: &str) {
     out.push('"');

@@ -87,10 +87,10 @@ pub struct SlCarousel {
     pub mouse_dragging: bool,
     pub children: Html,
     /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="next-icon".
+    /// Rendered inside `<span slot="next-icon" style="display:contents">`.
     pub next_icon: Option<Html>,
     /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="previous-icon".
+    /// Rendered inside `<span slot="previous-icon" style="display:contents">`.
     pub previous_icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -179,10 +179,14 @@ impl core::fmt::Display for SlCarousel {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.next_icon {
+            f.write_str("<span slot=\"next-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.previous_icon {
+            f.write_str("<span slot=\"previous-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-carousel>")
     }

@@ -31,13 +31,13 @@ use super::{CssProperty, Part, Slot, write_pairs, write_texts};
 pub struct SlCard {
     pub children: maud::Markup,
     /// An optional header for the card.
-    /// Markup that already carries slot="header".
+    /// Rendered inside `<span slot="header" style="display:contents">`.
     pub header: Option<maud::Markup>,
     /// An optional footer for the card.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub footer: Option<maud::Markup>,
     /// An optional image to render at the start of the card.
-    /// Markup that already carries slot="image".
+    /// Rendered inside `<span slot="image" style="display:contents">`.
     pub image: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -75,7 +75,7 @@ impl SlCard {
         }
     }
     /// An optional header for the card.
-    /// Markup that already carries slot="header".
+    /// Rendered inside `<span slot="header" style="display:contents">`.
     pub fn header(self, header: impl Into<maud::Markup>) -> Self {
         Self {
             header: Some(header.into()),
@@ -83,7 +83,7 @@ impl SlCard {
         }
     }
     /// An optional footer for the card.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub fn footer(self, footer: impl Into<maud::Markup>) -> Self {
         Self {
             footer: Some(footer.into()),
@@ -91,7 +91,7 @@ impl SlCard {
         }
     }
     /// An optional image to render at the start of the card.
-    /// Markup that already carries slot="image".
+    /// Rendered inside `<span slot="image" style="display:contents">`.
     pub fn image(self, image: impl Into<maud::Markup>) -> Self {
         Self {
             image: Some(image.into()),
@@ -132,13 +132,19 @@ impl core::fmt::Display for SlCard {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.header {
+            f.write_str("<span slot=\"header\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.footer {
+            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.image {
+            f.write_str("<span slot=\"image\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-card>")
     }

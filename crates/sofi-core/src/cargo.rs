@@ -43,7 +43,8 @@ fn rerun_lines(staged: &Staged) -> String {
         .concat()
 }
 
-/// `cargo::warning=` for every [`Effect::Warn`].
+/// `cargo::warning=` for every [`Effect::Warn`], and for every
+/// [`Effect::Features`] the table to add to Cargo.toml, a line each.
 fn warning_lines(effects: &[Effect]) -> String {
     effects
         .iter()
@@ -55,10 +56,16 @@ fn warning_lines(effects: &[Effect]) -> String {
                 "cargo::warning={}: {diagnostic}\n",
                 manifest.display()
             )),
-            Effect::Write { .. }
-            | Effect::Remove { .. }
-            | Effect::Keep { .. }
-            | Effect::Features { .. } => None,
+            Effect::Features { dir, table } => Some(
+                format!(
+                    "add to Cargo.toml for the features of {}:\n{table}",
+                    dir.display()
+                )
+                .lines()
+                .map(|line| ["cargo::warning=", line, "\n"].concat())
+                .collect(),
+            ),
+            Effect::Write { .. } | Effect::Remove { .. } | Effect::Keep { .. } => None,
         })
         .collect()
 }
@@ -72,4 +79,27 @@ fn print_all(text: &str) -> Result<(), Error> {
             path: PathBuf::from("<stdout>"),
             source,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::FeatureTable;
+
+    #[test]
+    fn features_print_the_table_to_add() {
+        let effects = [Effect::Features {
+            dir: PathBuf::from("elements"),
+            table: FeatureTable(vec![(
+                "sl-button".to_owned(),
+                vec!["sl-icon".to_owned()],
+            )]),
+        }];
+        assert_eq!(
+            warning_lines(&effects),
+            "cargo::warning=add to Cargo.toml for the features of elements:\n\
+             cargo::warning=[features]\n\
+             cargo::warning=\"sl-button\" = [\"sl-icon\"]\n"
+        );
+    }
 }

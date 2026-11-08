@@ -3,7 +3,7 @@
 
 use std::{io::Write as _, path::PathBuf};
 
-use crate::{Format, Outcome, read};
+use crate::{Format, Outcome, config::RenameRule, read};
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct Lint {
@@ -14,16 +14,10 @@ pub(crate) struct Lint {
     /// `.d.ts` files; default: none.
     #[arg(long)]
     package: Option<PathBuf>,
-    /// Rename tags starting with this prefix (default: every tag) to
-    /// `--tag-prefix-to`, as in `sofi gen`.
-    #[arg(long, default_value = "")]
-    tag_prefix_from: String,
-    /// The prefix that replaces `--tag-prefix-from`.
-    #[arg(long, default_value = "")]
-    tag_prefix_to: String,
-    /// Appended to every renamed tag.
-    #[arg(long, default_value = "")]
-    tag_suffix: String,
+    /// Rename tags: `FROM=TO`, as in `sofi gen`; repeatable, the first rule
+    /// that matches a tag renames it.
+    #[arg(long, value_name = "FROM=TO")]
+    rename: Vec<RenameRule>,
     /// How findings are printed on stdout: `json` is one object per line.
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
@@ -36,19 +30,23 @@ pub(crate) struct Lint {
 /// Prints every finding on stdout; failure when there is one or a file
 /// cannot be read.
 pub(crate) fn lint(args: &Lint, stderr: &mut impl std::io::Write) -> Outcome {
-    let options = sofi_core::Options {
-        tag_prefix_from: &args.tag_prefix_from,
-        tag_prefix_to: &args.tag_prefix_to,
-        tag_suffix: &args.tag_suffix,
-        ..sofi_core::Options::default()
-    };
-    let manifest = match read(&args.manifest) {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            drop(writeln!(stderr, "sofi: {error}"));
+    let elements = args.rename.iter().fold(
+        sofi_core::html::Elements::new(&args.manifest),
+        |elements, rule| elements.rename(&rule.from, &rule.to),
+    );
+    let described = args
+        .package
+        .iter()
+        .fold(elements, sofi_core::Elements::types)
+        .generate();
+    let generated = match described {
+        Ok(generated) => generated,
+        Err(errors) => {
+            drop(writeln!(stderr, "sofi: {errors}"));
             return Outcome::Failed;
         }
     };
+    let linter = sofi_core::Linter::new(&generated);
     let mut stdout = std::io::stdout().lock();
     let mut code = Outcome::Clean;
     for file in &args.files {
@@ -57,15 +55,7 @@ pub(crate) fn lint(args: &Lint, stderr: &mut impl std::io::Write) -> Outcome {
         } else {
             sofi_core::Syntax::Html
         };
-        let findings = read(file).and_then(|source| {
-            sofi_core::lint(
-                &manifest,
-                args.package.as_deref(),
-                &options,
-                &source,
-                syntax,
-            )
-        });
+        let findings = read(file).map(|source| linter.check(&source, syntax));
         let findings = match findings {
             Ok(findings) => findings,
             Err(error) => {

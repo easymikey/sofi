@@ -149,7 +149,7 @@ pub(crate) fn split_with(
         let cfg = features.then(|| quote::quote!(#[cfg(feature = #tag)]));
         let declaration = link.module(&module);
         decls.push(parse_quote!(#cfg #declaration));
-        decls.push(parse_quote!(#cfg pub use #module::{#(#exported),*};));
+        decls.push(parse_quote!(#cfg #[allow(unused_imports, reason = "a crate may use only some of the elements")] pub use #module::{#(#exported),*};));
         let mut imports: Vec<&String> = needed
             .iter()
             .filter(|need| home_of.get(*need).is_some_and(|home| *home != Some(index)))
@@ -213,13 +213,16 @@ pub(crate) fn features(
                 .zip(structs)
                 .filter(|(other, name)| {
                     *name != own
-                        && (element.dependencies.contains(&other.tag)
+                        && (element
+                            .dependencies
+                            .iter()
+                            .any(|d| d.as_str() == other.tag.as_str())
                             || names.contains(&name.to_string()))
                 })
-                .map(|(other, _)| other.tag.clone())
+                .map(|(other, _)| other.tag.to_string())
                 .collect();
             needs.sort();
-            (element.tag.clone(), needs)
+            (element.tag.to_string(), needs)
         })
         .collect())
 }

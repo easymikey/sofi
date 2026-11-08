@@ -1,7 +1,11 @@
 //! [`Elements`]: a description of one generation run, interpreted by
 //! [`Elements::generate`].
 
-use std::{collections::BTreeSet, iter::once, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    iter::once,
+    path::PathBuf,
+};
 
 use crate::{
     Backend,
@@ -146,14 +150,16 @@ impl<B: Backend + Default> Elements<B> {
                 &self.manifest.display().to_string(),
                 &Options {
                     backend: &self.backend,
-                    package_json: inputs.package_json.as_deref(),
                     ..Options::default()
                 },
                 inputs.declarations.as_ref(),
+                inputs.package_json.as_ref(),
                 &self.tags,
                 &self.rename,
             )
-            .map(|generated| generated.watching(inputs.package_json_path)),
+            .map(|generated| {
+                generated.watching(inputs.package_json.map(|package| package.path))
+            }),
             Err(read) => Err(match both(self.tags.parse(), self.rename.parse()) {
                 Ok(_) => Errors::from(read),
                 Err(settings) => settings.combine(Errors::from(read)),
@@ -229,10 +235,26 @@ impl Selection {
         let matches = |globs: &[Glob]| globs.iter().any(|glob| glob.matches(tag));
         (self.only.is_empty() || matches(&self.only)) && !matches(&self.except)
     }
+
+    /// A diagnostic for each `only` and `except` glob that matches none of
+    /// `tags`.
+    pub(crate) fn unused<'tag>(
+        &self,
+        tags: impl Iterator<Item = &'tag str> + Clone,
+    ) -> impl Iterator<Item = Diagnostic> {
+        self.only
+            .iter()
+            .chain(&self.except)
+            .filter(move |glob| !tags.clone().any(|tag| glob.matches(tag)))
+            .map(|glob| Diagnostic::UnusedGlob {
+                glob: glob.text.clone(),
+            })
+    }
 }
 
 /// A tag glob, split at its `*`s.
 struct Glob {
+    text: String,
     parts: Vec<String>,
 }
 
@@ -245,6 +267,7 @@ impl Glob {
             .map_or_else(
                 || {
                     Ok(Self {
+                        text: text.to_owned(),
                         parts: text.split('*').map(str::to_owned).collect(),
                     })
                 },
@@ -418,14 +441,29 @@ impl Rules {
     }
 
     /// `tag` as the generated code names it.
+    #[cfg(test)]
     pub(crate) fn apply(&self, tag: &str) -> String {
         self.renamed(tag).unwrap_or_else(|| tag.to_owned())
     }
 
-    /// The renamed `tag` when it is not a valid custom element name.
-    fn invalid(&self, tag: &str) -> Option<String> {
-        self.renamed(tag)
-            .filter(|renamed| TagName::parse(renamed).is_none())
+    /// `tag` renamed, `tag` itself when no rule matches it;
+    /// [`Error::RenamedTag`] when the result is not a custom element name.
+    pub(crate) fn rename(&self, tag: &TagName) -> Result<TagName, Error> {
+        self.renamed(tag.as_str()).map_or_else(
+            || Ok(tag.clone()),
+            |renamed| {
+                renamed.parse().map_err(|_| Error::RenamedTag {
+                    tag: tag.clone(),
+                    renamed,
+                })
+            },
+        )
+    }
+
+    /// [`Self::rename`], or `tag` itself when the result is no tag name: the
+    /// modules that emit `tag` report that through `invalid_tags`.
+    pub(crate) fn rename_or_keep(&self, tag: &TagName) -> TagName {
+        self.rename(tag).unwrap_or_else(|_| tag.clone())
     }
 
     /// A diagnostic for each rule that is not the first match of any of
@@ -456,10 +494,7 @@ pub(crate) fn rename_elements(
     rules: &Rules,
 ) -> Result<Vec<ir::Element>, Errors> {
     invalid_tags(elements.iter(), Scripts::Included, rules)?;
-    Ok(elements
-        .into_iter()
-        .map(|element| rename_element(element, rules))
-        .collect())
+    rename_all(elements, rules)
 }
 
 /// Every renamed tag among the tags and dependencies of `elements` that is
@@ -469,42 +504,54 @@ pub(crate) fn invalid_tags<'a>(
     scripts: Scripts,
     rules: &Rules,
 ) -> Result<(), Errors> {
-    let invalid: BTreeSet<String> = elements
-        .flat_map(|element| once(&element.tag).chain(dependencies(element, scripts)))
-        .filter_map(|tag| rules.invalid(tag))
+    let invalid: BTreeMap<TagName, Error> = elements
+        .flat_map(|element| {
+            once(element.tag.clone())
+                .chain(dependencies(element, scripts).iter().cloned())
+        })
+        .filter_map(|tag| rules.rename(&tag).err().map(|error| (tag, error)))
         .collect();
-    Errors::from_vec(invalid.into_iter().map(Error::RenamedTag).collect())
-        .map_or(Ok(()), Err)
+    Errors::from_vec(invalid.into_values().collect()).map_or(Ok(()), Err)
 }
 
 /// The dependencies of `element` that the module names: with `scripts`
 /// omitted it names none.
-fn dependencies(element: &ir::Element, scripts: Scripts) -> &[String] {
+fn dependencies(element: &ir::Element, scripts: Scripts) -> &[TagName] {
     match scripts {
         Scripts::Included => &element.dependencies,
         Scripts::Omitted => &[],
     }
 }
 
+/// `elements` renamed, or every error of the ones that fail.
+pub(crate) fn rename_all(
+    elements: impl IntoIterator<Item = ir::Element>,
+    rules: &Rules,
+) -> Result<Vec<ir::Element>, Errors> {
+    all(elements
+        .into_iter()
+        .map(|element| rename_element(element, rules).map_err(Errors::from)))
+}
+
 /// `element` with its tag and dependencies renamed.
-pub(crate) fn rename_element(element: ir::Element, rules: &Rules) -> ir::Element {
-    let tag = rules.apply(&element.tag);
+fn rename_element(element: ir::Element, rules: &Rules) -> Result<ir::Element, Error> {
+    let tag = rules.rename(&element.tag)?;
     let dependencies = element
         .dependencies
         .iter()
-        .map(|dependency| rules.apply(dependency))
+        .map(|dependency| rules.rename_or_keep(dependency))
         .collect();
-    ir::Element {
+    Ok(ir::Element {
         tag,
         dependencies,
         ..element
-    }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Glob, Rename, Rules, Tags};
-    use crate::Diagnostic;
+    use crate::{Diagnostic, TagName};
 
     fn matches(glob: &str, text: &str) -> bool {
         Glob::parse(glob).is_ok_and(|glob| glob.matches(text))
@@ -544,6 +591,18 @@ mod tests {
         assert!(keeps(Tags::default(), "sl-button"));
     }
 
+    /// `tag` through `rules`: `None` when `tag` is no tag, else the result or
+    /// the error text.
+    fn renamed(rules: &Rules, tag: &str) -> Option<Result<String, String>> {
+        let tag = tag.parse::<TagName>().ok()?;
+        Some(
+            rules
+                .rename(&tag)
+                .map(String::from)
+                .map_err(|error| error.to_string()),
+        )
+    }
+
     fn rules(pairs: &[(&str, &str)]) -> Rules {
         pairs
             .iter()
@@ -560,12 +619,15 @@ mod tests {
         let rules = rules(&[("sl-*", "acme-*-v2")]);
         assert_eq!(rules.apply("sl-button"), "acme-button-v2");
         assert_eq!(rules.apply("md-button"), "md-button");
-        assert_eq!(rules.invalid("sl-button"), None);
         assert_eq!(
-            self::rules(&[("sl-*", "*")])
-                .invalid("sl-button")
-                .as_deref(),
-            Some("button")
+            renamed(&rules, "sl-button"),
+            Some(Ok("acme-button-v2".to_owned()))
+        );
+        assert_eq!(
+            renamed(&self::rules(&[("sl-*", "*")]), "sl-button"),
+            Some(Err(
+                "renamed tag <button> is not a valid custom element name".to_owned()
+            ))
         );
         assert_eq!(Rules::default().apply("button"), "button");
     }

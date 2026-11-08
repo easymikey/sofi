@@ -681,7 +681,7 @@ pub struct SlAlert {
     pub countdown: Option<SlAlertCountdown>,
     pub children: Html,
     /// An icon to show in the alert. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="icon".
+    /// Rendered inside `<span slot="icon" style="display:contents">`.
     pub icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -756,7 +756,9 @@ impl core::fmt::Display for SlAlert {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.icon {
+            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-alert>")
     }
@@ -877,10 +879,10 @@ pub struct SlAnimatedImage {
     /// Plays the animation. When this attribute is remove, the animation will pause.
     pub play: bool,
     /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="play-icon".
+    /// Rendered inside `<span slot="play-icon" style="display:contents">`.
     pub play_icon: Option<Html>,
     /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="pause-icon".
+    /// Rendered inside `<span slot="pause-icon" style="display:contents">`.
     pub pause_icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -943,10 +945,14 @@ impl core::fmt::Display for SlAnimatedImage {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.play_icon {
+            f.write_str("<span slot=\"play-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.pause_icon {
+            f.write_str("<span slot=\"pause-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-animated-image>")
     }
@@ -1407,7 +1413,7 @@ pub struct SlAvatar {
     /// Default: "circle".
     pub shape: Option<SlAvatarShape>,
     /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="icon".
+    /// Rendered inside `<span slot="icon" style="display:contents">`.
     pub icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -1482,7 +1488,9 @@ impl core::fmt::Display for SlAvatar {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.icon {
+            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-avatar>")
     }
@@ -1781,7 +1789,7 @@ pub struct SlBreadcrumb {
     pub label: Option<String>,
     pub children: Html,
     /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="separator".
+    /// Rendered inside `<span slot="separator" style="display:contents">`.
     pub separator: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -1840,7 +1848,9 @@ impl core::fmt::Display for SlBreadcrumb {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.separator {
+            f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-breadcrumb>")
     }
@@ -2187,10 +2197,10 @@ pub struct SlButton {
     pub formtarget: Option<SlButtonFormtarget>,
     pub children: Html,
     /// A presentational prefix icon or similar element.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<Html>,
     /// A presentational suffix icon or similar element.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -2337,10 +2347,14 @@ impl core::fmt::Display for SlButton {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-button>")
     }
@@ -2506,13 +2520,13 @@ pub struct SlBreadcrumbItem {
     pub rel: Option<String>,
     pub children: Html,
     /// An optional prefix, usually an icon or icon button.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<Html>,
     /// An optional suffix, usually an icon or icon button.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<Html>,
     /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
-    /// Markup that already carries slot="separator".
+    /// Rendered inside `<span slot="separator" style="display:contents">`.
     pub separator: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -2581,13 +2595,19 @@ impl core::fmt::Display for SlBreadcrumbItem {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.separator {
+            f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-breadcrumb-item>")
     }
@@ -2834,13 +2854,13 @@ impl SlButtonGroupPart {
 pub struct SlCard {
     pub children: Html,
     /// An optional header for the card.
-    /// Markup that already carries slot="header".
+    /// Rendered inside `<span slot="header" style="display:contents">`.
     pub header: Option<Html>,
     /// An optional footer for the card.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub footer: Option<Html>,
     /// An optional image to render at the start of the card.
-    /// Markup that already carries slot="image".
+    /// Rendered inside `<span slot="image" style="display:contents">`.
     pub image: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -2894,13 +2914,19 @@ impl core::fmt::Display for SlCard {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.header {
+            f.write_str("<span slot=\"header\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.footer {
+            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.image {
+            f.write_str("<span slot=\"image\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-card>")
     }
@@ -3228,10 +3254,10 @@ pub struct SlCarousel {
     pub mouse_dragging: bool,
     pub children: Html,
     /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="next-icon".
+    /// Rendered inside `<span slot="next-icon" style="display:contents">`.
     pub next_icon: Option<Html>,
     /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="previous-icon".
+    /// Rendered inside `<span slot="previous-icon" style="display:contents">`.
     pub previous_icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -3320,10 +3346,14 @@ impl core::fmt::Display for SlCarousel {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.next_icon {
+            f.write_str("<span slot=\"next-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.previous_icon {
+            f.write_str("<span slot=\"previous-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-carousel>")
     }
@@ -3817,7 +3847,7 @@ pub struct SlCheckbox {
     pub help_text: Option<String>,
     pub children: Html,
     /// Text that describes how to use the checkbox. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -3910,7 +3940,9 @@ impl core::fmt::Display for SlCheckbox {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-checkbox>")
     }
@@ -4206,7 +4238,7 @@ pub struct SlColorPicker {
     /// Default: false.
     pub required: bool,
     /// The color picker's form label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -4314,7 +4346,9 @@ impl core::fmt::Display for SlColorPicker {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-color-picker>")
     }
@@ -4853,13 +4887,13 @@ pub struct SlCopyButton {
     /// Default: false.
     pub hoist: bool,
     /// The icon to show in the default copy state. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="copy-icon".
+    /// Rendered inside `<span slot="copy-icon" style="display:contents">`.
     pub copy_icon: Option<Html>,
     /// The icon to show when the content is copied. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="success-icon".
+    /// Rendered inside `<span slot="success-icon" style="display:contents">`.
     pub success_icon: Option<Html>,
     /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="error-icon".
+    /// Rendered inside `<span slot="error-icon" style="display:contents">`.
     pub error_icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -4950,13 +4984,19 @@ impl core::fmt::Display for SlCopyButton {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.copy_icon {
+            f.write_str("<span slot=\"copy-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.success_icon {
+            f.write_str("<span slot=\"success-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.error_icon {
+            f.write_str("<span slot=\"error-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-copy-button>")
     }
@@ -5220,13 +5260,13 @@ pub struct SlDetails {
     pub disabled: bool,
     pub children: Html,
     /// The details' summary. Alternatively, you can use the `summary` attribute.
-    /// Markup that already carries slot="summary".
+    /// Rendered inside `<span slot="summary" style="display:contents">`.
     pub summary_slot: Option<Html>,
     /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub expand_icon: Option<Html>,
     /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub collapse_icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -5291,13 +5331,19 @@ impl core::fmt::Display for SlDetails {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.summary_slot {
+            f.write_str("<span slot=\"summary\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.expand_icon {
+            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.collapse_icon {
+            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-details>")
     }
@@ -5469,13 +5515,13 @@ pub struct SlDialog {
     pub no_header: bool,
     pub children: Html,
     /// The dialog's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<Html>,
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-    /// Markup that already carries slot="header-actions".
+    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
     pub header_actions: Option<Html>,
     /// The dialog's footer, usually one or more buttons representing various options.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub footer: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -5540,13 +5586,19 @@ impl core::fmt::Display for SlDialog {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.header_actions {
+            f.write_str("<span slot=\"header-actions\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.footer {
+            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-dialog>")
     }
@@ -5845,6 +5897,7 @@ pub struct SlDivider {
     ///
     /// Default: false.
     pub vertical: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5895,6 +5948,10 @@ impl core::fmt::Display for SlDivider {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-divider>")
     }
 }
@@ -6118,13 +6175,13 @@ pub struct SlDrawer {
     pub no_header: bool,
     pub children: Html,
     /// The drawer's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<Html>,
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-    /// Markup that already carries slot="header-actions".
+    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
     pub header_actions: Option<Html>,
     /// The drawer's footer, usually one or more buttons representing various options.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub footer: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -6197,13 +6254,19 @@ impl core::fmt::Display for SlDrawer {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.header_actions {
+            f.write_str("<span slot=\"header-actions\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.footer {
+            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-drawer>")
     }
@@ -6624,7 +6687,7 @@ pub struct SlDropdown {
     pub sync: Option<SlDropdownSync>,
     pub children: Html,
     /// The dropdown's trigger, usually a `<sl-button>` element.
-    /// Markup that already carries slot="trigger".
+    /// Rendered inside `<span slot="trigger" style="display:contents">`.
     pub trigger: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -6710,7 +6773,9 @@ impl core::fmt::Display for SlDropdown {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.trigger {
+            f.write_str("<span slot=\"trigger\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-dropdown>")
     }
@@ -6859,6 +6924,7 @@ pub struct SlFormatBytes {
     ///
     /// Default: "short".
     pub display: Option<SlFormatBytesDisplay>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6921,6 +6987,10 @@ impl core::fmt::Display for SlFormatBytes {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-format-bytes>")
     }
 }
@@ -7181,6 +7251,7 @@ pub struct SlFormatDate {
     ///
     /// Default: "auto".
     pub hour_format: Option<SlFormatDateHourFormat>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7288,6 +7359,10 @@ impl core::fmt::Display for SlFormatDate {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-format-date>")
     }
 }
@@ -7373,6 +7448,7 @@ pub struct SlFormatNumber {
     pub minimum_significant_digits: Option<f64>,
     /// The maximum number of significant digits to use,. Possible values are 1-21.
     pub maximum_significant_digits: Option<f64>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7468,6 +7544,10 @@ impl core::fmt::Display for SlFormatNumber {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-format-number>")
     }
 }
@@ -7505,6 +7585,7 @@ pub struct SlIcon {
     ///
     /// Default: "default".
     pub library: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7572,6 +7653,10 @@ impl core::fmt::Display for SlIcon {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-icon>")
     }
 }
@@ -7660,6 +7745,7 @@ pub struct SlInclude {
     ///
     /// Default: false.
     pub allow_scripts: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7720,6 +7806,10 @@ impl core::fmt::Display for SlInclude {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-include>")
     }
 }
@@ -7790,6 +7880,7 @@ pub struct SlIconButton {
     ///
     /// Default: false.
     pub disabled: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7875,6 +7966,10 @@ impl core::fmt::Display for SlIconButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-icon-button>")
     }
 }
@@ -7955,13 +8050,13 @@ pub struct SlImageComparer {
     /// Default: 50.
     pub position: Option<f64>,
     /// The before image, an `<img>` or `<svg>` element.
-    /// Markup that already carries slot="before".
+    /// Rendered inside `<span slot="before" style="display:contents">`.
     pub before: Option<Html>,
     /// The after image, an `<img>` or `<svg>` element.
-    /// Markup that already carries slot="after".
+    /// Rendered inside `<span slot="after" style="display:contents">`.
     pub after: Option<Html>,
     /// The icon used inside the handle.
-    /// Markup that already carries slot="handle".
+    /// Rendered inside `<span slot="handle" style="display:contents">`.
     pub handle: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -8016,13 +8111,19 @@ impl core::fmt::Display for SlImageComparer {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.before {
+            f.write_str("<span slot=\"before\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.after {
+            f.write_str("<span slot=\"after\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.handle {
+            f.write_str("<span slot=\"handle\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-image-comparer>")
     }
@@ -8599,25 +8700,25 @@ pub struct SlInput {
     /// keyboard on supportive devices.
     pub inputmode: Option<SlInputInputmode>,
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<Html>,
     /// Used to prepend a presentational icon or similar element to the input.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<Html>,
     /// Used to append a presentational icon or similar element to the input.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<Html>,
     /// An icon to use in lieu of the default clear icon.
-    /// Markup that already carries slot="clear-icon".
+    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
     pub clear_icon: Option<Html>,
     /// An icon to use in lieu of the default show password icon.
-    /// Markup that already carries slot="show-password-icon".
+    /// Rendered inside `<span slot="show-password-icon" style="display:contents">`.
     pub show_password_icon: Option<Html>,
     /// An icon to use in lieu of the default hide password icon.
-    /// Markup that already carries slot="hide-password-icon".
+    /// Rendered inside `<span slot="hide-password-icon" style="display:contents">`.
     pub hide_password_icon: Option<Html>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -8797,25 +8898,43 @@ impl core::fmt::Display for SlInput {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.clear_icon {
+            f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.show_password_icon {
+            f.write_str(
+                "<span slot=\"show-password-icon\" style=\"display:contents\">",
+            )?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.hide_password_icon {
+            f.write_str(
+                "<span slot=\"hide-password-icon\" style=\"display:contents\">",
+            )?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-input>")
     }
@@ -9365,13 +9484,13 @@ pub struct SlMenuItem {
     pub disabled: bool,
     pub children: Html,
     /// Used to prepend an icon or similar element to the menu item.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<Html>,
     /// Used to append an icon or similar element to the menu item.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<Html>,
     /// Used to denote a nested menu.
-    /// Markup that already carries slot="submenu".
+    /// Rendered inside `<span slot="submenu" style="display:contents">`.
     pub submenu: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -9444,13 +9563,19 @@ impl core::fmt::Display for SlMenuItem {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.submenu {
+            f.write_str("<span slot=\"submenu\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-menu-item>")
     }
@@ -9664,10 +9789,10 @@ pub struct SlOption {
     pub disabled: bool,
     pub children: Html,
     /// Used to prepend an icon or similar element to the menu item.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<Html>,
     /// Used to append an icon or similar element to the menu item.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -9729,10 +9854,14 @@ impl core::fmt::Display for SlOption {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-option>")
     }
@@ -10128,7 +10257,7 @@ pub struct SlPopup {
     pub hover_bridge: bool,
     pub children: Html,
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
-    /// Markup that already carries slot="anchor".
+    /// Rendered inside `<span slot="anchor" style="display:contents">`.
     pub anchor_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -10282,7 +10411,9 @@ impl core::fmt::Display for SlPopup {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.anchor_slot {
+            f.write_str("<span slot=\"anchor\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-popup>")
     }
@@ -11432,6 +11563,7 @@ pub struct SlQrCode {
     ///
     /// Default: "H".
     pub error_correction: Option<SlQrCodeErrorCorrection>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -11514,6 +11646,10 @@ impl core::fmt::Display for SlQrCode {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-qr-code>")
     }
 }
@@ -11629,10 +11765,10 @@ pub struct SlRadioButton {
     pub pill: bool,
     pub children: Html,
     /// A presentational prefix icon or similar element.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<Html>,
     /// A presentational suffix icon or similar element.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -11702,10 +11838,14 @@ impl core::fmt::Display for SlRadioButton {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-radio-button>")
     }
@@ -11892,10 +12032,10 @@ pub struct SlRadioGroup {
     pub required: bool,
     pub children: Html,
     /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<Html>,
     /// Text that describes how to use the radio group. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -11982,10 +12122,14 @@ impl core::fmt::Display for SlRadioGroup {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-radio-group>")
     }
@@ -12214,10 +12358,10 @@ pub struct SlRange {
     /// Default: "".
     pub form: Option<String>,
     /// The range's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<Html>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -12317,10 +12461,14 @@ impl core::fmt::Display for SlRange {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-range>")
     }
@@ -12698,6 +12846,7 @@ pub struct SlRating {
     /// well with `<sl-icon>` elements.
     /// Manifest type: `(value: number) => string`.
     pub get_symbol: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -12776,6 +12925,10 @@ impl core::fmt::Display for SlRating {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-rating>")
     }
 }
@@ -13035,6 +13188,7 @@ pub struct SlRelativeTime {
     ///
     /// Default: false.
     pub sync: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -13100,6 +13254,10 @@ impl core::fmt::Display for SlRelativeTime {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-relative-time>")
     }
 }
@@ -13234,6 +13392,7 @@ pub struct SlSkeleton {
     ///
     /// Default: "none".
     pub effect: Option<SlSkeletonEffect>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -13286,6 +13445,10 @@ impl core::fmt::Display for SlSkeleton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-skeleton>")
     }
 }
@@ -13633,22 +13796,22 @@ pub struct SlSelect {
     pub get_tag: Option<String>,
     pub children: Html,
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<Html>,
     /// Used to prepend a presentational icon or similar element to the combobox.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<Html>,
     /// Used to append a presentational icon or similar element to the combobox.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<Html>,
     /// An icon to use in lieu of the default clear icon.
-    /// Markup that already carries slot="clear-icon".
+    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
     pub clear_icon: Option<Html>,
     /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub expand_icon: Option<Html>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -13778,22 +13941,34 @@ impl core::fmt::Display for SlSelect {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.clear_icon {
+            f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.expand_icon {
+            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-select>")
     }
@@ -14031,6 +14206,7 @@ impl SlSelectPart {
 /// - `base`: The component's base wrapper.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlSpinner {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -14078,6 +14254,10 @@ impl core::fmt::Display for SlSpinner {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</sl-spinner>")
     }
 }
@@ -14361,7 +14541,7 @@ pub struct SlSwitch {
     pub help_text: Option<String>,
     pub children: Html,
     /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -14451,7 +14631,9 @@ impl core::fmt::Display for SlSwitch {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-switch>")
     }
@@ -14751,13 +14933,13 @@ pub struct SlSplitPanel {
     /// Default: 12.
     pub snap_threshold: Option<f64>,
     /// Content to place in the start panel.
-    /// Markup that already carries slot="start".
+    /// Rendered inside `<span slot="start" style="display:contents">`.
     pub start: Option<Html>,
     /// Content to place in the end panel.
-    /// Markup that already carries slot="end".
+    /// Rendered inside `<span slot="end" style="display:contents">`.
     pub end: Option<Html>,
     /// The divider. Useful for slotting in a custom icon that renders as a handle.
-    /// Markup that already carries slot="divider".
+    /// Rendered inside `<span slot="divider" style="display:contents">`.
     pub divider: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -14838,13 +15020,19 @@ impl core::fmt::Display for SlSplitPanel {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.start {
+            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.end {
+            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.divider {
+            f.write_str("<span slot=\"divider\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-split-panel>")
     }
@@ -15182,7 +15370,7 @@ pub struct SlTabGroup {
     pub fixed_scroll_controls: bool,
     pub children: Html,
     /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
-    /// Markup that already carries slot="nav".
+    /// Rendered inside `<span slot="nav" style="display:contents">`.
     pub nav: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -15252,7 +15440,9 @@ impl core::fmt::Display for SlTabGroup {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.nav {
+            f.write_str("<span slot=\"nav\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-tab-group>")
     }
@@ -16112,10 +16302,10 @@ pub struct SlTextarea {
     /// keyboard on supportive devices.
     pub inputmode: Option<SlTextareaInputmode>,
     /// The textarea's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<Html>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -16265,10 +16455,14 @@ impl core::fmt::Display for SlTextarea {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-textarea>")
     }
@@ -16707,7 +16901,7 @@ pub struct SlTooltip {
     pub hoist: bool,
     pub children: Html,
     /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
-    /// Markup that already carries slot="content".
+    /// Rendered inside `<span slot="content" style="display:contents">`.
     pub content_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -16795,7 +16989,9 @@ impl core::fmt::Display for SlTooltip {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.content_slot {
+            f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-tooltip>")
     }
@@ -17061,10 +17257,10 @@ pub struct SlTree {
     pub selection: Option<SlTreeSelection>,
     pub children: Html,
     /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub expand_icon: Option<Html>,
     /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub collapse_icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -17123,10 +17319,14 @@ impl core::fmt::Display for SlTree {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.expand_icon {
+            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.collapse_icon {
+            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-tree>")
     }
@@ -17452,10 +17652,10 @@ pub struct SlTreeItem {
     pub lazy: bool,
     pub children: Html,
     /// The icon to show when the tree item is expanded.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub expand_icon: Option<Html>,
     /// The icon to show when the tree item is collapsed.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub collapse_icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -17521,10 +17721,14 @@ impl core::fmt::Display for SlTreeItem {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.expand_icon {
+            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.collapse_icon {
+            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-tree-item>")
     }
@@ -20167,10 +20371,11 @@ pub mod components {
         }
     }
     #[component]
-    pub fn SlDivider(vertical: Option<bool>) -> Element {
+    pub fn SlDivider(vertical: Option<bool>, children: Element) -> Element {
         rsx! {
             sl-divider {
                 "vertical": vertical.filter(|on| *on).map(|_| ""),
+                {children}
             }
         }
     }
@@ -20324,12 +20529,14 @@ pub mod components {
         value: Option<f64>,
         unit: Option<SlFormatBytesUnit>,
         display: Option<SlFormatBytesDisplay>,
+        children: Element,
     ) -> Element {
         rsx! {
             sl-format-bytes {
                 "value": value.map(js_number),
                 "unit": unit.as_ref().map(|value| value.as_str().to_owned()),
                 "display": display.as_ref().map(|value| value.as_str().to_owned()),
+                {children}
             }
         }
     }
@@ -20347,6 +20554,7 @@ pub mod components {
         time_zone_name: Option<SlFormatDateTimeZoneName>,
         time_zone: Option<String>,
         hour_format: Option<SlFormatDateHourFormat>,
+        children: Element,
     ) -> Element {
         rsx! {
             sl-format-date {
@@ -20362,6 +20570,7 @@ pub mod components {
                 "time-zone-name": time_zone_name.as_ref().map(|value| value.as_str().to_owned()),
                 "time-zone": time_zone,
                 "hour-format": hour_format.as_ref().map(|value| value.as_str().to_owned()),
+                {children}
             }
         }
     }
@@ -20377,6 +20586,7 @@ pub mod components {
         maximum_fraction_digits: Option<f64>,
         minimum_significant_digits: Option<f64>,
         maximum_significant_digits: Option<f64>,
+        children: Element,
     ) -> Element {
         rsx! {
             sl-format-number {
@@ -20390,6 +20600,7 @@ pub mod components {
                 "maximum-fraction-digits": maximum_fraction_digits.map(js_number),
                 "minimum-significant-digits": minimum_significant_digits.map(js_number),
                 "maximum-significant-digits": maximum_significant_digits.map(js_number),
+                {children}
             }
         }
     }
@@ -20403,6 +20614,7 @@ pub mod components {
         on_sl_load: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-error`.
         on_sl_error: Option<EventHandler<web_sys::CustomEvent>>,
+        children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         rsx! {
@@ -20417,6 +20629,7 @@ pub mod components {
                 "src": src,
                 "label": label,
                 "library": library,
+                {children}
             }
         }
     }
@@ -20429,6 +20642,7 @@ pub mod components {
         on_sl_load: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-error`.
         on_sl_error: Option<EventHandler<web_sys::CustomEvent>>,
+        children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         rsx! {
@@ -20442,6 +20656,7 @@ pub mod components {
                 "src": src,
                 "mode": mode.as_ref().map(|value| value.as_str().to_owned()),
                 "allow-scripts": allow_scripts.filter(|on| *on).map(|_| ""),
+                {children}
             }
         }
     }
@@ -20461,6 +20676,7 @@ pub mod components {
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-focus`.
         on_sl_focus: Option<EventHandler<web_sys::CustomEvent>>,
+        children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
@@ -20491,6 +20707,7 @@ pub mod components {
                 "download": download,
                 "label": label,
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
+                {children}
             }
         }
     }
@@ -20979,6 +21196,7 @@ pub mod components {
         error_correction: Option<SlQrCodeErrorCorrection>,
         /// Sets the JS property `canvas`.
         canvas: Option<wasm_bindgen::JsValue>,
+        children: Element,
     ) -> Element {
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
@@ -21005,6 +21223,7 @@ pub mod components {
                 "background": background,
                 "radius": radius.map(js_number),
                 "error-correction": error_correction.as_ref().map(|value| value.as_str().to_owned()),
+                {children}
             }
         }
     }
@@ -21206,6 +21425,7 @@ pub mod components {
         on_sl_change: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-hover`.
         on_sl_hover: Option<EventHandler<web_sys::CustomEvent>>,
+        children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
@@ -21235,6 +21455,7 @@ pub mod components {
                 "readonly": readonly.filter(|on| *on).map(|_| ""),
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
                 "getSymbol": get_symbol,
+                {children}
             }
         }
     }
@@ -21244,6 +21465,7 @@ pub mod components {
         format: Option<SlRelativeTimeFormat>,
         numeric: Option<SlRelativeTimeNumeric>,
         sync: Option<bool>,
+        children: Element,
     ) -> Element {
         rsx! {
             sl-relative-time {
@@ -21251,6 +21473,7 @@ pub mod components {
                 "format": format.as_ref().map(|value| value.as_str().to_owned()),
                 "numeric": numeric.as_ref().map(|value| value.as_str().to_owned()),
                 "sync": sync.filter(|on| *on).map(|_| ""),
+                {children}
             }
         }
     }
@@ -21275,10 +21498,11 @@ pub mod components {
         }
     }
     #[component]
-    pub fn SlSkeleton(effect: Option<SlSkeletonEffect>) -> Element {
+    pub fn SlSkeleton(effect: Option<SlSkeletonEffect>, children: Element) -> Element {
         rsx! {
             sl-skeleton {
                 "effect": effect.as_ref().map(|value| value.as_str().to_owned()),
+                {children}
             }
         }
     }
@@ -21414,9 +21638,10 @@ pub mod components {
         }
     }
     #[component]
-    pub fn SlSpinner() -> Element {
+    pub fn SlSpinner(children: Element) -> Element {
         rsx! {
             sl-spinner {
+                {children}
             }
         }
     }

@@ -25,7 +25,7 @@ pub struct SlBreadcrumb {
     pub label: Option<String>,
     pub children: Html,
     /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="separator".
+    /// Rendered inside `<span slot="separator" style="display:contents">`.
     pub separator: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -84,7 +84,9 @@ impl core::fmt::Display for SlBreadcrumb {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.separator {
+            f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-breadcrumb>")
     }

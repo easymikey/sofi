@@ -85,7 +85,7 @@ pub struct SlSwitch {
     pub help_text: Option<String>,
     pub children: Html,
     /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -175,7 +175,9 @@ impl core::fmt::Display for SlSwitch {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-switch>")
     }

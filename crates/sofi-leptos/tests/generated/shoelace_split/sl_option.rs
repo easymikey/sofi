@@ -42,10 +42,10 @@ pub struct SlOption {
     pub disabled: bool,
     pub children: Html,
     /// Used to prepend an icon or similar element to the menu item.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<Html>,
     /// Used to append an icon or similar element to the menu item.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -107,10 +107,14 @@ impl core::fmt::Display for SlOption {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-option>")
     }

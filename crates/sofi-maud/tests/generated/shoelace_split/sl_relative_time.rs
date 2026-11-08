@@ -48,7 +48,7 @@ impl SlRelativeTimeNumeric {
 }
 /// Outputs a localized time phrase relative to the current date and time.
 ///
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlRelativeTime {
     /// The date from which to calculate time from. If not set, the current date and time will be used. When passing a
@@ -71,6 +71,7 @@ pub struct SlRelativeTime {
     ///
     /// Default: false.
     pub sync: bool,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -127,6 +128,13 @@ impl SlRelativeTime {
     pub fn sync(self, sync: bool) -> Self {
         Self { sync, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     SlRelativeTime; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -174,6 +182,10 @@ impl core::fmt::Display for SlRelativeTime {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-relative-time>")
     }
 }

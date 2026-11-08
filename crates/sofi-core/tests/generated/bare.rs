@@ -17,10 +17,66 @@ macro_rules! __sofi_globals {
         .into()))).collect(), ..self } })* }
     };
 }
+/// Element or slot content: `Text` is escaped on output, `Raw` is
+/// written as is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Html {
+    Text(String),
+    Raw(String),
+}
+impl Default for Html {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
+impl From<&str> for Html {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_owned())
+    }
+}
+impl From<String> for Html {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+impl core::fmt::Display for Html {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Text(text) => write_escaped(f, text),
+            Self::Raw(html) => f.write_str(html),
+        }
+    }
+}
+/// Marks the element structs of this file; they convert into raw
+/// content, already escaped by their own `Display`.
+pub trait Renders: core::fmt::Display {}
+impl Renders for XDivider {}
+impl<T: Renders> From<T> for Html {
+    fn from(element: T) -> Self {
+        Self::Raw(element.to_string())
+    }
+}
+/// Concatenates the parts in order, text escaped and elements raw;
+/// no parts is the default.
+impl<T: Into<Html>> FromIterator<T> for Html {
+    fn from_iter<I: IntoIterator<Item = T>>(parts: I) -> Self {
+        parts
+            .into_iter()
+            .map(Into::<Self>::into)
+            .reduce(|head, part| Self::Raw(format!("{head}{part}")))
+            .unwrap_or_default()
+    }
+}
+impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
+    fn from(parts: [T; N]) -> Self {
+        parts.into_iter().collect()
+    }
+}
 /// A divider.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct XDivider {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -48,6 +104,13 @@ impl XDivider {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -78,6 +141,10 @@ impl core::fmt::Display for XDivider {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</x-divider>")
     }
 }
@@ -88,55 +155,87 @@ impl XDivider {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-/// Each tag of the file, then each tag they render that the file
-/// leaves out, with its module and its dependencies.
-const SCRIPTS: &[(&str, &str, &[&str])] = &[
-    ("x-divider", XDivider::MODULE, XDivider::DEPENDENCIES),
-];
-/// The modules that define `tags` and the tags they render,
-/// deduplicated, in first-use order; unknown tags are skipped.
-#[must_use]
-pub fn module_imports(tags: &[&str]) -> Vec<&'static str> {
-    let mut modules: Vec<&'static str> = Vec::new();
-    let mut queue: std::collections::VecDeque<&str> = tags.iter().copied().collect();
-    let mut seen: Vec<&str> = Vec::new();
-    while let Some(tag) = queue.pop_front() {
-        if seen.contains(&tag) {
-            continue;
-        }
-        seen.push(tag);
-        if let Some(&(_, module, dependencies)) = SCRIPTS
-            .iter()
-            .find(|(known, ..)| *known == tag)
-        {
-            if !modules.contains(&module) {
-                modules.push(module);
-            }
-            queue.extend(dependencies);
+/// A tag of the file, then each tag they render that the file leaves
+/// out: the tags whose modules [`script_tags`] can load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tag {
+    #[doc = concat!("The `", "x-divider", "` element.")]
+    XDivider,
+}
+impl Tag {
+    /// The tag as a page writes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.row().0
+    }
+    /// The import specifier of the module that defines the tag.
+    const fn module(self) -> &'static str {
+        self.row().1
+    }
+    /// The tags the element renders internally.
+    const fn dependencies(self) -> &'static [Self] {
+        self.row().2
+    }
+    /// The tag, its module and its dependencies.
+    const fn row(self) -> (&'static str, &'static str, &'static [Self]) {
+        match self {
+            Self::XDivider => ("x-divider", "src/divider.ts", &[]),
         }
     }
-    modules
+}
+/// The modules that define `tags` and the tags they render,
+/// deduplicated, in first-use order.
+#[must_use]
+pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
+    fn walk(
+        queue: &[Tag],
+        seen: &[Tag],
+        modules: Vec<&'static str>,
+    ) -> Vec<&'static str> {
+        match queue.split_first() {
+            None => modules,
+            Some((tag, rest)) if seen.contains(tag) => walk(rest, seen, modules),
+            Some((tag, rest)) => {
+                let visited: Vec<Tag> = seen.iter().copied().chain([*tag]).collect();
+                let loaded = if modules.contains(&tag.module()) {
+                    modules
+                } else {
+                    modules.into_iter().chain([tag.module()]).collect()
+                };
+                let pending: Vec<Tag> = rest
+                    .iter()
+                    .chain(tag.dependencies())
+                    .copied()
+                    .collect();
+                walk(&pending, &visited, loaded)
+            }
+        }
+    }
+    walk(tags, &[], Vec::new())
 }
 /// One `<script type="module" src="{base}/{module}">` per module of
 /// [`module_imports`], attribute-escaped.
 #[must_use]
-pub fn script_tags(tags: &[&str], base: &str) -> String {
-    let mut html = String::new();
-    for module in module_imports(tags) {
-        html.push_str("<script type=\"module\" src=\"");
-        for c in base.chars().chain(core::iter::once('/')).chain(module.chars()) {
-            match c {
-                '&' => html.push_str("&amp;"),
-                '"' => html.push_str("&quot;"),
-                '<' => html.push_str("&lt;"),
-                '>' => html.push_str("&gt;"),
-                '\'' => html.push_str("&#39;"),
-                c => html.push(c),
-            }
-        }
-        html.push_str("\"></script>");
-    }
-    html
+pub fn script_tags(tags: &[Tag], base: &str) -> String {
+    module_imports(tags)
+        .into_iter()
+        .flat_map(|module| {
+            let src: String = base
+                .chars()
+                .chain(core::iter::once('/'))
+                .chain(module.chars())
+                .map(|c| match c {
+                    '&' => "&amp;".to_owned(),
+                    '"' => "&quot;".to_owned(),
+                    '<' => "&lt;".to_owned(),
+                    '>' => "&gt;".to_owned(),
+                    '\'' => "&#39;".to_owned(),
+                    c => c.to_string(),
+                })
+                .collect();
+            ["<script type=\"module\" src=\"".to_owned(), src, "\"></script>".to_owned()]
+        })
+        .collect()
 }
 /// Writes ` name="value"` for each set value, the value escaped.
 fn write_texts(

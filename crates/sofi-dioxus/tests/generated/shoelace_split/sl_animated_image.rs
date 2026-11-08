@@ -41,10 +41,10 @@ pub struct SlAnimatedImage {
     /// Plays the animation. When this attribute is remove, the animation will pause.
     pub play: bool,
     /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="play-icon".
+    /// Rendered inside `<span slot="play-icon" style="display:contents">`.
     pub play_icon: Option<Html>,
     /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="pause-icon".
+    /// Rendered inside `<span slot="pause-icon" style="display:contents">`.
     pub pause_icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -107,10 +107,14 @@ impl core::fmt::Display for SlAnimatedImage {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.play_icon {
+            f.write_str("<span slot=\"play-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.pause_icon {
+            f.write_str("<span slot=\"pause-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-animated-image>")
     }

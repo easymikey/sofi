@@ -108,7 +108,7 @@ pub struct SlAlert {
     pub countdown: Option<SlAlertCountdown>,
     pub children: maud::Markup,
     /// An icon to show in the alert. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="icon".
+    /// Rendered inside `<span slot="icon" style="display:contents">`.
     pub icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -179,7 +179,7 @@ impl SlAlert {
         }
     }
     /// An icon to show in the alert. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="icon".
+    /// Rendered inside `<span slot="icon" style="display:contents">`.
     pub fn icon(self, icon: impl Into<maud::Markup>) -> Self {
         Self {
             icon: Some(icon.into()),
@@ -241,7 +241,9 @@ impl core::fmt::Display for SlAlert {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.icon {
+            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-alert>")
     }

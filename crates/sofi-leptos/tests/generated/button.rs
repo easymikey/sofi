@@ -187,7 +187,7 @@ pub struct SlButton {
     pub step: Option<SlButtonStep>,
     pub children: Html,
     /// Icon before the label.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -289,7 +289,9 @@ impl core::fmt::Display for SlButton {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-button>")
     }

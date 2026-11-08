@@ -143,7 +143,7 @@ pub struct SlPopup {
     pub hover_bridge: bool,
     pub children: Html,
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
-    /// Markup that already carries slot="anchor".
+    /// Rendered inside `<span slot="anchor" style="display:contents">`.
     pub anchor_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -297,7 +297,9 @@ impl core::fmt::Display for SlPopup {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.anchor_slot {
+            f.write_str("<span slot=\"anchor\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-popup>")
     }

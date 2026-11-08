@@ -107,7 +107,7 @@ pub struct SlSwitch {
     pub help_text: Option<String>,
     pub children: maud::Markup,
     /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -198,7 +198,7 @@ impl SlSwitch {
         }
     }
     /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
         Self {
             help_text_slot: Some(help_text_slot.into()),
@@ -277,7 +277,9 @@ impl core::fmt::Display for SlSwitch {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-switch>")
     }

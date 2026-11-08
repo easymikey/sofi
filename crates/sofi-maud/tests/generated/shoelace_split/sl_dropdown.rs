@@ -145,7 +145,7 @@ pub struct SlDropdown {
     pub sync: Option<SlDropdownSync>,
     pub children: maud::Markup,
     /// The dropdown's trigger, usually a `<sl-button>` element.
-    /// Markup that already carries slot="trigger".
+    /// Rendered inside `<span slot="trigger" style="display:contents">`.
     pub trigger: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -234,7 +234,7 @@ impl SlDropdown {
         }
     }
     /// The dropdown's trigger, usually a `<sl-button>` element.
-    /// Markup that already carries slot="trigger".
+    /// Rendered inside `<span slot="trigger" style="display:contents">`.
     pub fn trigger(self, trigger: impl Into<maud::Markup>) -> Self {
         Self {
             trigger: Some(trigger.into()),
@@ -307,7 +307,9 @@ impl core::fmt::Display for SlDropdown {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.trigger {
+            f.write_str("<span slot=\"trigger\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-dropdown>")
     }

@@ -19,203 +19,261 @@ macro_rules! __sofi_globals {
     };
 }
 pub mod sl_alert;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_alert::{SlAlertVariant, SlAlertCountdown, SlAlert, SlAlertPart, SlAlertEvent};
 pub mod sl_animated_image;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_animated_image::{
     SlAnimatedImage, SlAnimatedImagePart, SlAnimatedImageCssVar, SlAnimatedImageStyle,
     SlAnimatedImageEvent,
 };
 pub mod sl_animation;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_animation::{SlAnimation, SlAnimationEvent};
 pub mod sl_avatar;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_avatar::{
     SlAvatarLoading, SlAvatarShape, SlAvatar, SlAvatarPart, SlAvatarCssVar,
     SlAvatarStyle, SlAvatarEvent,
 };
 pub mod sl_badge;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_badge::{SlBadgeVariant, SlBadge, SlBadgePart};
 pub mod sl_breadcrumb;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_breadcrumb::{SlBreadcrumb, SlBreadcrumbPart};
 pub mod sl_button;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_button::{
     SlButtonVariant, SlButtonSize, SlButtonType, SlButtonTarget, SlButtonFormenctype,
     SlButtonFormmethod, SlButtonFormtarget, SlButton, SlButtonPart, SlButtonEvent,
 };
 pub mod sl_breadcrumb_item;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_breadcrumb_item::{
     SlBreadcrumbItemTarget, SlBreadcrumbItem, SlBreadcrumbItemPart,
 };
 pub mod sl_button_group;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_button_group::{SlButtonGroup, SlButtonGroupPart};
 pub mod sl_card;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_card::{SlCard, SlCardPart, SlCardCssVar, SlCardStyle};
 pub mod sl_carousel;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_carousel::{
     SlCarouselOrientation, SlCarousel, SlCarouselPart, SlCarouselCssVar, SlCarouselStyle,
     SlCarouselEvent,
 };
 pub mod sl_carousel_item;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_carousel_item::{SlCarouselItem, SlCarouselItemCssVar, SlCarouselItemStyle};
 pub mod sl_checkbox;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_checkbox::{SlCheckboxSize, SlCheckbox, SlCheckboxPart, SlCheckboxEvent};
 pub mod sl_color_picker;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_color_picker::{
     SlColorPickerSwatches, SlColorPickerFormat, SlColorPickerSize, SlColorPicker,
     SlColorPickerPart, SlColorPickerCssVar, SlColorPickerStyle, SlColorPickerEvent,
 };
 pub mod sl_copy_button;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_copy_button::{
     SlCopyButtonTooltipPlacement, SlCopyButton, SlCopyButtonPart, SlCopyButtonCssVar,
     SlCopyButtonStyle, SlCopyButtonEvent,
 };
 pub mod sl_details;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_details::{SlDetails, SlDetailsPart, SlDetailsEvent};
 pub mod sl_dialog;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_dialog::{
     SlDialogSlRequestCloseDetailSource, SlDialogSlRequestCloseDetail, SlDialog,
     SlDialogPart, SlDialogCssVar, SlDialogStyle, SlDialogEvent,
 };
 pub mod sl_divider;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_divider::{SlDivider, SlDividerCssVar, SlDividerStyle};
 pub mod sl_drawer;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_drawer::{
     SlDrawerSlRequestCloseDetailSource, SlDrawerSlRequestCloseDetail, SlDrawerPlacement,
     SlDrawer, SlDrawerPart, SlDrawerCssVar, SlDrawerStyle, SlDrawerEvent,
 };
 pub mod sl_dropdown;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_dropdown::{
     SlDropdownPlacement, SlDropdownSync, SlDropdown, SlDropdownPart, SlDropdownEvent,
 };
 pub mod sl_format_bytes;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_format_bytes::{SlFormatBytesUnit, SlFormatBytesDisplay, SlFormatBytes};
 pub mod sl_format_date;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_format_date::{
     SlFormatDateWeekday, SlFormatDateEra, SlFormatDateYear, SlFormatDateMonth,
     SlFormatDateDay, SlFormatDateHour, SlFormatDateMinute, SlFormatDateSecond,
     SlFormatDateTimeZoneName, SlFormatDateHourFormat, SlFormatDate,
 };
 pub mod sl_format_number;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_format_number::{
     SlFormatNumberType, SlFormatNumberCurrencyDisplay, SlFormatNumber,
 };
 pub mod sl_icon;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_icon::{SlIcon, SlIconPart, SlIconEvent};
 pub mod sl_include;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_include::{SlIncludeSlErrorDetail, SlIncludeMode, SlInclude, SlIncludeEvent};
 pub mod sl_icon_button;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_icon_button::{
     SlIconButtonTarget, SlIconButton, SlIconButtonPart, SlIconButtonEvent,
 };
 pub mod sl_image_comparer;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_image_comparer::{
     SlImageComparer, SlImageComparerPart, SlImageComparerCssVar, SlImageComparerStyle,
     SlImageComparerEvent,
 };
 pub mod sl_input;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_input::{
     SlInputType, SlInputSize, SlInputMin, SlInputMax, SlInputStep, SlInputAutocapitalize,
     SlInputAutocorrect, SlInputEnterkeyhint, SlInputInputmode, SlInput, SlInputPart,
     SlInputEvent,
 };
 pub mod sl_menu;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_menu::{SlMenu, SlMenuEvent};
 pub mod sl_menu_label;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_menu_label::{SlMenuLabel, SlMenuLabelPart};
 pub mod sl_mutation_observer;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_mutation_observer::{SlMutationObserver, SlMutationObserverEvent};
 pub mod sl_menu_item;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_menu_item::{
     SlMenuItemType, SlMenuItem, SlMenuItemPart, SlMenuItemCssVar, SlMenuItemStyle,
 };
 pub mod sl_option;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_option::{SlOption, SlOptionPart};
 pub mod sl_popup;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_popup::{
     SlPopupPlacement, SlPopupStrategy, SlPopupArrowPlacement,
     SlPopupFlipFallbackStrategy, SlPopupAutoSize, SlPopupSync, SlPopup, SlPopupPart,
     SlPopupCssVar, SlPopupStyle, SlPopupEvent,
 };
 pub mod sl_progress_bar;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_progress_bar::{
     SlProgressBar, SlProgressBarPart, SlProgressBarCssVar, SlProgressBarStyle,
 };
 pub mod sl_progress_ring;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_progress_ring::{
     SlProgressRing, SlProgressRingPart, SlProgressRingCssVar, SlProgressRingStyle,
 };
 pub mod sl_radio;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_radio::{SlRadioSize, SlRadio, SlRadioPart, SlRadioEvent};
 pub mod sl_qr_code;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_qr_code::{SlQrCodeErrorCorrection, SlQrCode, SlQrCodePart};
 pub mod sl_radio_button;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_radio_button::{
     SlRadioButtonSize, SlRadioButton, SlRadioButtonPart, SlRadioButtonEvent,
 };
 pub mod sl_radio_group;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_radio_group::{
     SlRadioGroupSize, SlRadioGroup, SlRadioGroupPart, SlRadioGroupEvent,
 };
 pub mod sl_range;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_range::{
     SlRangeTooltip, SlRange, SlRangePart, SlRangeCssVar, SlRangeStyle, SlRangeEvent,
 };
 pub mod sl_rating;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_rating::{
     SlRatingSlHoverDetailPhase, SlRatingSlHoverDetail, SlRating, SlRatingPart,
     SlRatingCssVar, SlRatingStyle, SlRatingEvent,
 };
 pub mod sl_relative_time;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_relative_time::{SlRelativeTimeFormat, SlRelativeTimeNumeric, SlRelativeTime};
 pub mod sl_resize_observer;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_resize_observer::{SlResizeObserver, SlResizeObserverEvent};
 pub mod sl_skeleton;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_skeleton::{
     SlSkeletonEffect, SlSkeleton, SlSkeletonPart, SlSkeletonCssVar, SlSkeletonStyle,
 };
 pub mod sl_select;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_select::{
     SlSelectValue, SlSelectSize, SlSelectPlacement, SlSelect, SlSelectPart, SlSelectEvent,
 };
 pub mod sl_spinner;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_spinner::{SlSpinner, SlSpinnerPart, SlSpinnerCssVar, SlSpinnerStyle};
 pub mod sl_switch;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_switch::{
     SlSwitchSize, SlSwitch, SlSwitchPart, SlSwitchCssVar, SlSwitchStyle, SlSwitchEvent,
 };
 pub mod sl_split_panel;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_split_panel::{
     SlSplitPanelPrimary, SlSplitPanel, SlSplitPanelPart, SlSplitPanelCssVar,
     SlSplitPanelStyle, SlSplitPanelEvent,
 };
 pub mod sl_tab_group;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_tab_group::{
     SlTabGroupSlTabShowDetail, SlTabGroupSlTabHideDetail, SlTabGroupPlacement,
     SlTabGroupActivation, SlTabGroup, SlTabGroupPart, SlTabGroupCssVar, SlTabGroupStyle,
     SlTabGroupEvent,
 };
 pub mod sl_tab;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_tab::{SlTab, SlTabPart, SlTabEvent};
 pub mod sl_tab_panel;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_tab_panel::{SlTabPanel, SlTabPanelPart, SlTabPanelCssVar, SlTabPanelStyle};
 pub mod sl_textarea;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_textarea::{
     SlTextareaSize, SlTextareaResize, SlTextareaAutocapitalize, SlTextareaEnterkeyhint,
     SlTextareaInputmode, SlTextarea, SlTextareaPart, SlTextareaEvent,
 };
 pub mod sl_tag;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_tag::{SlTagVariant, SlTagSize, SlTag, SlTagPart, SlTagEvent};
 pub mod sl_tooltip;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_tooltip::{
     SlTooltipPlacement, SlTooltip, SlTooltipPart, SlTooltipCssVar, SlTooltipStyle,
     SlTooltipEvent,
 };
 pub mod sl_tree;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_tree::{
     SlTreeSelection, SlTree, SlTreePart, SlTreeCssVar, SlTreeStyle, SlTreeEvent,
 };
 pub mod sl_tree_item;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_tree_item::{SlTreeItem, SlTreeItemPart, SlTreeItemEvent};
 pub mod sl_visually_hidden;
+#[allow(unused_imports, reason = "a crate may use only some of the elements")]
 pub use sl_visually_hidden::SlVisuallyHidden;
 /// A public JS property without an attribute; server render does
 /// not set it.
@@ -258,120 +316,408 @@ pub struct CssProperty {
     pub syntax: Option<&'static str>,
     pub default: Option<&'static str>,
 }
-/// Each tag of the file, then each tag they render that the file
-/// leaves out, with its module and its dependencies.
-const SCRIPTS: &[(&str, &str, &[&str])] = &[
-    ("sl-alert", SlAlert::MODULE, SlAlert::DEPENDENCIES),
-    ("sl-animated-image", SlAnimatedImage::MODULE, SlAnimatedImage::DEPENDENCIES),
-    ("sl-animation", SlAnimation::MODULE, SlAnimation::DEPENDENCIES),
-    ("sl-avatar", SlAvatar::MODULE, SlAvatar::DEPENDENCIES),
-    ("sl-badge", SlBadge::MODULE, SlBadge::DEPENDENCIES),
-    ("sl-breadcrumb", SlBreadcrumb::MODULE, SlBreadcrumb::DEPENDENCIES),
-    ("sl-button", SlButton::MODULE, SlButton::DEPENDENCIES),
-    ("sl-breadcrumb-item", SlBreadcrumbItem::MODULE, SlBreadcrumbItem::DEPENDENCIES),
-    ("sl-button-group", SlButtonGroup::MODULE, SlButtonGroup::DEPENDENCIES),
-    ("sl-card", SlCard::MODULE, SlCard::DEPENDENCIES),
-    ("sl-carousel", SlCarousel::MODULE, SlCarousel::DEPENDENCIES),
-    ("sl-carousel-item", SlCarouselItem::MODULE, SlCarouselItem::DEPENDENCIES),
-    ("sl-checkbox", SlCheckbox::MODULE, SlCheckbox::DEPENDENCIES),
-    ("sl-color-picker", SlColorPicker::MODULE, SlColorPicker::DEPENDENCIES),
-    ("sl-copy-button", SlCopyButton::MODULE, SlCopyButton::DEPENDENCIES),
-    ("sl-details", SlDetails::MODULE, SlDetails::DEPENDENCIES),
-    ("sl-dialog", SlDialog::MODULE, SlDialog::DEPENDENCIES),
-    ("sl-divider", SlDivider::MODULE, SlDivider::DEPENDENCIES),
-    ("sl-drawer", SlDrawer::MODULE, SlDrawer::DEPENDENCIES),
-    ("sl-dropdown", SlDropdown::MODULE, SlDropdown::DEPENDENCIES),
-    ("sl-format-bytes", SlFormatBytes::MODULE, SlFormatBytes::DEPENDENCIES),
-    ("sl-format-date", SlFormatDate::MODULE, SlFormatDate::DEPENDENCIES),
-    ("sl-format-number", SlFormatNumber::MODULE, SlFormatNumber::DEPENDENCIES),
-    ("sl-icon", SlIcon::MODULE, SlIcon::DEPENDENCIES),
-    ("sl-include", SlInclude::MODULE, SlInclude::DEPENDENCIES),
-    ("sl-icon-button", SlIconButton::MODULE, SlIconButton::DEPENDENCIES),
-    ("sl-image-comparer", SlImageComparer::MODULE, SlImageComparer::DEPENDENCIES),
-    ("sl-input", SlInput::MODULE, SlInput::DEPENDENCIES),
-    ("sl-menu", SlMenu::MODULE, SlMenu::DEPENDENCIES),
-    ("sl-menu-label", SlMenuLabel::MODULE, SlMenuLabel::DEPENDENCIES),
-    (
-        "sl-mutation-observer",
-        SlMutationObserver::MODULE,
-        SlMutationObserver::DEPENDENCIES,
-    ),
-    ("sl-menu-item", SlMenuItem::MODULE, SlMenuItem::DEPENDENCIES),
-    ("sl-option", SlOption::MODULE, SlOption::DEPENDENCIES),
-    ("sl-popup", SlPopup::MODULE, SlPopup::DEPENDENCIES),
-    ("sl-progress-bar", SlProgressBar::MODULE, SlProgressBar::DEPENDENCIES),
-    ("sl-progress-ring", SlProgressRing::MODULE, SlProgressRing::DEPENDENCIES),
-    ("sl-radio", SlRadio::MODULE, SlRadio::DEPENDENCIES),
-    ("sl-qr-code", SlQrCode::MODULE, SlQrCode::DEPENDENCIES),
-    ("sl-radio-button", SlRadioButton::MODULE, SlRadioButton::DEPENDENCIES),
-    ("sl-radio-group", SlRadioGroup::MODULE, SlRadioGroup::DEPENDENCIES),
-    ("sl-range", SlRange::MODULE, SlRange::DEPENDENCIES),
-    ("sl-rating", SlRating::MODULE, SlRating::DEPENDENCIES),
-    ("sl-relative-time", SlRelativeTime::MODULE, SlRelativeTime::DEPENDENCIES),
-    ("sl-resize-observer", SlResizeObserver::MODULE, SlResizeObserver::DEPENDENCIES),
-    ("sl-skeleton", SlSkeleton::MODULE, SlSkeleton::DEPENDENCIES),
-    ("sl-select", SlSelect::MODULE, SlSelect::DEPENDENCIES),
-    ("sl-spinner", SlSpinner::MODULE, SlSpinner::DEPENDENCIES),
-    ("sl-switch", SlSwitch::MODULE, SlSwitch::DEPENDENCIES),
-    ("sl-split-panel", SlSplitPanel::MODULE, SlSplitPanel::DEPENDENCIES),
-    ("sl-tab-group", SlTabGroup::MODULE, SlTabGroup::DEPENDENCIES),
-    ("sl-tab", SlTab::MODULE, SlTab::DEPENDENCIES),
-    ("sl-tab-panel", SlTabPanel::MODULE, SlTabPanel::DEPENDENCIES),
-    ("sl-textarea", SlTextarea::MODULE, SlTextarea::DEPENDENCIES),
-    ("sl-tag", SlTag::MODULE, SlTag::DEPENDENCIES),
-    ("sl-tooltip", SlTooltip::MODULE, SlTooltip::DEPENDENCIES),
-    ("sl-tree", SlTree::MODULE, SlTree::DEPENDENCIES),
-    ("sl-tree-item", SlTreeItem::MODULE, SlTreeItem::DEPENDENCIES),
-    ("sl-visually-hidden", SlVisuallyHidden::MODULE, SlVisuallyHidden::DEPENDENCIES),
-];
-/// The modules that define `tags` and the tags they render,
-/// deduplicated, in first-use order; unknown tags are skipped.
-#[must_use]
-pub fn module_imports(tags: &[&str]) -> Vec<&'static str> {
-    let mut modules: Vec<&'static str> = Vec::new();
-    let mut queue: std::collections::VecDeque<&str> = tags.iter().copied().collect();
-    let mut seen: Vec<&str> = Vec::new();
-    while let Some(tag) = queue.pop_front() {
-        if seen.contains(&tag) {
-            continue;
-        }
-        seen.push(tag);
-        if let Some(&(_, module, dependencies)) = SCRIPTS
-            .iter()
-            .find(|(known, ..)| *known == tag)
-        {
-            if !modules.contains(&module) {
-                modules.push(module);
+/// A tag of the file, then each tag they render that the file leaves
+/// out: the tags whose modules [`script_tags`] can load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tag {
+    #[doc = concat!("The `", "sl-alert", "` element.")]
+    SlAlert,
+    #[doc = concat!("The `", "sl-animated-image", "` element.")]
+    SlAnimatedImage,
+    #[doc = concat!("The `", "sl-animation", "` element.")]
+    SlAnimation,
+    #[doc = concat!("The `", "sl-avatar", "` element.")]
+    SlAvatar,
+    #[doc = concat!("The `", "sl-badge", "` element.")]
+    SlBadge,
+    #[doc = concat!("The `", "sl-breadcrumb", "` element.")]
+    SlBreadcrumb,
+    #[doc = concat!("The `", "sl-button", "` element.")]
+    SlButton,
+    #[doc = concat!("The `", "sl-breadcrumb-item", "` element.")]
+    SlBreadcrumbItem,
+    #[doc = concat!("The `", "sl-button-group", "` element.")]
+    SlButtonGroup,
+    #[doc = concat!("The `", "sl-card", "` element.")]
+    SlCard,
+    #[doc = concat!("The `", "sl-carousel", "` element.")]
+    SlCarousel,
+    #[doc = concat!("The `", "sl-carousel-item", "` element.")]
+    SlCarouselItem,
+    #[doc = concat!("The `", "sl-checkbox", "` element.")]
+    SlCheckbox,
+    #[doc = concat!("The `", "sl-color-picker", "` element.")]
+    SlColorPicker,
+    #[doc = concat!("The `", "sl-copy-button", "` element.")]
+    SlCopyButton,
+    #[doc = concat!("The `", "sl-details", "` element.")]
+    SlDetails,
+    #[doc = concat!("The `", "sl-dialog", "` element.")]
+    SlDialog,
+    #[doc = concat!("The `", "sl-divider", "` element.")]
+    SlDivider,
+    #[doc = concat!("The `", "sl-drawer", "` element.")]
+    SlDrawer,
+    #[doc = concat!("The `", "sl-dropdown", "` element.")]
+    SlDropdown,
+    #[doc = concat!("The `", "sl-format-bytes", "` element.")]
+    SlFormatBytes,
+    #[doc = concat!("The `", "sl-format-date", "` element.")]
+    SlFormatDate,
+    #[doc = concat!("The `", "sl-format-number", "` element.")]
+    SlFormatNumber,
+    #[doc = concat!("The `", "sl-icon", "` element.")]
+    SlIcon,
+    #[doc = concat!("The `", "sl-include", "` element.")]
+    SlInclude,
+    #[doc = concat!("The `", "sl-icon-button", "` element.")]
+    SlIconButton,
+    #[doc = concat!("The `", "sl-image-comparer", "` element.")]
+    SlImageComparer,
+    #[doc = concat!("The `", "sl-input", "` element.")]
+    SlInput,
+    #[doc = concat!("The `", "sl-menu", "` element.")]
+    SlMenu,
+    #[doc = concat!("The `", "sl-menu-label", "` element.")]
+    SlMenuLabel,
+    #[doc = concat!("The `", "sl-mutation-observer", "` element.")]
+    SlMutationObserver,
+    #[doc = concat!("The `", "sl-menu-item", "` element.")]
+    SlMenuItem,
+    #[doc = concat!("The `", "sl-option", "` element.")]
+    SlOption,
+    #[doc = concat!("The `", "sl-popup", "` element.")]
+    SlPopup,
+    #[doc = concat!("The `", "sl-progress-bar", "` element.")]
+    SlProgressBar,
+    #[doc = concat!("The `", "sl-progress-ring", "` element.")]
+    SlProgressRing,
+    #[doc = concat!("The `", "sl-radio", "` element.")]
+    SlRadio,
+    #[doc = concat!("The `", "sl-qr-code", "` element.")]
+    SlQrCode,
+    #[doc = concat!("The `", "sl-radio-button", "` element.")]
+    SlRadioButton,
+    #[doc = concat!("The `", "sl-radio-group", "` element.")]
+    SlRadioGroup,
+    #[doc = concat!("The `", "sl-range", "` element.")]
+    SlRange,
+    #[doc = concat!("The `", "sl-rating", "` element.")]
+    SlRating,
+    #[doc = concat!("The `", "sl-relative-time", "` element.")]
+    SlRelativeTime,
+    #[doc = concat!("The `", "sl-resize-observer", "` element.")]
+    SlResizeObserver,
+    #[doc = concat!("The `", "sl-skeleton", "` element.")]
+    SlSkeleton,
+    #[doc = concat!("The `", "sl-select", "` element.")]
+    SlSelect,
+    #[doc = concat!("The `", "sl-spinner", "` element.")]
+    SlSpinner,
+    #[doc = concat!("The `", "sl-switch", "` element.")]
+    SlSwitch,
+    #[doc = concat!("The `", "sl-split-panel", "` element.")]
+    SlSplitPanel,
+    #[doc = concat!("The `", "sl-tab-group", "` element.")]
+    SlTabGroup,
+    #[doc = concat!("The `", "sl-tab", "` element.")]
+    SlTab,
+    #[doc = concat!("The `", "sl-tab-panel", "` element.")]
+    SlTabPanel,
+    #[doc = concat!("The `", "sl-textarea", "` element.")]
+    SlTextarea,
+    #[doc = concat!("The `", "sl-tag", "` element.")]
+    SlTag,
+    #[doc = concat!("The `", "sl-tooltip", "` element.")]
+    SlTooltip,
+    #[doc = concat!("The `", "sl-tree", "` element.")]
+    SlTree,
+    #[doc = concat!("The `", "sl-tree-item", "` element.")]
+    SlTreeItem,
+    #[doc = concat!("The `", "sl-visually-hidden", "` element.")]
+    SlVisuallyHidden,
+}
+impl Tag {
+    /// The tag as a page writes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.row().0
+    }
+    /// The import specifier of the module that defines the tag.
+    const fn module(self) -> &'static str {
+        self.row().1
+    }
+    /// The tags the element renders internally.
+    const fn dependencies(self) -> &'static [Self] {
+        self.row().2
+    }
+    /// The tag, its module and its dependencies.
+    const fn row(self) -> (&'static str, &'static str, &'static [Self]) {
+        match self {
+            Self::SlAlert => {
+                ("sl-alert", "components/alert/alert.js", &[Self::SlIconButton])
             }
-            queue.extend(dependencies);
+            Self::SlAnimatedImage => {
+                (
+                    "sl-animated-image",
+                    "components/animated-image/animated-image.js",
+                    &[Self::SlIcon],
+                )
+            }
+            Self::SlAnimation => {
+                ("sl-animation", "components/animation/animation.js", &[])
+            }
+            Self::SlAvatar => {
+                ("sl-avatar", "components/avatar/avatar.js", &[Self::SlIcon])
+            }
+            Self::SlBadge => ("sl-badge", "components/badge/badge.js", &[]),
+            Self::SlBreadcrumb => {
+                ("sl-breadcrumb", "components/breadcrumb/breadcrumb.js", &[Self::SlIcon])
+            }
+            Self::SlButton => {
+                (
+                    "sl-button",
+                    "components/button/button.js",
+                    &[Self::SlIcon, Self::SlSpinner],
+                )
+            }
+            Self::SlBreadcrumbItem => {
+                (
+                    "sl-breadcrumb-item",
+                    "components/breadcrumb-item/breadcrumb-item.js",
+                    &[],
+                )
+            }
+            Self::SlButtonGroup => {
+                ("sl-button-group", "components/button-group/button-group.js", &[])
+            }
+            Self::SlCard => ("sl-card", "components/card/card.js", &[]),
+            Self::SlCarousel => {
+                ("sl-carousel", "components/carousel/carousel.js", &[Self::SlIcon])
+            }
+            Self::SlCarouselItem => {
+                ("sl-carousel-item", "components/carousel-item/carousel-item.js", &[])
+            }
+            Self::SlCheckbox => {
+                ("sl-checkbox", "components/checkbox/checkbox.js", &[Self::SlIcon])
+            }
+            Self::SlColorPicker => {
+                (
+                    "sl-color-picker",
+                    "components/color-picker/color-picker.js",
+                    &[
+                        Self::SlButton,
+                        Self::SlButtonGroup,
+                        Self::SlDropdown,
+                        Self::SlInput,
+                        Self::SlVisuallyHidden,
+                    ],
+                )
+            }
+            Self::SlCopyButton => {
+                (
+                    "sl-copy-button",
+                    "components/copy-button/copy-button.js",
+                    &[Self::SlIcon, Self::SlTooltip],
+                )
+            }
+            Self::SlDetails => {
+                ("sl-details", "components/details/details.js", &[Self::SlIcon])
+            }
+            Self::SlDialog => {
+                ("sl-dialog", "components/dialog/dialog.js", &[Self::SlIconButton])
+            }
+            Self::SlDivider => ("sl-divider", "components/divider/divider.js", &[]),
+            Self::SlDrawer => {
+                ("sl-drawer", "components/drawer/drawer.js", &[Self::SlIconButton])
+            }
+            Self::SlDropdown => {
+                ("sl-dropdown", "components/dropdown/dropdown.js", &[Self::SlPopup])
+            }
+            Self::SlFormatBytes => {
+                ("sl-format-bytes", "components/format-bytes/format-bytes.js", &[])
+            }
+            Self::SlFormatDate => {
+                ("sl-format-date", "components/format-date/format-date.js", &[])
+            }
+            Self::SlFormatNumber => {
+                ("sl-format-number", "components/format-number/format-number.js", &[])
+            }
+            Self::SlIcon => ("sl-icon", "components/icon/icon.js", &[]),
+            Self::SlInclude => ("sl-include", "components/include/include.js", &[]),
+            Self::SlIconButton => {
+                (
+                    "sl-icon-button",
+                    "components/icon-button/icon-button.js",
+                    &[Self::SlIcon],
+                )
+            }
+            Self::SlImageComparer => {
+                (
+                    "sl-image-comparer",
+                    "components/image-comparer/image-comparer.js",
+                    &[Self::SlIcon],
+                )
+            }
+            Self::SlInput => ("sl-input", "components/input/input.js", &[Self::SlIcon]),
+            Self::SlMenu => ("sl-menu", "components/menu/menu.js", &[]),
+            Self::SlMenuLabel => {
+                ("sl-menu-label", "components/menu-label/menu-label.js", &[])
+            }
+            Self::SlMutationObserver => {
+                (
+                    "sl-mutation-observer",
+                    "components/mutation-observer/mutation-observer.js",
+                    &[],
+                )
+            }
+            Self::SlMenuItem => {
+                (
+                    "sl-menu-item",
+                    "components/menu-item/menu-item.js",
+                    &[Self::SlIcon, Self::SlPopup, Self::SlSpinner],
+                )
+            }
+            Self::SlOption => {
+                ("sl-option", "components/option/option.js", &[Self::SlIcon])
+            }
+            Self::SlPopup => ("sl-popup", "components/popup/popup.js", &[]),
+            Self::SlProgressBar => {
+                ("sl-progress-bar", "components/progress-bar/progress-bar.js", &[])
+            }
+            Self::SlProgressRing => {
+                ("sl-progress-ring", "components/progress-ring/progress-ring.js", &[])
+            }
+            Self::SlRadio => ("sl-radio", "components/radio/radio.js", &[Self::SlIcon]),
+            Self::SlQrCode => ("sl-qr-code", "components/qr-code/qr-code.js", &[]),
+            Self::SlRadioButton => {
+                ("sl-radio-button", "components/radio-button/radio-button.js", &[])
+            }
+            Self::SlRadioGroup => {
+                (
+                    "sl-radio-group",
+                    "components/radio-group/radio-group.js",
+                    &[Self::SlButtonGroup],
+                )
+            }
+            Self::SlRange => ("sl-range", "components/range/range.js", &[]),
+            Self::SlRating => {
+                ("sl-rating", "components/rating/rating.js", &[Self::SlIcon])
+            }
+            Self::SlRelativeTime => {
+                ("sl-relative-time", "components/relative-time/relative-time.js", &[])
+            }
+            Self::SlResizeObserver => {
+                (
+                    "sl-resize-observer",
+                    "components/resize-observer/resize-observer.js",
+                    &[],
+                )
+            }
+            Self::SlSkeleton => ("sl-skeleton", "components/skeleton/skeleton.js", &[]),
+            Self::SlSelect => {
+                (
+                    "sl-select",
+                    "components/select/select.js",
+                    &[Self::SlIcon, Self::SlPopup, Self::SlTag],
+                )
+            }
+            Self::SlSpinner => ("sl-spinner", "components/spinner/spinner.js", &[]),
+            Self::SlSwitch => ("sl-switch", "components/switch/switch.js", &[]),
+            Self::SlSplitPanel => {
+                ("sl-split-panel", "components/split-panel/split-panel.js", &[])
+            }
+            Self::SlTabGroup => {
+                (
+                    "sl-tab-group",
+                    "components/tab-group/tab-group.js",
+                    &[Self::SlIconButton],
+                )
+            }
+            Self::SlTab => ("sl-tab", "components/tab/tab.js", &[Self::SlIconButton]),
+            Self::SlTabPanel => {
+                ("sl-tab-panel", "components/tab-panel/tab-panel.js", &[])
+            }
+            Self::SlTextarea => ("sl-textarea", "components/textarea/textarea.js", &[]),
+            Self::SlTag => ("sl-tag", "components/tag/tag.js", &[Self::SlIconButton]),
+            Self::SlTooltip => {
+                ("sl-tooltip", "components/tooltip/tooltip.js", &[Self::SlPopup])
+            }
+            Self::SlTree => ("sl-tree", "components/tree/tree.js", &[]),
+            Self::SlTreeItem => {
+                (
+                    "sl-tree-item",
+                    "components/tree-item/tree-item.js",
+                    &[Self::SlCheckbox, Self::SlIcon, Self::SlSpinner],
+                )
+            }
+            Self::SlVisuallyHidden => {
+                (
+                    "sl-visually-hidden",
+                    "components/visually-hidden/visually-hidden.js",
+                    &[],
+                )
+            }
         }
     }
-    modules
+}
+/// The modules that define `tags` and the tags they render,
+/// deduplicated, in first-use order.
+#[must_use]
+pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
+    fn walk(
+        queue: &[Tag],
+        seen: &[Tag],
+        modules: Vec<&'static str>,
+    ) -> Vec<&'static str> {
+        match queue.split_first() {
+            None => modules,
+            Some((tag, rest)) if seen.contains(tag) => walk(rest, seen, modules),
+            Some((tag, rest)) => {
+                let visited: Vec<Tag> = seen.iter().copied().chain([*tag]).collect();
+                let loaded = if modules.contains(&tag.module()) {
+                    modules
+                } else {
+                    modules.into_iter().chain([tag.module()]).collect()
+                };
+                let pending: Vec<Tag> = rest
+                    .iter()
+                    .chain(tag.dependencies())
+                    .copied()
+                    .collect();
+                walk(&pending, &visited, loaded)
+            }
+        }
+    }
+    walk(tags, &[], Vec::new())
 }
 /// One `<script type="module" src="{base}/{module}">` per module of
 /// [`module_imports`], attribute-escaped.
 #[must_use]
-pub fn script_tags(tags: &[&str], base: &str) -> String {
-    let mut html = String::new();
-    for module in module_imports(tags) {
-        html.push_str("<script type=\"module\" src=\"");
-        for c in base.chars().chain(core::iter::once('/')).chain(module.chars()) {
-            match c {
-                '&' => html.push_str("&amp;"),
-                '"' => html.push_str("&quot;"),
-                '<' => html.push_str("&lt;"),
-                '>' => html.push_str("&gt;"),
-                '\'' => html.push_str("&#39;"),
-                c => html.push(c),
-            }
-        }
-        html.push_str("\"></script>");
-    }
-    html
+pub fn script_tags(tags: &[Tag], base: &str) -> String {
+    module_imports(tags)
+        .into_iter()
+        .flat_map(|module| {
+            let src: String = base
+                .chars()
+                .chain(core::iter::once('/'))
+                .chain(module.chars())
+                .map(|c| match c {
+                    '&' => "&amp;".to_owned(),
+                    '"' => "&quot;".to_owned(),
+                    '<' => "&lt;".to_owned(),
+                    '>' => "&gt;".to_owned(),
+                    '\'' => "&#39;".to_owned(),
+                    c => c.to_string(),
+                })
+                .collect();
+            ["<script type=\"module\" src=\"".to_owned(), src, "\"></script>".to_owned()]
+        })
+        .collect()
 }
 /// [`script_tags`] as maud markup.
 #[must_use]
-pub fn script_markup(tags: &[&str], base: &str) -> maud::Markup {
+pub fn script_markup(tags: &[Tag], base: &str) -> maud::Markup {
     maud::PreEscaped(script_tags(tags, base))
 }
 fn write_json_str(out: &mut String, value: &str) {

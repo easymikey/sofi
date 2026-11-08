@@ -18,12 +18,27 @@ use crate::{
 /// What [`Elements::generate`](crate::Elements::generate) reads.
 pub(crate) struct Inputs {
     pub(crate) manifest: String,
-    pub(crate) package_json: Option<String>,
     /// The package.json next to the manifest, when it was read.
-    pub(crate) package_json_path: Option<PathBuf>,
+    pub(crate) package_json: Option<PackageJson>,
     /// The `.d.ts` files the manifest's types come from; none when the
     /// manifest is malformed, which generation reports.
     pub(crate) declarations: Option<Declarations>,
+}
+
+/// A package.json that was read, parsed once.
+pub(crate) struct PackageJson {
+    pub(crate) path: PathBuf,
+    /// The document, or what the JSON parser says about it.
+    pub(crate) value: Result<serde_json::Value, String>,
+}
+
+impl PackageJson {
+    pub(crate) fn parse(path: PathBuf, text: &str) -> Self {
+        Self {
+            path,
+            value: serde_json::from_str(text).map_err(|problem| problem.to_string()),
+        }
+    }
 }
 
 /// The manifest, the package.json next to it (when readable) and the
@@ -37,17 +52,16 @@ pub(crate) fn read(manifest: &Path, types: Option<&Path>) -> Result<Inputs, Erro
         .parent()
         .map_or_else(PathBuf::new, Path::to_path_buf);
     let package_json_path = dir.join("package.json");
-    let package_json = std::fs::read_to_string(&package_json_path).ok();
-    let package = types.map_or_else(
-        || types_dir(package_json.as_deref(), &dir),
-        Path::to_path_buf,
-    );
+    let package_json = std::fs::read_to_string(&package_json_path)
+        .ok()
+        .map(|raw| PackageJson::parse(package_json_path, &raw));
+    let package =
+        types.map_or_else(|| types_dir(package_json.as_ref(), &dir), Path::to_path_buf);
     Ok(Inputs {
         declarations: serde_json::from_str(&text)
             .ok()
             .map(|parsed: Manifest| load(&package, &parsed)),
         manifest: text,
-        package_json_path: package_json.is_some().then_some(package_json_path),
         package_json,
     })
 }
@@ -130,9 +144,9 @@ fn resolver() -> oxc_resolver::Resolver {
 
 /// The directory of the `.d.ts` entry point that package.json names, else
 /// `dir`.
-fn types_dir(package_json: Option<&str>, dir: &Path) -> PathBuf {
+fn types_dir(package_json: Option<&PackageJson>, dir: &Path) -> PathBuf {
     package_json
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .and_then(|package_json| package_json.value.as_ref().ok())
         .and_then(|value| {
             let types = ["types", "typings"]
                 .iter()

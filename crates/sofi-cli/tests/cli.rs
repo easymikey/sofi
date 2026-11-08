@@ -606,6 +606,24 @@ fn lint_prints_findings_and_fails() {
 }
 
 #[test]
+fn lint_rejects_a_rename_without_to() {
+    let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .arg("lint")
+        .arg("--manifest")
+        .arg(fixture("button.json"))
+        .args(["--rename", "foo"])
+        .arg(fixture("lint/page.html"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let message = stderr(&output);
+    assert!(
+        message.contains("foo") && message.contains("FROM=TO"),
+        "{message}"
+    );
+}
+
+#[test]
 fn split_keeps_files_sofi_did_not_generate() {
     let out = temp("split-keep");
     let args = |check: bool| {
@@ -680,12 +698,10 @@ fn bad_flags_are_reported_together() {
         out.join("x.rs").as_os_str(),
         "--layout".as_ref(),
         "modules".as_ref(),
-        "--rename".as_ref(),
-        "nope".as_ref(),
     ]);
     assert_eq!(output.status.code(), Some(2));
     let text = stderr(&output);
-    assert_eq!(text.lines().count(), 3, "{text}");
+    assert_eq!(text.lines().count(), 2, "{text}");
     assert!(
         text.lines().all(|line| line.starts_with("sofi: ")),
         "{text}"

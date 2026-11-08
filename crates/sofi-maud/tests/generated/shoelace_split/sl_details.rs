@@ -48,13 +48,13 @@ pub struct SlDetails {
     pub disabled: bool,
     pub children: maud::Markup,
     /// The details' summary. Alternatively, you can use the `summary` attribute.
-    /// Markup that already carries slot="summary".
+    /// Rendered inside `<span slot="summary" style="display:contents">`.
     pub summary_slot: Option<maud::Markup>,
     /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub expand_icon: Option<maud::Markup>,
     /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub collapse_icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -108,7 +108,7 @@ impl SlDetails {
         }
     }
     /// The details' summary. Alternatively, you can use the `summary` attribute.
-    /// Markup that already carries slot="summary".
+    /// Rendered inside `<span slot="summary" style="display:contents">`.
     pub fn summary_slot(self, summary_slot: impl Into<maud::Markup>) -> Self {
         Self {
             summary_slot: Some(summary_slot.into()),
@@ -116,7 +116,7 @@ impl SlDetails {
         }
     }
     /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub fn expand_icon(self, expand_icon: impl Into<maud::Markup>) -> Self {
         Self {
             expand_icon: Some(expand_icon.into()),
@@ -124,7 +124,7 @@ impl SlDetails {
         }
     }
     /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub fn collapse_icon(self, collapse_icon: impl Into<maud::Markup>) -> Self {
         Self {
             collapse_icon: Some(collapse_icon.into()),
@@ -176,13 +176,19 @@ impl core::fmt::Display for SlDetails {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.summary_slot {
+            f.write_str("<span slot=\"summary\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.expand_icon {
+            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.collapse_icon {
+            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-details>")
     }

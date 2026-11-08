@@ -23,3 +23,11 @@ fn renders_html() {
         "<x-divider></x-divider>"
     );
 }
+
+#[test]
+fn no_declared_slots_take_children() {
+    assert_eq!(
+        bare::XDivider::new().children("Save").to_string(),
+        "<x-divider>Save</x-divider>"
+    );
+}

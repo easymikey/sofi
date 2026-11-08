@@ -15,9 +15,10 @@ use super::{CssProperty, Part, write_pairs, write_texts};
 /// # CSS parts
 ///
 /// - `base`: The component's base wrapper.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlSpinner {
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -45,6 +46,13 @@ impl SlSpinner {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -75,6 +83,10 @@ impl core::fmt::Display for SlSpinner {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-spinner>")
     }
 }

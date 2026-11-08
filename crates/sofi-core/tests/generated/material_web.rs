@@ -26,6 +26,114 @@ pub struct Property {
     pub ty: &'static str,
     pub readonly: bool,
 }
+/// Element or slot content: `Text` is escaped on output, `Raw` is
+/// written as is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Html {
+    Text(String),
+    Raw(String),
+}
+impl Default for Html {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
+impl From<&str> for Html {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_owned())
+    }
+}
+impl From<String> for Html {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+impl core::fmt::Display for Html {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Text(text) => write_escaped(f, text),
+            Self::Raw(html) => f.write_str(html),
+        }
+    }
+}
+/// Marks the element structs of this file; they convert into raw
+/// content, already escaped by their own `Display`.
+pub trait Renders: core::fmt::Display {}
+impl Renders for MdElevatedButton {}
+impl Renders for MdFilledButton {}
+impl Renders for MdFilledTonalButton {}
+impl Renders for MdOutlinedButton {}
+impl Renders for MdTextButton {}
+impl Renders for MdCheckbox {}
+impl Renders for MdAssistChip {}
+impl Renders for MdChipSet {}
+impl Renders for MdFilterChip {}
+impl Renders for MdInputChip {}
+impl Renders for MdSuggestionChip {}
+impl Renders for MdDialog {}
+impl Renders for MdDivider {}
+impl Renders for MdElevation {}
+impl Renders for MdBrandedFab {}
+impl Renders for MdFab {}
+impl Renders for MdFilledField {}
+impl Renders for MdOutlinedField {}
+impl Renders for MdFocusRing {}
+impl Renders for MdIcon {}
+impl Renders for MdFilledIconButton {}
+impl Renders for MdFilledTonalIconButton {}
+impl Renders for MdIconButton {}
+impl Renders for MdOutlinedIconButton {}
+impl Renders for MdBadge {}
+impl Renders for MdElevatedCard {}
+impl Renders for MdFilledCard {}
+impl Renders for MdOutlinedCard {}
+impl Renders for MdItem {}
+impl Renders for MdNavigationBar {}
+impl Renders for MdNavigationDrawerModal {}
+impl Renders for MdNavigationDrawer {}
+impl Renders for MdNavigationTab {}
+impl Renders for MdOutlinedSegmentedButton {}
+impl Renders for MdOutlinedSegmentedButtonSet {}
+impl Renders for MdListItem {}
+impl Renders for MdList {}
+impl Renders for MdMenuItem {}
+impl Renders for MdMenu {}
+impl Renders for MdSubMenu {}
+impl Renders for MdCircularProgress {}
+impl Renders for MdLinearProgress {}
+impl Renders for MdRadio {}
+impl Renders for MdRipple {}
+impl Renders for MdFilledSelect {}
+impl Renders for MdOutlinedSelect {}
+impl Renders for MdSelectOption {}
+impl Renders for MdSlider {}
+impl Renders for MdSwitch {}
+impl Renders for MdPrimaryTab {}
+impl Renders for MdSecondaryTab {}
+impl Renders for MdTabs {}
+impl Renders for MdFilledTextField {}
+impl Renders for MdOutlinedTextField {}
+impl<T: Renders> From<T> for Html {
+    fn from(element: T) -> Self {
+        Self::Raw(element.to_string())
+    }
+}
+/// Concatenates the parts in order, text escaped and elements raw;
+/// no parts is the default.
+impl<T: Into<Html>> FromIterator<T> for Html {
+    fn from_iter<I: IntoIterator<Item = T>>(parts: I) -> Self {
+        parts
+            .into_iter()
+            .map(Into::<Self>::into)
+            .reduce(|head, part| Self::Raw(format!("{head}{part}")))
+            .unwrap_or_default()
+    }
+}
+impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
+    fn from(parts: [T; N]) -> Self {
+        parts.into_iter().collect()
+    }
+}
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -73,6 +181,7 @@ pub struct MdElevatedButton {
     pub target: Option<String>,
     pub trailing_icon: bool,
     pub has_icon: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -128,6 +237,13 @@ impl MdElevatedButton {
     pub fn has_icon(self, has_icon: bool) -> Self {
         Self { has_icon, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdElevatedButton; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -181,6 +297,10 @@ impl core::fmt::Display for MdElevatedButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-elevated-button>")
     }
 }
@@ -212,6 +332,7 @@ pub struct MdFilledButton {
     pub target: Option<String>,
     pub trailing_icon: bool,
     pub has_icon: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -267,6 +388,13 @@ impl MdFilledButton {
     pub fn has_icon(self, has_icon: bool) -> Self {
         Self { has_icon, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdFilledButton; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -320,6 +448,10 @@ impl core::fmt::Display for MdFilledButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-filled-button>")
     }
 }
@@ -352,6 +484,7 @@ pub struct MdFilledTonalButton {
     pub target: Option<String>,
     pub trailing_icon: bool,
     pub has_icon: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -407,6 +540,13 @@ impl MdFilledTonalButton {
     pub fn has_icon(self, has_icon: bool) -> Self {
         Self { has_icon, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdFilledTonalButton; text : id, class, style, slot, role, title; flag : hidden,
@@ -460,6 +600,10 @@ impl core::fmt::Display for MdFilledTonalButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-filled-tonal-button>")
     }
 }
@@ -493,6 +637,7 @@ pub struct MdOutlinedButton {
     pub target: Option<String>,
     pub trailing_icon: bool,
     pub has_icon: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -548,6 +693,13 @@ impl MdOutlinedButton {
     pub fn has_icon(self, has_icon: bool) -> Self {
         Self { has_icon, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdOutlinedButton; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -601,6 +753,10 @@ impl core::fmt::Display for MdOutlinedButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-outlined-button>")
     }
 }
@@ -632,6 +788,7 @@ pub struct MdTextButton {
     pub target: Option<String>,
     pub trailing_icon: bool,
     pub has_icon: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -687,6 +844,13 @@ impl MdTextButton {
     pub fn has_icon(self, has_icon: bool) -> Self {
         Self { has_icon, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdTextButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
@@ -740,6 +904,10 @@ impl core::fmt::Display for MdTextButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-text-button>")
     }
 }
@@ -771,6 +939,7 @@ pub struct MdCheckbox {
     pub indeterminate: bool,
     pub required: bool,
     pub value: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -811,6 +980,13 @@ impl MdCheckbox {
     pub fn value(self, value: impl Into<String>) -> Self {
         Self {
             value: Some(value.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -857,6 +1033,10 @@ impl core::fmt::Display for MdCheckbox {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-checkbox>")
     }
 }
@@ -881,6 +1061,7 @@ pub struct MdAssistChip {
     pub always_focusable: bool,
     pub label: Option<String>,
     pub has_icon: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -948,6 +1129,13 @@ impl MdAssistChip {
     pub fn has_icon(self, has_icon: bool) -> Self {
         Self { has_icon, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdAssistChip; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
@@ -1012,6 +1200,10 @@ impl core::fmt::Display for MdAssistChip {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-assist-chip>")
     }
 }
@@ -1019,6 +1211,7 @@ impl core::fmt::Display for MdAssistChip {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MdChipSet {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1046,6 +1239,13 @@ impl MdChipSet {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -1076,6 +1276,10 @@ impl core::fmt::Display for MdChipSet {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-chip-set>")
     }
 }
@@ -1111,6 +1315,7 @@ pub struct MdFilterChip {
     pub always_focusable: bool,
     pub label: Option<String>,
     pub has_icon: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1168,6 +1373,13 @@ impl MdFilterChip {
     }
     pub fn has_icon(self, has_icon: bool) -> Self {
         Self { has_icon, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -1227,6 +1439,10 @@ impl core::fmt::Display for MdFilterChip {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-filter-chip>")
     }
 }
@@ -1268,6 +1484,7 @@ pub struct MdInputChip {
     pub always_focusable: bool,
     pub label: Option<String>,
     pub has_icon: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1335,6 +1552,13 @@ impl MdInputChip {
     pub fn has_icon(self, has_icon: bool) -> Self {
         Self { has_icon, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdInputChip; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
@@ -1400,6 +1624,10 @@ impl core::fmt::Display for MdInputChip {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-input-chip>")
     }
 }
@@ -1439,6 +1667,7 @@ pub struct MdSuggestionChip {
     pub always_focusable: bool,
     pub label: Option<String>,
     pub has_icon: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1506,6 +1735,13 @@ impl MdSuggestionChip {
     pub fn has_icon(self, has_icon: bool) -> Self {
         Self { has_icon, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdSuggestionChip; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -1570,6 +1806,10 @@ impl core::fmt::Display for MdSuggestionChip {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-suggestion-chip>")
     }
 }
@@ -1617,6 +1857,7 @@ pub struct MdDialog {
     pub returnvalue: Option<String>,
     pub r#type: Option<String>,
     pub no_focus_trap: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1666,6 +1907,13 @@ impl MdDialog {
     pub fn no_focus_trap(self, no_focus_trap: bool) -> Self {
         Self { no_focus_trap, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdDialog; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -1714,6 +1962,10 @@ impl core::fmt::Display for MdDialog {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-dialog>")
     }
 }
@@ -1743,6 +1995,7 @@ pub struct MdDivider {
     pub inset: bool,
     pub inset_start: bool,
     pub inset_end: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1779,6 +2032,13 @@ impl MdDivider {
     }
     pub fn inset_end(self, inset_end: bool) -> Self {
         Self { inset_end, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -1818,6 +2078,10 @@ impl core::fmt::Display for MdDivider {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-divider>")
     }
 }
@@ -1831,6 +2095,7 @@ impl core::fmt::Display for MdDivider {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MdElevation {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1858,6 +2123,13 @@ impl MdElevation {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -1888,6 +2160,10 @@ impl core::fmt::Display for MdElevation {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-elevation>")
     }
 }
@@ -1924,6 +2200,7 @@ pub struct MdBrandedFab {
     pub size: Option<String>,
     pub label: Option<String>,
     pub lowered: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1973,6 +2250,13 @@ impl MdBrandedFab {
     pub fn lowered(self, lowered: bool) -> Self {
         Self { lowered, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdBrandedFab; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
@@ -2020,6 +2304,10 @@ impl core::fmt::Display for MdBrandedFab {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-branded-fab>")
     }
 }
@@ -2061,6 +2349,7 @@ pub struct MdFab {
     pub size: Option<String>,
     pub label: Option<String>,
     pub lowered: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2110,6 +2399,13 @@ impl MdFab {
     pub fn lowered(self, lowered: bool) -> Self {
         Self { lowered, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdFab; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -2157,6 +2453,10 @@ impl core::fmt::Display for MdFab {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-fab>")
     }
 }
@@ -2183,6 +2483,7 @@ pub struct MdFilledField {
     pub max: Option<f64>,
     pub has_start: bool,
     pub has_end: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2268,6 +2569,13 @@ impl MdFilledField {
     pub fn has_end(self, has_end: bool) -> Self {
         Self { has_end, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdFilledField; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -2349,6 +2657,10 @@ impl core::fmt::Display for MdFilledField {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-filled-field>")
     }
 }
@@ -2375,6 +2687,7 @@ pub struct MdOutlinedField {
     pub max: Option<f64>,
     pub has_start: bool,
     pub has_end: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2460,6 +2773,13 @@ impl MdOutlinedField {
     pub fn has_end(self, has_end: bool) -> Self {
         Self { has_end, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdOutlinedField; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -2541,6 +2861,10 @@ impl core::fmt::Display for MdOutlinedField {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-outlined-field>")
     }
 }
@@ -2561,6 +2885,7 @@ impl core::fmt::Display for MdOutlinedField {
 pub struct MdFocusRing {
     pub visible: bool,
     pub inward: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2594,6 +2919,13 @@ impl MdFocusRing {
     }
     pub fn inward(self, inward: bool) -> Self {
         Self { inward, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -2630,6 +2962,10 @@ impl core::fmt::Display for MdFocusRing {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-focus-ring>")
     }
 }
@@ -2654,6 +2990,7 @@ impl MdFocusRing {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MdIcon {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2681,6 +3018,13 @@ impl MdIcon {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -2711,6 +3055,10 @@ impl core::fmt::Display for MdIcon {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-icon>")
     }
 }
@@ -2746,6 +3094,7 @@ pub struct MdFilledIconButton {
     pub aria_label_selected: Option<String>,
     pub toggle: bool,
     pub selected: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2810,6 +3159,13 @@ impl MdFilledIconButton {
     pub fn selected(self, selected: bool) -> Self {
         Self { selected, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdFilledIconButton; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -2871,6 +3227,10 @@ impl core::fmt::Display for MdFilledIconButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-filled-icon-button>")
     }
 }
@@ -2906,6 +3266,7 @@ pub struct MdFilledTonalIconButton {
     pub aria_label_selected: Option<String>,
     pub toggle: bool,
     pub selected: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2970,6 +3331,13 @@ impl MdFilledTonalIconButton {
     pub fn selected(self, selected: bool) -> Self {
         Self { selected, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdFilledTonalIconButton; text : id, class, style, slot, role, title; flag : hidden,
@@ -3031,6 +3399,10 @@ impl core::fmt::Display for MdFilledTonalIconButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-filled-tonal-icon-button>")
     }
 }
@@ -3066,6 +3438,7 @@ pub struct MdIconButton {
     pub aria_label_selected: Option<String>,
     pub toggle: bool,
     pub selected: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3130,6 +3503,13 @@ impl MdIconButton {
     pub fn selected(self, selected: bool) -> Self {
         Self { selected, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdIconButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
@@ -3191,6 +3571,10 @@ impl core::fmt::Display for MdIconButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-icon-button>")
     }
 }
@@ -3226,6 +3610,7 @@ pub struct MdOutlinedIconButton {
     pub aria_label_selected: Option<String>,
     pub toggle: bool,
     pub selected: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3290,6 +3675,13 @@ impl MdOutlinedIconButton {
     pub fn selected(self, selected: bool) -> Self {
         Self { selected, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdOutlinedIconButton; text : id, class, style, slot, role, title; flag : hidden,
@@ -3351,6 +3743,10 @@ impl core::fmt::Display for MdOutlinedIconButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-outlined-icon-button>")
     }
 }
@@ -3358,6 +3754,7 @@ impl core::fmt::Display for MdOutlinedIconButton {
 #[must_use]
 pub struct MdBadge {
     pub value: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3389,6 +3786,13 @@ impl MdBadge {
     pub fn value(self, value: impl Into<String>) -> Self {
         Self {
             value: Some(value.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -3426,12 +3830,17 @@ impl core::fmt::Display for MdBadge {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-badge>")
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MdElevatedCard {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3459,6 +3868,13 @@ impl MdElevatedCard {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -3489,12 +3905,17 @@ impl core::fmt::Display for MdElevatedCard {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-elevated-card>")
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MdFilledCard {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3522,6 +3943,13 @@ impl MdFilledCard {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -3552,12 +3980,17 @@ impl core::fmt::Display for MdFilledCard {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-filled-card>")
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MdOutlinedCard {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3585,6 +4018,13 @@ impl MdOutlinedCard {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -3615,6 +4055,10 @@ impl core::fmt::Display for MdOutlinedCard {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-outlined-card>")
     }
 }
@@ -3644,6 +4088,7 @@ impl core::fmt::Display for MdOutlinedCard {
 #[must_use]
 pub struct MdItem {
     pub multiline: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3674,6 +4119,13 @@ impl MdItem {
     }
     pub fn multiline(self, multiline: bool) -> Self {
         Self { multiline, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -3707,6 +4159,10 @@ impl core::fmt::Display for MdItem {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-item>")
     }
 }
@@ -3723,6 +4179,7 @@ impl core::fmt::Display for MdItem {
 pub struct MdNavigationBar {
     pub active_index: Option<f64>,
     pub hide_inactive_labels: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3763,6 +4220,13 @@ impl MdNavigationBar {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdNavigationBar; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -3800,6 +4264,10 @@ impl core::fmt::Display for MdNavigationBar {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-navigation-bar>")
     }
 }
@@ -3821,6 +4289,7 @@ impl MdNavigationBar {
 pub struct MdNavigationDrawerModal {
     pub opened: bool,
     pub pivot: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3855,6 +4324,13 @@ impl MdNavigationDrawerModal {
     pub fn pivot(self, pivot: impl Into<String>) -> Self {
         Self {
             pivot: Some(pivot.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -3895,6 +4371,10 @@ impl core::fmt::Display for MdNavigationDrawerModal {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-navigation-drawer-modal>")
     }
 }
@@ -3906,6 +4386,7 @@ impl core::fmt::Display for MdNavigationDrawerModal {
 pub struct MdNavigationDrawer {
     pub opened: bool,
     pub pivot: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3940,6 +4421,13 @@ impl MdNavigationDrawer {
     pub fn pivot(self, pivot: impl Into<String>) -> Self {
         Self {
             pivot: Some(pivot.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -3980,6 +4468,10 @@ impl core::fmt::Display for MdNavigationDrawer {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-navigation-drawer>")
     }
 }
@@ -4003,6 +4495,7 @@ pub struct MdNavigationTab {
     pub label: Option<String>,
     pub badge_value: Option<String>,
     pub show_badge: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4058,6 +4551,13 @@ impl MdNavigationTab {
     pub fn show_badge(self, show_badge: bool) -> Self {
         Self { show_badge, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdNavigationTab; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -4109,6 +4609,10 @@ impl core::fmt::Display for MdNavigationTab {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-navigation-tab>")
     }
 }
@@ -4136,6 +4640,7 @@ pub struct MdOutlinedSegmentedButton {
     pub label: Option<String>,
     pub no_checkmark: bool,
     pub has_icon: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4181,6 +4686,13 @@ impl MdOutlinedSegmentedButton {
     }
     pub fn has_icon(self, has_icon: bool) -> Self {
         Self { has_icon, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -4228,6 +4740,10 @@ impl core::fmt::Display for MdOutlinedSegmentedButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-outlined-segmented-button>")
     }
 }
@@ -4248,6 +4764,7 @@ impl core::fmt::Display for MdOutlinedSegmentedButton {
 #[must_use]
 pub struct MdOutlinedSegmentedButtonSet {
     pub multiselect: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4278,6 +4795,13 @@ impl MdOutlinedSegmentedButtonSet {
     }
     pub fn multiselect(self, multiselect: bool) -> Self {
         Self { multiselect, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -4311,6 +4835,10 @@ impl core::fmt::Display for MdOutlinedSegmentedButtonSet {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-outlined-segmented-button-set>")
     }
 }
@@ -4360,6 +4888,7 @@ pub struct MdListItem {
     pub md_list_item: bool,
     pub href: Option<String>,
     pub target: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4409,6 +4938,13 @@ impl MdListItem {
     pub fn target(self, target: impl Into<String>) -> Self {
         Self {
             target: Some(target.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -4462,6 +4998,10 @@ impl core::fmt::Display for MdListItem {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-list-item>")
     }
 }
@@ -4486,6 +5026,7 @@ impl core::fmt::Display for MdListItem {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MdList {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4513,6 +5054,13 @@ impl MdList {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -4543,6 +5091,10 @@ impl core::fmt::Display for MdList {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-list>")
     }
 }
@@ -4582,6 +5134,7 @@ pub struct MdMenuItem {
     pub target: Option<String>,
     pub keep_open: bool,
     pub selected: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4637,6 +5190,13 @@ impl MdMenuItem {
     pub fn selected(self, selected: bool) -> Self {
         Self { selected, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdMenuItem; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -4690,6 +5250,10 @@ impl core::fmt::Display for MdMenuItem {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-menu-item>")
     }
 }
@@ -4754,6 +5318,7 @@ pub struct MdMenu {
     pub skip_restore_focus: bool,
     pub default_focus: Option<String>,
     pub no_navigation_wrap: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4863,6 +5428,13 @@ impl MdMenu {
     pub fn no_navigation_wrap(self, no_navigation_wrap: bool) -> Self {
         Self { no_navigation_wrap, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdMenu; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -4959,6 +5531,10 @@ impl core::fmt::Display for MdMenu {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-menu>")
     }
 }
@@ -5022,6 +5598,7 @@ pub struct MdSubMenu {
     pub hover_open_delay: Option<f64>,
     pub hover_close_delay: Option<f64>,
     pub md_sub_menu: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5077,6 +5654,13 @@ impl MdSubMenu {
     pub fn md_sub_menu(self, md_sub_menu: bool) -> Self {
         Self { md_sub_menu, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdSubMenu; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -5129,6 +5713,10 @@ impl core::fmt::Display for MdSubMenu {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-sub-menu>")
     }
 }
@@ -5161,6 +5749,7 @@ pub struct MdCircularProgress {
     pub max: Option<f64>,
     pub indeterminate: bool,
     pub four_color: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5207,6 +5796,13 @@ impl MdCircularProgress {
     pub fn four_color(self, four_color: bool) -> Self {
         Self { four_color, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdCircularProgress; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -5252,6 +5848,10 @@ impl core::fmt::Display for MdCircularProgress {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-circular-progress>")
     }
 }
@@ -5269,6 +5869,7 @@ pub struct MdLinearProgress {
     pub max: Option<f64>,
     pub indeterminate: bool,
     pub four_color: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5321,6 +5922,13 @@ impl MdLinearProgress {
     pub fn four_color(self, four_color: bool) -> Self {
         Self { four_color, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdLinearProgress; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -5371,6 +5979,10 @@ impl core::fmt::Display for MdLinearProgress {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-linear-progress>")
     }
 }
@@ -5404,6 +6016,7 @@ pub struct MdRadio {
     pub checked: bool,
     pub required: bool,
     pub value: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5441,6 +6054,13 @@ impl MdRadio {
     pub fn value(self, value: impl Into<String>) -> Self {
         Self {
             value: Some(value.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -5484,6 +6104,10 @@ impl core::fmt::Display for MdRadio {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-radio>")
     }
 }
@@ -5505,6 +6129,7 @@ impl core::fmt::Display for MdRadio {
 #[must_use]
 pub struct MdRipple {
     pub disabled: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5535,6 +6160,13 @@ impl MdRipple {
     }
     pub fn disabled(self, disabled: bool) -> Self {
         Self { disabled, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -5568,6 +6200,10 @@ impl core::fmt::Display for MdRipple {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-ripple>")
     }
 }
@@ -5635,6 +6271,7 @@ pub struct MdFilledSelect {
     pub menu_align: Option<String>,
     pub value: Option<String>,
     pub selected_index: Option<f64>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5732,6 +6369,13 @@ impl MdFilledSelect {
     pub fn selected_index(self, selected_index: impl Into<f64>) -> Self {
         Self {
             selected_index: Some(selected_index.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -5827,6 +6471,10 @@ impl core::fmt::Display for MdFilledSelect {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-filled-select>")
     }
 }
@@ -5894,6 +6542,7 @@ pub struct MdOutlinedSelect {
     pub menu_align: Option<String>,
     pub value: Option<String>,
     pub selected_index: Option<f64>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5994,6 +6643,13 @@ impl MdOutlinedSelect {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdOutlinedSelect; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -6086,6 +6742,10 @@ impl core::fmt::Display for MdOutlinedSelect {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-outlined-select>")
     }
 }
@@ -6131,6 +6791,7 @@ pub struct MdSelectOption {
     pub md_menu_item: bool,
     pub selected: bool,
     pub value: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6171,6 +6832,13 @@ impl MdSelectOption {
     pub fn value(self, value: impl Into<String>) -> Self {
         Self {
             value: Some(value.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -6217,6 +6885,10 @@ impl core::fmt::Display for MdSelectOption {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-select-option>")
     }
 }
@@ -6282,6 +6954,7 @@ pub struct MdSlider {
     pub ticks: bool,
     pub labeled: bool,
     pub range: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6397,6 +7070,13 @@ impl MdSlider {
     pub fn range(self, range: bool) -> Self {
         Self { range, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdSlider; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -6500,6 +7180,10 @@ impl core::fmt::Display for MdSlider {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-slider>")
     }
 }
@@ -6544,6 +7228,7 @@ pub struct MdSwitch {
     pub show_only_selected_icon: bool,
     pub required: bool,
     pub value: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6593,6 +7278,13 @@ impl MdSwitch {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdSwitch; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -6639,6 +7331,10 @@ impl core::fmt::Display for MdSwitch {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-switch>")
     }
 }
@@ -6656,6 +7352,7 @@ pub struct MdPrimaryTab {
     pub selected: bool,
     pub has_icon: bool,
     pub icon_only: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6701,6 +7398,13 @@ impl MdPrimaryTab {
     }
     pub fn icon_only(self, icon_only: bool) -> Self {
         Self { icon_only, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -6749,6 +7453,10 @@ impl core::fmt::Display for MdPrimaryTab {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-primary-tab>")
     }
 }
@@ -6765,6 +7473,7 @@ pub struct MdSecondaryTab {
     pub selected: bool,
     pub has_icon: bool,
     pub icon_only: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6807,6 +7516,13 @@ impl MdSecondaryTab {
     }
     pub fn icon_only(self, icon_only: bool) -> Self {
         Self { icon_only, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -6852,6 +7568,10 @@ impl core::fmt::Display for MdSecondaryTab {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-secondary-tab>")
     }
 }
@@ -6869,6 +7589,7 @@ impl core::fmt::Display for MdSecondaryTab {
 pub struct MdTabs {
     pub active_tab_index: Option<f64>,
     pub auto_activate: bool,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6905,6 +7626,13 @@ impl MdTabs {
     }
     pub fn auto_activate(self, auto_activate: bool) -> Self {
         Self { auto_activate, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -6943,6 +7671,10 @@ impl core::fmt::Display for MdTabs {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-tabs>")
     }
 }
@@ -7016,6 +7748,7 @@ pub struct MdFilledTextField {
     pub step: Option<String>,
     pub r#type: Option<String>,
     pub autocomplete: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7182,6 +7915,13 @@ impl MdFilledTextField {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdFilledTextField; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -7330,6 +8070,10 @@ impl core::fmt::Display for MdFilledTextField {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-filled-text-field>")
     }
 }
@@ -7428,6 +8172,7 @@ pub struct MdOutlinedTextField {
     pub step: Option<String>,
     pub r#type: Option<String>,
     pub autocomplete: Option<String>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7594,6 +8339,13 @@ impl MdOutlinedTextField {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     MdOutlinedTextField; text : id, class, style, slot, role, title; flag : hidden,
@@ -7742,6 +8494,10 @@ impl core::fmt::Display for MdOutlinedTextField {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</md-outlined-text-field>")
     }
 }
@@ -9144,148 +9900,308 @@ impl MdOutlinedTextField {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-/// Each tag of the file, then each tag they render that the file
-/// leaves out, with its module and its dependencies.
-const SCRIPTS: &[(&str, &str, &[&str])] = &[
-    ("md-elevated-button", MdElevatedButton::MODULE, MdElevatedButton::DEPENDENCIES),
-    ("md-filled-button", MdFilledButton::MODULE, MdFilledButton::DEPENDENCIES),
-    (
-        "md-filled-tonal-button",
-        MdFilledTonalButton::MODULE,
-        MdFilledTonalButton::DEPENDENCIES,
-    ),
-    ("md-outlined-button", MdOutlinedButton::MODULE, MdOutlinedButton::DEPENDENCIES),
-    ("md-text-button", MdTextButton::MODULE, MdTextButton::DEPENDENCIES),
-    ("md-checkbox", MdCheckbox::MODULE, MdCheckbox::DEPENDENCIES),
-    ("md-assist-chip", MdAssistChip::MODULE, MdAssistChip::DEPENDENCIES),
-    ("md-chip-set", MdChipSet::MODULE, MdChipSet::DEPENDENCIES),
-    ("md-filter-chip", MdFilterChip::MODULE, MdFilterChip::DEPENDENCIES),
-    ("md-input-chip", MdInputChip::MODULE, MdInputChip::DEPENDENCIES),
-    ("md-suggestion-chip", MdSuggestionChip::MODULE, MdSuggestionChip::DEPENDENCIES),
-    ("md-dialog", MdDialog::MODULE, MdDialog::DEPENDENCIES),
-    ("md-divider", MdDivider::MODULE, MdDivider::DEPENDENCIES),
-    ("md-elevation", MdElevation::MODULE, MdElevation::DEPENDENCIES),
-    ("md-branded-fab", MdBrandedFab::MODULE, MdBrandedFab::DEPENDENCIES),
-    ("md-fab", MdFab::MODULE, MdFab::DEPENDENCIES),
-    ("md-filled-field", MdFilledField::MODULE, MdFilledField::DEPENDENCIES),
-    ("md-outlined-field", MdOutlinedField::MODULE, MdOutlinedField::DEPENDENCIES),
-    ("md-focus-ring", MdFocusRing::MODULE, MdFocusRing::DEPENDENCIES),
-    ("md-icon", MdIcon::MODULE, MdIcon::DEPENDENCIES),
-    (
-        "md-filled-icon-button",
-        MdFilledIconButton::MODULE,
-        MdFilledIconButton::DEPENDENCIES,
-    ),
-    (
-        "md-filled-tonal-icon-button",
-        MdFilledTonalIconButton::MODULE,
-        MdFilledTonalIconButton::DEPENDENCIES,
-    ),
-    ("md-icon-button", MdIconButton::MODULE, MdIconButton::DEPENDENCIES),
-    (
-        "md-outlined-icon-button",
-        MdOutlinedIconButton::MODULE,
-        MdOutlinedIconButton::DEPENDENCIES,
-    ),
-    ("md-badge", MdBadge::MODULE, MdBadge::DEPENDENCIES),
-    ("md-elevated-card", MdElevatedCard::MODULE, MdElevatedCard::DEPENDENCIES),
-    ("md-filled-card", MdFilledCard::MODULE, MdFilledCard::DEPENDENCIES),
-    ("md-outlined-card", MdOutlinedCard::MODULE, MdOutlinedCard::DEPENDENCIES),
-    ("md-item", MdItem::MODULE, MdItem::DEPENDENCIES),
-    ("md-navigation-bar", MdNavigationBar::MODULE, MdNavigationBar::DEPENDENCIES),
-    (
-        "md-navigation-drawer-modal",
-        MdNavigationDrawerModal::MODULE,
-        MdNavigationDrawerModal::DEPENDENCIES,
-    ),
-    (
-        "md-navigation-drawer",
-        MdNavigationDrawer::MODULE,
-        MdNavigationDrawer::DEPENDENCIES,
-    ),
-    ("md-navigation-tab", MdNavigationTab::MODULE, MdNavigationTab::DEPENDENCIES),
-    (
-        "md-outlined-segmented-button",
-        MdOutlinedSegmentedButton::MODULE,
-        MdOutlinedSegmentedButton::DEPENDENCIES,
-    ),
-    (
-        "md-outlined-segmented-button-set",
-        MdOutlinedSegmentedButtonSet::MODULE,
-        MdOutlinedSegmentedButtonSet::DEPENDENCIES,
-    ),
-    ("md-list-item", MdListItem::MODULE, MdListItem::DEPENDENCIES),
-    ("md-list", MdList::MODULE, MdList::DEPENDENCIES),
-    ("md-menu-item", MdMenuItem::MODULE, MdMenuItem::DEPENDENCIES),
-    ("md-menu", MdMenu::MODULE, MdMenu::DEPENDENCIES),
-    ("md-sub-menu", MdSubMenu::MODULE, MdSubMenu::DEPENDENCIES),
-    (
-        "md-circular-progress",
-        MdCircularProgress::MODULE,
-        MdCircularProgress::DEPENDENCIES,
-    ),
-    ("md-linear-progress", MdLinearProgress::MODULE, MdLinearProgress::DEPENDENCIES),
-    ("md-radio", MdRadio::MODULE, MdRadio::DEPENDENCIES),
-    ("md-ripple", MdRipple::MODULE, MdRipple::DEPENDENCIES),
-    ("md-filled-select", MdFilledSelect::MODULE, MdFilledSelect::DEPENDENCIES),
-    ("md-outlined-select", MdOutlinedSelect::MODULE, MdOutlinedSelect::DEPENDENCIES),
-    ("md-select-option", MdSelectOption::MODULE, MdSelectOption::DEPENDENCIES),
-    ("md-slider", MdSlider::MODULE, MdSlider::DEPENDENCIES),
-    ("md-switch", MdSwitch::MODULE, MdSwitch::DEPENDENCIES),
-    ("md-primary-tab", MdPrimaryTab::MODULE, MdPrimaryTab::DEPENDENCIES),
-    ("md-secondary-tab", MdSecondaryTab::MODULE, MdSecondaryTab::DEPENDENCIES),
-    ("md-tabs", MdTabs::MODULE, MdTabs::DEPENDENCIES),
-    ("md-filled-text-field", MdFilledTextField::MODULE, MdFilledTextField::DEPENDENCIES),
-    (
-        "md-outlined-text-field",
-        MdOutlinedTextField::MODULE,
-        MdOutlinedTextField::DEPENDENCIES,
-    ),
-];
-/// The modules that define `tags` and the tags they render,
-/// deduplicated, in first-use order; unknown tags are skipped.
-#[must_use]
-pub fn module_imports(tags: &[&str]) -> Vec<&'static str> {
-    let mut modules: Vec<&'static str> = Vec::new();
-    let mut queue: std::collections::VecDeque<&str> = tags.iter().copied().collect();
-    let mut seen: Vec<&str> = Vec::new();
-    while let Some(tag) = queue.pop_front() {
-        if seen.contains(&tag) {
-            continue;
-        }
-        seen.push(tag);
-        if let Some(&(_, module, dependencies)) = SCRIPTS
-            .iter()
-            .find(|(known, ..)| *known == tag)
-        {
-            if !modules.contains(&module) {
-                modules.push(module);
+/// A tag of the file, then each tag they render that the file leaves
+/// out: the tags whose modules [`script_tags`] can load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tag {
+    #[doc = concat!("The `", "md-elevated-button", "` element.")]
+    MdElevatedButton,
+    #[doc = concat!("The `", "md-filled-button", "` element.")]
+    MdFilledButton,
+    #[doc = concat!("The `", "md-filled-tonal-button", "` element.")]
+    MdFilledTonalButton,
+    #[doc = concat!("The `", "md-outlined-button", "` element.")]
+    MdOutlinedButton,
+    #[doc = concat!("The `", "md-text-button", "` element.")]
+    MdTextButton,
+    #[doc = concat!("The `", "md-checkbox", "` element.")]
+    MdCheckbox,
+    #[doc = concat!("The `", "md-assist-chip", "` element.")]
+    MdAssistChip,
+    #[doc = concat!("The `", "md-chip-set", "` element.")]
+    MdChipSet,
+    #[doc = concat!("The `", "md-filter-chip", "` element.")]
+    MdFilterChip,
+    #[doc = concat!("The `", "md-input-chip", "` element.")]
+    MdInputChip,
+    #[doc = concat!("The `", "md-suggestion-chip", "` element.")]
+    MdSuggestionChip,
+    #[doc = concat!("The `", "md-dialog", "` element.")]
+    MdDialog,
+    #[doc = concat!("The `", "md-divider", "` element.")]
+    MdDivider,
+    #[doc = concat!("The `", "md-elevation", "` element.")]
+    MdElevation,
+    #[doc = concat!("The `", "md-branded-fab", "` element.")]
+    MdBrandedFab,
+    #[doc = concat!("The `", "md-fab", "` element.")]
+    MdFab,
+    #[doc = concat!("The `", "md-filled-field", "` element.")]
+    MdFilledField,
+    #[doc = concat!("The `", "md-outlined-field", "` element.")]
+    MdOutlinedField,
+    #[doc = concat!("The `", "md-focus-ring", "` element.")]
+    MdFocusRing,
+    #[doc = concat!("The `", "md-icon", "` element.")]
+    MdIcon,
+    #[doc = concat!("The `", "md-filled-icon-button", "` element.")]
+    MdFilledIconButton,
+    #[doc = concat!("The `", "md-filled-tonal-icon-button", "` element.")]
+    MdFilledTonalIconButton,
+    #[doc = concat!("The `", "md-icon-button", "` element.")]
+    MdIconButton,
+    #[doc = concat!("The `", "md-outlined-icon-button", "` element.")]
+    MdOutlinedIconButton,
+    #[doc = concat!("The `", "md-badge", "` element.")]
+    MdBadge,
+    #[doc = concat!("The `", "md-elevated-card", "` element.")]
+    MdElevatedCard,
+    #[doc = concat!("The `", "md-filled-card", "` element.")]
+    MdFilledCard,
+    #[doc = concat!("The `", "md-outlined-card", "` element.")]
+    MdOutlinedCard,
+    #[doc = concat!("The `", "md-item", "` element.")]
+    MdItem,
+    #[doc = concat!("The `", "md-navigation-bar", "` element.")]
+    MdNavigationBar,
+    #[doc = concat!("The `", "md-navigation-drawer-modal", "` element.")]
+    MdNavigationDrawerModal,
+    #[doc = concat!("The `", "md-navigation-drawer", "` element.")]
+    MdNavigationDrawer,
+    #[doc = concat!("The `", "md-navigation-tab", "` element.")]
+    MdNavigationTab,
+    #[doc = concat!("The `", "md-outlined-segmented-button", "` element.")]
+    MdOutlinedSegmentedButton,
+    #[doc = concat!("The `", "md-outlined-segmented-button-set", "` element.")]
+    MdOutlinedSegmentedButtonSet,
+    #[doc = concat!("The `", "md-list-item", "` element.")]
+    MdListItem,
+    #[doc = concat!("The `", "md-list", "` element.")]
+    MdList,
+    #[doc = concat!("The `", "md-menu-item", "` element.")]
+    MdMenuItem,
+    #[doc = concat!("The `", "md-menu", "` element.")]
+    MdMenu,
+    #[doc = concat!("The `", "md-sub-menu", "` element.")]
+    MdSubMenu,
+    #[doc = concat!("The `", "md-circular-progress", "` element.")]
+    MdCircularProgress,
+    #[doc = concat!("The `", "md-linear-progress", "` element.")]
+    MdLinearProgress,
+    #[doc = concat!("The `", "md-radio", "` element.")]
+    MdRadio,
+    #[doc = concat!("The `", "md-ripple", "` element.")]
+    MdRipple,
+    #[doc = concat!("The `", "md-filled-select", "` element.")]
+    MdFilledSelect,
+    #[doc = concat!("The `", "md-outlined-select", "` element.")]
+    MdOutlinedSelect,
+    #[doc = concat!("The `", "md-select-option", "` element.")]
+    MdSelectOption,
+    #[doc = concat!("The `", "md-slider", "` element.")]
+    MdSlider,
+    #[doc = concat!("The `", "md-switch", "` element.")]
+    MdSwitch,
+    #[doc = concat!("The `", "md-primary-tab", "` element.")]
+    MdPrimaryTab,
+    #[doc = concat!("The `", "md-secondary-tab", "` element.")]
+    MdSecondaryTab,
+    #[doc = concat!("The `", "md-tabs", "` element.")]
+    MdTabs,
+    #[doc = concat!("The `", "md-filled-text-field", "` element.")]
+    MdFilledTextField,
+    #[doc = concat!("The `", "md-outlined-text-field", "` element.")]
+    MdOutlinedTextField,
+}
+impl Tag {
+    /// The tag as a page writes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.row().0
+    }
+    /// The import specifier of the module that defines the tag.
+    const fn module(self) -> &'static str {
+        self.row().1
+    }
+    /// The tags the element renders internally.
+    const fn dependencies(self) -> &'static [Self] {
+        self.row().2
+    }
+    /// The tag, its module and its dependencies.
+    const fn row(self) -> (&'static str, &'static str, &'static [Self]) {
+        match self {
+            Self::MdElevatedButton => {
+                ("md-elevated-button", "button/elevated-button.js", &[])
             }
-            queue.extend(dependencies);
+            Self::MdFilledButton => ("md-filled-button", "button/filled-button.js", &[]),
+            Self::MdFilledTonalButton => {
+                ("md-filled-tonal-button", "button/filled-tonal-button.js", &[])
+            }
+            Self::MdOutlinedButton => {
+                ("md-outlined-button", "button/outlined-button.js", &[])
+            }
+            Self::MdTextButton => ("md-text-button", "button/text-button.js", &[]),
+            Self::MdCheckbox => ("md-checkbox", "checkbox/checkbox.js", &[]),
+            Self::MdAssistChip => ("md-assist-chip", "chips/assist-chip.js", &[]),
+            Self::MdChipSet => ("md-chip-set", "chips/chip-set.js", &[]),
+            Self::MdFilterChip => ("md-filter-chip", "chips/filter-chip.js", &[]),
+            Self::MdInputChip => ("md-input-chip", "chips/input-chip.js", &[]),
+            Self::MdSuggestionChip => {
+                ("md-suggestion-chip", "chips/suggestion-chip.js", &[])
+            }
+            Self::MdDialog => ("md-dialog", "dialog/dialog.js", &[]),
+            Self::MdDivider => ("md-divider", "divider/divider.js", &[]),
+            Self::MdElevation => ("md-elevation", "elevation/elevation.js", &[]),
+            Self::MdBrandedFab => ("md-branded-fab", "fab/branded-fab.js", &[]),
+            Self::MdFab => ("md-fab", "fab/fab.js", &[]),
+            Self::MdFilledField => ("md-filled-field", "field/filled-field.js", &[]),
+            Self::MdOutlinedField => {
+                ("md-outlined-field", "field/outlined-field.js", &[])
+            }
+            Self::MdFocusRing => ("md-focus-ring", "focus/md-focus-ring.js", &[]),
+            Self::MdIcon => ("md-icon", "icon/icon.js", &[]),
+            Self::MdFilledIconButton => {
+                ("md-filled-icon-button", "iconbutton/filled-icon-button.js", &[])
+            }
+            Self::MdFilledTonalIconButton => {
+                (
+                    "md-filled-tonal-icon-button",
+                    "iconbutton/filled-tonal-icon-button.js",
+                    &[],
+                )
+            }
+            Self::MdIconButton => ("md-icon-button", "iconbutton/icon-button.js", &[]),
+            Self::MdOutlinedIconButton => {
+                ("md-outlined-icon-button", "iconbutton/outlined-icon-button.js", &[])
+            }
+            Self::MdBadge => ("md-badge", "labs/badge/badge.js", &[]),
+            Self::MdElevatedCard => {
+                ("md-elevated-card", "labs/card/elevated-card.js", &[])
+            }
+            Self::MdFilledCard => ("md-filled-card", "labs/card/filled-card.js", &[]),
+            Self::MdOutlinedCard => {
+                ("md-outlined-card", "labs/card/outlined-card.js", &[])
+            }
+            Self::MdItem => ("md-item", "labs/item/item.js", &[]),
+            Self::MdNavigationBar => {
+                ("md-navigation-bar", "labs/navigationbar/navigation-bar.js", &[])
+            }
+            Self::MdNavigationDrawerModal => {
+                (
+                    "md-navigation-drawer-modal",
+                    "labs/navigationdrawer/navigation-drawer-modal.js",
+                    &[],
+                )
+            }
+            Self::MdNavigationDrawer => {
+                (
+                    "md-navigation-drawer",
+                    "labs/navigationdrawer/navigation-drawer.js",
+                    &[],
+                )
+            }
+            Self::MdNavigationTab => {
+                ("md-navigation-tab", "labs/navigationtab/navigation-tab.js", &[])
+            }
+            Self::MdOutlinedSegmentedButton => {
+                (
+                    "md-outlined-segmented-button",
+                    "labs/segmentedbutton/outlined-segmented-button.js",
+                    &[],
+                )
+            }
+            Self::MdOutlinedSegmentedButtonSet => {
+                (
+                    "md-outlined-segmented-button-set",
+                    "labs/segmentedbuttonset/outlined-segmented-button-set.js",
+                    &[],
+                )
+            }
+            Self::MdListItem => ("md-list-item", "list/list-item.js", &[]),
+            Self::MdList => ("md-list", "list/list.js", &[]),
+            Self::MdMenuItem => ("md-menu-item", "menu/menu-item.js", &[]),
+            Self::MdMenu => ("md-menu", "menu/menu.js", &[]),
+            Self::MdSubMenu => ("md-sub-menu", "menu/sub-menu.js", &[]),
+            Self::MdCircularProgress => {
+                ("md-circular-progress", "progress/circular-progress.js", &[])
+            }
+            Self::MdLinearProgress => {
+                ("md-linear-progress", "progress/linear-progress.js", &[])
+            }
+            Self::MdRadio => ("md-radio", "radio/radio.js", &[]),
+            Self::MdRipple => ("md-ripple", "ripple/ripple.js", &[]),
+            Self::MdFilledSelect => ("md-filled-select", "select/filled-select.js", &[]),
+            Self::MdOutlinedSelect => {
+                ("md-outlined-select", "select/outlined-select.js", &[])
+            }
+            Self::MdSelectOption => ("md-select-option", "select/select-option.js", &[]),
+            Self::MdSlider => ("md-slider", "slider/slider.js", &[]),
+            Self::MdSwitch => ("md-switch", "switch/switch.js", &[]),
+            Self::MdPrimaryTab => ("md-primary-tab", "tabs/primary-tab.js", &[]),
+            Self::MdSecondaryTab => ("md-secondary-tab", "tabs/secondary-tab.js", &[]),
+            Self::MdTabs => ("md-tabs", "tabs/tabs.js", &[]),
+            Self::MdFilledTextField => {
+                ("md-filled-text-field", "textfield/filled-text-field.js", &[])
+            }
+            Self::MdOutlinedTextField => {
+                ("md-outlined-text-field", "textfield/outlined-text-field.js", &[])
+            }
         }
     }
-    modules
+}
+/// The modules that define `tags` and the tags they render,
+/// deduplicated, in first-use order.
+#[must_use]
+pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
+    fn walk(
+        queue: &[Tag],
+        seen: &[Tag],
+        modules: Vec<&'static str>,
+    ) -> Vec<&'static str> {
+        match queue.split_first() {
+            None => modules,
+            Some((tag, rest)) if seen.contains(tag) => walk(rest, seen, modules),
+            Some((tag, rest)) => {
+                let visited: Vec<Tag> = seen.iter().copied().chain([*tag]).collect();
+                let loaded = if modules.contains(&tag.module()) {
+                    modules
+                } else {
+                    modules.into_iter().chain([tag.module()]).collect()
+                };
+                let pending: Vec<Tag> = rest
+                    .iter()
+                    .chain(tag.dependencies())
+                    .copied()
+                    .collect();
+                walk(&pending, &visited, loaded)
+            }
+        }
+    }
+    walk(tags, &[], Vec::new())
 }
 /// One `<script type="module" src="{base}/{module}">` per module of
 /// [`module_imports`], attribute-escaped.
 #[must_use]
-pub fn script_tags(tags: &[&str], base: &str) -> String {
-    let mut html = String::new();
-    for module in module_imports(tags) {
-        html.push_str("<script type=\"module\" src=\"");
-        for c in base.chars().chain(core::iter::once('/')).chain(module.chars()) {
-            match c {
-                '&' => html.push_str("&amp;"),
-                '"' => html.push_str("&quot;"),
-                '<' => html.push_str("&lt;"),
-                '>' => html.push_str("&gt;"),
-                '\'' => html.push_str("&#39;"),
-                c => html.push(c),
-            }
-        }
-        html.push_str("\"></script>");
-    }
-    html
+pub fn script_tags(tags: &[Tag], base: &str) -> String {
+    module_imports(tags)
+        .into_iter()
+        .flat_map(|module| {
+            let src: String = base
+                .chars()
+                .chain(core::iter::once('/'))
+                .chain(module.chars())
+                .map(|c| match c {
+                    '&' => "&amp;".to_owned(),
+                    '"' => "&quot;".to_owned(),
+                    '<' => "&lt;".to_owned(),
+                    '>' => "&gt;".to_owned(),
+                    '\'' => "&#39;".to_owned(),
+                    c => c.to_string(),
+                })
+                .collect();
+            ["<script type=\"module\" src=\"".to_owned(), src, "\"></script>".to_owned()]
+        })
+        .collect()
 }
 /// Writes ` name="value"` for each set value, the value escaped.
 fn write_texts(

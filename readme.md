@@ -23,7 +23,7 @@ sofi gen node_modules/@shoelace-style/shoelace/dist/custom-elements.json -o src/
 With `mod shoelace;` in the crate root (a binary crate that uses only some elements keeps `dead_code` quiet with `mod shoelace { #![allow(dead_code)] include!("shoelace.rs"); }` instead, or with `include!(concat!(env!("OUT_DIR"), "/elements.rs"))` from a build script):
 
 ```rust
-use shoelace::{SlButton, SlButtonVariant};
+use shoelace::{SlButton, SlButtonVariant, Tag, script_tags};
 
 fn save_button() -> String {
     SlButton::new()
@@ -33,7 +33,14 @@ fn save_button() -> String {
         .to_string()
     // <sl-button variant="primary" disabled>Save</sl-button>
 }
+
+fn page_scripts() -> String {
+    script_tags(&[Tag::SlDialog], "/assets")
+    // a script per module: dialog, icon-button, icon
+}
 ```
+
+The generated `Tag` enum has a variant per element and per tag the elements render internally, and `script_tags(&[Tag::SlDialog], "/assets")` writes one `<script type="module">` per module those tags need, dependencies included (`module_imports` returns the module paths). `Tag::name` gives the tag as the page writes it. With `--package`, the manifest's `package.json` turns module paths into import specifiers such as `@shoelace-style/shoelace/dist/components/dialog/dialog.js`.
 
 ### maud
 

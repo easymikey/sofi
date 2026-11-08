@@ -217,7 +217,7 @@ pub struct SlColorPicker {
     /// Default: false.
     pub required: bool,
     /// The color picker's form label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -334,7 +334,7 @@ impl SlColorPicker {
         Self { required, ..self }
     }
     /// The color picker's form label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
         Self {
             label_slot: Some(label_slot.into()),
@@ -429,7 +429,9 @@ impl core::fmt::Display for SlColorPicker {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-color-picker>")
     }

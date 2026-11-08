@@ -50,13 +50,13 @@ pub struct SlDetails {
     pub disabled: bool,
     pub children: Html,
     /// The details' summary. Alternatively, you can use the `summary` attribute.
-    /// Markup that already carries slot="summary".
+    /// Rendered inside `<span slot="summary" style="display:contents">`.
     pub summary_slot: Option<Html>,
     /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub expand_icon: Option<Html>,
     /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub collapse_icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -121,13 +121,19 @@ impl core::fmt::Display for SlDetails {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.summary_slot {
+            f.write_str("<span slot=\"summary\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.expand_icon {
+            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.collapse_icon {
+            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-details>")
     }

@@ -276,7 +276,7 @@ impl Effect {
 /// The `[features]` table for the Cargo.toml of a crate that includes a
 /// [`Plan::features`] module: each feature with the features it enables.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FeatureTable(Vec<(String, Vec<String>)>);
+pub struct FeatureTable(pub(crate) Vec<(String, Vec<String>)>);
 
 impl fmt::Display for FeatureTable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -600,7 +600,8 @@ fn normal(path: &Path) -> PathBuf {
 pub(crate) struct Parts {
     /// The one-file module when `Generated::code` holds `mod.rs`.
     whole: Option<String>,
-    elements: Vec<ir::Element>,
+    /// The elements the module emits, under their renamed tags.
+    pub(crate) elements: Vec<ir::Element>,
     /// The struct names of `elements`, in order; text because a `proc_macro2`
     /// identifier is not `Send`.
     structs: Vec<String>,

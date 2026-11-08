@@ -5,6 +5,37 @@ use std::path::{Path, PathBuf};
 
 use sofi_core::{Backend, Elements, Plan};
 
+/// A rename rule written `FROM=TO`, as a command line or config value.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub(crate) struct RenameRule {
+    /// The pattern of the tags to rename.
+    pub(crate) from: String,
+    /// The pattern of the new tags.
+    pub(crate) to: String,
+}
+
+impl std::str::FromStr for RenameRule {
+    type Err = String;
+
+    fn from_str(rule: &str) -> Result<Self, String> {
+        rule.split_once('=')
+            .map(|(from, to)| Self {
+                from: from.to_owned(),
+                to: to.to_owned(),
+            })
+            .ok_or_else(|| format!("rename {rule:?} is not FROM=TO"))
+    }
+}
+
+impl TryFrom<String> for RenameRule {
+    type Error = String;
+
+    fn try_from(rule: String) -> Result<Self, String> {
+        rule.parse()
+    }
+}
+
 /// A `sofi_core::Backend` as a command line or config value.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum, serde::Deserialize,
@@ -87,7 +118,7 @@ pub(crate) struct Entry {
     pub except: Vec<String>,
     /// Rename rules written `FROM=TO`, the first match wins.
     #[serde(default)]
-    pub rename: Vec<String>,
+    pub rename: Vec<RenameRule>,
 }
 
 /// Something wrong with a [`Job`] or the config file.
@@ -135,12 +166,6 @@ pub(crate) enum Problem {
     NoDirName {
         /// The output.
         output: PathBuf,
-    },
-    /// A rename rule is not `FROM=TO`.
-    #[error("rename {rule:?} is not FROM=TO")]
-    RenameSyntax {
-        /// The rule as given.
-        rule: String,
     },
     /// Printing the features table needs the `features` layout.
     #[error("print-features needs layout features, not {layout}")]
@@ -292,7 +317,7 @@ pub(crate) struct Job {
     backend: BackendChoice,
     only: Vec<String>,
     except: Vec<String>,
-    rename: Vec<(String, String)>,
+    rename: Vec<RenameRule>,
     types: Option<PathBuf>,
     target: Target,
 }
@@ -302,15 +327,6 @@ impl TryFrom<Entry> for Job {
 
     /// The job of `entry`, or every problem with it together.
     fn try_from(entry: Entry) -> Result<Self, Vec<Problem>> {
-        let (rules, syntax): (Vec<_>, Vec<_>) = entry
-            .rename
-            .iter()
-            .map(|rule| {
-                rule.split_once('=')
-                    .map(|(from, to)| (from.to_owned(), to.to_owned()))
-                    .ok_or_else(|| Problem::RenameSyntax { rule: rule.clone() })
-            })
-            .partition(Result::is_ok);
         let (target, target_problems) =
             match Target::new(&entry.output, entry.layout, entry.manifests.len()) {
                 Ok(target) => (Some(target), Vec::new()),
@@ -321,7 +337,6 @@ impl TryFrom<Entry> for Job {
             .is_empty()
             .then_some(Problem::NoManifests)
             .into_iter()
-            .chain(syntax.into_iter().filter_map(Result::err))
             .chain(target_problems)
             .collect();
         target
@@ -331,7 +346,7 @@ impl TryFrom<Entry> for Job {
                 backend: entry.backend,
                 only: entry.only,
                 except: entry.except,
-                rename: rules.into_iter().filter_map(Result::ok).collect(),
+                rename: entry.rename,
                 types: entry.package,
                 target,
             })
@@ -348,11 +363,6 @@ impl Job {
     /// Where the modules go.
     pub(crate) const fn target(&self) -> &Target {
         &self.target
-    }
-
-    /// The directory the manifests' module paths are relative to, when given.
-    pub(crate) fn types(&self) -> Option<&Path> {
-        self.types.as_deref()
     }
 
     /// Where every manifest of the job lands, as a plan; `module` names the
@@ -379,13 +389,22 @@ impl Job {
             .collect()
     }
 
-    /// The tag after the rename rules: the first rule whose `FROM` matches
-    /// renames it, else it keeps its name.
-    pub(crate) fn renamed(&self, tag: &str) -> String {
-        self.rename
-            .iter()
-            .find_map(|(from, to)| rename_with(from, to, tag))
-            .unwrap_or_else(|| tag.to_owned())
+    /// The elements of `manifest` for editors: the settings of the job on
+    /// the HTML backend, which every backend shares.
+    pub(crate) fn editor_elements(&self, manifest: &Path) -> Elements<sofi_core::Html> {
+        self.described(sofi_core::html::Elements::new(manifest))
+    }
+
+    /// `elements` with the selection, rename rules and `.d.ts` directory of
+    /// the job.
+    fn described<B: Backend + Default>(&self, elements: Elements<B>) -> Elements<B> {
+        let elements = self.types.iter().fold(
+            elements.only(&self.only).except(&self.except),
+            Elements::types,
+        );
+        self.rename.iter().fold(elements, |elements, rule| {
+            elements.rename(&rule.from, &rule.to)
+        })
     }
 
     fn place<B: Backend + Default + 'static>(
@@ -394,28 +413,8 @@ impl Job {
         elements: Elements<B>,
         module: &impl Fn(&Path) -> String,
     ) -> Plan {
-        let elements = self.types.iter().fold(
-            elements.only(&self.only).except(&self.except),
-            Elements::types,
-        );
-        let elements = self
-            .rename
-            .iter()
-            .fold(elements, |elements, (from, to)| elements.rename(from, to));
+        let elements = self.described(elements);
         self.target.place(manifest, elements, module)
-    }
-}
-
-/// `tag` renamed by the rule `from` to `to`: patterns with no `*` match one
-/// tag, patterns with one `*` keep the rest of the tag.
-fn rename_with(from: &str, to: &str, tag: &str) -> Option<String> {
-    match (from.split_once('*'), to.split_once('*')) {
-        (None, None) => (from == tag).then(|| to.to_owned()),
-        (Some((head, tail)), Some((new_head, new_tail))) => tag
-            .strip_prefix(head)
-            .and_then(|rest| rest.strip_suffix(tail))
-            .map(|rest| format!("{new_head}{rest}{new_tail}")),
-        (None, Some(_)) | (Some(_), None) => None,
     }
 }
 
@@ -592,33 +591,14 @@ mod tests {
     #[test]
     fn every_problem_of_an_entry_arrives_together() {
         let problems = Job::try_from(Entry {
-            rename: vec!["nope".to_owned()],
             ..entry(&[BUTTON, BUTTON], "x.rs", LayoutArg::Modules)
         })
         .unwrap_err();
-        assert_eq!(problems.len(), 3, "{problems:?}");
-        assert!(problems.contains(&Problem::RenameSyntax {
-            rule: "nope".to_owned()
-        }));
+        assert_eq!(problems.len(), 2, "{problems:?}");
         assert_eq!(
             Job::try_from(entry(&[], "x", LayoutArg::File)).unwrap_err(),
             [Problem::NoManifests]
         );
-    }
-
-    #[test]
-    fn rename_rules_take_the_first_match() {
-        let job = Job::try_from(Entry {
-            rename: ["sl-icon=ic", "sl-*=acme-*", "*-v2=*"]
-                .map(str::to_owned)
-                .to_vec(),
-            ..entry(&[BUTTON], "x.rs", LayoutArg::File)
-        })
-        .unwrap();
-        assert_eq!(job.renamed("sl-icon"), "ic");
-        assert_eq!(job.renamed("sl-icon-button"), "acme-icon-button");
-        assert_eq!(job.renamed("x-b-v2"), "x-b");
-        assert_eq!(job.renamed("x-b"), "x-b");
     }
 
     #[test]

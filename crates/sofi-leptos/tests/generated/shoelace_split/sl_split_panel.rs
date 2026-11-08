@@ -68,13 +68,13 @@ pub struct SlSplitPanel {
     /// Default: 12.
     pub snap_threshold: Option<f64>,
     /// Content to place in the start panel.
-    /// Markup that already carries slot="start".
+    /// Rendered inside `<span slot="start" style="display:contents">`.
     pub start: Option<Html>,
     /// Content to place in the end panel.
-    /// Markup that already carries slot="end".
+    /// Rendered inside `<span slot="end" style="display:contents">`.
     pub end: Option<Html>,
     /// The divider. Useful for slotting in a custom icon that renders as a handle.
-    /// Markup that already carries slot="divider".
+    /// Rendered inside `<span slot="divider" style="display:contents">`.
     pub divider: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -155,13 +155,19 @@ impl core::fmt::Display for SlSplitPanel {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.start {
+            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.end {
+            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.divider {
+            f.write_str("<span slot=\"divider\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-split-panel>")
     }

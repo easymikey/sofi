@@ -359,7 +359,7 @@ fn component(code: &ElementCode<'_>) -> Emitted {
         bodies: Bodies::default().with(
             name,
             "rsx",
-            dioxus_markup(&element.tag, &attributes, &children_render),
+            dioxus_markup(element.tag.as_ref(), &attributes, &children_render),
         ),
         ..Emitted::default()
     }

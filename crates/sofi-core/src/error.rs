@@ -7,6 +7,8 @@ use std::{
     path::PathBuf,
 };
 
+use crate::tag::TagName;
+
 /// Everything that can stop a `sofi gen` run.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -80,8 +82,13 @@ pub enum Error {
         problem: PlacementProblem,
     },
     /// Renaming produced a tag that is not a valid custom element name.
-    #[error("renamed tag <{0}> is not a valid custom element name")]
-    RenamedTag(String),
+    #[error("renamed tag <{renamed}> is not a valid custom element name")]
+    RenamedTag {
+        /// The tag before `rename`.
+        tag: TagName,
+        /// The invalid result.
+        renamed: String,
+    },
     /// A shared item names an element struct, so it cannot stay when the
     /// element's feature is off.
     #[error("cannot put elements behind features: {0} names them")]
@@ -266,10 +273,18 @@ impl std::error::Error for Errors {}
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Diagnostic {
+    /// The package.json at `path` is not valid JSON, so its `name`,
+    /// `customElements` and `exports` are ignored.
+    InvalidPackageJson {
+        /// The package.json.
+        path: PathBuf,
+        /// What the JSON parser says.
+        problem: String,
+    },
     /// A later declaration of `tag` in `module`; it is skipped.
     DuplicateTag {
         /// The repeated tag.
-        tag: String,
+        tag: TagName,
         /// The module path of the skipped declaration.
         module: String,
     },
@@ -289,17 +304,25 @@ pub enum Diagnostic {
         /// The lower-case name of the backend that cannot express it.
         backend: &'static str,
         /// The element's tag.
-        tag: String,
+        tag: TagName,
         /// What is omitted.
         what: Unsupported,
+    },
+    /// A dependency of `tag` that is not a custom element name; it is
+    /// skipped.
+    InvalidDependency {
+        /// The element that lists it.
+        tag: TagName,
+        /// The dependency as the manifest gives it.
+        dependency: String,
     },
     /// A dependency of `tag` that the manifest does not declare, so
     /// `script_tags` cannot load its module.
     UnknownDependency {
         /// The element that renders it.
-        tag: String,
+        tag: TagName,
         /// The undeclared tag.
-        dependency: String,
+        dependency: TagName,
     },
     /// Attributes and properties of the kept elements typed `Unknown`.
     Unresolved {
@@ -311,6 +334,11 @@ pub enum Diagnostic {
     UnusedRename {
         /// The pattern of the rule as given.
         from: String,
+    },
+    /// An `only` or `except` glob that matches no tag of the manifest.
+    UnusedGlob {
+        /// The glob as given.
+        glob: String,
     },
 }
 
@@ -331,9 +359,13 @@ pub enum Unsupported {
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidPackageJson { path, problem } => {
+                write!(f, "{}: {problem}", path.display())
+            }
             Self::UnusedRename { from } => {
                 write!(f, "rename {from:?} renames no kept tag")
             }
+            Self::UnusedGlob { glob } => write!(f, "tag glob {glob:?} matches no tag"),
             Self::DuplicateTag { tag, module } => {
                 write!(f, "duplicate tag <{tag}> in {module}, keeping the first")
             }
@@ -361,6 +393,10 @@ impl fmt::Display for Diagnostic {
                     capitalised(backend)
                 )
             }
+            Self::InvalidDependency { tag, dependency } => write!(
+                f,
+                "<{tag}> depends on {dependency:?}, which is not a custom element name"
+            ),
             Self::UnknownDependency { tag, dependency } => {
                 write!(
                     f,
@@ -386,6 +422,7 @@ fn capitalised(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Error, Errors, all, capitalised};
+    use crate::TagName;
 
     #[test]
     fn capitalised_keeps_non_ascii_and_empty_names() {
@@ -396,7 +433,13 @@ mod tests {
     }
 
     fn bad(text: &str) -> Result<(), Errors> {
-        Err(Error::RenamedTag(text.to_owned()).into())
+        "x-a".parse::<TagName>().map_or(Ok(()), |tag| {
+            Err(Error::RenamedTag {
+                tag,
+                renamed: text.to_owned(),
+            }
+            .into())
+        })
     }
 
     #[test]

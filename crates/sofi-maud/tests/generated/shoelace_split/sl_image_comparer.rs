@@ -41,13 +41,13 @@ pub struct SlImageComparer {
     /// Default: 50.
     pub position: Option<f64>,
     /// The before image, an `<img>` or `<svg>` element.
-    /// Markup that already carries slot="before".
+    /// Rendered inside `<span slot="before" style="display:contents">`.
     pub before: Option<maud::Markup>,
     /// The after image, an `<img>` or `<svg>` element.
-    /// Markup that already carries slot="after".
+    /// Rendered inside `<span slot="after" style="display:contents">`.
     pub after: Option<maud::Markup>,
     /// The icon used inside the handle.
-    /// Markup that already carries slot="handle".
+    /// Rendered inside `<span slot="handle" style="display:contents">`.
     pub handle: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -85,7 +85,7 @@ impl SlImageComparer {
         }
     }
     /// The before image, an `<img>` or `<svg>` element.
-    /// Markup that already carries slot="before".
+    /// Rendered inside `<span slot="before" style="display:contents">`.
     pub fn before(self, before: impl Into<maud::Markup>) -> Self {
         Self {
             before: Some(before.into()),
@@ -93,7 +93,7 @@ impl SlImageComparer {
         }
     }
     /// The after image, an `<img>` or `<svg>` element.
-    /// Markup that already carries slot="after".
+    /// Rendered inside `<span slot="after" style="display:contents">`.
     pub fn after(self, after: impl Into<maud::Markup>) -> Self {
         Self {
             after: Some(after.into()),
@@ -101,7 +101,7 @@ impl SlImageComparer {
         }
     }
     /// The icon used inside the handle.
-    /// Markup that already carries slot="handle".
+    /// Rendered inside `<span slot="handle" style="display:contents">`.
     pub fn handle(self, handle: impl Into<maud::Markup>) -> Self {
         Self {
             handle: Some(handle.into()),
@@ -143,13 +143,19 @@ impl core::fmt::Display for SlImageComparer {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.before {
+            f.write_str("<span slot=\"before\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.after {
+            f.write_str("<span slot=\"after\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.handle {
+            f.write_str("<span slot=\"handle\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-image-comparer>")
     }

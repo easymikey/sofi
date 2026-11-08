@@ -44,7 +44,7 @@ impl SlIconButtonTarget {
 /// - `click`: Simulates a click on the icon button.
 /// - `focus`: Sets focus on the icon button.
 /// - `blur`: Removes focus from the icon button.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlIconButton {
     /// The name of the icon to draw. Available names depend on the icon library being used.
@@ -69,6 +69,7 @@ pub struct SlIconButton {
     ///
     /// Default: false.
     pub disabled: bool,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -152,6 +153,13 @@ impl SlIconButton {
     pub fn disabled(self, disabled: bool) -> Self {
         Self { disabled, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     SlIconButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
@@ -219,6 +227,10 @@ impl core::fmt::Display for SlIconButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-icon-button>")
     }
 }

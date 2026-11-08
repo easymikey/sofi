@@ -50,15 +50,15 @@ fn renders_html() {
         size: Some(SlButtonSize::V2_5),
         step: Some(SlButtonStep::Number(0.5)),
         children: Html::Raw("<b>Go</b>".to_owned()),
-        prefix: Some(Html::Raw("<i slot=\"prefix\"></i>".to_owned())),
+        prefix: Some(Html::Raw("<i></i>".to_owned())),
         ..Default::default()
     };
     assert_eq!(
         button.to_string(),
         "<sl-button label=\"Say &quot;hi&quot; &amp; &lt;go&gt;\" tab-index=\"2\" \
          disabled variant=\"danger\" form=\"f1\" type=\"submit\" target=\"a&quot;b\" size=\"2.5\" \
-         step=\"0.5\"><b>Go</b><i \
-         slot=\"prefix\"></i></sl-button>"
+         step=\"0.5\"><b>Go</b><span \
+         slot=\"prefix\" style=\"display:contents\"><i></i></span></sl-button>"
     );
     let default = SlButton::default().to_string();
     assert_eq!(default, "<sl-button></sl-button>");
@@ -86,11 +86,20 @@ fn escapes_children_unless_raw() {
     };
     assert_eq!(
         text.to_string(),
-        "<sl-button>&lt;script&gt;&#39;&amp;&#39;</sl-button>"
+        r#"<sl-button>&lt;script&gt;<span slot="prefix" style="display:contents">&#39;&amp;&#39;</span></sl-button>"#
     );
     let raw = SlButton {
         children: Html::Raw("<b>Go</b>".to_owned()),
         ..Default::default()
     };
     assert_eq!(raw.to_string(), "<sl-button><b>Go</b></sl-button>");
+}
+
+#[test]
+fn named_slot_keeps_its_slot() {
+    let button = SlButton::new().prefix("Go");
+    assert_eq!(
+        button.to_string(),
+        r#"<sl-button><span slot="prefix" style="display:contents">Go</span></sl-button>"#
+    );
 }

@@ -74,10 +74,10 @@ pub struct SlRadioGroup {
     pub required: bool,
     pub children: Html,
     /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<Html>,
     /// Text that describes how to use the radio group. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -164,10 +164,14 @@ impl core::fmt::Display for SlRadioGroup {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-radio-group>")
     }

@@ -142,13 +142,13 @@ pub struct SlDialog {
     pub no_header: bool,
     pub children: Html,
     /// The dialog's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<Html>,
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-    /// Markup that already carries slot="header-actions".
+    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
     pub header_actions: Option<Html>,
     /// The dialog's footer, usually one or more buttons representing various options.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub footer: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -213,13 +213,19 @@ impl core::fmt::Display for SlDialog {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.header_actions {
+            f.write_str("<span slot=\"header-actions\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.footer {
+            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-dialog>")
     }

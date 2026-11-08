@@ -146,7 +146,7 @@ impl Backend for Maud {
             tokens: quote! {
                 /// [`script_tags`] as maud markup.
                 #[must_use]
-                pub fn script_markup(tags: &[&str], base: &str) -> maud::Markup {
+                pub fn script_markup(tags: &[Tag], base: &str) -> maud::Markup {
                     maud::PreEscaped(script_tags(tags, base))
                 }
             },

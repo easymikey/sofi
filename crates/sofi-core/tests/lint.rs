@@ -1,20 +1,29 @@
-//! `sofi_core::lint` and `check_html` on fixtures with each finding kind.
+//! `Linter` on fixtures with each finding kind.
 
 #![expect(clippy::panic, reason = "a bad fixture should fail the test")]
 
-use sofi_core::{Options, Syntax};
+use sofi_core::{Finding, Generated, Linter, Syntax, html::Elements};
 
-const MANIFEST: &str = include_str!("fixtures/button.json");
+const MANIFEST: &str = "tests/fixtures/button.json";
+
+/// The generated elements of `elements`; a bad fixture fails the test.
+fn generated(elements: &Elements) -> Generated {
+    elements
+        .generate()
+        .unwrap_or_else(|errors| panic!("{errors}"))
+}
+
+/// Findings in `source` against the button fixture.
+fn findings(source: &str, syntax: Syntax) -> Vec<Finding> {
+    Linter::new(&generated(&Elements::new(MANIFEST))).check(source, syntax)
+}
 
 /// `line: message` for every finding.
 fn lines(source: &str, syntax: Syntax) -> Vec<String> {
-    match sofi_core::lint(MANIFEST, None, &Options::default(), source, syntax) {
-        Ok(findings) => findings
-            .iter()
-            .map(|finding| format!("{}: {finding}", finding.line))
-            .collect(),
-        Err(error) => panic!("{error}"),
-    }
+    findings(source, syntax)
+        .iter()
+        .map(|finding| format!("{}: {finding}", finding.line))
+        .collect()
 }
 
 #[test]
@@ -44,33 +53,26 @@ fn maud_findings() {
 }
 
 #[test]
-fn check_html_is_empty_for_good_markup() {
+fn html_check_is_empty_for_good_markup() {
     assert_eq!(
-        sofi_core::check_html(
-            MANIFEST,
-            r#"<sl-button variant="danger" slot="x"></sl-button>"#
+        findings(
+            r#"<sl-button variant="danger" slot="x"></sl-button>"#,
+            Syntax::Html
         ),
         []
     );
     assert_eq!(
-        sofi_core::check_html(MANIFEST, "<sl-button sise></sl-button>").len(),
+        findings("<sl-button sise></sl-button>", Syntax::Html).len(),
         1
     );
 }
 
 #[test]
 fn renamed_tags_are_checked_under_the_new_name() {
-    let options = Options {
-        tag_prefix_to: "x-",
-        tag_prefix_from: "sl-",
-        ..Options::default()
-    };
-    let findings = sofi_core::lint(
-        MANIFEST,
-        None,
-        &options,
+    let generated = generated(&Elements::new(MANIFEST).rename("sl-*", "x-*"));
+    let findings = Linter::new(&generated).check(
         "<x-button varient></x-button><sl-button></sl-button>",
         Syntax::Html,
     );
-    assert_eq!(findings.map(|f| f.len()).ok(), Some(1));
+    assert_eq!(findings.len(), 1);
 }

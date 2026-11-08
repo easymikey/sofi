@@ -81,7 +81,7 @@ pub struct SlDropdown {
     pub sync: Option<SlDropdownSync>,
     pub children: Html,
     /// The dropdown's trigger, usually a `<sl-button>` element.
-    /// Markup that already carries slot="trigger".
+    /// Rendered inside `<span slot="trigger" style="display:contents">`.
     pub trigger: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -167,7 +167,9 @@ impl core::fmt::Display for SlDropdown {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.trigger {
+            f.write_str("<span slot=\"trigger\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-dropdown>")
     }

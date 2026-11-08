@@ -302,7 +302,7 @@ pub struct SlPopup {
     pub hover_bridge: bool,
     pub children: maud::Markup,
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
-    /// Markup that already carries slot="anchor".
+    /// Rendered inside `<span slot="anchor" style="display:contents">`.
     pub anchor_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -512,7 +512,7 @@ impl SlPopup {
         }
     }
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
-    /// Markup that already carries slot="anchor".
+    /// Rendered inside `<span slot="anchor" style="display:contents">`.
     pub fn anchor_slot(self, anchor_slot: impl Into<maud::Markup>) -> Self {
         Self {
             anchor_slot: Some(anchor_slot.into()),
@@ -653,7 +653,9 @@ impl core::fmt::Display for SlPopup {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.anchor_slot {
+            f.write_str("<span slot=\"anchor\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-popup>")
     }

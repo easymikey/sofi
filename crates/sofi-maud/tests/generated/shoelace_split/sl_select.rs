@@ -223,22 +223,22 @@ pub struct SlSelect {
     pub get_tag: Option<String>,
     pub children: maud::Markup,
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<maud::Markup>,
     /// Used to prepend a presentational icon or similar element to the combobox.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<maud::Markup>,
     /// Used to append a presentational icon or similar element to the combobox.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<maud::Markup>,
     /// An icon to use in lieu of the default clear icon.
-    /// Markup that already carries slot="clear-icon".
+    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
     pub clear_icon: Option<maud::Markup>,
     /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub expand_icon: Option<maud::Markup>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -386,7 +386,7 @@ impl SlSelect {
         }
     }
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
         Self {
             label_slot: Some(label_slot.into()),
@@ -394,7 +394,7 @@ impl SlSelect {
         }
     }
     /// Used to prepend a presentational icon or similar element to the combobox.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
         Self {
             prefix: Some(prefix.into()),
@@ -402,7 +402,7 @@ impl SlSelect {
         }
     }
     /// Used to append a presentational icon or similar element to the combobox.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
         Self {
             suffix: Some(suffix.into()),
@@ -410,7 +410,7 @@ impl SlSelect {
         }
     }
     /// An icon to use in lieu of the default clear icon.
-    /// Markup that already carries slot="clear-icon".
+    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
     pub fn clear_icon(self, clear_icon: impl Into<maud::Markup>) -> Self {
         Self {
             clear_icon: Some(clear_icon.into()),
@@ -418,7 +418,7 @@ impl SlSelect {
         }
     }
     /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub fn expand_icon(self, expand_icon: impl Into<maud::Markup>) -> Self {
         Self {
             expand_icon: Some(expand_icon.into()),
@@ -426,7 +426,7 @@ impl SlSelect {
         }
     }
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
         Self {
             help_text_slot: Some(help_text_slot.into()),
@@ -543,22 +543,34 @@ impl core::fmt::Display for SlSelect {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.clear_icon {
+            f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.expand_icon {
+            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-select>")
     }

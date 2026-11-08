@@ -37,7 +37,7 @@ impl SlQrCodeErrorCorrection {
 /// # Methods
 ///
 /// - `generate`
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlQrCode {
     /// The QR code's value.
@@ -68,6 +68,7 @@ pub struct SlQrCode {
     ///
     /// Default: "H".
     pub error_correction: Option<SlQrCodeErrorCorrection>,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -148,6 +149,13 @@ impl SlQrCode {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     SlQrCode; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -212,6 +220,10 @@ impl core::fmt::Display for SlQrCode {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-qr-code>")
     }
 }

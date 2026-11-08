@@ -17,12 +17,7 @@
 pub mod shoelace;
 
 use button::{SlButton, SlButtonVariant};
-
-/// Fixture name, checked-in maud-backend file.
-const FIXTURES: [(&str, &str); 2] = [
-    ("button", include_str!("generated/button.rs")),
-    ("shoelace-2.20.1", include_str!("generated/shoelace.rs")),
-];
+use rstest::rstest;
 
 /// The maud-backend code for the sofi-core fixture `name`, else the error
 /// text; the header names the path as these tests reach it.
@@ -35,39 +30,38 @@ fn code(name: &str) -> String {
         )
 }
 
-#[test]
-fn checked_in_files_are_current() {
-    let stale: Vec<&str> = FIXTURES
-        .into_iter()
-        .filter(|(name, checked_in)| {
-            code(name)
-                != checked_in.replacen(
-                    "from tests/fixtures/",
-                    "from ../sofi-core/tests/fixtures/",
-                    1,
-                )
-        })
-        .map(|(name, _)| name)
-        .collect();
-    assert!(stale.is_empty(), "stale generated files: {stale:?}");
+#[rstest]
+#[case::button("button", include_str!("generated/button.rs"))]
+#[case::shoelace("shoelace-2.20.1", include_str!("generated/shoelace.rs"))]
+fn checked_in_file_is_current(#[case] name: &str, #[case] checked_in: &str) {
+    assert!(
+        code(name)
+            == checked_in.replacen(
+                "from tests/fixtures/",
+                "from ../sofi-core/tests/fixtures/",
+                1,
+            ),
+        "stale generated file for {name}"
+    );
+}
+
+#[rstest]
+#[case::button("button")]
+#[case::shoelace("shoelace-2.20.1")]
+fn generating_twice_gives_equal_text(#[case] name: &str) {
+    assert!(code(name) == code(name), "nondeterministic: {name}");
 }
 
 #[test]
-fn generating_twice_gives_equal_text() {
-    let unequal: Vec<&str> = FIXTURES
-        .into_iter()
-        .map(|(name, _)| name)
-        .filter(|name| code(name) != code(name))
-        .collect();
-    assert!(unequal.is_empty(), "nondeterministic: {unequal:?}");
-}
-
-#[test]
+#[expect(
+    clippy::unwrap_used,
+    reason = "a failed setup step should fail the test"
+)]
 fn names_itself_maud() {
     assert_eq!(<sofi_maud::Maud as sofi_core::Backend>::NAME, "maud");
     let diagnostic = sofi_core::Diagnostic::Unsupported {
         backend: <sofi_maud::Maud as sofi_core::Backend>::NAME,
-        tag: "x-\"c".to_owned(),
+        tag: "x-\"c".parse().unwrap(),
         what: sofi_core::port::Unsupported::Tag,
     };
     assert!(diagnostic.to_string().contains("Maud"), "{diagnostic}");
@@ -108,12 +102,12 @@ fn setters_build_an_element_inside_html_macro() {
     );
 }
 
-#[test]
-fn render_to_ignores_the_write_result_plainly() {
-    for (_, checked_in) in FIXTURES {
-        assert!(!checked_in.contains("is_err() {}"));
-        assert!(checked_in.contains("buf.push_str(&self.to_string());"));
-    }
+#[rstest]
+#[case::button(include_str!("generated/button.rs"))]
+#[case::shoelace(include_str!("generated/shoelace.rs"))]
+fn render_to_ignores_the_write_result_plainly(#[case] checked_in: &str) {
+    assert!(!checked_in.contains("is_err() {}"));
+    assert!(checked_in.contains("buf.push_str(&self.to_string());"));
 }
 
 #[test]
@@ -124,4 +118,13 @@ fn escapes_children_unless_pre_escaped() {
         (SlButton { children: maud::PreEscaped("<b>Go</b>".to_owned()), ..Default::default() })
     };
     assert_eq!(raw.into_string(), "<sl-button><b>Go</b></sl-button>");
+}
+
+#[test]
+fn named_slot_keeps_its_slot() {
+    let card = shoelace::SlCard::new().footer(maud::html! { "Total" });
+    assert_eq!(
+        maud::html! { (card) }.into_string(),
+        r#"<sl-card><span slot="footer" style="display:contents">Total</span></sl-card>"#
+    );
 }

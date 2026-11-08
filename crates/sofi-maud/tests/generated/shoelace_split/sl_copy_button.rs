@@ -104,13 +104,13 @@ pub struct SlCopyButton {
     /// Default: false.
     pub hoist: bool,
     /// The icon to show in the default copy state. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="copy-icon".
+    /// Rendered inside `<span slot="copy-icon" style="display:contents">`.
     pub copy_icon: Option<maud::Markup>,
     /// The icon to show when the content is copied. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="success-icon".
+    /// Rendered inside `<span slot="success-icon" style="display:contents">`.
     pub success_icon: Option<maud::Markup>,
     /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="error-icon".
+    /// Rendered inside `<span slot="error-icon" style="display:contents">`.
     pub error_icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -206,7 +206,7 @@ impl SlCopyButton {
         Self { hoist, ..self }
     }
     /// The icon to show in the default copy state. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="copy-icon".
+    /// Rendered inside `<span slot="copy-icon" style="display:contents">`.
     pub fn copy_icon(self, copy_icon: impl Into<maud::Markup>) -> Self {
         Self {
             copy_icon: Some(copy_icon.into()),
@@ -214,7 +214,7 @@ impl SlCopyButton {
         }
     }
     /// The icon to show when the content is copied. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="success-icon".
+    /// Rendered inside `<span slot="success-icon" style="display:contents">`.
     pub fn success_icon(self, success_icon: impl Into<maud::Markup>) -> Self {
         Self {
             success_icon: Some(success_icon.into()),
@@ -222,7 +222,7 @@ impl SlCopyButton {
         }
     }
     /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="error-icon".
+    /// Rendered inside `<span slot="error-icon" style="display:contents">`.
     pub fn error_icon(self, error_icon: impl Into<maud::Markup>) -> Self {
         Self {
             error_icon: Some(error_icon.into()),
@@ -300,13 +300,19 @@ impl core::fmt::Display for SlCopyButton {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.copy_icon {
+            f.write_str("<span slot=\"copy-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.success_icon {
+            f.write_str("<span slot=\"success-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.error_icon {
+            f.write_str("<span slot=\"error-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-copy-button>")
     }

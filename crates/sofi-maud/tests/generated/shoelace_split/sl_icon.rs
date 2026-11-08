@@ -19,7 +19,7 @@ use super::{Event, Part, write_escaped, write_pairs, write_texts};
 ///
 /// - `handleLabelChange`
 /// - `setIcon`
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlIcon {
     /// The name of the icon to draw. Available names depend on the icon library being used.
@@ -36,6 +36,7 @@ pub struct SlIcon {
     ///
     /// Default: "default".
     pub library: Option<String>,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -94,6 +95,13 @@ impl SlIcon {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     SlIcon; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -143,6 +151,10 @@ impl core::fmt::Display for SlIcon {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-icon>")
     }
 }

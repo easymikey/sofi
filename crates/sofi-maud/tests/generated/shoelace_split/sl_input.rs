@@ -401,25 +401,25 @@ pub struct SlInput {
     /// keyboard on supportive devices.
     pub inputmode: Option<SlInputInputmode>,
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<maud::Markup>,
     /// Used to prepend a presentational icon or similar element to the input.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<maud::Markup>,
     /// Used to append a presentational icon or similar element to the input.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<maud::Markup>,
     /// An icon to use in lieu of the default clear icon.
-    /// Markup that already carries slot="clear-icon".
+    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
     pub clear_icon: Option<maud::Markup>,
     /// An icon to use in lieu of the default show password icon.
-    /// Markup that already carries slot="show-password-icon".
+    /// Rendered inside `<span slot="show-password-icon" style="display:contents">`.
     pub show_password_icon: Option<maud::Markup>,
     /// An icon to use in lieu of the default hide password icon.
-    /// Markup that already carries slot="hide-password-icon".
+    /// Rendered inside `<span slot="hide-password-icon" style="display:contents">`.
     pub hide_password_icon: Option<maud::Markup>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -640,7 +640,7 @@ impl SlInput {
         }
     }
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
         Self {
             label_slot: Some(label_slot.into()),
@@ -648,7 +648,7 @@ impl SlInput {
         }
     }
     /// Used to prepend a presentational icon or similar element to the input.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
         Self {
             prefix: Some(prefix.into()),
@@ -656,7 +656,7 @@ impl SlInput {
         }
     }
     /// Used to append a presentational icon or similar element to the input.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
         Self {
             suffix: Some(suffix.into()),
@@ -664,7 +664,7 @@ impl SlInput {
         }
     }
     /// An icon to use in lieu of the default clear icon.
-    /// Markup that already carries slot="clear-icon".
+    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
     pub fn clear_icon(self, clear_icon: impl Into<maud::Markup>) -> Self {
         Self {
             clear_icon: Some(clear_icon.into()),
@@ -672,7 +672,7 @@ impl SlInput {
         }
     }
     /// An icon to use in lieu of the default show password icon.
-    /// Markup that already carries slot="show-password-icon".
+    /// Rendered inside `<span slot="show-password-icon" style="display:contents">`.
     pub fn show_password_icon(
         self,
         show_password_icon: impl Into<maud::Markup>,
@@ -683,7 +683,7 @@ impl SlInput {
         }
     }
     /// An icon to use in lieu of the default hide password icon.
-    /// Markup that already carries slot="hide-password-icon".
+    /// Rendered inside `<span slot="hide-password-icon" style="display:contents">`.
     pub fn hide_password_icon(
         self,
         hide_password_icon: impl Into<maud::Markup>,
@@ -694,7 +694,7 @@ impl SlInput {
         }
     }
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
         Self {
             help_text_slot: Some(help_text_slot.into()),
@@ -863,25 +863,43 @@ impl core::fmt::Display for SlInput {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.clear_icon {
+            f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.show_password_icon {
+            f.write_str(
+                "<span slot=\"show-password-icon\" style=\"display:contents\">",
+            )?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.hide_password_icon {
+            f.write_str(
+                "<span slot=\"hide-password-icon\" style=\"display:contents\">",
+            )?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-input>")
     }

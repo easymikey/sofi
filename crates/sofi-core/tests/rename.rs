@@ -81,11 +81,11 @@ mod elements {
             both.contains("SlBadge") && both.contains("SlButton"),
             "{both}"
         );
-        assert!(!both.contains("SlIcon"), "{both}");
+        assert!(!both.contains("pub struct SlIcon "), "{both}");
         assert_eq!(text(&all.clone().only(Vec::<String>::new())), text(&all));
         let fewer = text(&all.except(["sl-icon*"]).except(["sl-button"]));
         assert!(
-            fewer.contains("SlBadge") && !fewer.contains("SlIcon"),
+            fewer.contains("SlBadge") && !fewer.contains("pub struct SlIcon "),
             "{fewer}"
         );
         assert!(!fewer.contains("pub struct SlButton "), "{fewer}");
@@ -144,7 +144,7 @@ mod elements {
             .unwrap_err();
         let invalid_kinds: Vec<_> = invalid.into_iter().collect();
         assert!(
-            matches!(invalid_kinds.as_slice(), [Error::Glob { .. }, Error::RenamedTag(tag)] if tag == "button"),
+            matches!(invalid_kinds.as_slice(), [Error::Glob { .. }, Error::RenamedTag { renamed, .. }] if renamed == "button"),
             "{invalid_kinds:?}"
         );
     }
@@ -156,6 +156,26 @@ mod elements {
             .generate()
             .unwrap_err();
         assert_eq!(errors.into_iter().count(), 2);
+    }
+
+    #[test]
+    fn a_glob_that_matches_no_tag_is_reported() {
+        let generated = Elements::new(BUTTON)
+            .only(["sl-*", "zz-*"])
+            .except(["md-*", "sl-button"])
+            .generate()
+            .unwrap();
+        let globs: Vec<_> = generated
+            .diagnostics()
+            .filter_map(|diagnostic| {
+                if let Diagnostic::UnusedGlob { glob } = diagnostic {
+                    Some(glob.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(globs, ["zz-*", "md-*"]);
     }
 
     fn unused(elements: &Elements) -> Vec<String> {
@@ -203,7 +223,7 @@ mod elements {
             .unwrap_err();
         let kinds: Vec<_> = errors.into_iter().collect();
         assert!(
-            matches!(kinds.as_slice(), [Error::RenamedTag(tag)] if tag == "button"),
+            matches!(kinds.as_slice(), [Error::RenamedTag { renamed, .. }] if renamed == "button"),
             "{kinds:?}"
         );
     }

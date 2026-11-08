@@ -127,7 +127,7 @@ pub struct SlTabGroup {
     pub fixed_scroll_controls: bool,
     pub children: Html,
     /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
-    /// Markup that already carries slot="nav".
+    /// Rendered inside `<span slot="nav" style="display:contents">`.
     pub nav: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -197,7 +197,9 @@ impl core::fmt::Display for SlTabGroup {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.nav {
+            f.write_str("<span slot=\"nav\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-tab-group>")
     }

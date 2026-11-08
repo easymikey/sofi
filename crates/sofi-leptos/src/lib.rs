@@ -285,7 +285,7 @@ fn component(code: &ElementCode<'_>) -> Emitted {
         bodies: Bodies::default().with(
             name,
             "view",
-            leptos_markup(&element.tag, &markup, &slots),
+            leptos_markup(element.tag.as_ref(), &markup, &slots),
         ),
         ..Emitted::default()
     }

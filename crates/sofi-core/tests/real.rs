@@ -6,6 +6,8 @@
 
 use std::fmt::Write as _;
 
+use sofi_core::html::Elements;
+
 #[expect(
     clippy::cognitive_complexity,
     clippy::doc_lazy_continuation,
@@ -58,10 +60,13 @@ const FIXTURES: [(&str, &str, &str, &str, Option<&str>); 4] = [
 
 #[test]
 fn checked_in_files_are_current() {
-    for (name, source, json, checked_in, package) in FIXTURES {
-        let fresh =
-            sofi_core::generate(json, source, package.map(std::path::Path::new))
-                .unwrap_or_else(|error| error.to_string());
+    for (name, source, _, checked_in, package) in FIXTURES {
+        let elements = package
+            .into_iter()
+            .fold(Elements::new(source), Elements::types);
+        let fresh = elements
+            .generate()
+            .map_or_else(|error| error.to_string(), |generated| generated.to_string());
         assert!(fresh == checked_in, "{name}: generated file is stale");
     }
 }
@@ -143,9 +148,9 @@ fn global_attributes_follow_own_ones() {
 
 #[test]
 fn script_tags_pull_in_dependencies() {
-    use generated::shoelace::{module_imports, script_tags};
+    use generated::shoelace::{Tag, module_imports, script_tags};
     assert_eq!(
-        module_imports(&["sl-dialog", "sl-dialog", "x-unknown"]),
+        module_imports(&[Tag::SlDialog, Tag::SlDialog]),
         [
             "components/dialog/dialog.js",
             "components/icon-button/icon-button.js",
@@ -153,7 +158,7 @@ fn script_tags_pull_in_dependencies() {
         ]
     );
     assert_eq!(
-        script_tags(&["sl-icon"], "/a\"b"),
+        script_tags(&[Tag::SlIcon], "/a\"b"),
         r#"<script type="module" src="/a&quot;b/components/icon/icon.js"></script>"#
     );
 }

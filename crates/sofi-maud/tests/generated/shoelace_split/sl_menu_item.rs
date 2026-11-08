@@ -80,13 +80,13 @@ pub struct SlMenuItem {
     pub disabled: bool,
     pub children: maud::Markup,
     /// Used to prepend an icon or similar element to the menu item.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<maud::Markup>,
     /// Used to append an icon or similar element to the menu item.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<maud::Markup>,
     /// Used to denote a nested menu.
-    /// Markup that already carries slot="submenu".
+    /// Rendered inside `<span slot="submenu" style="display:contents">`.
     pub submenu: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -150,7 +150,7 @@ impl SlMenuItem {
         }
     }
     /// Used to prepend an icon or similar element to the menu item.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
         Self {
             prefix: Some(prefix.into()),
@@ -158,7 +158,7 @@ impl SlMenuItem {
         }
     }
     /// Used to append an icon or similar element to the menu item.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
         Self {
             suffix: Some(suffix.into()),
@@ -166,7 +166,7 @@ impl SlMenuItem {
         }
     }
     /// Used to denote a nested menu.
-    /// Markup that already carries slot="submenu".
+    /// Rendered inside `<span slot="submenu" style="display:contents">`.
     pub fn submenu(self, submenu: impl Into<maud::Markup>) -> Self {
         Self {
             submenu: Some(submenu.into()),
@@ -226,13 +226,19 @@ impl core::fmt::Display for SlMenuItem {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.submenu {
+            f.write_str("<span slot=\"submenu\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-menu-item>")
     }

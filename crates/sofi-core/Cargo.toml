@@ -40,6 +40,3 @@ all-features = true
 [lints]
 workspace = true
 
-[[test]]
-name = "lint"
-required-features = ["test-util"]

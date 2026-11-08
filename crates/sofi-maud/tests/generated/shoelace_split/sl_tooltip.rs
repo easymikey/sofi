@@ -124,7 +124,7 @@ pub struct SlTooltip {
     pub hoist: bool,
     pub children: maud::Markup,
     /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
-    /// Markup that already carries slot="content".
+    /// Rendered inside `<span slot="content" style="display:contents">`.
     pub content_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -214,7 +214,7 @@ impl SlTooltip {
         }
     }
     /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
-    /// Markup that already carries slot="content".
+    /// Rendered inside `<span slot="content" style="display:contents">`.
     pub fn content_slot(self, content_slot: impl Into<maud::Markup>) -> Self {
         Self {
             content_slot: Some(content_slot.into()),
@@ -289,7 +289,9 @@ impl core::fmt::Display for SlTooltip {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.content_slot {
+            f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-tooltip>")
     }

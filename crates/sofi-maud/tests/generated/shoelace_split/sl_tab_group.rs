@@ -117,7 +117,7 @@ pub struct SlTabGroup {
     pub fixed_scroll_controls: bool,
     pub children: maud::Markup,
     /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
-    /// Markup that already carries slot="nav".
+    /// Rendered inside `<span slot="nav" style="display:contents">`.
     pub nav: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -181,7 +181,7 @@ impl SlTabGroup {
         }
     }
     /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
-    /// Markup that already carries slot="nav".
+    /// Rendered inside `<span slot="nav" style="display:contents">`.
     pub fn nav(self, nav: impl Into<maud::Markup>) -> Self {
         Self {
             nav: Some(nav.into()),
@@ -238,7 +238,9 @@ impl core::fmt::Display for SlTabGroup {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.nav {
+            f.write_str("<span slot=\"nav\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-tab-group>")
     }

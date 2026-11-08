@@ -288,10 +288,10 @@ pub struct SlButton {
     pub formtarget: Option<SlButtonFormtarget>,
     pub children: maud::Markup,
     /// A presentational prefix icon or similar element.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<maud::Markup>,
     /// A presentational suffix icon or similar element.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -467,7 +467,7 @@ impl SlButton {
         }
     }
     /// A presentational prefix icon or similar element.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
         Self {
             prefix: Some(prefix.into()),
@@ -475,7 +475,7 @@ impl SlButton {
         }
     }
     /// A presentational suffix icon or similar element.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
         Self {
             suffix: Some(suffix.into()),
@@ -611,10 +611,14 @@ impl core::fmt::Display for SlButton {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-button>")
     }

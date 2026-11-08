@@ -62,7 +62,7 @@ enum Line<'a> {
     },
     Warn {
         manifest: &'a Path,
-        diagnostic: Said<'a>,
+        diagnostic: &'a Diagnostic,
     },
     /// A file written, or due under `--check`, as a unified diff.
     Write {
@@ -75,21 +75,6 @@ enum Line<'a> {
     Keep {
         path: &'a Path,
     },
-}
-
-/// A diagnostic of core or of the CLI.
-#[derive(serde::Serialize)]
-#[serde(untagged)]
-enum Said<'a> {
-    Core(&'a Diagnostic),
-    Local(Local<'a>),
-}
-
-/// A diagnostic that core does not report.
-#[derive(serde::Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum Local<'a> {
-    InvalidPackageJson { message: &'a str },
 }
 
 /// The lines telling of `effects`: warnings (unless quiet); with `Check` the
@@ -130,7 +115,7 @@ fn lines(effect: &Effect, view: View) -> Vec<String> {
         ) if !view.quiet => text_or_json(
             &Line::Warn {
                 manifest,
-                diagnostic: Said::Core(diagnostic),
+                diagnostic,
             },
             view.format,
             format!("sofi: warning: {}: {diagnostic}", manifest.display()),
@@ -208,32 +193,6 @@ pub(crate) fn errors(
                 }
             })
             .collect(),
-    }
-}
-
-/// The warning that `package_json`, next to `manifest`, is not valid JSON.
-pub(crate) fn invalid_package_json(
-    manifest: &Path,
-    package_json: &Path,
-    message: &str,
-    format: Format,
-) -> Report {
-    Report {
-        stdout: Vec::new(),
-        stderr: match format {
-            Format::Text => {
-                vec![format!(
-                    "sofi: warning: {}: {message}",
-                    package_json.display()
-                )]
-            }
-            Format::Json => serde_json::to_string(&Line::Warn {
-                manifest,
-                diagnostic: Said::Local(Local::InvalidPackageJson { message }),
-            })
-            .into_iter()
-            .collect(),
-        },
     }
 }
 

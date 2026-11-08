@@ -73,10 +73,10 @@ pub struct SlTreeItem {
     pub lazy: bool,
     pub children: Html,
     /// The icon to show when the tree item is expanded.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub expand_icon: Option<Html>,
     /// The icon to show when the tree item is collapsed.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub collapse_icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -142,10 +142,14 @@ impl core::fmt::Display for SlTreeItem {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.expand_icon {
+            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.collapse_icon {
+            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-tree-item>")
     }

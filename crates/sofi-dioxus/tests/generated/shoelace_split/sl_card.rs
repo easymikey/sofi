@@ -31,13 +31,13 @@ impl Renders for SlCard {}
 pub struct SlCard {
     pub children: Html,
     /// An optional header for the card.
-    /// Markup that already carries slot="header".
+    /// Rendered inside `<span slot="header" style="display:contents">`.
     pub header: Option<Html>,
     /// An optional footer for the card.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub footer: Option<Html>,
     /// An optional image to render at the start of the card.
-    /// Markup that already carries slot="image".
+    /// Rendered inside `<span slot="image" style="display:contents">`.
     pub image: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -91,13 +91,19 @@ impl core::fmt::Display for SlCard {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.header {
+            f.write_str("<span slot=\"header\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.footer {
+            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.image {
+            f.write_str("<span slot=\"image\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-card>")
     }

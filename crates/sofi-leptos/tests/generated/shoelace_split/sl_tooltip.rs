@@ -82,7 +82,7 @@ pub struct SlTooltip {
     pub hoist: bool,
     pub children: Html,
     /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
-    /// Markup that already carries slot="content".
+    /// Rendered inside `<span slot="content" style="display:contents">`.
     pub content_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -170,7 +170,9 @@ impl core::fmt::Display for SlTooltip {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.content_slot {
+            f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-tooltip>")
     }

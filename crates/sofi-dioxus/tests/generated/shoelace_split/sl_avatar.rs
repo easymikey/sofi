@@ -54,7 +54,7 @@ pub struct SlAvatar {
     /// Default: "circle".
     pub shape: Option<SlAvatarShape>,
     /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="icon".
+    /// Rendered inside `<span slot="icon" style="display:contents">`.
     pub icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -129,7 +129,9 @@ impl core::fmt::Display for SlAvatar {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.icon {
+            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-avatar>")
     }

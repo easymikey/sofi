@@ -35,7 +35,7 @@ fn invalid_tag_is_reported_and_invalid_name_is_not() {
     let found: Vec<&Diagnostic> = generated.diagnostics().collect();
     assert!(found.contains(&&Diagnostic::Unsupported {
         backend: "onefile",
-        tag: "x-\"c".to_owned(),
+        tag: "x-\"c".parse().unwrap(),
         what: Unsupported::Tag,
     }));
     assert!(

@@ -13,13 +13,13 @@
 pub mod names;
 
 use names::{Level, Size, Size2, XA, XAB, XAMode, XD};
-
-const FIXTURE: &str = include_str!("fixtures/names.json");
-const PACKAGE: &str = "tests/fixtures/names";
+use sofi_core::html::Elements;
 
 fn generated() -> String {
-    sofi_core::generate(FIXTURE, "tests/fixtures/names.json", Some(PACKAGE.as_ref()))
-        .unwrap_or_else(|error| error.to_string())
+    Elements::new("tests/fixtures/names.json")
+        .types("tests/fixtures/names")
+        .generate()
+        .map_or_else(|error| error.to_string(), |generated| generated.to_string())
 }
 
 #[test]

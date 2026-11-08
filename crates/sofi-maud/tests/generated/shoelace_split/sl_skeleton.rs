@@ -38,13 +38,14 @@ impl SlSkeletonEffect {
 ///
 /// - `base`: The component's base wrapper.
 /// - `indicator`: The skeleton's indicator which is responsible for its color and animation.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlSkeleton {
     /// Determines which effect the skeleton will use.
     ///
     /// Default: "none".
     pub effect: Option<SlSkeletonEffect>,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -77,6 +78,13 @@ impl SlSkeleton {
     pub fn effect(self, effect: impl Into<SlSkeletonEffect>) -> Self {
         Self {
             effect: Some(effect.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -114,6 +122,10 @@ impl core::fmt::Display for SlSkeleton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-skeleton>")
     }
 }

@@ -1,25 +1,37 @@
 //! The tag of a custom element, parsed once.
 
-use std::{borrow::Borrow, fmt};
+use std::{borrow::Borrow, fmt, str::FromStr};
 
 /// The tag of a custom element: starts with a lower-case ASCII letter,
 /// contains a hyphen and holds no upper-case letter or white space.
 ///
-/// Only core makes one, from the tags of a manifest and from the results of
-/// `rename`, so a function that takes a `TagName` never checks the text again.
+/// Parsed with [`FromStr`], so a function that takes a `TagName` never checks
+/// the text again.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
 #[serde(transparent)]
 pub struct TagName(String);
 
-impl TagName {
-    /// `text` as a tag, `None` when it is not a custom element name.
-    pub(crate) fn parse(text: &str) -> Option<Self> {
+/// The text is not a custom element name.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is not a custom element name")]
+pub struct InvalidTagName(String);
+
+impl FromStr for TagName {
+    type Err = InvalidTagName;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
         let valid = text.starts_with(|c: char| c.is_ascii_lowercase())
             && text.contains('-')
             && !text.chars().any(|c| c.is_uppercase() || c.is_whitespace());
-        valid.then(|| Self(text.to_owned()))
+        if valid {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(InvalidTagName(text.to_owned()))
+        }
     }
+}
 
+impl TagName {
     /// The tag as written in the manifest.
     pub(crate) fn as_str(&self) -> &str {
         &self.0
@@ -64,10 +76,20 @@ mod tests {
     #[test]
     fn parse_keeps_custom_element_names() {
         assert_eq!(
-            TagName::parse("sl-button").map(String::from).as_deref(),
-            Some("sl-button")
+            "sl-button".parse::<TagName>().map(String::from),
+            Ok("sl-button".to_owned())
         );
-        assert!(TagName::parse("x-\"c").is_some());
+        assert!("x-\"c".parse::<TagName>().is_ok());
+    }
+
+    #[test]
+    fn parse_error_names_the_text() {
+        assert_eq!(
+            "button"
+                .parse::<TagName>()
+                .map_err(|error| error.to_string()),
+            Err("\"button\" is not a custom element name".to_owned())
+        );
     }
 
     #[test]
@@ -75,7 +97,7 @@ mod tests {
         assert!(
             ["", "button", "-a", "Sl-button", "sl-Button", "sl- b", "1-a"]
                 .into_iter()
-                .all(|text| TagName::parse(text).is_none())
+                .all(|text| text.parse::<TagName>().is_err())
         );
     }
 }

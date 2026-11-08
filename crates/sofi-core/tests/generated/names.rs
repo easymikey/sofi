@@ -272,9 +272,9 @@ pub struct XA {
     pub mode: Option<XAMode>,
     pub data: Option<XAData>,
     pub children: Html,
-    /// Markup that already carries slot="type".
+    /// Rendered inside `<span slot="type" style="display:contents">`.
     pub type_slot: Option<Html>,
-    /// Markup that already carries slot="children".
+    /// Rendered inside `<span slot="children" style="display:contents">`.
     pub children_slot: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -420,14 +420,14 @@ impl XA {
             ..self
         }
     }
-    /// Markup that already carries slot="type".
+    /// Rendered inside `<span slot="type" style="display:contents">`.
     pub fn type_slot(self, type_slot: impl Into<Html>) -> Self {
         Self {
             type_slot: Some(type_slot.into()),
             ..self
         }
     }
-    /// Markup that already carries slot="children".
+    /// Rendered inside `<span slot="children" style="display:contents">`.
     pub fn children_slot(self, children_slot: impl Into<Html>) -> Self {
         Self {
             children_slot: Some(children_slot.into()),
@@ -564,10 +564,14 @@ impl core::fmt::Display for XA {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.type_slot {
+            f.write_str("<span slot=\"type\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.children_slot {
+            f.write_str("<span slot=\"children\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</x-a>")
     }
@@ -590,6 +594,7 @@ impl XA {
 #[must_use]
 pub struct XAB {
     pub size: Option<Size2>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -621,6 +626,13 @@ impl XAB {
     pub fn size(self, size: impl Into<Size2>) -> Self {
         Self {
             size: Some(size.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -658,12 +670,17 @@ impl core::fmt::Display for XAB {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</x-a-b>")
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct X1 {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -691,6 +708,13 @@ impl X1 {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -721,12 +745,17 @@ impl core::fmt::Display for X1 {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</x-1>")
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MyElement {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -754,6 +783,13 @@ impl MyElement {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -784,12 +820,17 @@ impl core::fmt::Display for MyElement {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</my-élément>")
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct AB {
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -817,6 +858,13 @@ impl AB {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -847,6 +895,10 @@ impl core::fmt::Display for AB {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</a--b>")
     }
 }
@@ -854,6 +906,7 @@ impl core::fmt::Display for AB {
 #[must_use]
 pub struct XD {
     pub size: Option<Size>,
+    pub children: Html,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -885,6 +938,13 @@ impl XD {
     pub fn size(self, size: impl Into<Size>) -> Self {
         Self {
             size: Some(size.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<Html>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -922,6 +982,10 @@ impl core::fmt::Display for XD {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            core::fmt::Display::fmt(value, f)?;
+        }
         f.write_str("</x-d>")
     }
 }
@@ -967,60 +1031,102 @@ impl XD {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-/// Each tag of the file, then each tag they render that the file
-/// leaves out, with its module and its dependencies.
-const SCRIPTS: &[(&str, &str, &[&str])] = &[
-    ("x-a", XA::MODULE, XA::DEPENDENCIES),
-    ("x-a-b", XAB::MODULE, XAB::DEPENDENCIES),
-    ("x-1", X1::MODULE, X1::DEPENDENCIES),
-    ("my-élément", MyElement::MODULE, MyElement::DEPENDENCIES),
-    ("a--b", AB::MODULE, AB::DEPENDENCIES),
-    ("x-d", XD::MODULE, XD::DEPENDENCIES),
-];
-/// The modules that define `tags` and the tags they render,
-/// deduplicated, in first-use order; unknown tags are skipped.
-#[must_use]
-pub fn module_imports(tags: &[&str]) -> Vec<&'static str> {
-    let mut modules: Vec<&'static str> = Vec::new();
-    let mut queue: std::collections::VecDeque<&str> = tags.iter().copied().collect();
-    let mut seen: Vec<&str> = Vec::new();
-    while let Some(tag) = queue.pop_front() {
-        if seen.contains(&tag) {
-            continue;
-        }
-        seen.push(tag);
-        if let Some(&(_, module, dependencies)) = SCRIPTS
-            .iter()
-            .find(|(known, ..)| *known == tag)
-        {
-            if !modules.contains(&module) {
-                modules.push(module);
-            }
-            queue.extend(dependencies);
+/// A tag of the file, then each tag they render that the file leaves
+/// out: the tags whose modules [`script_tags`] can load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tag {
+    #[doc = concat!("The `", "x-a", "` element.")]
+    XA,
+    #[doc = concat!("The `", "x-a-b", "` element.")]
+    XAB,
+    #[doc = concat!("The `", "x-1", "` element.")]
+    X1,
+    #[doc = concat!("The `", "my-élément", "` element.")]
+    MyElement,
+    #[doc = concat!("The `", "a--b", "` element.")]
+    AB,
+    #[doc = concat!("The `", "x-d", "` element.")]
+    XD,
+}
+impl Tag {
+    /// The tag as a page writes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.row().0
+    }
+    /// The import specifier of the module that defines the tag.
+    const fn module(self) -> &'static str {
+        self.row().1
+    }
+    /// The tags the element renders internally.
+    const fn dependencies(self) -> &'static [Self] {
+        self.row().2
+    }
+    /// The tag, its module and its dependencies.
+    const fn row(self) -> (&'static str, &'static str, &'static [Self]) {
+        match self {
+            Self::XA => ("x-a", "c/a.js", &[]),
+            Self::XAB => ("x-a-b", "c/b.js", &[]),
+            Self::X1 => ("x-1", "c/b.js", &[]),
+            Self::MyElement => ("my-élément", "c/b.js", &[]),
+            Self::AB => ("a--b", "c/b.js", &[]),
+            Self::XD => ("x-d", "c/d.js", &[]),
         }
     }
-    modules
+}
+/// The modules that define `tags` and the tags they render,
+/// deduplicated, in first-use order.
+#[must_use]
+pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
+    fn walk(
+        queue: &[Tag],
+        seen: &[Tag],
+        modules: Vec<&'static str>,
+    ) -> Vec<&'static str> {
+        match queue.split_first() {
+            None => modules,
+            Some((tag, rest)) if seen.contains(tag) => walk(rest, seen, modules),
+            Some((tag, rest)) => {
+                let visited: Vec<Tag> = seen.iter().copied().chain([*tag]).collect();
+                let loaded = if modules.contains(&tag.module()) {
+                    modules
+                } else {
+                    modules.into_iter().chain([tag.module()]).collect()
+                };
+                let pending: Vec<Tag> = rest
+                    .iter()
+                    .chain(tag.dependencies())
+                    .copied()
+                    .collect();
+                walk(&pending, &visited, loaded)
+            }
+        }
+    }
+    walk(tags, &[], Vec::new())
 }
 /// One `<script type="module" src="{base}/{module}">` per module of
 /// [`module_imports`], attribute-escaped.
 #[must_use]
-pub fn script_tags(tags: &[&str], base: &str) -> String {
-    let mut html = String::new();
-    for module in module_imports(tags) {
-        html.push_str("<script type=\"module\" src=\"");
-        for c in base.chars().chain(core::iter::once('/')).chain(module.chars()) {
-            match c {
-                '&' => html.push_str("&amp;"),
-                '"' => html.push_str("&quot;"),
-                '<' => html.push_str("&lt;"),
-                '>' => html.push_str("&gt;"),
-                '\'' => html.push_str("&#39;"),
-                c => html.push(c),
-            }
-        }
-        html.push_str("\"></script>");
-    }
-    html
+pub fn script_tags(tags: &[Tag], base: &str) -> String {
+    module_imports(tags)
+        .into_iter()
+        .flat_map(|module| {
+            let src: String = base
+                .chars()
+                .chain(core::iter::once('/'))
+                .chain(module.chars())
+                .map(|c| match c {
+                    '&' => "&amp;".to_owned(),
+                    '"' => "&quot;".to_owned(),
+                    '<' => "&lt;".to_owned(),
+                    '>' => "&gt;".to_owned(),
+                    '\'' => "&#39;".to_owned(),
+                    c => c.to_string(),
+                })
+                .collect();
+            ["<script type=\"module\" src=\"".to_owned(), src, "\"></script>".to_owned()]
+        })
+        .collect()
 }
 fn write_json_str(out: &mut String, value: &str) {
     out.push('"');

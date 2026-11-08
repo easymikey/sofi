@@ -67,10 +67,10 @@ pub struct SlTree {
     pub selection: Option<SlTreeSelection>,
     pub children: maud::Markup,
     /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub expand_icon: Option<maud::Markup>,
     /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub collapse_icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -116,7 +116,7 @@ impl SlTree {
         }
     }
     /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub fn expand_icon(self, expand_icon: impl Into<maud::Markup>) -> Self {
         Self {
             expand_icon: Some(expand_icon.into()),
@@ -124,7 +124,7 @@ impl SlTree {
         }
     }
     /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub fn collapse_icon(self, collapse_icon: impl Into<maud::Markup>) -> Self {
         Self {
             collapse_icon: Some(collapse_icon.into()),
@@ -170,10 +170,14 @@ impl core::fmt::Display for SlTree {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.expand_icon {
+            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.collapse_icon {
+            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-tree>")
     }

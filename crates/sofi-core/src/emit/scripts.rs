@@ -3,10 +3,14 @@
 //! its tag, and free functions that list the modules a page needs.
 
 use proc_macro2::{Ident, TokenStream};
-use quote::quote;
+use quote::{format_ident, quote};
 use serde_json::Value;
 
-use crate::{backend::Scripts, ir::Element};
+use super::{Names, pascal};
+use crate::{
+    ir::{Element, Module, ModuleSpecifier},
+    tag::TagName,
+};
 
 /// Turns each element's module path into an import specifier: the package
 /// `name`, the `customElements` directory and the module path, mapped
@@ -21,14 +25,17 @@ pub(crate) fn specifiers(elements: &mut [Element], package_json: &Value) {
         .and_then(|path| path.trim_start_matches("./").rsplit_once('/'))
         .map(|(dir, _)| dir);
     for element in elements {
-        let module = element.module.trim_start_matches("./");
+        let Module::Path(module) = &element.module else {
+            continue;
+        };
+        let module = module.as_str().trim_start_matches("./");
         let path =
             dir.map_or_else(|| module.to_owned(), |dir| format!("{dir}/{module}"));
         let path = package_json
             .get("exports")
             .and_then(|exports| exported(exports, &path))
             .unwrap_or(path);
-        element.module = format!("{name}/{path}");
+        element.module = Module::Specifier(ModuleSpecifier::new(name, &path));
     }
 }
 
@@ -52,19 +59,21 @@ fn exported(exports: &Value, path: &str) -> Option<String> {
     })
 }
 
-/// `MODULE` and `DEPENDENCIES` per element and the `module_imports` and
-/// `script_tags` functions; nothing for the client backends.
+/// `MODULE` and `DEPENDENCIES` per element, the `tag` enum with one variant
+/// per tag the file knows or depends on, and the `module_imports` and
+/// `script_tags` functions over it; nothing for the client backends (`tag`
+/// is `None`).
 pub(crate) fn items(
     elements: &[Element],
     structs: &[Ident],
     outside: &[&Element],
-    scripts: Scripts,
+    tag: Option<&Ident>,
 ) -> TokenStream {
-    if scripts == Scripts::Omitted {
+    let Some(tag) = tag else {
         return TokenStream::new();
-    }
+    };
     let consts = elements.iter().zip(structs).map(|(element, name)| {
-        let module = &element.module;
+        let module = element.module.as_str();
         let dependencies = &element.dependencies;
         let allow = super::expect_deprecated(element.deprecated.as_ref());
         quote! {
@@ -78,78 +87,123 @@ pub(crate) fn items(
             }
         }
     });
-    // The consts name the struct, so a split file gates its row; a
-    // deprecated struct named here would warn, so its row and the rows of
-    // filtered-out dependencies are literals.
-    let named = elements.iter().zip(structs).map(|(element, name)| {
-        let tag = &element.tag;
-        if super::expect_deprecated(element.deprecated.as_ref()).is_some() {
-            literal(element)
-        } else {
-            quote! { (#tag, #name::MODULE, #name::DEPENDENCIES) }
-        }
-    });
-    let rows = named.chain(outside.iter().map(|element| literal(element)));
+    let rows: Vec<&Element> = elements.iter().chain(outside.iter().copied()).collect();
+    let variants = variants(&rows);
+    let names: Vec<&TagName> = rows.iter().map(|row| &row.tag).collect();
+    let modules: Vec<&str> = rows.iter().map(|row| row.module.as_str()).collect();
+    let dependencies: Vec<TokenStream> = rows
+        .iter()
+        .map(|row| dependencies(row, &rows, &variants))
+        .collect();
     quote! {
         #(#consts)*
 
-        /// Each tag of the file, then each tag they render that the file
-        /// leaves out, with its module and its dependencies.
-        const SCRIPTS: &[(&str, &str, &[&str])] = &[#(#rows),*];
+        /// A tag of the file, then each tag they render that the file leaves
+        /// out: the tags whose modules [`script_tags`] can load.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum #tag {
+            #(#[doc = concat!("The `", #names, "` element.")] #variants,)*
+        }
+
+        impl #tag {
+            /// The tag as a page writes it.
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                self.row().0
+            }
+
+            /// The import specifier of the module that defines the tag.
+            const fn module(self) -> &'static str {
+                self.row().1
+            }
+
+            /// The tags the element renders internally.
+            const fn dependencies(self) -> &'static [Self] {
+                self.row().2
+            }
+
+            /// The tag, its module and its dependencies.
+            const fn row(self) -> (&'static str, &'static str, &'static [Self]) {
+                match self { #(Self::#variants => (#names, #modules, #dependencies),)* }
+            }
+        }
 
         /// The modules that define `tags` and the tags they render,
-        /// deduplicated, in first-use order; unknown tags are skipped.
+        /// deduplicated, in first-use order.
         #[must_use]
-        pub fn module_imports(tags: &[&str]) -> Vec<&'static str> {
-            let mut modules: Vec<&'static str> = Vec::new();
-            let mut queue: std::collections::VecDeque<&str> = tags.iter().copied().collect();
-            let mut seen: Vec<&str> = Vec::new();
-            while let Some(tag) = queue.pop_front() {
-                if seen.contains(&tag) {
-                    continue;
-                }
-                seen.push(tag);
-                if let Some(&(_, module, dependencies)) =
-                    SCRIPTS.iter().find(|(known, ..)| *known == tag)
-                {
-                    if !modules.contains(&module) {
-                        modules.push(module);
+        pub fn module_imports(tags: &[#tag]) -> Vec<&'static str> {
+            fn walk(queue: &[#tag], seen: &[#tag], modules: Vec<&'static str>) -> Vec<&'static str> {
+                match queue.split_first() {
+                    None => modules,
+                    Some((tag, rest)) if seen.contains(tag) => walk(rest, seen, modules),
+                    Some((tag, rest)) => {
+                        let visited: Vec<#tag> = seen.iter().copied().chain([*tag]).collect();
+                        let loaded = if modules.contains(&tag.module()) {
+                            modules
+                        } else {
+                            modules.into_iter().chain([tag.module()]).collect()
+                        };
+                        let pending: Vec<#tag> =
+                            rest.iter().chain(tag.dependencies()).copied().collect();
+                        walk(&pending, &visited, loaded)
                     }
-                    queue.extend(dependencies);
                 }
             }
-            modules
+            walk(tags, &[], Vec::new())
         }
 
         /// One `<script type="module" src="{base}/{module}">` per module of
         /// [`module_imports`], attribute-escaped.
         #[must_use]
-        pub fn script_tags(tags: &[&str], base: &str) -> String {
-            let mut html = String::new();
-            for module in module_imports(tags) {
-                html.push_str("<script type=\"module\" src=\"");
-                for c in base.chars().chain(core::iter::once('/')).chain(module.chars()) {
-                    match c {
-                        '&' => html.push_str("&amp;"),
-                        '"' => html.push_str("&quot;"),
-                        '<' => html.push_str("&lt;"),
-                        '>' => html.push_str("&gt;"),
-                        '\'' => html.push_str("&#39;"),
-                        c => html.push(c),
-                    }
-                }
-                html.push_str("\"></script>");
-            }
-            html
+        pub fn script_tags(tags: &[#tag], base: &str) -> String {
+            module_imports(tags)
+                .into_iter()
+                .flat_map(|module| {
+                    let src: String = base
+                        .chars()
+                        .chain(core::iter::once('/'))
+                        .chain(module.chars())
+                        .map(|c| match c {
+                            '&' => "&amp;".to_owned(),
+                            '"' => "&quot;".to_owned(),
+                            '<' => "&lt;".to_owned(),
+                            '>' => "&gt;".to_owned(),
+                            '\'' => "&#39;".to_owned(),
+                            c => c.to_string(),
+                        })
+                        .collect();
+                    [
+                        "<script type=\"module\" src=\"".to_owned(),
+                        src,
+                        "\"></script>".to_owned(),
+                    ]
+                })
+                .collect()
         }
     }
 }
 
-/// The `SCRIPTS` row of `element` with its module and dependencies spelled
-/// out.
-fn literal(element: &Element) -> TokenStream {
-    let tag = &element.tag;
-    let module = &element.module;
-    let dependencies = &element.dependencies;
-    quote! { (#tag, #module, &[#(#dependencies),*]) }
+/// The variant of each row: its manifest name in `UpperCamelCase`, numbered
+/// when two rows share one.
+fn variants(rows: &[&Element]) -> Vec<Ident> {
+    rows.iter()
+        .scan(Names::default(), |taken, row| {
+            Some(format_ident!("{}", taken.fresh(&pascal(&row.name))))
+        })
+        .collect()
+}
+
+/// The variants of the rows `element` depends on, as a slice expression;
+/// a dependency that is no row (undeclared in the manifest) is left out.
+fn dependencies(
+    element: &Element,
+    rows: &[&Element],
+    variants: &[Ident],
+) -> TokenStream {
+    let found = element
+        .dependencies
+        .iter()
+        .filter_map(|dependency| rows.iter().position(|row| row.tag == *dependency))
+        .filter_map(|index| variants.get(index));
+    quote! { &[#(Self::#found),*] }
 }

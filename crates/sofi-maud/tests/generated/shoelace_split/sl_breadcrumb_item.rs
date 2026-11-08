@@ -63,13 +63,13 @@ pub struct SlBreadcrumbItem {
     pub rel: Option<String>,
     pub children: maud::Markup,
     /// An optional prefix, usually an icon or icon button.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<maud::Markup>,
     /// An optional suffix, usually an icon or icon button.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<maud::Markup>,
     /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
-    /// Markup that already carries slot="separator".
+    /// Rendered inside `<span slot="separator" style="display:contents">`.
     pub separator: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -129,7 +129,7 @@ impl SlBreadcrumbItem {
         }
     }
     /// An optional prefix, usually an icon or icon button.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
         Self {
             prefix: Some(prefix.into()),
@@ -137,7 +137,7 @@ impl SlBreadcrumbItem {
         }
     }
     /// An optional suffix, usually an icon or icon button.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
         Self {
             suffix: Some(suffix.into()),
@@ -145,7 +145,7 @@ impl SlBreadcrumbItem {
         }
     }
     /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
-    /// Markup that already carries slot="separator".
+    /// Rendered inside `<span slot="separator" style="display:contents">`.
     pub fn separator(self, separator: impl Into<maud::Markup>) -> Self {
         Self {
             separator: Some(separator.into()),
@@ -201,13 +201,19 @@ impl core::fmt::Display for SlBreadcrumbItem {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.separator {
+            f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-breadcrumb-item>")
     }

@@ -3,39 +3,32 @@
 
 mod common;
 
+use rstest::rstest;
 use sofi_core::{Backend, Diagnostic, Effect, port::Unsupported};
 use sofi_leptos::{Elements, Leptos, Plan};
 
-/// Fixture name, checked-in leptos-backend file.
-const FIXTURES: [(&str, &str); 3] = [
-    ("details", include_str!("generated/details.rs")),
-    ("button", include_str!("generated/button.rs")),
-    ("shoelace-2.20.1", include_str!("generated/shoelace.rs")),
-];
-
-#[test]
-fn checked_in_files_are_current() {
-    let stale: Vec<&str> = FIXTURES
-        .into_iter()
-        .filter(|(name, checked_in)| {
-            common::code(&common::core_fixture(name)) != common::from_here(checked_in)
-        })
-        .map(|(name, _)| name)
-        .collect();
-    assert!(stale.is_empty(), "stale generated files: {stale:?}");
+/// Fixture name, checked-in backend file.
+#[rstest]
+#[case::details("details", include_str!("generated/details.rs"))]
+#[case::button("button", include_str!("generated/button.rs"))]
+#[case::shoelace("shoelace-2.20.1", include_str!("generated/shoelace.rs"))]
+fn checked_in_file_is_current(#[case] name: &str, #[case] checked_in: &str) {
+    assert!(
+        common::code(&common::core_fixture(name)) == common::from_here(checked_in),
+        "stale generated file for {name}"
+    );
 }
 
-#[test]
-fn generating_twice_gives_equal_text() {
-    let unequal: Vec<&str> = FIXTURES
-        .into_iter()
-        .map(|(name, _)| name)
-        .filter(|name| {
-            let elements = common::core_fixture(name);
-            common::code(&elements) != common::code(&elements)
-        })
-        .collect();
-    assert!(unequal.is_empty(), "nondeterministic: {unequal:?}");
+#[rstest]
+#[case::details("details")]
+#[case::button("button")]
+#[case::shoelace("shoelace-2.20.1")]
+fn generating_twice_gives_equal_text(#[case] name: &str) {
+    let elements = common::core_fixture(name);
+    assert!(
+        common::code(&elements) == common::code(&elements),
+        "nondeterministic: {name}"
+    );
 }
 
 #[test]
@@ -59,11 +52,15 @@ fn code(name: &str) -> String {
 }
 
 #[test]
+#[expect(
+    clippy::unwrap_used,
+    reason = "a failed setup step should fail the test"
+)]
 fn names_itself_leptos() {
     assert_eq!(<Leptos as Backend>::NAME, "leptos");
     let diagnostic = Diagnostic::Unsupported {
         backend: <Leptos as Backend>::NAME,
-        tag: "x-\"c".to_owned(),
+        tag: "x-\"c".parse().unwrap(),
         what: Unsupported::Tag,
     };
     assert!(diagnostic.to_string().contains("Leptos"), "{diagnostic}");

@@ -95,7 +95,7 @@ pub struct SlAvatar {
     /// Default: "circle".
     pub shape: Option<SlAvatarShape>,
     /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="icon".
+    /// Rendered inside `<span slot="icon" style="display:contents">`.
     pub icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -161,7 +161,7 @@ impl SlAvatar {
         }
     }
     /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="icon".
+    /// Rendered inside `<span slot="icon" style="display:contents">`.
     pub fn icon(self, icon: impl Into<maud::Markup>) -> Self {
         Self {
             icon: Some(icon.into()),
@@ -223,7 +223,9 @@ impl core::fmt::Display for SlAvatar {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.icon {
+            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-avatar>")
     }

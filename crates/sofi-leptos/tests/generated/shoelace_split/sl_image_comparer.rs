@@ -42,13 +42,13 @@ pub struct SlImageComparer {
     /// Default: 50.
     pub position: Option<f64>,
     /// The before image, an `<img>` or `<svg>` element.
-    /// Markup that already carries slot="before".
+    /// Rendered inside `<span slot="before" style="display:contents">`.
     pub before: Option<Html>,
     /// The after image, an `<img>` or `<svg>` element.
-    /// Markup that already carries slot="after".
+    /// Rendered inside `<span slot="after" style="display:contents">`.
     pub after: Option<Html>,
     /// The icon used inside the handle.
-    /// Markup that already carries slot="handle".
+    /// Rendered inside `<span slot="handle" style="display:contents">`.
     pub handle: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -103,13 +103,19 @@ impl core::fmt::Display for SlImageComparer {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.before {
+            f.write_str("<span slot=\"before\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.after {
+            f.write_str("<span slot=\"after\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.handle {
+            f.write_str("<span slot=\"handle\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-image-comparer>")
     }

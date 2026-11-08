@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ir;
+use crate::{Generated, ir};
 
 /// One mistake in markup.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,7 +105,44 @@ pub enum Syntax {
     Maud,
 }
 
+/// Checks HTML and maud markup against the elements of one [`Generated`]
+/// module, under the tags it emits.
+///
+/// ```no_run
+/// # fn main() -> Result<(), sofi_core::Errors> {
+/// use sofi_core::{Linter, Syntax, html::Elements};
+///
+/// let generated = Elements::new("custom-elements.json").generate()?;
+/// let findings =
+///     Linter::new(&generated).check("<x-b size=\"m\"></x-b>", Syntax::Html);
+/// # let _ = findings;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug)]
+pub struct Linter {
+    checker: Checker,
+}
+
+impl Linter {
+    /// A linter for the elements of `generated`.
+    #[must_use]
+    pub fn new(generated: &Generated) -> Self {
+        Self {
+            checker: Checker::new(generated.elements()),
+        }
+    }
+
+    /// Every mistake in `source`: unknown elements with the library's tag
+    /// prefix, attributes, literal values and slots.
+    #[must_use]
+    pub fn check(&self, source: &str, syntax: Syntax) -> Vec<Finding> {
+        self.checker.check(source, syntax)
+    }
+}
+
 /// What markup may use of one element.
+#[derive(Debug)]
 struct Known {
     /// Attribute name to its allowed literals; `None` when any value goes.
     attributes: HashMap<String, Option<Vec<String>>>,
@@ -113,6 +150,7 @@ struct Known {
 }
 
 /// The elements of a manifest, ready to check markup.
+#[derive(Debug)]
 pub(crate) struct Checker {
     elements: HashMap<String, Known>,
     /// `sl-` for `sl-button`: tags with one of these are the library's.
@@ -131,9 +169,20 @@ impl Checker {
                         (attribute.name.clone(), literals(&attribute.ty.kind))
                     })
                     .collect();
-                let slots =
-                    element.style.slots.iter().map(|s| s.name.clone()).collect();
-                (element.tag.clone(), Known { attributes, slots })
+                let slots = element
+                    .style
+                    .slots
+                    .iter()
+                    .map(|s| s.name.clone())
+                    .chain(
+                        element
+                            .slots
+                            .iter()
+                            .any(|s| matches!(s, ir::Slot::Default))
+                            .then(String::new),
+                    )
+                    .collect();
+                (element.tag.to_string(), Known { attributes, slots })
             })
             .collect();
         let prefixes = elements

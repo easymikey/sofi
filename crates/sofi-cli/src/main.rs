@@ -12,9 +12,9 @@ mod lint;
 mod report;
 
 use clap::{Parser, Subcommand};
-use config::{BackendChoice, Entry, Job, LayoutArg, Problem};
+use config::{BackendChoice, Entry, Job, LayoutArg, Problem, RenameRule};
 use report::{Format, Mode, Report, View};
-use sofi_core::{Effect, Error, Impact};
+use sofi_core::{EditorData, Effect, Error, Errors, Impact};
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
@@ -112,7 +112,7 @@ struct Gen {
     /// exact tag) or one (the rest of the tag); repeatable, the first rule
     /// that matches a tag renames it. Rust names keep the original tag.
     #[arg(long, value_name = "FROM=TO")]
-    rename: Vec<String>,
+    rename: Vec<RenameRule>,
     /// Write nothing; exit 1 with a diff for outputs that differ from the
     /// generated code.
     #[arg(long)]
@@ -325,12 +325,6 @@ fn run_job(job: &Job, flags: &Gen, view: View) -> Run {
         Mode::Check => plan.check(root),
         Mode::Write => plan.write_to(root),
     };
-    let package_json: Report = job
-        .manifests()
-        .iter()
-        .filter(|_| !view.quiet)
-        .filter_map(|manifest| invalid_package_json(manifest, view.format))
-        .collect();
     let (said, outcome) = match result {
         Ok(effects) => {
             let editor = match view.mode {
@@ -365,7 +359,7 @@ fn run_job(job: &Job, flags: &Gen, view: View) -> Run {
     };
     // Only a watcher needs the inputs; finding them generates the job again.
     Run {
-        report: [package_json, said].into_iter().collect(),
+        report: said,
         outcome,
         inputs: if flags.watch {
             job.manifests()
@@ -379,33 +373,19 @@ fn run_job(job: &Job, flags: &Gen, view: View) -> Run {
     }
 }
 
-/// The warning for a package.json next to `manifest` that is not valid JSON.
-fn invalid_package_json(manifest: &Path, format: Format) -> Option<Report> {
-    let path = sibling_package_json(manifest);
-    let problem = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).err())?;
-    Some(report::invalid_package_json(
-        manifest,
-        &path,
-        &problem.to_string(),
-        format,
-    ))
-}
-
 /// Writes the `--vscode-data` and `--css-data` files that were asked for,
 /// from the elements of every manifest of `job` under their renamed tags.
-fn write_editor_data(flags: &Gen, job: &Job) -> Result<(), Error> {
+fn write_editor_data(flags: &Gen, job: &Job) -> Result<(), Errors> {
     if flags.vscode_data.is_none() && flags.css_data.is_none() {
         return Ok(());
     }
     let editor: Vec<sofi_core::EditorElement> = job
         .manifests()
         .iter()
-        .map(|manifest| editor_elements(job, manifest))
-        .collect::<Result<Vec<_>, Error>>()?
-        .into_iter()
-        .flatten()
+        .map(|manifest| job.editor_elements(manifest).generate())
+        .collect::<Result<Vec<_>, Errors>>()?
+        .iter()
+        .flat_map(|generated| EditorData::from(generated).0)
         .collect();
     [
         (&flags.vscode_data, html_data(&editor)),
@@ -414,35 +394,13 @@ fn write_editor_data(flags: &Gen, job: &Job) -> Result<(), Error> {
     .into_iter()
     .filter_map(|(path, value)| path.as_ref().map(|path| (path, value)))
     .try_for_each(|(path, value)| {
-        std::fs::write(path, format!("{value:#}\n")).map_err(|source| Error::Write {
-            path: path.clone(),
-            source,
+        std::fs::write(path, format!("{value:#}\n")).map_err(|source| {
+            Errors::from(Error::Write {
+                path: path.clone(),
+                source,
+            })
         })
     })
-}
-
-/// The editor data of one manifest, under the tags `job` renames them to.
-fn editor_elements(
-    job: &Job,
-    manifest: &Path,
-) -> Result<Vec<sofi_core::EditorElement>, Error> {
-    let json = read(manifest)?;
-    let package_json = read(&sibling_package_json(manifest)).ok();
-    let package = job.types().map_or_else(
-        || package_root(manifest, package_json.as_deref()),
-        Path::to_path_buf,
-    );
-    let options = sofi_core::Options {
-        package: Some(&package),
-        ..sofi_core::Options::default()
-    };
-    Ok(sofi_core::editor_data(&json, Some(&package), &options)?
-        .into_iter()
-        .map(|element| sofi_core::EditorElement {
-            tag: job.renamed(&element.tag),
-            ..element
-        })
-        .collect())
 }
 
 /// An error of `sofi init`.
@@ -460,16 +418,17 @@ enum CliError {
 /// one is breaking or a manifest cannot be read.
 fn diff(args: &Diff, stderr: &mut impl std::io::Write) -> Outcome {
     use std::io::Write as _;
-    let options = sofi_core::Options {
-        package: args.package.as_deref(),
-        tags: &args.only,
-        exclude_tags: &args.except,
-        ..sofi_core::Options::default()
+    let module = |manifest: &Path| {
+        let elements = sofi_core::html::Elements::new(manifest)
+            .only(&args.only)
+            .except(&args.except);
+        args.package
+            .iter()
+            .fold(elements, sofi_core::Elements::types)
+            .generate()
     };
-    let changes = read(&args.old).and_then(|old| {
-        let new = read(&args.new)?;
-        sofi_core::diff(&old, &new, &options)
-    });
+    let changes = module(&args.old)
+        .and_then(|old| Ok(sofi_core::diff(&old, &module(&args.new)?)));
     let changes = match changes {
         Ok(changes) => changes,
         Err(error) => {
@@ -673,15 +632,6 @@ fn package_field(package_json: Option<&str>, keys: &[&str]) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(package_json?).ok()?;
     keys.iter()
         .find_map(|key| value.get(key)?.as_str().map(str::to_owned))
-}
-
-/// The directory of package.json's `types`/`typings` file, else the
-/// manifest's directory.
-fn package_root(manifest: &Path, package_json: Option<&str>) -> PathBuf {
-    let dir = manifest_dir(manifest);
-    package_field(package_json, &["types", "typings"])
-        .and_then(|types| dir.join(types).parent().map(Path::to_path_buf))
-        .unwrap_or(dir)
 }
 
 /// The output file stem: package.json `name` without its scope, else the

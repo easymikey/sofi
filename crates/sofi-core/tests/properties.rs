@@ -7,13 +7,13 @@
 #[path = "generated/properties.rs"] pub mod properties;
 
 use properties::{Property, XProps};
-
-const FIXTURE: &str = include_str!("fixtures/properties.json");
+use sofi_core::html::Elements;
 
 #[test]
 fn checked_in_file_is_current() {
-    let fresh = sofi_core::generate(FIXTURE, "tests/fixtures/properties.json", None)
-        .unwrap_or_else(|error| error.to_string());
+    let fresh = Elements::new("tests/fixtures/properties.json")
+        .generate()
+        .map_or_else(|error| error.to_string(), |generated| generated.to_string());
     assert_eq!(fresh, include_str!("generated/properties.rs"));
 }
 

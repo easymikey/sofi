@@ -23,7 +23,7 @@ pub struct SlBreadcrumb {
     pub label: Option<String>,
     pub children: maud::Markup,
     /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="separator".
+    /// Rendered inside `<span slot="separator" style="display:contents">`.
     pub separator: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -69,7 +69,7 @@ impl SlBreadcrumb {
         }
     }
     /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="separator".
+    /// Rendered inside `<span slot="separator" style="display:contents">`.
     pub fn separator(self, separator: impl Into<maud::Markup>) -> Self {
         Self {
             separator: Some(separator.into()),
@@ -115,7 +115,9 @@ impl core::fmt::Display for SlBreadcrumb {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.separator {
+            f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-breadcrumb>")
     }

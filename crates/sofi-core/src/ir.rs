@@ -12,7 +12,8 @@ use crate::{
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Element {
-    pub tag: String,
+    /// The tag, renamed when `rename` says so.
+    pub tag: TagName,
     /// The manifest's tag, which Rust names derive from; `tag` may be
     /// renamed.
     pub name: String,
@@ -29,11 +30,56 @@ pub struct Element {
     /// custom properties and custom states.
     pub style: Style,
     /// The module that defines the tag: its `custom-element-definition`
-    /// export, else the declaring module; a specifier after
-    /// `scripts::specifiers`.
-    pub module: String,
+    /// export, else the declaring module; a specifier once the package's
+    /// `package.json` is known.
+    pub module: Module,
     /// Tags the element renders internally, best effort.
-    pub dependencies: Vec<String>,
+    pub dependencies: Vec<TagName>,
+}
+
+/// The path of a module as the manifest gives it, such as
+/// `./components/button.js`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModulePath(String);
+
+/// What a page imports to load a module: the package name and a path under
+/// it, such as `@acme/ui/components/button.js`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleSpecifier(String);
+
+/// The module that defines a tag, named as the manifest or as a page does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Module {
+    /// As in the manifest.
+    Path(ModulePath),
+    /// As a page imports it.
+    Specifier(ModuleSpecifier),
+}
+
+impl ModulePath {
+    /// The path as written in the manifest.
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl ModuleSpecifier {
+    /// The module at `path` under the package `package`.
+    pub(crate) fn new(package: &str, path: &str) -> Self {
+        Self(format!("{package}/{path}"))
+    }
+}
+
+impl Module {
+    /// The path or the specifier, as written.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Path(ModulePath(text)) | Self::Specifier(ModuleSpecifier(text)) => {
+                text
+            }
+        }
+    }
 }
 
 /// Names an element exposes to markup and CSS, own and inherited.
@@ -258,7 +304,7 @@ pub(crate) fn elements(
         .filter(|(_, declaration)| declaration.custom_element)
         .filter_map(|(path, declaration)| {
             let text = declaration.tag_name.as_deref()?;
-            let Some(tag) = TagName::parse(text) else {
+            let Ok(tag) = text.parse::<TagName>() else {
                 diagnostics.push(crate::Diagnostic::InvalidTag {
                     tag: text.to_owned(),
                     module: path.to_owned(),
@@ -267,7 +313,7 @@ pub(crate) fn elements(
             };
             if !tags.insert(tag.clone()) {
                 diagnostics.push(crate::Diagnostic::DuplicateTag {
-                    tag: tag.into(),
+                    tag,
                     module: path.to_owned(),
                 });
                 return None;
@@ -279,6 +325,22 @@ pub(crate) fn elements(
                 &mut std::collections::HashSet::new(),
                 &mut members,
             );
+            let dependencies = declaration
+                .dependencies
+                .iter()
+                .flatten()
+                .filter_map(|entry| {
+                    entry
+                        .parse::<TagName>()
+                        .map_err(|_| {
+                            diagnostics.push(crate::Diagnostic::InvalidDependency {
+                                tag: tag.clone(),
+                                dependency: entry.clone(),
+                            });
+                        })
+                        .ok()
+                })
+                .collect();
             Some(Element {
                 summary: declaration.summary.clone(),
                 description: declaration.description.clone(),
@@ -288,15 +350,22 @@ pub(crate) fn elements(
                 properties: members.properties,
                 events: members.events,
                 style: members.style,
-                slots: declaration.slots.iter().map(slot).collect(),
-                module: definitions
-                    .get(tag.as_str())
-                    .copied()
-                    .unwrap_or(path)
-                    .to_owned(),
-                dependencies: declaration.dependencies.clone().unwrap_or_default(),
+                // No declared slots: the default one, so `children` exists.
+                slots: if declaration.slots.is_empty() {
+                    vec![Slot::Default]
+                } else {
+                    declaration.slots.iter().map(slot).collect()
+                },
+                module: Module::Path(ModulePath(
+                    definitions
+                        .get(tag.as_str())
+                        .copied()
+                        .unwrap_or(path)
+                        .to_owned(),
+                )),
+                dependencies,
                 name: tag.to_string(),
-                tag: tag.into(),
+                tag,
             })
         })
         .collect()

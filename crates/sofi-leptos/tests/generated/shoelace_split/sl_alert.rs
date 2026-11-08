@@ -62,7 +62,7 @@ pub struct SlAlert {
     pub countdown: Option<SlAlertCountdown>,
     pub children: Html,
     /// An icon to show in the alert. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="icon".
+    /// Rendered inside `<span slot="icon" style="display:contents">`.
     pub icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -137,7 +137,9 @@ impl core::fmt::Display for SlAlert {
             core::fmt::Display::fmt(value, f)?;
         }
         if let Some(value) = &self.icon {
+            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-alert>")
     }

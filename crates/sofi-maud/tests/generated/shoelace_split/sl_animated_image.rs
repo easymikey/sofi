@@ -40,10 +40,10 @@ pub struct SlAnimatedImage {
     /// Plays the animation. When this attribute is remove, the animation will pause.
     pub play: bool,
     /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="play-icon".
+    /// Rendered inside `<span slot="play-icon" style="display:contents">`.
     pub play_icon: Option<maud::Markup>,
     /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="pause-icon".
+    /// Rendered inside `<span slot="pause-icon" style="display:contents">`.
     pub pause_icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -92,7 +92,7 @@ impl SlAnimatedImage {
         Self { play, ..self }
     }
     /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="play-icon".
+    /// Rendered inside `<span slot="play-icon" style="display:contents">`.
     pub fn play_icon(self, play_icon: impl Into<maud::Markup>) -> Self {
         Self {
             play_icon: Some(play_icon.into()),
@@ -100,7 +100,7 @@ impl SlAnimatedImage {
         }
     }
     /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="pause-icon".
+    /// Rendered inside `<span slot="pause-icon" style="display:contents">`.
     pub fn pause_icon(self, pause_icon: impl Into<maud::Markup>) -> Self {
         Self {
             pause_icon: Some(pause_icon.into()),
@@ -150,10 +150,14 @@ impl core::fmt::Display for SlAnimatedImage {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.play_icon {
+            f.write_str("<span slot=\"play-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.pause_icon {
+            f.write_str("<span slot=\"pause-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-animated-image>")
     }

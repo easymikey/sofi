@@ -121,6 +121,7 @@ pub struct ModuleCode<'a> {
 pub fn invalid_markup_tag(element: &Element) -> Option<Unsupported> {
     element
         .tag
+        .as_str()
         .parse::<TokenStream>()
         .is_err()
         .then_some(Unsupported::Tag)

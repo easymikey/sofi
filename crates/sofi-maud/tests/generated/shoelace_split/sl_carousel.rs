@@ -108,10 +108,10 @@ pub struct SlCarousel {
     pub mouse_dragging: bool,
     pub children: maud::Markup,
     /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="next-icon".
+    /// Rendered inside `<span slot="next-icon" style="display:contents">`.
     pub next_icon: Option<maud::Markup>,
     /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="previous-icon".
+    /// Rendered inside `<span slot="previous-icon" style="display:contents">`.
     pub previous_icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -198,7 +198,7 @@ impl SlCarousel {
         }
     }
     /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="next-icon".
+    /// Rendered inside `<span slot="next-icon" style="display:contents">`.
     pub fn next_icon(self, next_icon: impl Into<maud::Markup>) -> Self {
         Self {
             next_icon: Some(next_icon.into()),
@@ -206,7 +206,7 @@ impl SlCarousel {
         }
     }
     /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="previous-icon".
+    /// Rendered inside `<span slot="previous-icon" style="display:contents">`.
     pub fn previous_icon(self, previous_icon: impl Into<maud::Markup>) -> Self {
         Self {
             previous_icon: Some(previous_icon.into()),
@@ -282,10 +282,14 @@ impl core::fmt::Display for SlCarousel {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.next_icon {
+            f.write_str("<span slot=\"next-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.previous_icon {
+            f.write_str("<span slot=\"previous-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-carousel>")
     }

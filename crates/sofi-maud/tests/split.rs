@@ -66,7 +66,10 @@ fn feature_table(effects: &[sofi_core::Effect]) -> Option<String> {
 fn split_module_renders_like_one_file() {
     let button = shoelace_split::SlButton::default().to_string();
     assert!(button.starts_with("<sl-button"), "{button}");
-    assert!(shoelace_split::script_tags(&["sl-dialog"], "/").contains("icon-button"));
+    assert!(
+        shoelace_split::script_tags(&[shoelace_split::Tag::SlDialog], "/")
+            .contains("icon-button")
+    );
 }
 
 #[test]
@@ -83,6 +86,20 @@ fn element_types_go_to_the_element_file() {
 }
 
 #[test]
+fn re_exports_allow_unused_imports() {
+    let effects = shoelace(sofi_maud::Plan::modules);
+    let mod_rs =
+        written(&effects, "elements/mod.rs").unwrap_or_else(|| panic!("no mod.rs"));
+    assert!(
+        mod_rs.contains(
+            "#[allow(unused_imports, reason = \"a crate may use only some of the elements\")]\
+             \npub use sl_button::"
+        ),
+        "{mod_rs}"
+    );
+}
+
+#[test]
 fn features_gate_modules_and_follow_dependencies() {
     let effects = shoelace(sofi_maud::Plan::features);
     let mod_rs =
@@ -91,10 +108,7 @@ fn features_gate_modules_and_follow_dependencies() {
         mod_rs.contains("#[cfg(feature = \"sl-button\")]\npub mod sl_button;"),
         "{mod_rs}"
     );
-    assert!(
-        mod_rs.contains("#[cfg(feature = \"sl-dialog\")]\n    (\"sl-dialog\""),
-        "{mod_rs}"
-    );
+    assert!(mod_rs.contains("pub enum Tag"), "{mod_rs}");
     let table = feature_table(&effects).unwrap_or_default();
     assert!(
         table

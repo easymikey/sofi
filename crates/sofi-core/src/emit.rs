@@ -7,7 +7,7 @@ use heck::{ToSnakeCase, ToUpperCamelCase};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
 
-use crate::manifest::Deprecated;
+use crate::{backend::Scripts, manifest::Deprecated};
 
 mod css;
 mod markup;
@@ -180,6 +180,7 @@ pub(crate) fn file(
         .iter()
         .any(|element| !element.events.is_empty())
         .then(|| json.taken.fresh("Event"));
+    let tag = (backend.scripts() == Scripts::Included).then(|| json.taken.fresh("Tag"));
     let style_types = StyleTypes::new(elements, &mut json.taken);
     let structs = struct_names(elements, backend, &mut json.taken);
     let content = backend.content();
@@ -265,7 +266,7 @@ pub(crate) fn file(
         .map(|code| json.absorb(backend.element_items(code)))
         .collect();
     let module = json.absorb(backend.module_items(&ModuleCode { elements: &codes }));
-    let scripts = scripts::items(elements, &structs, dependencies, backend.scripts());
+    let scripts = scripts::items(elements, &structs, dependencies, tag.as_ref());
     let types = &json.items;
     let write_json_str = json.writes_str.then(write_json_str);
     let tokens = quote! {
@@ -799,7 +800,7 @@ fn style(
     }
     if !style.css_properties.is_empty() {
         enums.push(css::style_builder(
-            &element.tag,
+            element.tag.as_str(),
             name,
             &style.css_properties,
             taken,
@@ -957,15 +958,26 @@ fn element(
         .collect();
     let slot_fields = named.iter().map(|(field, description, slot)| {
         let slot_doc = docs(*description);
-        let note = format!(" Markup that already carries slot=\"{slot}\".");
+        let note = format!(
+            " Rendered inside `<span slot=\"{slot}\" style=\"display:contents\">`."
+        );
         quote! { #slot_doc #[doc = #note] pub #field: Option<#content>, }
     });
-    let slot_renders = named.iter().map(|(field, _, _)| {
-        quote! { if let Some(value) = &self.#field { #write } }
+    let slot_renders = named.iter().map(|(field, _, slot)| {
+        let open = format!("<span slot=\"{slot}\" style=\"display:contents\">");
+        quote! {
+            if let Some(value) = &self.#field {
+                f.write_str(#open)?;
+                #write
+                f.write_str("</span>")?;
+            }
+        }
     });
     let slot_setters = named.iter().map(|(field, description, slot)| {
         let slot_doc = docs(*description);
-        let note = format!(" Markup that already carries slot=\"{slot}\".");
+        let note = format!(
+            " Rendered inside `<span slot=\"{slot}\" style=\"display:contents\">`."
+        );
         quote! {
             #slot_doc
             #[doc = #note]

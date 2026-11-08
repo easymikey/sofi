@@ -79,13 +79,13 @@ pub struct SlCopyButton {
     /// Default: false.
     pub hoist: bool,
     /// The icon to show in the default copy state. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="copy-icon".
+    /// Rendered inside `<span slot="copy-icon" style="display:contents">`.
     pub copy_icon: Option<Html>,
     /// The icon to show when the content is copied. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="success-icon".
+    /// Rendered inside `<span slot="success-icon" style="display:contents">`.
     pub success_icon: Option<Html>,
     /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="error-icon".
+    /// Rendered inside `<span slot="error-icon" style="display:contents">`.
     pub error_icon: Option<Html>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -176,13 +176,19 @@ impl core::fmt::Display for SlCopyButton {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.copy_icon {
+            f.write_str("<span slot=\"copy-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.success_icon {
+            f.write_str("<span slot=\"success-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.error_icon {
+            f.write_str("<span slot=\"error-icon\" style=\"display:contents\">")?;
             core::fmt::Display::fmt(value, f)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-copy-button>")
     }

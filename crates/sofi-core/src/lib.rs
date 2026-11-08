@@ -44,6 +44,7 @@ use std::path::{Path, PathBuf};
 
 pub use backend::{Backend, Content, Equality, Html, Interop, Scripts, Setters};
 pub use diff::{Change, Impact};
+use disk::PackageJson;
 pub use elements::{Elements, html};
 use elements::{Rename, Tags};
 use emit::GENERATED_HEADER;
@@ -55,9 +56,9 @@ pub use error::{
     PlacementProblem,
     RenameProblem,
 };
-pub use lint::{Finding, FindingKind, Syntax};
+pub use lint::{Finding, FindingKind, Linter, Syntax};
 pub use plan::{Effect, FeatureTable, Plan};
-pub use tag::TagName;
+pub use tag::{InvalidTagName, TagName};
 pub mod port;
 pub use port::Unsupported;
 
@@ -167,6 +168,11 @@ impl std::fmt::Display for Generated {
 }
 
 impl Generated {
+    /// The elements the module emits, under their renamed tags.
+    pub(crate) fn elements(&self) -> &[ir::Element] {
+        &self.parts.elements
+    }
+
     /// What went wrong without stopping generation.
     pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
         self.diagnostics.iter()
@@ -198,50 +204,23 @@ fn lowered(
     Ok(ir::elements(&manifest, package, diagnostics))
 }
 
-/// The elements of the manifest JSON that `selection` keeps.
-fn kept_elements(
-    manifest_json: &str,
-    path: &Path,
-    package: Option<&named::Declarations>,
-    selection: &elements::Selection,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Result<Vec<ir::Element>, Error> {
-    Ok(lowered(manifest_json, path, package, diagnostics)?
-        .into_iter()
-        .filter(|element| selection.keeps(&element.tag))
-        .collect())
-}
-
-/// What changes for Rust users between the elements of two manifests that
-/// `options` keeps, in tag order; `options.package` resolves both.
+/// What changes for Rust users between the elements of two modules, in tag
+/// order.
 ///
-/// # Errors
+/// ```no_run
+/// # fn main() -> Result<(), sofi_core::Errors> {
+/// use sofi_core::html::Elements;
 ///
-/// [`Error::Json`] when either manifest is malformed.
-pub fn diff(
-    old_json: &str,
-    new_json: &str,
-    options: &Options<'_>,
-) -> Result<Vec<Change>, Error> {
-    let selection = Tags::from_options(options).parse().map_err(Errors::first)?;
-    let mut ignored = Vec::new();
-    let old_package = declarations(old_json, options.package);
-    let new_package = declarations(new_json, options.package);
-    let old = kept_elements(
-        old_json,
-        Path::new("<old>"),
-        old_package.as_ref(),
-        &selection,
-        &mut ignored,
-    )?;
-    let new = kept_elements(
-        new_json,
-        Path::new("<new>"),
-        new_package.as_ref(),
-        &selection,
-        &mut ignored,
-    )?;
-    Ok(diff::elements(&old, &new))
+/// let old = Elements::new("old/custom-elements.json").generate()?;
+/// let new = Elements::new("new/custom-elements.json").generate()?;
+/// let changes = sofi_core::diff(&old, &new);
+/// # let _ = changes;
+/// # Ok(())
+/// # }
+/// ```
+#[must_use]
+pub fn diff(old: &Generated, new: &Generated) -> Vec<Change> {
+    diff::elements(old.elements(), new.elements())
 }
 
 /// Applies the tag rename of `options` to tags and dependencies.
@@ -271,6 +250,10 @@ pub fn generate_with(
         source,
         options,
         declarations(manifest_json, options.package).as_ref(),
+        options
+            .package_json
+            .map(|text| PackageJson::parse(PathBuf::from("package.json"), text))
+            .as_ref(),
         &Tags::from_options(options),
         &Rename::from_options(options),
     )
@@ -298,6 +281,7 @@ pub(crate) fn generate_core(
     source: &str,
     options: &Options<'_>,
     package: Option<&named::Declarations>,
+    package_json: Option<&PackageJson>,
     tags: &Tags,
     rename: &Rename,
 ) -> Result<Generated, Errors> {
@@ -334,12 +318,23 @@ pub(crate) fn generate_core(
                     .count()
         })
         .sum();
-    if let Some(package_json) = options
-        .package_json
-        .and_then(|text| serde_json::from_str(text).ok())
-    {
-        emit::specifiers(&mut elements, &package_json);
-        emit::specifiers(&mut dependencies, &package_json);
+    match package_json {
+        Some(PackageJson {
+            value: Ok(value), ..
+        }) => {
+            emit::specifiers(&mut elements, value);
+            emit::specifiers(&mut dependencies, value);
+        }
+        Some(PackageJson {
+            path,
+            value: Err(problem),
+        }) => {
+            diagnostics.push(Diagnostic::InvalidPackageJson {
+                path: path.clone(),
+                problem: problem.clone(),
+            });
+        }
+        None => {}
     }
     if count > 0 {
         diagnostics.push(Diagnostic::Unresolved { count });
@@ -386,49 +381,54 @@ type Emitted = (Vec<ir::Element>, Vec<ir::Element>, Vec<Diagnostic>);
 
 /// What the module emits of the `all` elements: those `selection` keeps and,
 /// with `scripts` included, the dependencies reached from them, all renamed
-/// by `rules`, the dependencies in tag order; with the diagnostics for rules
-/// that rename none of them and for dependencies `all` lacks. A tag that
-/// `rules` make invalid is an error only when the module emits it.
+/// by `rules`, the dependencies in tag order; with the diagnostics for globs
+/// that match no tag of `all`, for rules that rename none of them and for
+/// dependencies `all` lacks. A tag that `rules` make invalid is an error only
+/// when the module emits it.
 fn emitted(
     all: Vec<ir::Element>,
     selection: &elements::Selection,
     rules: &elements::Rules,
     scripts: Scripts,
 ) -> Result<Emitted, Errors> {
+    let unused_globs: Vec<_> = selection
+        .unused(all.iter().map(|element| element.tag.as_str()))
+        .collect();
     let (kept, others): (Vec<_>, Vec<_>) = all
         .into_iter()
-        .partition(|element| selection.keeps(&element.tag));
+        .partition(|element| selection.keeps(element.tag.as_str()));
     let (reached, unknown) = match scripts {
         Scripts::Included => dependency_elements(kept.iter(), &others),
         Scripts::Omitted => (Vec::new(), Vec::new()),
     };
     let tags = || kept.iter().chain(reached.iter().copied());
     elements::invalid_tags(tags(), scripts, rules)?;
-    let mut diagnostics = rules.unused(tags().map(|element| element.tag.as_str()));
+    let mut diagnostics = unused_globs;
+    diagnostics.extend(rules.unused(tags().map(|element| element.tag.as_str())));
     diagnostics.extend(unknown.into_iter().map(|(tag, dependency)| {
         Diagnostic::UnknownDependency {
-            tag: rules.apply(&tag),
-            dependency: rules.apply(&dependency),
+            tag: rules.rename_or_keep(&tag),
+            dependency: rules.rename_or_keep(&dependency),
         }
     }));
-    let reached: std::collections::BTreeSet<String> =
-        reached.iter().map(|element| element.tag.clone()).collect();
-    let mut dependencies: Vec<ir::Element> = others
-        .into_iter()
-        .filter(|element| reached.contains(&element.tag))
-        .map(|element| elements::rename_element(element, rules))
+    let reached: std::collections::BTreeSet<String> = reached
+        .iter()
+        .map(|element| element.tag.to_string())
         .collect();
+    let mut dependencies = elements::rename_all(
+        others
+            .into_iter()
+            .filter(|element| reached.contains(element.tag.as_str())),
+        rules,
+    )?;
     dependencies.sort_by(|a, b| a.tag.cmp(&b.tag));
     dependencies.dedup_by(|a, b| a.tag == b.tag);
-    let elements = kept
-        .into_iter()
-        .map(|element| elements::rename_element(element, rules))
-        .collect();
+    let elements = elements::rename_all(kept, rules)?;
     Ok((elements, dependencies, diagnostics))
 }
 
 /// An element tag and a dependency of it that the manifest lacks.
-type Unknown = (String, String);
+type Unknown = (TagName, TagName);
 
 /// The elements of `all` that `kept` elements render, directly or through
 /// each other, and are not kept themselves, by tag, and the
@@ -449,7 +449,7 @@ fn dependency_elements<'a>(
 /// Each dependency of `elements` keyed by the tag that renders it.
 fn edges<'a>(
     elements: impl Iterator<Item = &'a ir::Element>,
-) -> std::collections::BTreeMap<String, String> {
+) -> std::collections::BTreeMap<TagName, TagName> {
     elements
         .flat_map(|element| {
             element
@@ -463,11 +463,11 @@ fn edges<'a>(
 /// The elements of `all` reached from `pending` past the `seen` tags, and the
 /// dependencies `all` lacks.
 fn reachable(
-    pending: std::collections::BTreeMap<String, String>,
-    seen: std::collections::BTreeSet<String>,
+    pending: std::collections::BTreeMap<TagName, TagName>,
+    seen: std::collections::BTreeSet<TagName>,
     all: &[ir::Element],
 ) -> (Vec<&ir::Element>, Vec<Unknown>) {
-    let fresh: Vec<(String, String)> = pending
+    let fresh: Vec<(TagName, TagName)> = pending
         .into_iter()
         .filter(|(dependency, _)| !seen.contains(dependency))
         .collect();
@@ -588,7 +588,7 @@ pub fn type_coverage(
 }
 
 /// What editors show for one element: VS Code custom data and the like.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct EditorElement {
     /// The custom element tag.
     pub tag: String,
@@ -603,7 +603,7 @@ pub struct EditorElement {
 }
 
 /// An attribute and the literal values its type allows.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct EditorAttribute {
     /// The attribute name.
     pub name: String,
@@ -614,7 +614,7 @@ pub struct EditorAttribute {
 }
 
 /// A name and the first line of its description, empty when absent.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct EditorName {
     /// The name.
     pub name: String,
@@ -637,6 +637,33 @@ pub fn editor_data(
     let package = package.map(|root| disk::load(root, &manifest));
     let elements = ir::elements(&manifest, package.as_ref(), &mut Vec::new());
     let elements = rename_tags(elements, options)?;
+    Ok(editor_elements(&elements))
+}
+
+/// The editor metadata of a [`Generated`] module, one [`EditorElement`]
+/// each, under the tags the module emits.
+///
+/// ```no_run
+/// # fn main() -> Result<(), sofi_core::Errors> {
+/// use sofi_core::{EditorData, html::Elements};
+///
+/// let generated = Elements::new("custom-elements.json").generate()?;
+/// let EditorData(elements) = EditorData::from(&generated);
+/// # let _ = elements;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, serde::Serialize)]
+pub struct EditorData(pub Vec<EditorElement>);
+
+impl From<&Generated> for EditorData {
+    fn from(generated: &Generated) -> Self {
+        Self(editor_elements(generated.elements()))
+    }
+}
+
+/// The editor metadata of `elements`.
+fn editor_elements(elements: &[ir::Element]) -> Vec<EditorElement> {
     let names = |list: &[ir::Named]| {
         list.iter()
             .map(|item| EditorName {
@@ -645,8 +672,8 @@ pub fn editor_data(
             })
             .collect()
     };
-    Ok(elements
-        .into_iter()
+    elements
+        .iter()
         .map(|element| EditorElement {
             description: element.description.clone().or(element.summary.clone()),
             attributes: element
@@ -691,9 +718,9 @@ pub fn editor_data(
                 })
                 .collect(),
             parts: names(&element.style.parts),
-            tag: element.tag,
+            tag: element.tag.to_string(),
         })
-        .collect())
+        .collect()
 }
 
 /// Checks the custom elements in `source` against the manifest: unknown
@@ -742,5 +769,54 @@ pub fn check_html(manifest_json: &str, html: &str) -> Vec<Finding> {
     match lint(manifest_json, None, &Options::default(), html, Syntax::Html) {
         Ok(findings) => findings,
         Err(error) => panic!("sofi_core::check_html: {error}"),
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "assertions in tests that use `?`"
+)]
+mod tests {
+    use super::*;
+
+    /// The elements of the fixture manifest `name` of this crate's tests.
+    fn generated(name: &str) -> Result<Generated, Errors> {
+        html::Elements::new(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(name),
+        )
+        .generate()
+    }
+
+    #[test]
+    fn linter_finds_what_the_json_entry_point_finds() -> Result<(), Errors> {
+        let source = "<x-button varient></x-button><sl-button></sl-button>";
+        let manifest = include_str!("../tests/fixtures/button.json");
+        let old = lint(manifest, None, &Options::default(), source, Syntax::Html);
+        let new = Linter::new(&generated("button.json")?).check(source, Syntax::Html);
+        assert_eq!(old.ok(), Some(new));
+        Ok(())
+    }
+
+    #[test]
+    fn editor_data_has_the_tags_the_json_entry_point_has() -> Result<(), Errors> {
+        let manifest = include_str!("../tests/fixtures/button.json");
+        let tags = |elements: &[EditorElement]| -> Vec<String> {
+            elements.iter().map(|element| element.tag.clone()).collect()
+        };
+        let old =
+            editor_data(manifest, None, &Options::default()).map_err(Errors::from)?;
+        let EditorData(new) = EditorData::from(&generated("button.json")?);
+        assert_eq!(tags(&old), tags(&new));
+        Ok(())
+    }
+
+    #[test]
+    fn diff_of_a_module_with_itself_is_empty() -> Result<(), Errors> {
+        let module = generated("button.json")?;
+        assert_eq!(diff(&module, &module), Vec::new());
+        Ok(())
     }
 }

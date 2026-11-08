@@ -94,13 +94,13 @@ pub struct SlDialog {
     pub no_header: bool,
     pub children: maud::Markup,
     /// The dialog's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<maud::Markup>,
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-    /// Markup that already carries slot="header-actions".
+    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
     pub header_actions: Option<maud::Markup>,
     /// The dialog's footer, usually one or more buttons representing various options.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub footer: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -156,7 +156,7 @@ impl SlDialog {
         }
     }
     /// The dialog's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
         Self {
             label_slot: Some(label_slot.into()),
@@ -164,7 +164,7 @@ impl SlDialog {
         }
     }
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-    /// Markup that already carries slot="header-actions".
+    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
     pub fn header_actions(self, header_actions: impl Into<maud::Markup>) -> Self {
         Self {
             header_actions: Some(header_actions.into()),
@@ -172,7 +172,7 @@ impl SlDialog {
         }
     }
     /// The dialog's footer, usually one or more buttons representing various options.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub fn footer(self, footer: impl Into<maud::Markup>) -> Self {
         Self {
             footer: Some(footer.into()),
@@ -224,13 +224,19 @@ impl core::fmt::Display for SlDialog {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.header_actions {
+            f.write_str("<span slot=\"header-actions\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.footer {
+            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-dialog>")
     }

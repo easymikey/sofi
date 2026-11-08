@@ -225,7 +225,7 @@ impl SlFormatDateHourFormat {
 }
 /// Formats a date/time using the specified locale and options.
 ///
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlFormatDate {
     /// The date/time to format. If not set, the current date and time will be used. When passing a string, it's strongly
@@ -259,6 +259,7 @@ pub struct SlFormatDate {
     ///
     /// Default: "auto".
     pub hour_format: Option<SlFormatDateHourFormat>,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -376,6 +377,13 @@ impl SlFormatDate {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     SlFormatDate; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
@@ -465,6 +473,10 @@ impl core::fmt::Display for SlFormatDate {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-format-date>")
     }
 }

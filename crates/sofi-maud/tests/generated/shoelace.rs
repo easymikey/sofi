@@ -314,7 +314,7 @@ pub struct SlAlert {
     pub countdown: Option<SlAlertCountdown>,
     pub children: maud::Markup,
     /// An icon to show in the alert. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="icon".
+    /// Rendered inside `<span slot="icon" style="display:contents">`.
     pub icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -385,7 +385,7 @@ impl SlAlert {
         }
     }
     /// An icon to show in the alert. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="icon".
+    /// Rendered inside `<span slot="icon" style="display:contents">`.
     pub fn icon(self, icon: impl Into<maud::Markup>) -> Self {
         Self {
             icon: Some(icon.into()),
@@ -447,7 +447,9 @@ impl core::fmt::Display for SlAlert {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.icon {
+            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-alert>")
     }
@@ -569,10 +571,10 @@ pub struct SlAnimatedImage {
     /// Plays the animation. When this attribute is remove, the animation will pause.
     pub play: bool,
     /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="play-icon".
+    /// Rendered inside `<span slot="play-icon" style="display:contents">`.
     pub play_icon: Option<maud::Markup>,
     /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="pause-icon".
+    /// Rendered inside `<span slot="pause-icon" style="display:contents">`.
     pub pause_icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -621,7 +623,7 @@ impl SlAnimatedImage {
         Self { play, ..self }
     }
     /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="play-icon".
+    /// Rendered inside `<span slot="play-icon" style="display:contents">`.
     pub fn play_icon(self, play_icon: impl Into<maud::Markup>) -> Self {
         Self {
             play_icon: Some(play_icon.into()),
@@ -629,7 +631,7 @@ impl SlAnimatedImage {
         }
     }
     /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="pause-icon".
+    /// Rendered inside `<span slot="pause-icon" style="display:contents">`.
     pub fn pause_icon(self, pause_icon: impl Into<maud::Markup>) -> Self {
         Self {
             pause_icon: Some(pause_icon.into()),
@@ -679,10 +681,14 @@ impl core::fmt::Display for SlAnimatedImage {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.play_icon {
+            f.write_str("<span slot=\"play-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.pause_icon {
+            f.write_str("<span slot=\"pause-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-animated-image>")
     }
@@ -1241,7 +1247,7 @@ pub struct SlAvatar {
     /// Default: "circle".
     pub shape: Option<SlAvatarShape>,
     /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="icon".
+    /// Rendered inside `<span slot="icon" style="display:contents">`.
     pub icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -1307,7 +1313,7 @@ impl SlAvatar {
         }
     }
     /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="icon".
+    /// Rendered inside `<span slot="icon" style="display:contents">`.
     pub fn icon(self, icon: impl Into<maud::Markup>) -> Self {
         Self {
             icon: Some(icon.into()),
@@ -1369,7 +1375,9 @@ impl core::fmt::Display for SlAvatar {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.icon {
+            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-avatar>")
     }
@@ -1702,7 +1710,7 @@ pub struct SlBreadcrumb {
     pub label: Option<String>,
     pub children: maud::Markup,
     /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="separator".
+    /// Rendered inside `<span slot="separator" style="display:contents">`.
     pub separator: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -1748,7 +1756,7 @@ impl SlBreadcrumb {
         }
     }
     /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="separator".
+    /// Rendered inside `<span slot="separator" style="display:contents">`.
     pub fn separator(self, separator: impl Into<maud::Markup>) -> Self {
         Self {
             separator: Some(separator.into()),
@@ -1794,7 +1802,9 @@ impl core::fmt::Display for SlBreadcrumb {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.separator {
+            f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-breadcrumb>")
     }
@@ -2142,10 +2152,10 @@ pub struct SlButton {
     pub formtarget: Option<SlButtonFormtarget>,
     pub children: maud::Markup,
     /// A presentational prefix icon or similar element.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<maud::Markup>,
     /// A presentational suffix icon or similar element.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -2321,7 +2331,7 @@ impl SlButton {
         }
     }
     /// A presentational prefix icon or similar element.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
         Self {
             prefix: Some(prefix.into()),
@@ -2329,7 +2339,7 @@ impl SlButton {
         }
     }
     /// A presentational suffix icon or similar element.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
         Self {
             suffix: Some(suffix.into()),
@@ -2465,10 +2475,14 @@ impl core::fmt::Display for SlButton {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-button>")
     }
@@ -2635,13 +2649,13 @@ pub struct SlBreadcrumbItem {
     pub rel: Option<String>,
     pub children: maud::Markup,
     /// An optional prefix, usually an icon or icon button.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<maud::Markup>,
     /// An optional suffix, usually an icon or icon button.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<maud::Markup>,
     /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
-    /// Markup that already carries slot="separator".
+    /// Rendered inside `<span slot="separator" style="display:contents">`.
     pub separator: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -2701,7 +2715,7 @@ impl SlBreadcrumbItem {
         }
     }
     /// An optional prefix, usually an icon or icon button.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
         Self {
             prefix: Some(prefix.into()),
@@ -2709,7 +2723,7 @@ impl SlBreadcrumbItem {
         }
     }
     /// An optional suffix, usually an icon or icon button.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
         Self {
             suffix: Some(suffix.into()),
@@ -2717,7 +2731,7 @@ impl SlBreadcrumbItem {
         }
     }
     /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
-    /// Markup that already carries slot="separator".
+    /// Rendered inside `<span slot="separator" style="display:contents">`.
     pub fn separator(self, separator: impl Into<maud::Markup>) -> Self {
         Self {
             separator: Some(separator.into()),
@@ -2773,13 +2787,19 @@ impl core::fmt::Display for SlBreadcrumbItem {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.separator {
+            f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-breadcrumb-item>")
     }
@@ -3053,13 +3073,13 @@ impl SlButtonGroupPart {
 pub struct SlCard {
     pub children: maud::Markup,
     /// An optional header for the card.
-    /// Markup that already carries slot="header".
+    /// Rendered inside `<span slot="header" style="display:contents">`.
     pub header: Option<maud::Markup>,
     /// An optional footer for the card.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub footer: Option<maud::Markup>,
     /// An optional image to render at the start of the card.
-    /// Markup that already carries slot="image".
+    /// Rendered inside `<span slot="image" style="display:contents">`.
     pub image: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -3097,7 +3117,7 @@ impl SlCard {
         }
     }
     /// An optional header for the card.
-    /// Markup that already carries slot="header".
+    /// Rendered inside `<span slot="header" style="display:contents">`.
     pub fn header(self, header: impl Into<maud::Markup>) -> Self {
         Self {
             header: Some(header.into()),
@@ -3105,7 +3125,7 @@ impl SlCard {
         }
     }
     /// An optional footer for the card.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub fn footer(self, footer: impl Into<maud::Markup>) -> Self {
         Self {
             footer: Some(footer.into()),
@@ -3113,7 +3133,7 @@ impl SlCard {
         }
     }
     /// An optional image to render at the start of the card.
-    /// Markup that already carries slot="image".
+    /// Rendered inside `<span slot="image" style="display:contents">`.
     pub fn image(self, image: impl Into<maud::Markup>) -> Self {
         Self {
             image: Some(image.into()),
@@ -3154,13 +3174,19 @@ impl core::fmt::Display for SlCard {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.header {
+            f.write_str("<span slot=\"header\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.footer {
+            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.image {
+            f.write_str("<span slot=\"image\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-card>")
     }
@@ -3489,10 +3515,10 @@ pub struct SlCarousel {
     pub mouse_dragging: bool,
     pub children: maud::Markup,
     /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="next-icon".
+    /// Rendered inside `<span slot="next-icon" style="display:contents">`.
     pub next_icon: Option<maud::Markup>,
     /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="previous-icon".
+    /// Rendered inside `<span slot="previous-icon" style="display:contents">`.
     pub previous_icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -3579,7 +3605,7 @@ impl SlCarousel {
         }
     }
     /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="next-icon".
+    /// Rendered inside `<span slot="next-icon" style="display:contents">`.
     pub fn next_icon(self, next_icon: impl Into<maud::Markup>) -> Self {
         Self {
             next_icon: Some(next_icon.into()),
@@ -3587,7 +3613,7 @@ impl SlCarousel {
         }
     }
     /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="previous-icon".
+    /// Rendered inside `<span slot="previous-icon" style="display:contents">`.
     pub fn previous_icon(self, previous_icon: impl Into<maud::Markup>) -> Self {
         Self {
             previous_icon: Some(previous_icon.into()),
@@ -3663,10 +3689,14 @@ impl core::fmt::Display for SlCarousel {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.next_icon {
+            f.write_str("<span slot=\"next-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.previous_icon {
+            f.write_str("<span slot=\"previous-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-carousel>")
     }
@@ -4179,7 +4209,7 @@ pub struct SlCheckbox {
     pub help_text: Option<String>,
     pub children: maud::Markup,
     /// Text that describes how to use the checkbox. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -4275,7 +4305,7 @@ impl SlCheckbox {
         }
     }
     /// Text that describes how to use the checkbox. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
         Self {
             help_text_slot: Some(help_text_slot.into()),
@@ -4357,7 +4387,9 @@ impl core::fmt::Display for SlCheckbox {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-checkbox>")
     }
@@ -4654,7 +4686,7 @@ pub struct SlColorPicker {
     /// Default: false.
     pub required: bool,
     /// The color picker's form label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -4771,7 +4803,7 @@ impl SlColorPicker {
         Self { required, ..self }
     }
     /// The color picker's form label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
         Self {
             label_slot: Some(label_slot.into()),
@@ -4866,7 +4898,9 @@ impl core::fmt::Display for SlColorPicker {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-color-picker>")
     }
@@ -5406,13 +5440,13 @@ pub struct SlCopyButton {
     /// Default: false.
     pub hoist: bool,
     /// The icon to show in the default copy state. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="copy-icon".
+    /// Rendered inside `<span slot="copy-icon" style="display:contents">`.
     pub copy_icon: Option<maud::Markup>,
     /// The icon to show when the content is copied. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="success-icon".
+    /// Rendered inside `<span slot="success-icon" style="display:contents">`.
     pub success_icon: Option<maud::Markup>,
     /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="error-icon".
+    /// Rendered inside `<span slot="error-icon" style="display:contents">`.
     pub error_icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -5508,7 +5542,7 @@ impl SlCopyButton {
         Self { hoist, ..self }
     }
     /// The icon to show in the default copy state. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="copy-icon".
+    /// Rendered inside `<span slot="copy-icon" style="display:contents">`.
     pub fn copy_icon(self, copy_icon: impl Into<maud::Markup>) -> Self {
         Self {
             copy_icon: Some(copy_icon.into()),
@@ -5516,7 +5550,7 @@ impl SlCopyButton {
         }
     }
     /// The icon to show when the content is copied. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="success-icon".
+    /// Rendered inside `<span slot="success-icon" style="display:contents">`.
     pub fn success_icon(self, success_icon: impl Into<maud::Markup>) -> Self {
         Self {
             success_icon: Some(success_icon.into()),
@@ -5524,7 +5558,7 @@ impl SlCopyButton {
         }
     }
     /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="error-icon".
+    /// Rendered inside `<span slot="error-icon" style="display:contents">`.
     pub fn error_icon(self, error_icon: impl Into<maud::Markup>) -> Self {
         Self {
             error_icon: Some(error_icon.into()),
@@ -5602,13 +5636,19 @@ impl core::fmt::Display for SlCopyButton {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.copy_icon {
+            f.write_str("<span slot=\"copy-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.success_icon {
+            f.write_str("<span slot=\"success-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.error_icon {
+            f.write_str("<span slot=\"error-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-copy-button>")
     }
@@ -5873,13 +5913,13 @@ pub struct SlDetails {
     pub disabled: bool,
     pub children: maud::Markup,
     /// The details' summary. Alternatively, you can use the `summary` attribute.
-    /// Markup that already carries slot="summary".
+    /// Rendered inside `<span slot="summary" style="display:contents">`.
     pub summary_slot: Option<maud::Markup>,
     /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub expand_icon: Option<maud::Markup>,
     /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub collapse_icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -5933,7 +5973,7 @@ impl SlDetails {
         }
     }
     /// The details' summary. Alternatively, you can use the `summary` attribute.
-    /// Markup that already carries slot="summary".
+    /// Rendered inside `<span slot="summary" style="display:contents">`.
     pub fn summary_slot(self, summary_slot: impl Into<maud::Markup>) -> Self {
         Self {
             summary_slot: Some(summary_slot.into()),
@@ -5941,7 +5981,7 @@ impl SlDetails {
         }
     }
     /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub fn expand_icon(self, expand_icon: impl Into<maud::Markup>) -> Self {
         Self {
             expand_icon: Some(expand_icon.into()),
@@ -5949,7 +5989,7 @@ impl SlDetails {
         }
     }
     /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub fn collapse_icon(self, collapse_icon: impl Into<maud::Markup>) -> Self {
         Self {
             collapse_icon: Some(collapse_icon.into()),
@@ -6001,13 +6041,19 @@ impl core::fmt::Display for SlDetails {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.summary_slot {
+            f.write_str("<span slot=\"summary\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.expand_icon {
+            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.collapse_icon {
+            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-details>")
     }
@@ -6180,13 +6226,13 @@ pub struct SlDialog {
     pub no_header: bool,
     pub children: maud::Markup,
     /// The dialog's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<maud::Markup>,
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-    /// Markup that already carries slot="header-actions".
+    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
     pub header_actions: Option<maud::Markup>,
     /// The dialog's footer, usually one or more buttons representing various options.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub footer: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -6242,7 +6288,7 @@ impl SlDialog {
         }
     }
     /// The dialog's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
         Self {
             label_slot: Some(label_slot.into()),
@@ -6250,7 +6296,7 @@ impl SlDialog {
         }
     }
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-    /// Markup that already carries slot="header-actions".
+    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
     pub fn header_actions(self, header_actions: impl Into<maud::Markup>) -> Self {
         Self {
             header_actions: Some(header_actions.into()),
@@ -6258,7 +6304,7 @@ impl SlDialog {
         }
     }
     /// The dialog's footer, usually one or more buttons representing various options.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub fn footer(self, footer: impl Into<maud::Markup>) -> Self {
         Self {
             footer: Some(footer.into()),
@@ -6310,13 +6356,19 @@ impl core::fmt::Display for SlDialog {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.header_actions {
+            f.write_str("<span slot=\"header-actions\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.footer {
+            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-dialog>")
     }
@@ -6609,13 +6661,14 @@ impl From<SlDialogStyle> for Option<String> {
 /// # Methods
 ///
 /// - `handleVerticalChange`
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlDivider {
     /// Draws the divider in a vertical orientation.
     ///
     /// Default: false.
     pub vertical: bool,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6647,6 +6700,13 @@ impl SlDivider {
     /// Draws the divider in a vertical orientation.
     pub fn vertical(self, vertical: bool) -> Self {
         Self { vertical, ..self }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -6680,6 +6740,10 @@ impl core::fmt::Display for SlDivider {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-divider>")
     }
 }
@@ -6904,13 +6968,13 @@ pub struct SlDrawer {
     pub no_header: bool,
     pub children: maud::Markup,
     /// The drawer's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<maud::Markup>,
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-    /// Markup that already carries slot="header-actions".
+    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
     pub header_actions: Option<maud::Markup>,
     /// The drawer's footer, usually one or more buttons representing various options.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub footer: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -6978,7 +7042,7 @@ impl SlDrawer {
         }
     }
     /// The drawer's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
         Self {
             label_slot: Some(label_slot.into()),
@@ -6986,7 +7050,7 @@ impl SlDrawer {
         }
     }
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-    /// Markup that already carries slot="header-actions".
+    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
     pub fn header_actions(self, header_actions: impl Into<maud::Markup>) -> Self {
         Self {
             header_actions: Some(header_actions.into()),
@@ -6994,7 +7058,7 @@ impl SlDrawer {
         }
     }
     /// The drawer's footer, usually one or more buttons representing various options.
-    /// Markup that already carries slot="footer".
+    /// Rendered inside `<span slot="footer" style="display:contents">`.
     pub fn footer(self, footer: impl Into<maud::Markup>) -> Self {
         Self {
             footer: Some(footer.into()),
@@ -7054,13 +7118,19 @@ impl core::fmt::Display for SlDrawer {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.header_actions {
+            f.write_str("<span slot=\"header-actions\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.footer {
+            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-drawer>")
     }
@@ -7482,7 +7552,7 @@ pub struct SlDropdown {
     pub sync: Option<SlDropdownSync>,
     pub children: maud::Markup,
     /// The dropdown's trigger, usually a `<sl-button>` element.
-    /// Markup that already carries slot="trigger".
+    /// Rendered inside `<span slot="trigger" style="display:contents">`.
     pub trigger: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -7571,7 +7641,7 @@ impl SlDropdown {
         }
     }
     /// The dropdown's trigger, usually a `<sl-button>` element.
-    /// Markup that already carries slot="trigger".
+    /// Rendered inside `<span slot="trigger" style="display:contents">`.
     pub fn trigger(self, trigger: impl Into<maud::Markup>) -> Self {
         Self {
             trigger: Some(trigger.into()),
@@ -7644,7 +7714,9 @@ impl core::fmt::Display for SlDropdown {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.trigger {
+            f.write_str("<span slot=\"trigger\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-dropdown>")
     }
@@ -7779,7 +7851,7 @@ impl SlFormatBytesDisplay {
 }
 /// Formats a number as a human readable bytes value.
 ///
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlFormatBytes {
     /// The number to format in bytes.
@@ -7794,6 +7866,7 @@ pub struct SlFormatBytes {
     ///
     /// Default: "short".
     pub display: Option<SlFormatBytesDisplay>,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7843,6 +7916,13 @@ impl SlFormatBytes {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     SlFormatBytes; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -7887,6 +7967,10 @@ impl core::fmt::Display for SlFormatBytes {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-format-bytes>")
     }
 }
@@ -8114,7 +8198,7 @@ impl SlFormatDateHourFormat {
 }
 /// Formats a date/time using the specified locale and options.
 ///
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlFormatDate {
     /// The date/time to format. If not set, the current date and time will be used. When passing a string, it's strongly
@@ -8148,6 +8232,7 @@ pub struct SlFormatDate {
     ///
     /// Default: "auto".
     pub hour_format: Option<SlFormatDateHourFormat>,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -8265,6 +8350,13 @@ impl SlFormatDate {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     SlFormatDate; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
@@ -8354,6 +8446,10 @@ impl core::fmt::Display for SlFormatDate {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-format-date>")
     }
 }
@@ -8407,7 +8503,7 @@ impl SlFormatNumberCurrencyDisplay {
 }
 /// Formats a number using the specified locale and options.
 ///
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlFormatNumber {
     /// The number to format.
@@ -8440,6 +8536,7 @@ pub struct SlFormatNumber {
     pub minimum_significant_digits: Option<f64>,
     /// The maximum number of significant digits to use,. Possible values are 1-21.
     pub maximum_significant_digits: Option<f64>,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -8550,6 +8647,13 @@ impl SlFormatNumber {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     SlFormatNumber; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -8627,6 +8731,10 @@ impl core::fmt::Display for SlFormatNumber {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-format-number>")
     }
 }
@@ -8648,7 +8756,7 @@ impl core::fmt::Display for SlFormatNumber {
 ///
 /// - `handleLabelChange`
 /// - `setIcon`
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlIcon {
     /// The name of the icon to draw. Available names depend on the icon library being used.
@@ -8665,6 +8773,7 @@ pub struct SlIcon {
     ///
     /// Default: "default".
     pub library: Option<String>,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -8723,6 +8832,13 @@ impl SlIcon {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     SlIcon; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -8772,6 +8888,10 @@ impl core::fmt::Display for SlIcon {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-icon>")
     }
 }
@@ -8846,7 +8966,7 @@ impl SlIncludeMode {
 /// # Methods
 ///
 /// - `handleSrcChange`
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlInclude {
     /// The location of the HTML file to include. Be sure you trust the content you are including as it will be executed as
@@ -8861,6 +8981,7 @@ pub struct SlInclude {
     ///
     /// Default: false.
     pub allow_scripts: bool,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -8909,6 +9030,13 @@ impl SlInclude {
     pub fn allow_scripts(self, allow_scripts: bool) -> Self {
         Self { allow_scripts, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     SlInclude; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -8951,6 +9079,10 @@ impl core::fmt::Display for SlInclude {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-include>")
     }
 }
@@ -8997,7 +9129,7 @@ impl SlIconButtonTarget {
 /// - `click`: Simulates a click on the icon button.
 /// - `focus`: Sets focus on the icon button.
 /// - `blur`: Removes focus from the icon button.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlIconButton {
     /// The name of the icon to draw. Available names depend on the icon library being used.
@@ -9022,6 +9154,7 @@ pub struct SlIconButton {
     ///
     /// Default: false.
     pub disabled: bool,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -9105,6 +9238,13 @@ impl SlIconButton {
     pub fn disabled(self, disabled: bool) -> Self {
         Self { disabled, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     SlIconButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
@@ -9172,6 +9312,10 @@ impl core::fmt::Display for SlIconButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-icon-button>")
     }
 }
@@ -9253,13 +9397,13 @@ pub struct SlImageComparer {
     /// Default: 50.
     pub position: Option<f64>,
     /// The before image, an `<img>` or `<svg>` element.
-    /// Markup that already carries slot="before".
+    /// Rendered inside `<span slot="before" style="display:contents">`.
     pub before: Option<maud::Markup>,
     /// The after image, an `<img>` or `<svg>` element.
-    /// Markup that already carries slot="after".
+    /// Rendered inside `<span slot="after" style="display:contents">`.
     pub after: Option<maud::Markup>,
     /// The icon used inside the handle.
-    /// Markup that already carries slot="handle".
+    /// Rendered inside `<span slot="handle" style="display:contents">`.
     pub handle: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -9297,7 +9441,7 @@ impl SlImageComparer {
         }
     }
     /// The before image, an `<img>` or `<svg>` element.
-    /// Markup that already carries slot="before".
+    /// Rendered inside `<span slot="before" style="display:contents">`.
     pub fn before(self, before: impl Into<maud::Markup>) -> Self {
         Self {
             before: Some(before.into()),
@@ -9305,7 +9449,7 @@ impl SlImageComparer {
         }
     }
     /// The after image, an `<img>` or `<svg>` element.
-    /// Markup that already carries slot="after".
+    /// Rendered inside `<span slot="after" style="display:contents">`.
     pub fn after(self, after: impl Into<maud::Markup>) -> Self {
         Self {
             after: Some(after.into()),
@@ -9313,7 +9457,7 @@ impl SlImageComparer {
         }
     }
     /// The icon used inside the handle.
-    /// Markup that already carries slot="handle".
+    /// Rendered inside `<span slot="handle" style="display:contents">`.
     pub fn handle(self, handle: impl Into<maud::Markup>) -> Self {
         Self {
             handle: Some(handle.into()),
@@ -9355,13 +9499,19 @@ impl core::fmt::Display for SlImageComparer {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.before {
+            f.write_str("<span slot=\"before\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.after {
+            f.write_str("<span slot=\"after\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.handle {
+            f.write_str("<span slot=\"handle\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-image-comparer>")
     }
@@ -9939,25 +10089,25 @@ pub struct SlInput {
     /// keyboard on supportive devices.
     pub inputmode: Option<SlInputInputmode>,
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<maud::Markup>,
     /// Used to prepend a presentational icon or similar element to the input.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<maud::Markup>,
     /// Used to append a presentational icon or similar element to the input.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<maud::Markup>,
     /// An icon to use in lieu of the default clear icon.
-    /// Markup that already carries slot="clear-icon".
+    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
     pub clear_icon: Option<maud::Markup>,
     /// An icon to use in lieu of the default show password icon.
-    /// Markup that already carries slot="show-password-icon".
+    /// Rendered inside `<span slot="show-password-icon" style="display:contents">`.
     pub show_password_icon: Option<maud::Markup>,
     /// An icon to use in lieu of the default hide password icon.
-    /// Markup that already carries slot="hide-password-icon".
+    /// Rendered inside `<span slot="hide-password-icon" style="display:contents">`.
     pub hide_password_icon: Option<maud::Markup>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -10178,7 +10328,7 @@ impl SlInput {
         }
     }
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
         Self {
             label_slot: Some(label_slot.into()),
@@ -10186,7 +10336,7 @@ impl SlInput {
         }
     }
     /// Used to prepend a presentational icon or similar element to the input.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
         Self {
             prefix: Some(prefix.into()),
@@ -10194,7 +10344,7 @@ impl SlInput {
         }
     }
     /// Used to append a presentational icon or similar element to the input.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
         Self {
             suffix: Some(suffix.into()),
@@ -10202,7 +10352,7 @@ impl SlInput {
         }
     }
     /// An icon to use in lieu of the default clear icon.
-    /// Markup that already carries slot="clear-icon".
+    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
     pub fn clear_icon(self, clear_icon: impl Into<maud::Markup>) -> Self {
         Self {
             clear_icon: Some(clear_icon.into()),
@@ -10210,7 +10360,7 @@ impl SlInput {
         }
     }
     /// An icon to use in lieu of the default show password icon.
-    /// Markup that already carries slot="show-password-icon".
+    /// Rendered inside `<span slot="show-password-icon" style="display:contents">`.
     pub fn show_password_icon(
         self,
         show_password_icon: impl Into<maud::Markup>,
@@ -10221,7 +10371,7 @@ impl SlInput {
         }
     }
     /// An icon to use in lieu of the default hide password icon.
-    /// Markup that already carries slot="hide-password-icon".
+    /// Rendered inside `<span slot="hide-password-icon" style="display:contents">`.
     pub fn hide_password_icon(
         self,
         hide_password_icon: impl Into<maud::Markup>,
@@ -10232,7 +10382,7 @@ impl SlInput {
         }
     }
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
         Self {
             help_text_slot: Some(help_text_slot.into()),
@@ -10401,25 +10551,43 @@ impl core::fmt::Display for SlInput {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.clear_icon {
+            f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.show_password_icon {
+            f.write_str(
+                "<span slot=\"show-password-icon\" style=\"display:contents\">",
+            )?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.hide_password_icon {
+            f.write_str(
+                "<span slot=\"hide-password-icon\" style=\"display:contents\">",
+            )?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-input>")
     }
@@ -11055,13 +11223,13 @@ pub struct SlMenuItem {
     pub disabled: bool,
     pub children: maud::Markup,
     /// Used to prepend an icon or similar element to the menu item.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<maud::Markup>,
     /// Used to append an icon or similar element to the menu item.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<maud::Markup>,
     /// Used to denote a nested menu.
-    /// Markup that already carries slot="submenu".
+    /// Rendered inside `<span slot="submenu" style="display:contents">`.
     pub submenu: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -11125,7 +11293,7 @@ impl SlMenuItem {
         }
     }
     /// Used to prepend an icon or similar element to the menu item.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
         Self {
             prefix: Some(prefix.into()),
@@ -11133,7 +11301,7 @@ impl SlMenuItem {
         }
     }
     /// Used to append an icon or similar element to the menu item.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
         Self {
             suffix: Some(suffix.into()),
@@ -11141,7 +11309,7 @@ impl SlMenuItem {
         }
     }
     /// Used to denote a nested menu.
-    /// Markup that already carries slot="submenu".
+    /// Rendered inside `<span slot="submenu" style="display:contents">`.
     pub fn submenu(self, submenu: impl Into<maud::Markup>) -> Self {
         Self {
             submenu: Some(submenu.into()),
@@ -11201,13 +11369,19 @@ impl core::fmt::Display for SlMenuItem {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.submenu {
+            f.write_str("<span slot=\"submenu\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-menu-item>")
     }
@@ -11422,10 +11596,10 @@ pub struct SlOption {
     pub disabled: bool,
     pub children: maud::Markup,
     /// Used to prepend an icon or similar element to the menu item.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<maud::Markup>,
     /// Used to append an icon or similar element to the menu item.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -11476,7 +11650,7 @@ impl SlOption {
         }
     }
     /// Used to prepend an icon or similar element to the menu item.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
         Self {
             prefix: Some(prefix.into()),
@@ -11484,7 +11658,7 @@ impl SlOption {
         }
     }
     /// Used to append an icon or similar element to the menu item.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
         Self {
             suffix: Some(suffix.into()),
@@ -11533,10 +11707,14 @@ impl core::fmt::Display for SlOption {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-option>")
     }
@@ -11933,7 +12111,7 @@ pub struct SlPopup {
     pub hover_bridge: bool,
     pub children: maud::Markup,
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
-    /// Markup that already carries slot="anchor".
+    /// Rendered inside `<span slot="anchor" style="display:contents">`.
     pub anchor_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -12143,7 +12321,7 @@ impl SlPopup {
         }
     }
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
-    /// Markup that already carries slot="anchor".
+    /// Rendered inside `<span slot="anchor" style="display:contents">`.
     pub fn anchor_slot(self, anchor_slot: impl Into<maud::Markup>) -> Self {
         Self {
             anchor_slot: Some(anchor_slot.into()),
@@ -12284,7 +12462,9 @@ impl core::fmt::Display for SlPopup {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.anchor_slot {
+            f.write_str("<span slot=\"anchor\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-popup>")
     }
@@ -13509,7 +13689,7 @@ impl SlQrCodeErrorCorrection {
 /// # Methods
 ///
 /// - `generate`
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlQrCode {
     /// The QR code's value.
@@ -13540,6 +13720,7 @@ pub struct SlQrCode {
     ///
     /// Default: "H".
     pub error_correction: Option<SlQrCodeErrorCorrection>,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -13620,6 +13801,13 @@ impl SlQrCode {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     SlQrCode; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -13684,6 +13872,10 @@ impl core::fmt::Display for SlQrCode {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-qr-code>")
     }
 }
@@ -13800,10 +13992,10 @@ pub struct SlRadioButton {
     pub pill: bool,
     pub children: maud::Markup,
     /// A presentational prefix icon or similar element.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<maud::Markup>,
     /// A presentational suffix icon or similar element.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -13864,7 +14056,7 @@ impl SlRadioButton {
         }
     }
     /// A presentational prefix icon or similar element.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
         Self {
             prefix: Some(prefix.into()),
@@ -13872,7 +14064,7 @@ impl SlRadioButton {
         }
     }
     /// A presentational suffix icon or similar element.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
         Self {
             suffix: Some(suffix.into()),
@@ -13929,10 +14121,14 @@ impl core::fmt::Display for SlRadioButton {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-radio-button>")
     }
@@ -14120,10 +14316,10 @@ pub struct SlRadioGroup {
     pub required: bool,
     pub children: maud::Markup,
     /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<maud::Markup>,
     /// Text that describes how to use the radio group. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -14210,7 +14406,7 @@ impl SlRadioGroup {
         }
     }
     /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
         Self {
             label_slot: Some(label_slot.into()),
@@ -14218,7 +14414,7 @@ impl SlRadioGroup {
         }
     }
     /// Text that describes how to use the radio group. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
         Self {
             help_text_slot: Some(help_text_slot.into()),
@@ -14292,10 +14488,14 @@ impl core::fmt::Display for SlRadioGroup {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-radio-group>")
     }
@@ -14525,10 +14725,10 @@ pub struct SlRange {
     /// Default: "".
     pub form: Option<String>,
     /// The range's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<maud::Markup>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -14632,7 +14832,7 @@ impl SlRange {
         }
     }
     /// The range's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
         Self {
             label_slot: Some(label_slot.into()),
@@ -14640,7 +14840,7 @@ impl SlRange {
         }
     }
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
         Self {
             help_text_slot: Some(help_text_slot.into()),
@@ -14729,10 +14929,14 @@ impl core::fmt::Display for SlRange {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-range>")
     }
@@ -15078,7 +15282,7 @@ impl From<SlRangeStyle> for Option<String> {
 /// - `handleIsHoveringChange`
 /// - `focus`: Sets focus on the rating.
 /// - `blur`: Removes focus from the rating.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlRating {
     /// A label that describes the rating to assistive devices.
@@ -15111,6 +15315,7 @@ pub struct SlRating {
     /// well with `<sl-icon>` elements.
     /// Manifest type: `(value: number) => string`.
     pub get_symbol: Option<String>,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -15185,6 +15390,13 @@ impl SlRating {
             ..self
         }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     SlRating; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
@@ -15245,6 +15457,10 @@ impl core::fmt::Display for SlRating {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-rating>")
     }
 }
@@ -15482,7 +15698,7 @@ impl SlRelativeTimeNumeric {
 }
 /// Outputs a localized time phrase relative to the current date and time.
 ///
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlRelativeTime {
     /// The date from which to calculate time from. If not set, the current date and time will be used. When passing a
@@ -15505,6 +15721,7 @@ pub struct SlRelativeTime {
     ///
     /// Default: false.
     pub sync: bool,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -15561,6 +15778,13 @@ impl SlRelativeTime {
     pub fn sync(self, sync: bool) -> Self {
         Self { sync, ..self }
     }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     SlRelativeTime; text : id, class, style, slot, role, title; flag : hidden, inert;
@@ -15608,6 +15832,10 @@ impl core::fmt::Display for SlRelativeTime {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-relative-time>")
     }
 }
@@ -15758,13 +15986,14 @@ impl SlSkeletonEffect {
 ///
 /// - `base`: The component's base wrapper.
 /// - `indicator`: The skeleton's indicator which is responsible for its color and animation.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlSkeleton {
     /// Determines which effect the skeleton will use.
     ///
     /// Default: "none".
     pub effect: Option<SlSkeletonEffect>,
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -15797,6 +16026,13 @@ impl SlSkeleton {
     pub fn effect(self, effect: impl Into<SlSkeletonEffect>) -> Self {
         Self {
             effect: Some(effect.into()),
+            ..self
+        }
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
             ..self
         }
     }
@@ -15834,6 +16070,10 @@ impl core::fmt::Display for SlSkeleton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-skeleton>")
     }
 }
@@ -16182,22 +16422,22 @@ pub struct SlSelect {
     pub get_tag: Option<String>,
     pub children: maud::Markup,
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<maud::Markup>,
     /// Used to prepend a presentational icon or similar element to the combobox.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<maud::Markup>,
     /// Used to append a presentational icon or similar element to the combobox.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub suffix: Option<maud::Markup>,
     /// An icon to use in lieu of the default clear icon.
-    /// Markup that already carries slot="clear-icon".
+    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
     pub clear_icon: Option<maud::Markup>,
     /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub expand_icon: Option<maud::Markup>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -16345,7 +16585,7 @@ impl SlSelect {
         }
     }
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
         Self {
             label_slot: Some(label_slot.into()),
@@ -16353,7 +16593,7 @@ impl SlSelect {
         }
     }
     /// Used to prepend a presentational icon or similar element to the combobox.
-    /// Markup that already carries slot="prefix".
+    /// Rendered inside `<span slot="prefix" style="display:contents">`.
     pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
         Self {
             prefix: Some(prefix.into()),
@@ -16361,7 +16601,7 @@ impl SlSelect {
         }
     }
     /// Used to append a presentational icon or similar element to the combobox.
-    /// Markup that already carries slot="suffix".
+    /// Rendered inside `<span slot="suffix" style="display:contents">`.
     pub fn suffix(self, suffix: impl Into<maud::Markup>) -> Self {
         Self {
             suffix: Some(suffix.into()),
@@ -16369,7 +16609,7 @@ impl SlSelect {
         }
     }
     /// An icon to use in lieu of the default clear icon.
-    /// Markup that already carries slot="clear-icon".
+    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
     pub fn clear_icon(self, clear_icon: impl Into<maud::Markup>) -> Self {
         Self {
             clear_icon: Some(clear_icon.into()),
@@ -16377,7 +16617,7 @@ impl SlSelect {
         }
     }
     /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub fn expand_icon(self, expand_icon: impl Into<maud::Markup>) -> Self {
         Self {
             expand_icon: Some(expand_icon.into()),
@@ -16385,7 +16625,7 @@ impl SlSelect {
         }
     }
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
         Self {
             help_text_slot: Some(help_text_slot.into()),
@@ -16502,22 +16742,34 @@ impl core::fmt::Display for SlSelect {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.prefix {
+            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.suffix {
+            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.clear_icon {
+            f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.expand_icon {
+            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-select>")
     }
@@ -16753,9 +17005,10 @@ impl SlSelectPart {
 /// # CSS parts
 ///
 /// - `base`: The component's base wrapper.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct SlSpinner {
+    pub children: maud::Markup,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -16783,6 +17036,13 @@ impl SlSpinner {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Sets the default slot.
+    pub fn children(self, children: impl Into<maud::Markup>) -> Self {
+        Self {
+            children: children.into(),
+            ..self
+        }
     }
 }
 __sofi_globals!(
@@ -16813,6 +17073,10 @@ impl core::fmt::Display for SlSpinner {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
+        {
+            let value = &self.children;
+            f.write_str(&value.0)?;
+        }
         f.write_str("</sl-spinner>")
     }
 }
@@ -17097,7 +17361,7 @@ pub struct SlSwitch {
     pub help_text: Option<String>,
     pub children: maud::Markup,
     /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -17188,7 +17452,7 @@ impl SlSwitch {
         }
     }
     /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
         Self {
             help_text_slot: Some(help_text_slot.into()),
@@ -17267,7 +17531,9 @@ impl core::fmt::Display for SlSwitch {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-switch>")
     }
@@ -17568,13 +17834,13 @@ pub struct SlSplitPanel {
     /// Default: 12.
     pub snap_threshold: Option<f64>,
     /// Content to place in the start panel.
-    /// Markup that already carries slot="start".
+    /// Rendered inside `<span slot="start" style="display:contents">`.
     pub start: Option<maud::Markup>,
     /// Content to place in the end panel.
-    /// Markup that already carries slot="end".
+    /// Rendered inside `<span slot="end" style="display:contents">`.
     pub end: Option<maud::Markup>,
     /// The divider. Useful for slotting in a custom icon that renders as a handle.
-    /// Markup that already carries slot="divider".
+    /// Rendered inside `<span slot="divider" style="display:contents">`.
     pub divider: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -17652,7 +17918,7 @@ impl SlSplitPanel {
         }
     }
     /// Content to place in the start panel.
-    /// Markup that already carries slot="start".
+    /// Rendered inside `<span slot="start" style="display:contents">`.
     pub fn start(self, start: impl Into<maud::Markup>) -> Self {
         Self {
             start: Some(start.into()),
@@ -17660,7 +17926,7 @@ impl SlSplitPanel {
         }
     }
     /// Content to place in the end panel.
-    /// Markup that already carries slot="end".
+    /// Rendered inside `<span slot="end" style="display:contents">`.
     pub fn end(self, end: impl Into<maud::Markup>) -> Self {
         Self {
             end: Some(end.into()),
@@ -17668,7 +17934,7 @@ impl SlSplitPanel {
         }
     }
     /// The divider. Useful for slotting in a custom icon that renders as a handle.
-    /// Markup that already carries slot="divider".
+    /// Rendered inside `<span slot="divider" style="display:contents">`.
     pub fn divider(self, divider: impl Into<maud::Markup>) -> Self {
         Self {
             divider: Some(divider.into()),
@@ -17736,13 +18002,19 @@ impl core::fmt::Display for SlSplitPanel {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.start {
+            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.end {
+            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.divider {
+            f.write_str("<span slot=\"divider\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-split-panel>")
     }
@@ -18081,7 +18353,7 @@ pub struct SlTabGroup {
     pub fixed_scroll_controls: bool,
     pub children: maud::Markup,
     /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
-    /// Markup that already carries slot="nav".
+    /// Rendered inside `<span slot="nav" style="display:contents">`.
     pub nav: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -18145,7 +18417,7 @@ impl SlTabGroup {
         }
     }
     /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
-    /// Markup that already carries slot="nav".
+    /// Rendered inside `<span slot="nav" style="display:contents">`.
     pub fn nav(self, nav: impl Into<maud::Markup>) -> Self {
         Self {
             nav: Some(nav.into()),
@@ -18202,7 +18474,9 @@ impl core::fmt::Display for SlTabGroup {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.nav {
+            f.write_str("<span slot=\"nav\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-tab-group>")
     }
@@ -19129,10 +19403,10 @@ pub struct SlTextarea {
     /// keyboard on supportive devices.
     pub inputmode: Option<SlTextareaInputmode>,
     /// The textarea's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub label_slot: Option<maud::Markup>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub help_text_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -19310,7 +19584,7 @@ impl SlTextarea {
         }
     }
     /// The textarea's label. Alternatively, you can use the `label` attribute.
-    /// Markup that already carries slot="label".
+    /// Rendered inside `<span slot="label" style="display:contents">`.
     pub fn label_slot(self, label_slot: impl Into<maud::Markup>) -> Self {
         Self {
             label_slot: Some(label_slot.into()),
@@ -19318,7 +19592,7 @@ impl SlTextarea {
         }
     }
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Markup that already carries slot="help-text".
+    /// Rendered inside `<span slot="help-text" style="display:contents">`.
     pub fn help_text_slot(self, help_text_slot: impl Into<maud::Markup>) -> Self {
         Self {
             help_text_slot: Some(help_text_slot.into()),
@@ -19457,10 +19731,14 @@ impl core::fmt::Display for SlTextarea {
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
         if let Some(value) = &self.label_slot {
+            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.help_text_slot {
+            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-textarea>")
     }
@@ -19940,7 +20218,7 @@ pub struct SlTooltip {
     pub hoist: bool,
     pub children: maud::Markup,
     /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
-    /// Markup that already carries slot="content".
+    /// Rendered inside `<span slot="content" style="display:contents">`.
     pub content_slot: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -20030,7 +20308,7 @@ impl SlTooltip {
         }
     }
     /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
-    /// Markup that already carries slot="content".
+    /// Rendered inside `<span slot="content" style="display:contents">`.
     pub fn content_slot(self, content_slot: impl Into<maud::Markup>) -> Self {
         Self {
             content_slot: Some(content_slot.into()),
@@ -20105,7 +20383,9 @@ impl core::fmt::Display for SlTooltip {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.content_slot {
+            f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-tooltip>")
     }
@@ -20372,10 +20652,10 @@ pub struct SlTree {
     pub selection: Option<SlTreeSelection>,
     pub children: maud::Markup,
     /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub expand_icon: Option<maud::Markup>,
     /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub collapse_icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -20421,7 +20701,7 @@ impl SlTree {
         }
     }
     /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub fn expand_icon(self, expand_icon: impl Into<maud::Markup>) -> Self {
         Self {
             expand_icon: Some(expand_icon.into()),
@@ -20429,7 +20709,7 @@ impl SlTree {
         }
     }
     /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub fn collapse_icon(self, collapse_icon: impl Into<maud::Markup>) -> Self {
         Self {
             collapse_icon: Some(collapse_icon.into()),
@@ -20475,10 +20755,14 @@ impl core::fmt::Display for SlTree {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.expand_icon {
+            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.collapse_icon {
+            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-tree>")
     }
@@ -20805,10 +21089,10 @@ pub struct SlTreeItem {
     pub lazy: bool,
     pub children: maud::Markup,
     /// The icon to show when the tree item is expanded.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub expand_icon: Option<maud::Markup>,
     /// The icon to show when the tree item is collapsed.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub collapse_icon: Option<maud::Markup>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -20862,7 +21146,7 @@ impl SlTreeItem {
         }
     }
     /// The icon to show when the tree item is expanded.
-    /// Markup that already carries slot="expand-icon".
+    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
     pub fn expand_icon(self, expand_icon: impl Into<maud::Markup>) -> Self {
         Self {
             expand_icon: Some(expand_icon.into()),
@@ -20870,7 +21154,7 @@ impl SlTreeItem {
         }
     }
     /// The icon to show when the tree item is collapsed.
-    /// Markup that already carries slot="collapse-icon".
+    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
     pub fn collapse_icon(self, collapse_icon: impl Into<maud::Markup>) -> Self {
         Self {
             collapse_icon: Some(collapse_icon.into()),
@@ -20923,10 +21207,14 @@ impl core::fmt::Display for SlTreeItem {
             f.write_str(&value.0)?;
         }
         if let Some(value) = &self.expand_icon {
+            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         if let Some(value) = &self.collapse_icon {
+            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
             f.write_str(&value.0)?;
+            f.write_str("</span>")?;
         }
         f.write_str("</sl-tree-item>")
     }
@@ -23359,120 +23647,408 @@ impl SlVisuallyHidden {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-/// Each tag of the file, then each tag they render that the file
-/// leaves out, with its module and its dependencies.
-const SCRIPTS: &[(&str, &str, &[&str])] = &[
-    ("sl-alert", SlAlert::MODULE, SlAlert::DEPENDENCIES),
-    ("sl-animated-image", SlAnimatedImage::MODULE, SlAnimatedImage::DEPENDENCIES),
-    ("sl-animation", SlAnimation::MODULE, SlAnimation::DEPENDENCIES),
-    ("sl-avatar", SlAvatar::MODULE, SlAvatar::DEPENDENCIES),
-    ("sl-badge", SlBadge::MODULE, SlBadge::DEPENDENCIES),
-    ("sl-breadcrumb", SlBreadcrumb::MODULE, SlBreadcrumb::DEPENDENCIES),
-    ("sl-button", SlButton::MODULE, SlButton::DEPENDENCIES),
-    ("sl-breadcrumb-item", SlBreadcrumbItem::MODULE, SlBreadcrumbItem::DEPENDENCIES),
-    ("sl-button-group", SlButtonGroup::MODULE, SlButtonGroup::DEPENDENCIES),
-    ("sl-card", SlCard::MODULE, SlCard::DEPENDENCIES),
-    ("sl-carousel", SlCarousel::MODULE, SlCarousel::DEPENDENCIES),
-    ("sl-carousel-item", SlCarouselItem::MODULE, SlCarouselItem::DEPENDENCIES),
-    ("sl-checkbox", SlCheckbox::MODULE, SlCheckbox::DEPENDENCIES),
-    ("sl-color-picker", SlColorPicker::MODULE, SlColorPicker::DEPENDENCIES),
-    ("sl-copy-button", SlCopyButton::MODULE, SlCopyButton::DEPENDENCIES),
-    ("sl-details", SlDetails::MODULE, SlDetails::DEPENDENCIES),
-    ("sl-dialog", SlDialog::MODULE, SlDialog::DEPENDENCIES),
-    ("sl-divider", SlDivider::MODULE, SlDivider::DEPENDENCIES),
-    ("sl-drawer", SlDrawer::MODULE, SlDrawer::DEPENDENCIES),
-    ("sl-dropdown", SlDropdown::MODULE, SlDropdown::DEPENDENCIES),
-    ("sl-format-bytes", SlFormatBytes::MODULE, SlFormatBytes::DEPENDENCIES),
-    ("sl-format-date", SlFormatDate::MODULE, SlFormatDate::DEPENDENCIES),
-    ("sl-format-number", SlFormatNumber::MODULE, SlFormatNumber::DEPENDENCIES),
-    ("sl-icon", SlIcon::MODULE, SlIcon::DEPENDENCIES),
-    ("sl-include", SlInclude::MODULE, SlInclude::DEPENDENCIES),
-    ("sl-icon-button", SlIconButton::MODULE, SlIconButton::DEPENDENCIES),
-    ("sl-image-comparer", SlImageComparer::MODULE, SlImageComparer::DEPENDENCIES),
-    ("sl-input", SlInput::MODULE, SlInput::DEPENDENCIES),
-    ("sl-menu", SlMenu::MODULE, SlMenu::DEPENDENCIES),
-    ("sl-menu-label", SlMenuLabel::MODULE, SlMenuLabel::DEPENDENCIES),
-    (
-        "sl-mutation-observer",
-        SlMutationObserver::MODULE,
-        SlMutationObserver::DEPENDENCIES,
-    ),
-    ("sl-menu-item", SlMenuItem::MODULE, SlMenuItem::DEPENDENCIES),
-    ("sl-option", SlOption::MODULE, SlOption::DEPENDENCIES),
-    ("sl-popup", SlPopup::MODULE, SlPopup::DEPENDENCIES),
-    ("sl-progress-bar", SlProgressBar::MODULE, SlProgressBar::DEPENDENCIES),
-    ("sl-progress-ring", SlProgressRing::MODULE, SlProgressRing::DEPENDENCIES),
-    ("sl-radio", SlRadio::MODULE, SlRadio::DEPENDENCIES),
-    ("sl-qr-code", SlQrCode::MODULE, SlQrCode::DEPENDENCIES),
-    ("sl-radio-button", SlRadioButton::MODULE, SlRadioButton::DEPENDENCIES),
-    ("sl-radio-group", SlRadioGroup::MODULE, SlRadioGroup::DEPENDENCIES),
-    ("sl-range", SlRange::MODULE, SlRange::DEPENDENCIES),
-    ("sl-rating", SlRating::MODULE, SlRating::DEPENDENCIES),
-    ("sl-relative-time", SlRelativeTime::MODULE, SlRelativeTime::DEPENDENCIES),
-    ("sl-resize-observer", SlResizeObserver::MODULE, SlResizeObserver::DEPENDENCIES),
-    ("sl-skeleton", SlSkeleton::MODULE, SlSkeleton::DEPENDENCIES),
-    ("sl-select", SlSelect::MODULE, SlSelect::DEPENDENCIES),
-    ("sl-spinner", SlSpinner::MODULE, SlSpinner::DEPENDENCIES),
-    ("sl-switch", SlSwitch::MODULE, SlSwitch::DEPENDENCIES),
-    ("sl-split-panel", SlSplitPanel::MODULE, SlSplitPanel::DEPENDENCIES),
-    ("sl-tab-group", SlTabGroup::MODULE, SlTabGroup::DEPENDENCIES),
-    ("sl-tab", SlTab::MODULE, SlTab::DEPENDENCIES),
-    ("sl-tab-panel", SlTabPanel::MODULE, SlTabPanel::DEPENDENCIES),
-    ("sl-textarea", SlTextarea::MODULE, SlTextarea::DEPENDENCIES),
-    ("sl-tag", SlTag::MODULE, SlTag::DEPENDENCIES),
-    ("sl-tooltip", SlTooltip::MODULE, SlTooltip::DEPENDENCIES),
-    ("sl-tree", SlTree::MODULE, SlTree::DEPENDENCIES),
-    ("sl-tree-item", SlTreeItem::MODULE, SlTreeItem::DEPENDENCIES),
-    ("sl-visually-hidden", SlVisuallyHidden::MODULE, SlVisuallyHidden::DEPENDENCIES),
-];
-/// The modules that define `tags` and the tags they render,
-/// deduplicated, in first-use order; unknown tags are skipped.
-#[must_use]
-pub fn module_imports(tags: &[&str]) -> Vec<&'static str> {
-    let mut modules: Vec<&'static str> = Vec::new();
-    let mut queue: std::collections::VecDeque<&str> = tags.iter().copied().collect();
-    let mut seen: Vec<&str> = Vec::new();
-    while let Some(tag) = queue.pop_front() {
-        if seen.contains(&tag) {
-            continue;
-        }
-        seen.push(tag);
-        if let Some(&(_, module, dependencies)) = SCRIPTS
-            .iter()
-            .find(|(known, ..)| *known == tag)
-        {
-            if !modules.contains(&module) {
-                modules.push(module);
+/// A tag of the file, then each tag they render that the file leaves
+/// out: the tags whose modules [`script_tags`] can load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tag {
+    #[doc = concat!("The `", "sl-alert", "` element.")]
+    SlAlert,
+    #[doc = concat!("The `", "sl-animated-image", "` element.")]
+    SlAnimatedImage,
+    #[doc = concat!("The `", "sl-animation", "` element.")]
+    SlAnimation,
+    #[doc = concat!("The `", "sl-avatar", "` element.")]
+    SlAvatar,
+    #[doc = concat!("The `", "sl-badge", "` element.")]
+    SlBadge,
+    #[doc = concat!("The `", "sl-breadcrumb", "` element.")]
+    SlBreadcrumb,
+    #[doc = concat!("The `", "sl-button", "` element.")]
+    SlButton,
+    #[doc = concat!("The `", "sl-breadcrumb-item", "` element.")]
+    SlBreadcrumbItem,
+    #[doc = concat!("The `", "sl-button-group", "` element.")]
+    SlButtonGroup,
+    #[doc = concat!("The `", "sl-card", "` element.")]
+    SlCard,
+    #[doc = concat!("The `", "sl-carousel", "` element.")]
+    SlCarousel,
+    #[doc = concat!("The `", "sl-carousel-item", "` element.")]
+    SlCarouselItem,
+    #[doc = concat!("The `", "sl-checkbox", "` element.")]
+    SlCheckbox,
+    #[doc = concat!("The `", "sl-color-picker", "` element.")]
+    SlColorPicker,
+    #[doc = concat!("The `", "sl-copy-button", "` element.")]
+    SlCopyButton,
+    #[doc = concat!("The `", "sl-details", "` element.")]
+    SlDetails,
+    #[doc = concat!("The `", "sl-dialog", "` element.")]
+    SlDialog,
+    #[doc = concat!("The `", "sl-divider", "` element.")]
+    SlDivider,
+    #[doc = concat!("The `", "sl-drawer", "` element.")]
+    SlDrawer,
+    #[doc = concat!("The `", "sl-dropdown", "` element.")]
+    SlDropdown,
+    #[doc = concat!("The `", "sl-format-bytes", "` element.")]
+    SlFormatBytes,
+    #[doc = concat!("The `", "sl-format-date", "` element.")]
+    SlFormatDate,
+    #[doc = concat!("The `", "sl-format-number", "` element.")]
+    SlFormatNumber,
+    #[doc = concat!("The `", "sl-icon", "` element.")]
+    SlIcon,
+    #[doc = concat!("The `", "sl-include", "` element.")]
+    SlInclude,
+    #[doc = concat!("The `", "sl-icon-button", "` element.")]
+    SlIconButton,
+    #[doc = concat!("The `", "sl-image-comparer", "` element.")]
+    SlImageComparer,
+    #[doc = concat!("The `", "sl-input", "` element.")]
+    SlInput,
+    #[doc = concat!("The `", "sl-menu", "` element.")]
+    SlMenu,
+    #[doc = concat!("The `", "sl-menu-label", "` element.")]
+    SlMenuLabel,
+    #[doc = concat!("The `", "sl-mutation-observer", "` element.")]
+    SlMutationObserver,
+    #[doc = concat!("The `", "sl-menu-item", "` element.")]
+    SlMenuItem,
+    #[doc = concat!("The `", "sl-option", "` element.")]
+    SlOption,
+    #[doc = concat!("The `", "sl-popup", "` element.")]
+    SlPopup,
+    #[doc = concat!("The `", "sl-progress-bar", "` element.")]
+    SlProgressBar,
+    #[doc = concat!("The `", "sl-progress-ring", "` element.")]
+    SlProgressRing,
+    #[doc = concat!("The `", "sl-radio", "` element.")]
+    SlRadio,
+    #[doc = concat!("The `", "sl-qr-code", "` element.")]
+    SlQrCode,
+    #[doc = concat!("The `", "sl-radio-button", "` element.")]
+    SlRadioButton,
+    #[doc = concat!("The `", "sl-radio-group", "` element.")]
+    SlRadioGroup,
+    #[doc = concat!("The `", "sl-range", "` element.")]
+    SlRange,
+    #[doc = concat!("The `", "sl-rating", "` element.")]
+    SlRating,
+    #[doc = concat!("The `", "sl-relative-time", "` element.")]
+    SlRelativeTime,
+    #[doc = concat!("The `", "sl-resize-observer", "` element.")]
+    SlResizeObserver,
+    #[doc = concat!("The `", "sl-skeleton", "` element.")]
+    SlSkeleton,
+    #[doc = concat!("The `", "sl-select", "` element.")]
+    SlSelect,
+    #[doc = concat!("The `", "sl-spinner", "` element.")]
+    SlSpinner,
+    #[doc = concat!("The `", "sl-switch", "` element.")]
+    SlSwitch,
+    #[doc = concat!("The `", "sl-split-panel", "` element.")]
+    SlSplitPanel,
+    #[doc = concat!("The `", "sl-tab-group", "` element.")]
+    SlTabGroup,
+    #[doc = concat!("The `", "sl-tab", "` element.")]
+    SlTab,
+    #[doc = concat!("The `", "sl-tab-panel", "` element.")]
+    SlTabPanel,
+    #[doc = concat!("The `", "sl-textarea", "` element.")]
+    SlTextarea,
+    #[doc = concat!("The `", "sl-tag", "` element.")]
+    SlTag,
+    #[doc = concat!("The `", "sl-tooltip", "` element.")]
+    SlTooltip,
+    #[doc = concat!("The `", "sl-tree", "` element.")]
+    SlTree,
+    #[doc = concat!("The `", "sl-tree-item", "` element.")]
+    SlTreeItem,
+    #[doc = concat!("The `", "sl-visually-hidden", "` element.")]
+    SlVisuallyHidden,
+}
+impl Tag {
+    /// The tag as a page writes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.row().0
+    }
+    /// The import specifier of the module that defines the tag.
+    const fn module(self) -> &'static str {
+        self.row().1
+    }
+    /// The tags the element renders internally.
+    const fn dependencies(self) -> &'static [Self] {
+        self.row().2
+    }
+    /// The tag, its module and its dependencies.
+    const fn row(self) -> (&'static str, &'static str, &'static [Self]) {
+        match self {
+            Self::SlAlert => {
+                ("sl-alert", "components/alert/alert.js", &[Self::SlIconButton])
             }
-            queue.extend(dependencies);
+            Self::SlAnimatedImage => {
+                (
+                    "sl-animated-image",
+                    "components/animated-image/animated-image.js",
+                    &[Self::SlIcon],
+                )
+            }
+            Self::SlAnimation => {
+                ("sl-animation", "components/animation/animation.js", &[])
+            }
+            Self::SlAvatar => {
+                ("sl-avatar", "components/avatar/avatar.js", &[Self::SlIcon])
+            }
+            Self::SlBadge => ("sl-badge", "components/badge/badge.js", &[]),
+            Self::SlBreadcrumb => {
+                ("sl-breadcrumb", "components/breadcrumb/breadcrumb.js", &[Self::SlIcon])
+            }
+            Self::SlButton => {
+                (
+                    "sl-button",
+                    "components/button/button.js",
+                    &[Self::SlIcon, Self::SlSpinner],
+                )
+            }
+            Self::SlBreadcrumbItem => {
+                (
+                    "sl-breadcrumb-item",
+                    "components/breadcrumb-item/breadcrumb-item.js",
+                    &[],
+                )
+            }
+            Self::SlButtonGroup => {
+                ("sl-button-group", "components/button-group/button-group.js", &[])
+            }
+            Self::SlCard => ("sl-card", "components/card/card.js", &[]),
+            Self::SlCarousel => {
+                ("sl-carousel", "components/carousel/carousel.js", &[Self::SlIcon])
+            }
+            Self::SlCarouselItem => {
+                ("sl-carousel-item", "components/carousel-item/carousel-item.js", &[])
+            }
+            Self::SlCheckbox => {
+                ("sl-checkbox", "components/checkbox/checkbox.js", &[Self::SlIcon])
+            }
+            Self::SlColorPicker => {
+                (
+                    "sl-color-picker",
+                    "components/color-picker/color-picker.js",
+                    &[
+                        Self::SlButton,
+                        Self::SlButtonGroup,
+                        Self::SlDropdown,
+                        Self::SlInput,
+                        Self::SlVisuallyHidden,
+                    ],
+                )
+            }
+            Self::SlCopyButton => {
+                (
+                    "sl-copy-button",
+                    "components/copy-button/copy-button.js",
+                    &[Self::SlIcon, Self::SlTooltip],
+                )
+            }
+            Self::SlDetails => {
+                ("sl-details", "components/details/details.js", &[Self::SlIcon])
+            }
+            Self::SlDialog => {
+                ("sl-dialog", "components/dialog/dialog.js", &[Self::SlIconButton])
+            }
+            Self::SlDivider => ("sl-divider", "components/divider/divider.js", &[]),
+            Self::SlDrawer => {
+                ("sl-drawer", "components/drawer/drawer.js", &[Self::SlIconButton])
+            }
+            Self::SlDropdown => {
+                ("sl-dropdown", "components/dropdown/dropdown.js", &[Self::SlPopup])
+            }
+            Self::SlFormatBytes => {
+                ("sl-format-bytes", "components/format-bytes/format-bytes.js", &[])
+            }
+            Self::SlFormatDate => {
+                ("sl-format-date", "components/format-date/format-date.js", &[])
+            }
+            Self::SlFormatNumber => {
+                ("sl-format-number", "components/format-number/format-number.js", &[])
+            }
+            Self::SlIcon => ("sl-icon", "components/icon/icon.js", &[]),
+            Self::SlInclude => ("sl-include", "components/include/include.js", &[]),
+            Self::SlIconButton => {
+                (
+                    "sl-icon-button",
+                    "components/icon-button/icon-button.js",
+                    &[Self::SlIcon],
+                )
+            }
+            Self::SlImageComparer => {
+                (
+                    "sl-image-comparer",
+                    "components/image-comparer/image-comparer.js",
+                    &[Self::SlIcon],
+                )
+            }
+            Self::SlInput => ("sl-input", "components/input/input.js", &[Self::SlIcon]),
+            Self::SlMenu => ("sl-menu", "components/menu/menu.js", &[]),
+            Self::SlMenuLabel => {
+                ("sl-menu-label", "components/menu-label/menu-label.js", &[])
+            }
+            Self::SlMutationObserver => {
+                (
+                    "sl-mutation-observer",
+                    "components/mutation-observer/mutation-observer.js",
+                    &[],
+                )
+            }
+            Self::SlMenuItem => {
+                (
+                    "sl-menu-item",
+                    "components/menu-item/menu-item.js",
+                    &[Self::SlIcon, Self::SlPopup, Self::SlSpinner],
+                )
+            }
+            Self::SlOption => {
+                ("sl-option", "components/option/option.js", &[Self::SlIcon])
+            }
+            Self::SlPopup => ("sl-popup", "components/popup/popup.js", &[]),
+            Self::SlProgressBar => {
+                ("sl-progress-bar", "components/progress-bar/progress-bar.js", &[])
+            }
+            Self::SlProgressRing => {
+                ("sl-progress-ring", "components/progress-ring/progress-ring.js", &[])
+            }
+            Self::SlRadio => ("sl-radio", "components/radio/radio.js", &[Self::SlIcon]),
+            Self::SlQrCode => ("sl-qr-code", "components/qr-code/qr-code.js", &[]),
+            Self::SlRadioButton => {
+                ("sl-radio-button", "components/radio-button/radio-button.js", &[])
+            }
+            Self::SlRadioGroup => {
+                (
+                    "sl-radio-group",
+                    "components/radio-group/radio-group.js",
+                    &[Self::SlButtonGroup],
+                )
+            }
+            Self::SlRange => ("sl-range", "components/range/range.js", &[]),
+            Self::SlRating => {
+                ("sl-rating", "components/rating/rating.js", &[Self::SlIcon])
+            }
+            Self::SlRelativeTime => {
+                ("sl-relative-time", "components/relative-time/relative-time.js", &[])
+            }
+            Self::SlResizeObserver => {
+                (
+                    "sl-resize-observer",
+                    "components/resize-observer/resize-observer.js",
+                    &[],
+                )
+            }
+            Self::SlSkeleton => ("sl-skeleton", "components/skeleton/skeleton.js", &[]),
+            Self::SlSelect => {
+                (
+                    "sl-select",
+                    "components/select/select.js",
+                    &[Self::SlIcon, Self::SlPopup, Self::SlTag],
+                )
+            }
+            Self::SlSpinner => ("sl-spinner", "components/spinner/spinner.js", &[]),
+            Self::SlSwitch => ("sl-switch", "components/switch/switch.js", &[]),
+            Self::SlSplitPanel => {
+                ("sl-split-panel", "components/split-panel/split-panel.js", &[])
+            }
+            Self::SlTabGroup => {
+                (
+                    "sl-tab-group",
+                    "components/tab-group/tab-group.js",
+                    &[Self::SlIconButton],
+                )
+            }
+            Self::SlTab => ("sl-tab", "components/tab/tab.js", &[Self::SlIconButton]),
+            Self::SlTabPanel => {
+                ("sl-tab-panel", "components/tab-panel/tab-panel.js", &[])
+            }
+            Self::SlTextarea => ("sl-textarea", "components/textarea/textarea.js", &[]),
+            Self::SlTag => ("sl-tag", "components/tag/tag.js", &[Self::SlIconButton]),
+            Self::SlTooltip => {
+                ("sl-tooltip", "components/tooltip/tooltip.js", &[Self::SlPopup])
+            }
+            Self::SlTree => ("sl-tree", "components/tree/tree.js", &[]),
+            Self::SlTreeItem => {
+                (
+                    "sl-tree-item",
+                    "components/tree-item/tree-item.js",
+                    &[Self::SlCheckbox, Self::SlIcon, Self::SlSpinner],
+                )
+            }
+            Self::SlVisuallyHidden => {
+                (
+                    "sl-visually-hidden",
+                    "components/visually-hidden/visually-hidden.js",
+                    &[],
+                )
+            }
         }
     }
-    modules
+}
+/// The modules that define `tags` and the tags they render,
+/// deduplicated, in first-use order.
+#[must_use]
+pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
+    fn walk(
+        queue: &[Tag],
+        seen: &[Tag],
+        modules: Vec<&'static str>,
+    ) -> Vec<&'static str> {
+        match queue.split_first() {
+            None => modules,
+            Some((tag, rest)) if seen.contains(tag) => walk(rest, seen, modules),
+            Some((tag, rest)) => {
+                let visited: Vec<Tag> = seen.iter().copied().chain([*tag]).collect();
+                let loaded = if modules.contains(&tag.module()) {
+                    modules
+                } else {
+                    modules.into_iter().chain([tag.module()]).collect()
+                };
+                let pending: Vec<Tag> = rest
+                    .iter()
+                    .chain(tag.dependencies())
+                    .copied()
+                    .collect();
+                walk(&pending, &visited, loaded)
+            }
+        }
+    }
+    walk(tags, &[], Vec::new())
 }
 /// One `<script type="module" src="{base}/{module}">` per module of
 /// [`module_imports`], attribute-escaped.
 #[must_use]
-pub fn script_tags(tags: &[&str], base: &str) -> String {
-    let mut html = String::new();
-    for module in module_imports(tags) {
-        html.push_str("<script type=\"module\" src=\"");
-        for c in base.chars().chain(core::iter::once('/')).chain(module.chars()) {
-            match c {
-                '&' => html.push_str("&amp;"),
-                '"' => html.push_str("&quot;"),
-                '<' => html.push_str("&lt;"),
-                '>' => html.push_str("&gt;"),
-                '\'' => html.push_str("&#39;"),
-                c => html.push(c),
-            }
-        }
-        html.push_str("\"></script>");
-    }
-    html
+pub fn script_tags(tags: &[Tag], base: &str) -> String {
+    module_imports(tags)
+        .into_iter()
+        .flat_map(|module| {
+            let src: String = base
+                .chars()
+                .chain(core::iter::once('/'))
+                .chain(module.chars())
+                .map(|c| match c {
+                    '&' => "&amp;".to_owned(),
+                    '"' => "&quot;".to_owned(),
+                    '<' => "&lt;".to_owned(),
+                    '>' => "&gt;".to_owned(),
+                    '\'' => "&#39;".to_owned(),
+                    c => c.to_string(),
+                })
+                .collect();
+            ["<script type=\"module\" src=\"".to_owned(), src, "\"></script>".to_owned()]
+        })
+        .collect()
 }
 /// [`script_tags`] as maud markup.
 #[must_use]
-pub fn script_markup(tags: &[&str], base: &str) -> maud::Markup {
+pub fn script_markup(tags: &[Tag], base: &str) -> maud::Markup {
     maud::PreEscaped(script_tags(tags, base))
 }
 fn write_json_str(out: &mut String, value: &str) {
