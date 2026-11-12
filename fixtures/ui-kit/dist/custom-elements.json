@@ -1,0 +1,624 @@
+{
+  "schemaVersion": "1.0.0",
+  "readme": "",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "src/ui-badge.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "description": "A badge.",
+          "name": "UiBadge",
+          "cssProperties": [
+            {
+              "description": "The background color.",
+              "name": "--ui-badge-background"
+            }
+          ],
+          "cssParts": [
+            {
+              "description": "The text wrapper.",
+              "name": "label"
+            }
+          ],
+          "slots": [
+            {
+              "description": "The text of the badge.",
+              "name": ""
+            }
+          ],
+          "members": [
+            {
+              "kind": "field",
+              "name": "size",
+              "type": {
+                "text": "Size"
+              },
+              "default": "'medium'",
+              "description": "The size of the badge.",
+              "attribute": "size",
+              "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "busy",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Whether the element waits for something.",
+              "attribute": "busy",
+              "reflects": true,
+              "inheritedFrom": {
+                "name": "UiElement",
+                "module": "src/ui-base.ts"
+              }
+            }
+          ],
+          "attributes": [
+            {
+              "name": "size",
+              "type": {
+                "text": "Size"
+              },
+              "default": "'medium'",
+              "description": "The size of the badge.",
+              "fieldName": "size"
+            },
+            {
+              "name": "busy",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Whether the element waits for something.",
+              "fieldName": "busy",
+              "inheritedFrom": {
+                "name": "UiElement",
+                "module": "src/ui-base.ts"
+              }
+            }
+          ],
+          "superclass": {
+            "name": "UiElement",
+            "module": "/src/ui-base.js"
+          },
+          "tagName": "ui-badge",
+          "customElement": true
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "UiBadge",
+          "declaration": {
+            "name": "UiBadge",
+            "module": "src/ui-badge.ts"
+          }
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "ui-badge",
+          "declaration": {
+            "name": "UiBadge",
+            "module": "src/ui-badge.ts"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/ui-base.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "description": "Base of every element of the kit: adds the `busy` attribute.",
+          "name": "UiElement",
+          "members": [
+            {
+              "kind": "field",
+              "name": "busy",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Whether the element waits for something.",
+              "attribute": "busy",
+              "reflects": true
+            }
+          ],
+          "attributes": [
+            {
+              "name": "busy",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Whether the element waits for something.",
+              "fieldName": "busy"
+            }
+          ],
+          "superclass": {
+            "name": "LitElement",
+            "package": "lit"
+          },
+          "customElement": true
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "UiElement",
+          "declaration": {
+            "name": "UiElement",
+            "module": "src/ui-base.ts"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/ui-button.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "description": "A button.",
+          "name": "UiButton",
+          "cssProperties": [
+            {
+              "description": "The text color.",
+              "name": "--ui-button-color"
+            }
+          ],
+          "cssParts": [
+            {
+              "description": "The native button.",
+              "name": "base"
+            }
+          ],
+          "slots": [
+            {
+              "description": "The label.",
+              "name": ""
+            },
+            {
+              "description": "An icon before the label.",
+              "name": "icon"
+            }
+          ],
+          "members": [
+            {
+              "kind": "field",
+              "name": "label",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "The text for assistive technology.",
+              "attribute": "label"
+            },
+            {
+              "kind": "field",
+              "name": "count",
+              "type": {
+                "text": "number"
+              },
+              "default": "0",
+              "description": "How often the button was pressed.",
+              "attribute": "count"
+            },
+            {
+              "kind": "field",
+              "name": "disabled",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Whether the button ignores presses.",
+              "attribute": "disabled",
+              "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "tone",
+              "type": {
+                "text": "'neutral' | 'accent'"
+              },
+              "default": "'neutral'",
+              "description": "The look of the button.",
+              "attribute": "tone"
+            },
+            {
+              "kind": "field",
+              "name": "variant",
+              "type": {
+                "text": "Variant"
+              },
+              "default": "'primary'",
+              "description": "The role of the button.",
+              "attribute": "variant"
+            },
+            {
+              "kind": "method",
+              "name": "press",
+              "privacy": "private",
+              "parameters": [
+                {
+                  "name": "event",
+                  "type": {
+                    "text": "MouseEvent"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "name": "busy",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Whether the element waits for something.",
+              "attribute": "busy",
+              "reflects": true,
+              "inheritedFrom": {
+                "name": "UiElement",
+                "module": "src/ui-base.ts"
+              }
+            }
+          ],
+          "events": [
+            {
+              "name": "ui-press",
+              "type": {
+                "text": "CustomEvent<PressDetail>"
+              },
+              "description": "Fired when the button is pressed."
+            }
+          ],
+          "attributes": [
+            {
+              "name": "label",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "The text for assistive technology.",
+              "fieldName": "label"
+            },
+            {
+              "name": "count",
+              "type": {
+                "text": "number"
+              },
+              "default": "0",
+              "description": "How often the button was pressed.",
+              "fieldName": "count"
+            },
+            {
+              "name": "disabled",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Whether the button ignores presses.",
+              "fieldName": "disabled"
+            },
+            {
+              "name": "tone",
+              "type": {
+                "text": "'neutral' | 'accent'"
+              },
+              "default": "'neutral'",
+              "description": "The look of the button.",
+              "fieldName": "tone"
+            },
+            {
+              "name": "variant",
+              "type": {
+                "text": "Variant"
+              },
+              "default": "'primary'",
+              "description": "The role of the button.",
+              "fieldName": "variant"
+            },
+            {
+              "name": "busy",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Whether the element waits for something.",
+              "fieldName": "busy",
+              "inheritedFrom": {
+                "name": "UiElement",
+                "module": "src/ui-base.ts"
+              }
+            }
+          ],
+          "superclass": {
+            "name": "UiElement",
+            "module": "/src/ui-base.js"
+          },
+          "tagName": "ui-button",
+          "customElement": true
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "UiButton",
+          "declaration": {
+            "name": "UiButton",
+            "module": "src/ui-button.ts"
+          }
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "ui-button",
+          "declaration": {
+            "name": "UiButton",
+            "module": "src/ui-button.ts"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/ui-card.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "description": "A card.",
+          "name": "UiCard",
+          "cssProperties": [
+            {
+              "description": "The inner spacing.",
+              "name": "--ui-card-padding",
+              "default": "1rem"
+            }
+          ],
+          "cssParts": [
+            {
+              "description": "The body wrapper.",
+              "name": "body"
+            },
+            {
+              "description": "The footer wrapper.",
+              "name": "footer"
+            }
+          ],
+          "slots": [
+            {
+              "description": "The body.",
+              "name": ""
+            },
+            {
+              "description": "Content below the body.",
+              "name": "footer"
+            }
+          ],
+          "members": [
+            {
+              "kind": "field",
+              "name": "heading",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "The title of the card.",
+              "attribute": "heading"
+            },
+            {
+              "kind": "field",
+              "name": "header",
+              "type": {
+                "text": "TemplateResult | undefined"
+              },
+              "description": "A template rendered in the header; set from JavaScript only."
+            },
+            {
+              "kind": "field",
+              "name": "busy",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Whether the element waits for something.",
+              "attribute": "busy",
+              "reflects": true,
+              "inheritedFrom": {
+                "name": "UiElement",
+                "module": "src/ui-base.ts"
+              }
+            }
+          ],
+          "attributes": [
+            {
+              "name": "heading",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "The title of the card.",
+              "fieldName": "heading"
+            },
+            {
+              "name": "busy",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Whether the element waits for something.",
+              "fieldName": "busy",
+              "inheritedFrom": {
+                "name": "UiElement",
+                "module": "src/ui-base.ts"
+              }
+            }
+          ],
+          "superclass": {
+            "name": "UiElement",
+            "module": "/src/ui-base.js"
+          },
+          "tagName": "ui-card",
+          "customElement": true
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "UiCard",
+          "declaration": {
+            "name": "UiCard",
+            "module": "src/ui-card.ts"
+          }
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "ui-card",
+          "declaration": {
+            "name": "UiCard",
+            "module": "src/ui-card.ts"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/ui-list.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "description": "A list of items.",
+          "name": "UiList",
+          "cssParts": [
+            {
+              "description": "One item.",
+              "name": "item"
+            }
+          ],
+          "slots": [
+            {
+              "description": "Extra content after the items.",
+              "name": ""
+            }
+          ],
+          "members": [
+            {
+              "kind": "field",
+              "name": "items",
+              "type": {
+                "text": "string[]"
+              },
+              "default": "[]",
+              "description": "The items to show.",
+              "attribute": "items"
+            },
+            {
+              "kind": "field",
+              "name": "config",
+              "type": {
+                "text": "ListConfig"
+              },
+              "default": "{ dense: false, columns: 1 }",
+              "description": "How the list lays itself out.",
+              "attribute": "config"
+            },
+            {
+              "kind": "field",
+              "name": "selected",
+              "type": {
+                "text": "number"
+              },
+              "default": "-1",
+              "description": "The chosen item; set from JavaScript only."
+            },
+            {
+              "kind": "field",
+              "name": "busy",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Whether the element waits for something.",
+              "attribute": "busy",
+              "reflects": true,
+              "inheritedFrom": {
+                "name": "UiElement",
+                "module": "src/ui-base.ts"
+              }
+            }
+          ],
+          "events": [
+            {
+              "type": {
+                "text": "CustomEvent<{ index: number }>"
+              },
+              "description": "Fired when an item is chosen.",
+              "name": "ui-select"
+            }
+          ],
+          "attributes": [
+            {
+              "name": "items",
+              "type": {
+                "text": "string[]"
+              },
+              "default": "[]",
+              "description": "The items to show.",
+              "fieldName": "items"
+            },
+            {
+              "name": "config",
+              "type": {
+                "text": "ListConfig"
+              },
+              "default": "{ dense: false, columns: 1 }",
+              "description": "How the list lays itself out.",
+              "fieldName": "config"
+            },
+            {
+              "name": "busy",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Whether the element waits for something.",
+              "fieldName": "busy",
+              "inheritedFrom": {
+                "name": "UiElement",
+                "module": "src/ui-base.ts"
+              }
+            }
+          ],
+          "superclass": {
+            "name": "UiElement",
+            "module": "/src/ui-base.js"
+          },
+          "tagName": "ui-list",
+          "customElement": true
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "UiList",
+          "declaration": {
+            "name": "UiList",
+            "module": "src/ui-list.ts"
+          }
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "ui-list",
+          "declaration": {
+            "name": "UiList",
+            "module": "src/ui-list.ts"
+          }
+        }
+      ]
+    }
+  ]
+}

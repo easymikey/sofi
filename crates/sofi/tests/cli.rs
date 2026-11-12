@@ -937,3 +937,14 @@ fn print_features_needs_the_features_layout() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn watch_is_an_unknown_argument() -> TestResult {
+    // given a gen command
+    // when it gets the removed --watch flag
+    let output = sofi(&["--watch".as_ref()])?;
+    // then clap rejects it with exit code 2
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("--watch"), "{}", stderr(&output));
+    Ok(())
+}

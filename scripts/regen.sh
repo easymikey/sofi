@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 cd "$(dirname "$0")/../crates/sofi-core"
-cargo build -q -p sofi-cli
+cargo build -q -p sofi
 B=../../target/debug/sofi
 g() { $B gen "$@" >/dev/null; }
 # `gd`/`gl`: run in the backend crate, for its own fixtures.

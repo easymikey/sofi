@@ -1,0 +1,54 @@
+[package]
+name = "sofi"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+authors.workspace = true
+keywords = ["custom-elements", "web-components", "codegen", "cli"]
+categories = ["development-tools", "command-line-utilities"]
+description = "Rust types from a Custom Elements Manifest: the sofi command and its library"
+include = ["src/**/*.rs", "Cargo.toml"]
+
+[[bin]]
+name = "sofi"
+path = "src/bin/sofi/main.rs"
+required-features = ["cli"]
+
+[[test]]
+name = "cli"
+required-features = ["cli"]
+
+[[test]]
+name = "facade"
+required-features = ["maud", "leptos"]
+
+[features]
+default = ["cli"]
+maud = ["dep:sofi-maud"]
+leptos = ["dep:sofi-leptos"]
+dioxus = ["dep:sofi-dioxus"]
+cli = ["maud", "leptos", "dioxus", "dep:clap", "dep:serde", "dep:serde_json", "dep:similar", "dep:thiserror", "dep:toml"]
+
+[package.metadata.docs.rs]
+features = ["maud", "leptos", "dioxus"]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+sofi-core.workspace = true
+sofi-maud = { workspace = true, optional = true }
+sofi-leptos = { workspace = true, optional = true }
+sofi-dioxus = { workspace = true, optional = true }
+clap = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true, features = ["preserve_order"] }
+similar = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+[lints]
+workspace = true

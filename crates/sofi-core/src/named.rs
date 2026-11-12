@@ -6,6 +6,24 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use swc_common::{BytePos, FileName, SourceMap, Span, Spanned};
+use swc_ecma_ast::{
+    Decl,
+    ExportSpecifier,
+    Expr,
+    Lit,
+    ModuleDecl,
+    ModuleItem,
+    Stmt,
+    TsEntityName,
+    TsEnumDecl,
+    TsEnumMemberId,
+    TsInterfaceDecl,
+    TsType,
+    TsTypeAliasDecl,
+    TsTypeParamDecl,
+};
+
 use crate::{
     ir::{self, AttrType, Kind, Member, Presence, Shape},
     manifest::{Declaration, Manifest, Reference},
@@ -149,6 +167,29 @@ impl Declarations {
         self.find(file, name, arguments, &link)
     }
 
+    /// Looks `name` up in the package's own files when the file that names it
+    /// does not import it (a `@fires` type is not in the `.d.ts`). A name
+    /// two files declare is ambiguous and stays unresolved.
+    pub(crate) fn lookup_declared(
+        &self,
+        name: &str,
+        arguments: &[String],
+        chain: Option<&Chain<'_>>,
+    ) -> Option<Resolved> {
+        let mut owners = self.modules.iter().filter(|(file, module)| {
+            dependency_root(file).is_none()
+                && matches!(
+                    module.names.get(name),
+                    Some(Definition::Alias { .. } | Definition::Enum(_))
+                )
+        });
+        let (file, _) = owners.next()?;
+        if owners.next().is_some() {
+            return None;
+        }
+        self.lookup(file, name, arguments, chain)
+    }
+
     fn find(
         &self,
         file: &Path,
@@ -289,67 +330,82 @@ fn dependency_root(file: &Path) -> Option<&Path> {
 /// The names `source` declares; `resolve` maps each specifier it imports to
 /// the file it leads to.
 pub(crate) fn parse(source: &str, resolve: impl Fn(&str) -> Option<PathBuf>) -> Module {
-    use oxc_ast::ast::{Declaration, ImportDeclarationSpecifier, Statement};
-    let allocator = oxc_allocator::Allocator::default();
-    let parsed =
-        oxc_parser::Parser::new(&allocator, source, oxc_span::SourceType::d_ts())
-            .parse();
+    use swc_ecma_ast::{EsVersion, ImportSpecifier};
+    use swc_ecma_parser::{Parser, StringInput, Syntax, TsSyntax, lexer::Lexer};
+    let map = SourceMap::default();
+    let file = map.new_source_file(FileName::Anon.into(), source.to_owned());
+    let lexer = Lexer::new(
+        Syntax::Typescript(TsSyntax {
+            dts: true,
+            ..TsSyntax::default()
+        }),
+        EsVersion::default(),
+        StringInput::from(&*file),
+        None,
+    );
+    // A file that does not parse declares nothing.
+    let Ok(parsed) = Parser::new_from(lexer).parse_module() else {
+        return Module::default();
+    };
+    let base = file.start_pos;
     let mut module = Module::default();
-    for statement in &parsed.program.body {
-        if let Some(name) = declared_name(statement) {
+    for item in &parsed.body {
+        if let Some(name) = item_decl(item).and_then(declared_name) {
             module.declared.insert(name);
         }
-        let found = match statement {
-            Statement::TSTypeAliasDeclaration(alias) => alias_definition(alias, source),
-            Statement::TSEnumDeclaration(declaration) => enum_definition(declaration),
-            Statement::TSInterfaceDeclaration(declaration) => {
-                interface_definition(declaration, source)
-            }
-            Statement::ExportFromDeclaration(export) => {
+        let found = match item {
+            ModuleItem::ModuleDecl(ModuleDecl::ExportNamed(export)) => {
                 for specifier in &export.specifiers {
-                    module.names.insert(
-                        specifier.exported.name().to_string(),
-                        Definition::Import {
-                            from: export.source.value.display().to_string(),
-                            name: specifier.local.name().to_string(),
-                        },
-                    );
-                }
-                None
-            }
-            Statement::ExportDeclaration(export) => match &export.declaration {
-                Declaration::TSTypeAliasDeclaration(alias) => {
-                    alias_definition(alias, source)
-                }
-                Declaration::TSEnumDeclaration(declaration) => {
-                    enum_definition(declaration)
-                }
-                Declaration::TSInterfaceDeclaration(declaration) => {
-                    interface_definition(declaration, source)
-                }
-                _ => None,
-            },
-            Statement::ExportAllDeclaration(all) if all.exported.is_none() => {
-                module.stars.push(all.source.value.display().to_string());
-                None
-            }
-            Statement::ImportDeclaration(import) => {
-                for specifier in import.specifiers.iter().flatten() {
-                    if let ImportDeclarationSpecifier::ImportSpecifier(specifier) =
-                        specifier
+                    if let (ExportSpecifier::Named(named), Some(from)) =
+                        (specifier, &export.src)
                     {
                         module.names.insert(
-                            specifier.local.name.to_string(),
+                            named
+                                .exported
+                                .as_ref()
+                                .unwrap_or(&named.orig)
+                                .atom()
+                                .to_string(),
                             Definition::Import {
-                                from: import.source.value.display().to_string(),
-                                name: specifier.imported.name().to_string(),
+                                from: from.value.to_string_lossy().into_owned(),
+                                name: named.orig.atom().to_string(),
                             },
                         );
                     }
                 }
                 None
             }
-            _ => None,
+            ModuleItem::ModuleDecl(ModuleDecl::ExportAll(all)) => {
+                module
+                    .stars
+                    .push(all.src.value.to_string_lossy().into_owned());
+                None
+            }
+            ModuleItem::ModuleDecl(ModuleDecl::Import(import)) => {
+                for specifier in &import.specifiers {
+                    if let ImportSpecifier::Named(named) = specifier {
+                        module.names.insert(
+                            named.local.sym.to_string(),
+                            Definition::Import {
+                                from: import.src.value.to_string_lossy().into_owned(),
+                                name: named.imported.as_ref().map_or_else(
+                                    || named.local.sym.to_string(),
+                                    |imported| imported.atom().to_string(),
+                                ),
+                            },
+                        );
+                    }
+                }
+                None
+            }
+            other => item_decl(other).and_then(|declaration| match declaration {
+                Decl::TsTypeAlias(alias) => alias_definition(alias, source, base),
+                Decl::TsEnum(declaration) => enum_definition(declaration),
+                Decl::TsInterface(declaration) => {
+                    interface_definition(declaration, source, base)
+                }
+                _ => None,
+            }),
         };
         if let Some((name, definition)) = found {
             module.names.insert(name, definition);
@@ -370,31 +426,38 @@ pub(crate) fn parse(source: &str, resolve: impl Fn(&str) -> Option<PathBuf>) -> 
     module
 }
 
-/// The type name `statement` declares, exported or not.
+/// The declaration `item` is or exports; a default export declares no name.
+fn item_decl(item: &ModuleItem) -> Option<&Decl> {
+    match item {
+        ModuleItem::ModuleDecl(ModuleDecl::ExportDecl(export)) => Some(&export.decl),
+        ModuleItem::Stmt(Stmt::Decl(declaration)) => Some(declaration),
+        ModuleItem::ModuleDecl(_) | ModuleItem::Stmt(_) => None,
+    }
+}
+
+/// The type name `declaration` declares.
 #[expect(
     clippy::wildcard_enum_match_arm,
-    reason = "statements that declare no type name are skipped"
+    reason = "declarations that declare no type name are skipped"
 )]
-fn declared_name(statement: &oxc_ast::ast::Statement<'_>) -> Option<String> {
-    use oxc_ast::ast::{Declaration, Statement};
-    let declaration = match statement {
-        Statement::ExportDeclaration(export) => &export.declaration,
-        Statement::ExportDefaultDeclaration(_) => return None,
-        other => other.as_declaration()?,
-    };
+fn declared_name(declaration: &Decl) -> Option<String> {
     match declaration {
-        Declaration::TSTypeAliasDeclaration(alias) => Some(alias.id.name.to_string()),
-        Declaration::TSInterfaceDeclaration(interface) => {
-            Some(interface.id.name.to_string())
-        }
-        Declaration::TSEnumDeclaration(declaration) => {
-            Some(declaration.id.name.to_string())
-        }
-        Declaration::ClassDeclaration(class) => {
-            class.id.as_ref().map(|id| id.name.to_string())
-        }
+        Decl::TsTypeAlias(alias) => Some(alias.id.sym.to_string()),
+        Decl::TsInterface(interface) => Some(interface.id.sym.to_string()),
+        Decl::TsEnum(declaration) => Some(declaration.id.sym.to_string()),
+        Decl::Class(class) => Some(class.ident.sym.to_string()),
         _ => None,
     }
+}
+
+/// The source text of `span`; `base` is where the file starts in the map.
+fn text(source: &str, base: BytePos, span: Span) -> String {
+    let offset = |pos: BytePos| usize::try_from(pos.0.saturating_sub(base.0)).ok();
+    offset(span.lo)
+        .zip(offset(span.hi))
+        .and_then(|(lo, hi)| source.get(lo..hi))
+        .unwrap_or_default()
+        .to_owned()
 }
 
 #[expect(
@@ -402,68 +465,64 @@ fn declared_name(statement: &oxc_ast::ast::Statement<'_>) -> Option<String> {
     reason = "statements and types that declare no named type are skipped"
 )]
 fn alias_definition(
-    alias: &oxc_ast::ast::TSTypeAliasDeclaration<'_>,
+    alias: &TsTypeAliasDecl,
     source: &str,
+    base: BytePos,
 ) -> Option<(String, Definition)> {
-    use oxc_ast::ast::{TSImportTypeQualifier, TSType};
-    let params = params(alias.type_parameters.as_deref(), source);
-    let definition = match &alias.type_annotation {
-        TSType::TSImportType(import) => {
-            let Some(TSImportTypeQualifier::Identifier(name)) = &import.qualifier
-            else {
+    let params = params(alias.type_params.as_deref(), source, base);
+    let definition = match &*alias.type_ann {
+        TsType::TsImportType(import) => {
+            let Some(TsEntityName::Ident(name)) = &import.qualifier else {
                 return None;
             };
-            if import.type_arguments.is_some() || !params.is_empty() {
+            if import.type_args.is_some() || !params.is_empty() {
                 return None;
             }
             Definition::Import {
-                from: import.source.value.display().to_string(),
-                name: name.name.to_string(),
+                from: import.arg.value.to_string_lossy().into_owned(),
+                name: name.sym.to_string(),
             }
         }
         other => Definition::Alias {
             params,
-            text: oxc_span::GetSpan::span(other)
-                .source_text(source)
-                .to_owned(),
+            text: text(source, base, other.span()),
         },
     };
-    Some((alias.id.name.to_string(), definition))
+    Some((alias.id.sym.to_string(), definition))
 }
 
 /// An interface without `extends`, as the text of its body, which reads as
 /// an object type.
 fn interface_definition(
-    declaration: &oxc_ast::ast::TSInterfaceDeclaration<'_>,
+    declaration: &TsInterfaceDecl,
     source: &str,
+    base: BytePos,
 ) -> Option<(String, Definition)> {
     declaration.extends.is_empty().then(|| {
         (
-            declaration.id.name.to_string(),
+            declaration.id.sym.to_string(),
             Definition::Alias {
-                params: params(declaration.type_parameters.as_deref(), source),
-                text: oxc_span::GetSpan::span(&*declaration.body)
-                    .source_text(source)
-                    .to_owned(),
+                params: params(declaration.type_params.as_deref(), source, base),
+                text: text(source, base, declaration.body.span),
             },
         )
     })
 }
 
 fn params(
-    declaration: Option<&oxc_ast::ast::TSTypeParameterDeclaration<'_>>,
+    declaration: Option<&TsTypeParamDecl>,
     source: &str,
+    base: BytePos,
 ) -> Vec<Param> {
     declaration
         .iter()
         .flat_map(|declaration| &declaration.params)
         .map(|param| Param {
-            name: param.name.name.to_string(),
-            default: param.default.as_ref().map(|default| {
-                oxc_span::GetSpan::span(default)
-                    .source_text(source)
-                    .to_owned()
-            }),
+            name: param.name.sym.to_string(),
+            default: param
+                .default
+                .as_ref()
+                .map(|default| text(source, base, default.span())),
         })
         .collect()
 }
@@ -521,22 +580,22 @@ fn instance_name(name: &str, arguments: &[String]) -> String {
 
 /// Members of a TS `enum` with literal or no initialisers, rendering the
 /// values.
-fn enum_definition(
-    declaration: &oxc_ast::ast::TSEnumDeclaration<'_>,
-) -> Option<(String, Definition)> {
-    use oxc_ast::ast::Expression;
+fn enum_definition(declaration: &TsEnumDecl) -> Option<(String, Definition)> {
     let mut next = 0.0_f64;
     let mut members = Vec::new();
-    for member in &declaration.body.members {
-        let label = Some(member.id.static_name().display().to_string());
-        match &member.initializer {
-            Some(Expression::StringLiteral(value)) => {
+    for member in &declaration.members {
+        let label = Some(match &member.id {
+            TsEnumMemberId::Ident(id) => id.sym.to_string(),
+            TsEnumMemberId::Str(value) => value.value.to_string_lossy().into_owned(),
+        });
+        match member.init.as_deref() {
+            Some(Expr::Lit(Lit::Str(value))) => {
                 members.push(Member::StringLiteral {
-                    value: value.value.display().to_string(),
+                    value: value.value.to_string_lossy().into_owned(),
                     label,
                 });
             }
-            Some(Expression::NumericLiteral(value)) => {
+            Some(Expr::Lit(Lit::Num(value))) => {
                 members.push(Member::NumberLiteral {
                     text: format!("{}", value.value),
                     label,
@@ -553,7 +612,7 @@ fn enum_definition(
             Some(_) => return None,
         }
     }
-    Some((declaration.id.name.to_string(), Definition::Enum(members)))
+    Some((declaration.id.sym.to_string(), Definition::Enum(members)))
 }
 
 #[cfg(test)]

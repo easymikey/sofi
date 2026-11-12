@@ -7,6 +7,8 @@ use std::{
     path::PathBuf,
 };
 
+use wildmatch::WildMatch;
+
 use crate::{
     Backend,
     Diagnostic,
@@ -263,10 +265,10 @@ impl Selection {
     }
 }
 
-/// A tag glob, split at its `*`s.
+/// A tag glob: `*` stands for any run of characters, `?` for one.
 struct Glob {
     text: String,
-    parts: Vec<String>,
+    pattern: WildMatch,
 }
 
 impl Glob {
@@ -295,14 +297,14 @@ impl Glob {
     /// the manifest's tags, so the caller that has them passes them.
     fn parse(text: &str, tags: &[&str]) -> Result<Self, Error> {
         text.chars()
-            .find(|&c| c != '*' && !is_tag_char(c))
+            .find(|&c| c != '*' && c != '?' && !is_tag_char(c))
             .map(GlobProblem::Character)
             .or_else(|| text.is_empty().then_some(GlobProblem::Empty))
             .map_or_else(
                 || {
                     Ok(Self {
                         text: text.to_owned(),
-                        parts: text.split('*').map(str::to_owned).collect(),
+                        pattern: WildMatch::new(text),
                     })
                 },
                 |problem| {
@@ -315,26 +317,9 @@ impl Glob {
             )
     }
 
-    /// Whether `text` matches: the first part is a prefix, the last a suffix
-    /// and the parts between follow in order without overlapping.
+    /// Whether `text` matches.
     fn matches(&self, text: &str) -> bool {
-        let Some((first, between)) = self.parts.split_first() else {
-            return text.is_empty();
-        };
-        let Some(after) = text.strip_prefix(first.as_str()) else {
-            return false;
-        };
-        match between.split_last() {
-            None => after.is_empty(),
-            Some((last, middle)) => middle
-                .iter()
-                .try_fold(after, |remaining, part| {
-                    remaining
-                        .find(part.as_str())
-                        .and_then(|at| remaining.get(at + part.len()..))
-                })
-                .is_some_and(|tail| tail.ends_with(last.as_str())),
-        }
+        self.pattern.matches(text)
     }
 }
 
@@ -401,6 +386,9 @@ impl Rule {
             to: to.to_owned(),
             problem,
         };
+        if from.contains('?') || to.contains('?') {
+            return Err(problem(RenameProblem::QuestionMark));
+        }
         match (from.matches('*').count(), to.matches('*').count()) {
             (0, 0) => Ok(Self::Exact {
                 from: from.to_owned(),
@@ -572,10 +560,6 @@ mod tests {
     use super::{Glob, Rename, Rules, Tags};
     use crate::{Diagnostic, TagName};
 
-    fn matches(glob: &str, text: &str) -> bool {
-        Glob::parse(glob, &[]).is_ok_and(|glob| glob.matches(text))
-    }
-
     #[test]
     fn nothing_selected_by_a_typo_hints_the_closest_tag() {
         let text = crate::html::Elements::new("tests/fixtures/button.json")
@@ -590,17 +574,6 @@ mod tests {
                     .to_owned()
             )
         );
-    }
-
-    #[test]
-    fn glob_matches_stars() {
-        assert!(matches("sl-*", "sl-button"));
-        assert!(matches("*-button", "sl-button"));
-        assert!(matches("sl-*-*", "sl-icon-button"));
-        assert!(matches("sl-button", "sl-button"));
-        assert!(!matches("sl-button", "sl-buttons"));
-        assert!(!matches("md-*", "sl-button"));
-        assert!(!matches("x-*-x", "x-x"));
     }
 
     #[test]

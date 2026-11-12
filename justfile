@@ -2,7 +2,7 @@ nightly := "nightly-2026-10-30"
 
 default: gate
 
-gate: fmt-check spell deny clippy style test doc regen-check
+gate: fmt-check spell deny clippy style test doc regen-check msrv
 
 fmt:
     cargo +{{ nightly }} fmt --all
@@ -41,6 +41,11 @@ check-dioxus:
     cargo clippy -p sofi-dioxus --all-targets --all-features --locked -- -D warnings
     cargo bin cargo-nextest run -p sofi-dioxus --all-features --locked
     cargo test --doc -p sofi-dioxus --all-features --locked
+
+# Checks the declared `rust-version`.
+msrv:
+    cargo +1.88 check -p sofi --no-default-features --features maud,leptos,dioxus --locked
+    cargo +1.88 check -p sofi --locked
 
 hooks:
     git config core.hooksPath .githooks

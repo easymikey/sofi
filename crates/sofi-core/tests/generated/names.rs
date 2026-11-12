@@ -419,6 +419,8 @@ pub struct XA {
     pub r#gen: Option<String>,
     pub v1st: Option<String>,
     pub naive: Option<String>,
+    pub iolka: Option<String>,
+    pub zhong: Option<String>,
     pub children_2: Option<String>,
     pub mode: Option<XAMode>,
     pub data: Option<XAData>,
@@ -542,6 +544,18 @@ impl XA {
     pub fn naive(self, naive: impl Into<String>) -> Self {
         Self {
             naive: Some(naive.into()),
+            ..self
+        }
+    }
+    pub fn iolka(self, iolka: impl Into<String>) -> Self {
+        Self {
+            iolka: Some(iolka.into()),
+            ..self
+        }
+    }
+    pub fn zhong(self, zhong: impl Into<String>) -> Self {
+        Self {
+            zhong: Some(zhong.into()),
             ..self
         }
     }
@@ -669,6 +683,16 @@ impl core::fmt::Display for XA {
         }
         if let Some(value) = &self.naive {
             f.write_str(" naïve=\"")?;
+            write_escaped(f, value)?;
+            f.write_str("\"")?;
+        }
+        if let Some(value) = &self.iolka {
+            f.write_str(" Ёлка=\"")?;
+            write_escaped(f, value)?;
+            f.write_str("\"")?;
+        }
+        if let Some(value) = &self.zhong {
+            f.write_str(" 中=\"")?;
             write_escaped(f, value)?;
             f.write_str("\"")?;
         }
@@ -1518,8 +1542,11 @@ fn js_number(value: f64) -> String {
         "NaN".to_owned()
     } else if value.is_infinite() {
         if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
-    } else if magnitude > 0.0 && !(1e-6..1e21).contains(&magnitude) {
-        format!("{value:e}")
+    } else if magnitude <= 0.0 {
+        "0".to_owned()
+    } else if !(1e-6..1e21).contains(&magnitude) {
+        let text = format!("{value:e}");
+        if text.contains("e-") { text } else { text.replacen('e', "e+", 1) }
     } else {
         value.to_string()
     }

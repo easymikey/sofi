@@ -21,10 +21,6 @@ Thumbs.db
 # other
 .bin/
 /coverage
-# agent work trees
-/.unlazy/
-/.claude/
-
 __pycache__/
 *.profraw
 *.pending-snap

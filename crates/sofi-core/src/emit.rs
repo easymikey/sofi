@@ -1,8 +1,7 @@
 // style: legacy
 //! Rust source for the IR: one struct per element, one enum per literal union.
 
-use std::fmt::Write as _;
-
+use deunicode::deunicode_with_tofu;
 use heck::{ToSnakeCase, ToUpperCamelCase};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
@@ -538,8 +537,8 @@ fn write_escaped() -> TokenStream {
 }
 
 /// The number formatter attributes and JSON share: shortest round-trip
-/// digits, exponent form outside `1e-6..1e21`, `NaN` and `Infinity` like JS
-/// `String(n)`.
+/// digits, exponent form outside `1e-6..1e21` with a signed exponent, `-0` as
+/// `0`, `NaN` and `Infinity` like JS `String(n)`.
 fn js_number() -> TokenStream {
     quote! {
         fn js_number(value: f64) -> String {
@@ -548,8 +547,11 @@ fn js_number() -> TokenStream {
                 "NaN".to_owned()
             } else if value.is_infinite() {
                 if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
-            } else if magnitude > 0.0 && !(1e-6..1e21).contains(&magnitude) {
-                format!("{value:e}")
+            } else if magnitude <= 0.0 {
+                "0".to_owned()
+            } else if !(1e-6..1e21).contains(&magnitude) {
+                let text = format!("{value:e}");
+                if text.contains("e-") { text } else { text.replacen('e', "e+", 1) }
             } else {
                 value.to_string()
             }
@@ -2375,27 +2377,9 @@ fn union_from_js(id: &Ident, members: &[Member]) -> TokenStream {
     from_js(id, &quote! { #(#checks)* #other None })
 }
 
+/// `value` as a JSON string literal.
 fn json_string(value: &str) -> String {
-    let mut out = String::from('"');
-    for c in value.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c < ' ' => {
-                out.push_str("\\u00");
-                let code = u32::from(c);
-                for digit in [code >> 4, code & 15] {
-                    out.push(char::from_digit(digit, 16).unwrap_or('0'));
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+    serde_json::to_string(value).unwrap_or_default()
 }
 
 /// `#[doc]` attributes for the lines of `description`, none when absent.
@@ -2507,7 +2491,7 @@ const KEYWORDS: [&str; 48] = [
 /// words `r#` cannot take.
 #[must_use]
 pub fn field_base(raw: &str) -> String {
-    let ascii = transliterate(raw);
+    let ascii = deunicode_with_tofu(raw, " ");
     let snake: String = ascii
         .to_snake_case()
         .chars()
@@ -2520,98 +2504,6 @@ pub fn field_base(raw: &str) -> String {
         _ if snake.starts_with(|c: char| c.is_ascii_digit()) => format!("v{snake}"),
         _ => snake.to_owned(),
     }
-}
-
-/// Latin letters with diacritics.
-const LATIN: [(&str, &str); 44] = [
-    ("ÀÁÂÃÄÅĀĂĄ", "A"),
-    ("àáâãäåāăą", "a"),
-    ("ÇĆĈĊČ", "C"),
-    ("çćĉċč", "c"),
-    ("ĎĐ", "D"),
-    ("ďđ", "d"),
-    ("ÈÉÊËĒĔĖĘĚ", "E"),
-    ("èéêëēĕėęě", "e"),
-    ("ĜĞĠĢ", "G"),
-    ("ĝğġģ", "g"),
-    ("ĤĦ", "H"),
-    ("ĥħ", "h"),
-    ("ÌÍÎÏĨĪĬĮİ", "I"),
-    ("ìíîïĩīĭįı", "i"),
-    ("Ĵ", "J"),
-    ("Ķ", "K"),
-    ("ĵ", "j"),
-    ("ķ", "k"),
-    ("ĹĻĽĿŁ", "L"),
-    ("ĺļľŀł", "l"),
-    ("ÑŃŅŇ", "N"),
-    ("ñńņň", "n"),
-    ("ÒÓÔÕÖØŌŎŐ", "O"),
-    ("òóôõöøōŏő", "o"),
-    ("ŔŖŘ", "R"),
-    ("ŕŗř", "r"),
-    ("ŚŜŞŠ", "S"),
-    ("śŝşš", "s"),
-    ("ŢŤŦ", "T"),
-    ("ţťŧ", "t"),
-    ("ÙÚÛÜŨŪŬŮŰŲ", "U"),
-    ("ùúûüũūŭůűų", "u"),
-    ("Ŵ", "W"),
-    ("ŵ", "w"),
-    ("ÝŸŶ", "Y"),
-    ("ýÿŷ", "y"),
-    ("ŹŻŽ", "Z"),
-    ("źżž", "z"),
-    ("ß", "ss"),
-    ("Æ", "AE"),
-    ("æ", "ae"),
-    ("Œ", "OE"),
-    ("œ", "oe"),
-    ("Þþ", "th"),
-];
-
-/// Russian Cyrillic `а` to `я`.
-const CYRILLIC: [&str; 32] = [
-    "a", "b", "v", "g", "d", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p",
-    "r", "s", "t", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "yu",
-    "ya",
-];
-
-/// `raw` in ASCII: Latin letters lose their diacritics, Cyrillic is
-/// transliterated, other letters and digits become `U<hex>` words, anything
-/// else separates words.
-fn transliterate(raw: &str) -> String {
-    let mut out = String::new();
-    for c in raw.chars() {
-        let lower = c.to_lowercase().next().unwrap_or(c);
-        let cyrillic = match lower {
-            'ё' => Some("e"),
-            _ => "абвгдежзийклмнопрстуфхцчшщъыьэюя"
-                .chars()
-                .position(|letter| letter == lower)
-                .and_then(|index| CYRILLIC.get(index).copied()),
-        };
-        if c.is_ascii() {
-            out.push(c);
-        } else if let Some((_, latin)) =
-            LATIN.iter().find(|(letters, _)| letters.contains(c))
-        {
-            out.push_str(latin);
-        } else if let Some(text) = cyrillic {
-            let mut chars = text.chars();
-            if let (true, Some(first)) = (c.is_uppercase(), chars.next()) {
-                out.push(first.to_ascii_uppercase());
-                out.push_str(chars.as_str());
-            } else {
-                out.push_str(text);
-            }
-        } else if c.is_alphanumeric() {
-            write!(out, " U{:x} ", u32::from(c)).unwrap_or_default();
-        } else {
-            out.push(' ');
-        }
-    }
-    out
 }
 
 /// The identifier for a [`field_base`] name; keywords become raw.
@@ -2627,7 +2519,7 @@ pub fn field_ident(name: &str) -> Ident {
 /// `raw` in `UpperCamelCase` of ASCII letters and digits: `V` before a
 /// leading digit, `Empty` for nothing, `SelfValue` for `Self`.
 fn pascal(raw: &str) -> String {
-    let ascii = transliterate(raw);
+    let ascii = deunicode_with_tofu(raw, " ");
     let camel: String = ascii
         .to_upper_camel_case()
         .chars()
@@ -2685,8 +2577,9 @@ mod tests {
     fn transliterates_non_ascii() {
         assert_eq!(pascal("café"), "Cafe");
         assert_eq!(pascal("размер шрифта"), "RazmerShrifta");
-        assert_eq!(pascal("Ёлка"), "Elka");
+        assert_eq!(pascal("Ёлка"), "Iolka");
         assert_eq!(field_base("Größe"), "grosse");
-        assert_eq!(pascal("中"), "U4e2d");
+        assert_eq!(pascal("中"), "Zhong");
+        assert_eq!(pascal("\u{e000}"), "Empty");
     }
 }

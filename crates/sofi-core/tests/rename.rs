@@ -34,6 +34,38 @@ mod elements {
         Ok(())
     }
 
+    #[test]
+    fn only_with_a_question_mark_keeps_the_tag_with_any_one_character() -> Test {
+        // given
+        let elements = Elements::new(BUTTON).only(["sl-?utton"]);
+        // when
+        let code = text(&elements)?;
+        // then
+        assert!(code.contains("pub struct SlButton"), "{code}");
+        Ok(())
+    }
+
+    #[test]
+    fn rename_pattern_with_a_question_mark_is_an_error() -> Test {
+        // given
+        let elements = Elements::new(BUTTON).rename("sl-?utton", "acme-button");
+        // when
+        let errors = failure(&elements)?;
+        // then
+        let kinds: Vec<_> = errors.into_iter().collect();
+        assert!(
+            matches!(
+                kinds.as_slice(),
+                [Error::Rename {
+                    problem: RenameProblem::QuestionMark,
+                    ..
+                }]
+            ),
+            "{kinds:?}"
+        );
+        Ok(())
+    }
+
     fn renamed_error(to: &str) -> Result<String, Box<dyn StdError>> {
         Ok(failure(&Elements::new(BUTTON).rename("sl-*", to))?.to_string())
     }

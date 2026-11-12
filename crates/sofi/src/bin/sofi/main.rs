@@ -82,10 +82,6 @@ struct Init {
 }
 
 #[derive(Debug, clap::Args)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent command-line flags"
-)]
 struct Gen {
     /// Paths to custom-elements.json files; none runs every `[[gen]]` entry
     /// of the config file instead.
@@ -138,10 +134,6 @@ struct Gen {
     /// object per line.
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
-    /// After the first run, regenerate whenever an input file changes;
-    /// Ctrl-C ends it.
-    #[arg(long)]
-    watch: bool,
     /// Print no diagnostics.
     #[arg(short, long)]
     quiet: bool,
@@ -191,25 +183,11 @@ fn exit_code(outcome: Outcome) -> ExitCode {
     }
 }
 
-/// Runs `sofi gen`, again after every input change with `--watch`.
+/// Runs `sofi gen`.
 fn gen_command(args: &Gen) -> ExitCode {
-    let first = run(args);
-    print(&first.report);
-    if !args.watch {
-        return exit_code(first.outcome);
-    }
-    let mut inputs = first.inputs;
-    let mut seen = mtimes(&inputs);
-    loop {
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        if mtimes(&inputs) != seen {
-            print(&report::regenerated(args.format));
-            let next = run(args);
-            print(&next.report);
-            inputs = next.inputs;
-            seen = mtimes(&inputs);
-        }
-    }
+    let run = run(args);
+    print(&run.report);
+    exit_code(run.outcome)
 }
 
 /// Prints the report's lines.
@@ -234,8 +212,6 @@ struct Run {
     report: Report,
     /// The worst of its jobs.
     outcome: Outcome,
-    /// The files the run read, or tried to.
-    inputs: Vec<PathBuf>,
 }
 
 /// Every job of the flags or the config file, each planned, written or
@@ -247,7 +223,6 @@ fn run(args: &Gen) -> Run {
         quiet: args.quiet,
         features: args.print_features,
     };
-    let config = args.manifests.is_empty().then(|| args.config.clone());
     match jobs(args) {
         Err(problems) => Run {
             report: report::errors(
@@ -255,7 +230,6 @@ fn run(args: &Gen) -> Run {
                 view.format,
             ),
             outcome: Outcome::Failed,
-            inputs: config.into_iter().collect(),
         },
         Ok(jobs) => {
             let runs: Vec<Run> =
@@ -266,10 +240,6 @@ fn run(args: &Gen) -> Run {
                     .map(|run| run.outcome)
                     .max()
                     .unwrap_or(Outcome::Clean),
-                inputs: config
-                    .into_iter()
-                    .chain(runs.iter().flat_map(|run| run.inputs.iter().cloned()))
-                    .collect(),
                 report: runs.into_iter().map(|run| run.report).collect(),
             }
         }
@@ -330,7 +300,7 @@ fn run_job(job: &Job, flags: &Gen, view: View) -> Run {
         Mode::Check => plan.check(root),
         Mode::Write => plan.write_to(root),
     };
-    let (said, outcome, read) = match result {
+    let (said, outcome) = match result {
         Ok(effects) => {
             let editor = match view.mode {
                 Mode::Write => write_editor_data(flags, job),
@@ -352,16 +322,6 @@ fn run_job(job: &Job, flags: &Gen, view: View) -> Run {
                     (true, true) => Outcome::Drift,
                     (true, false) => Outcome::Clean,
                 },
-                effects
-                    .into_iter()
-                    .filter_map(|effect| {
-                        if let Effect::Input { path } = effect {
-                            Some(path)
-                        } else {
-                            None
-                        }
-                    })
-                    .collect::<Vec<_>>(),
             )
         }
         Err(errors) => (
@@ -370,20 +330,11 @@ fn run_job(job: &Job, flags: &Gen, view: View) -> Run {
                 view.format,
             ),
             Outcome::Failed,
-            Vec::new(),
         ),
     };
-    // A run that failed read what it could not name: the manifests and their
-    // package.json are watched, so fixing them reruns it.
     Run {
         report: said,
         outcome,
-        inputs: job
-            .manifests()
-            .iter()
-            .flat_map(|manifest| [manifest.clone(), sibling_package_json(manifest)])
-            .chain(read)
-            .collect(),
     }
 }
 
@@ -500,19 +451,6 @@ fn diff(args: &Diff, stderr: &mut impl std::io::Write) -> Outcome {
     } else {
         Outcome::Clean
     }
-}
-
-/// The modification time of each path, `None` when it cannot be read; a
-/// change between two calls means an input changed.
-fn mtimes(paths: &[PathBuf]) -> Vec<Option<std::time::SystemTime>> {
-    paths
-        .iter()
-        .map(|path| {
-            std::fs::metadata(path)
-                .and_then(|meta| meta.modified())
-                .ok()
-        })
-        .collect()
 }
 
 /// VS Code `html.customData`: tags with their attributes and literal values.
@@ -706,7 +644,7 @@ fn rust_name(name: &str) -> String {
 mod tests {
     use sofi_core::{Error, Errors};
 
-    use super::{mtimes, side};
+    use super::side;
 
     #[test]
     fn a_side_with_only_nothing_selected_is_empty() {
@@ -724,30 +662,5 @@ mod tests {
             text.as_deref(),
             Some("OUT_DIR is not set, run from a build script")
         );
-    }
-
-    #[test]
-    fn mtimes_change_when_a_file_is_touched_or_appears() {
-        let dir =
-            std::env::temp_dir().join(format!("sofi-watch-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("a.json");
-        let later = dir.join("b.json");
-        std::fs::write(&file, "{}").unwrap();
-        let paths = [file.clone(), later.clone()];
-        let before = mtimes(&paths);
-        assert_eq!(before, mtimes(&paths));
-        assert_eq!(before.get(1), Some(&None));
-        std::fs::File::options()
-            .write(true)
-            .open(&file)
-            .unwrap()
-            .set_modified(std::time::SystemTime::UNIX_EPOCH)
-            .unwrap();
-        let touched = mtimes(&paths);
-        assert_ne!(before, touched);
-        std::fs::write(&later, "{}").unwrap();
-        assert_ne!(touched, mtimes(&paths));
-        drop(std::fs::remove_dir_all(&dir));
     }
 }

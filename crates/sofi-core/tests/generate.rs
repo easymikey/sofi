@@ -66,7 +66,7 @@ fn renders_html() {
     assert_eq!(SlButtonTarget::Top.to_string(), "\"top\"");
     assert_eq!(SlButtonStep::Any.to_string(), "any");
     assert_eq!(SlButtonStep::Number(3.0).to_string(), "3");
-    assert_eq!(SlButtonStep::Number(1e21).to_string(), "1e21");
+    assert_eq!(SlButtonStep::Number(1e21).to_string(), "1e+21");
     assert_eq!(SlButtonStep::Number(1e-7).to_string(), "1e-7");
     assert_eq!(SlButtonStep::Number(0.1).to_string(), "0.1");
     assert_eq!(SlButtonStep::Number(f64::NAN).to_string(), "NaN");

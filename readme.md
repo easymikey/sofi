@@ -118,6 +118,14 @@ pub fn shown_tab(event: &web_sys::CustomEvent) -> Option<String> {
 }
 ```
 
+## Regenerate on change
+
+With `sofi` in `build.rs`, cargo reruns it when the manifest changes (`cargo::rerun-if-changed`), so nothing more is needed. For committed files, run `sofi gen` from a watcher.
+
+- maud: `watchexec -w custom-elements.json -- sofi gen`, or a bacon job with `command = ["sofi", "gen"]` and `watch = ["custom-elements.json"]` (bacon watches `Cargo.toml`, `src`, `tests`, `examples`, `benches` and `build.rs` by default).
+- Leptos: add the manifest to `watch-additional-files` in the `[package.metadata.leptos]` section, and `cargo leptos watch` rebuilds when it changes.
+- Dioxus: add the manifest to `watch_path` under `[web.watcher]` in `Dioxus.toml` (keep `"src"` in the list), and `dx serve` rebuilds when it changes.
+
 ## Known limitations
 
 - `view!` and `rsx!` bodies in generated leptos and Dioxus code are formatted on one line, since prettyplease does not format macro bodies.

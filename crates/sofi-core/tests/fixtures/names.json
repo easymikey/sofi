@@ -17,6 +17,8 @@
       {"name": "1st", "type": {"text": "string"}},
       {"name": "", "type": {"text": "string"}},
       {"name": "naïve", "type": {"text": "string"}},
+      {"name": "Ёлка", "type": {"text": "string"}},
+      {"name": "中", "type": {"text": "string"}},
       {"name": "children", "type": {"text": "string"}},
       {"name": "mode", "type": {"text": "'a-b' | 'a_b' | '' | ' ' | '+' | '1x' | 'Self' | 'self' | 1.2 | 1"}},
       {"name": "data", "type": {"text": "{ fooBar: string; foo_bar: number; type: boolean }"}}

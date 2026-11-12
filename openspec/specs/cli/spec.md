@@ -25,7 +25,7 @@ Every subcommand SHALL exit 0 when clean, 1 for drift under `gen --check`, a bre
 
 #### Scenario: Flag list
 - **WHEN** `sofi gen --help` is read
-- **THEN** it lists `--config PATH` (default `sofi.toml`), `--types DIR`, `--only GLOBS` and `--except GLOBS` (repeatable, comma-separated), `--rename FROM=TO` (repeatable, first match wins), `--check`, `--layout file|modules|features` (default `file`), `--print-features`, `--backend html|maud|dioxus|leptos` (default `html`), `--format text|json`, `--watch`, `-q/--quiet`, `--vscode-data PATH`, `--css-data PATH` (crates/sofi-cli/src/main.rs `struct Gen`)
+- **THEN** it lists `--config PATH` (default `sofi.toml`), `--types DIR`, `--only GLOBS` and `--except GLOBS` (repeatable, comma-separated), `--rename FROM=TO` (repeatable, first match wins), `--check`, `--layout file|modules|features` (default `file`), `--print-features`, `--backend html|maud|dioxus|leptos` (default `html`), `--format text|json`, `-q/--quiet`, `--vscode-data PATH`, `--css-data PATH` (crates/sofi-cli/src/main.rs `struct Gen`)
 
 #### Scenario: Several manifests
 - **WHEN** two manifests are given with `-o dir/`
@@ -94,12 +94,12 @@ Diagnostics and drift SHALL go to stderr (`diff` and `lint` results to stdout). 
 - **WHEN** a foreign `.rs` file sits in the output directory
 - **THEN** it remains (crates/sofi-cli/tests/cli.rs `split_keeps_files_sofi_did_not_generate`)
 
-### Requirement: --watch
-With `--watch`, `gen` SHALL rerun after the first run whenever the mtime of an input (config, manifests, package.json, files read) changes, polling every 500 ms, until interrupted.
+### Requirement: no watch mode
+`gen` SHALL NOT accept `--watch`; clap rejects it as an unknown argument with exit code 2.
 
-#### Scenario: Inputs
-- **WHEN** `--watch` is given
-- **THEN** the inputs are the config file, manifests, sibling package.json and the `Effect::Input`s of each job, from the same run that generated (crates/sofi-cli/src/main.rs `run_job`). Each rerun prints a `regenerated` line first (crates/sofi-cli/src/report.rs `watch_says_when_it_generates_again`)
+#### Scenario: Unknown flag
+- **WHEN** `sofi gen --watch` runs
+- **THEN** it exits 2 and stderr names `--watch` (crates/sofi/tests/cli.rs `watch_is_an_unknown_argument`)
 
 ### Requirement: Editor data
 `--vscode-data` SHALL write VS Code `html.customData` JSON and `--css-data` `css.customData` JSON for the elements under their renamed tags.

@@ -505,8 +505,11 @@ fn js_number(value: f64) -> String {
         "NaN".to_owned()
     } else if value.is_infinite() {
         if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
-    } else if magnitude > 0.0 && !(1e-6..1e21).contains(&magnitude) {
-        format!("{value:e}")
+    } else if magnitude <= 0.0 {
+        "0".to_owned()
+    } else if !(1e-6..1e21).contains(&magnitude) {
+        let text = format!("{value:e}");
+        if text.contains("e-") { text } else { text.replacen('e', "e+", 1) }
     } else {
         value.to_string()
     }

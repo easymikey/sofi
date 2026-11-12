@@ -159,6 +159,9 @@ pub enum RenameProblem {
     /// is either lost or from nowhere.
     #[error("the patterns need the same number of `*`")]
     UnequalStars,
+    /// A pattern has a `?`, which has no counterpart in the new tag.
+    #[error("a pattern has a `?`")]
+    QuestionMark,
 }
 
 /// What is wrong with a path of a plan.

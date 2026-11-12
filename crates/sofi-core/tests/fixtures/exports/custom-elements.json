@@ -1,0 +1,5 @@
+{"schemaVersion": "1.0.0", "modules": [
+  {"kind": "javascript-module", "path": "index.js", "declarations": [
+    {"kind": "class", "name": "XA", "customElement": true, "tagName": "x-a",
+     "attributes": [{"name": "mode", "type": {"text": "Mode"}},
+                    {"name": "size", "type": {"text": "Size"}}]}]}]}

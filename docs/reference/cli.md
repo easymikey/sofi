@@ -87,9 +87,6 @@ Options:
           
           [default: text]
 
-      --watch
-          After the first run, regenerate whenever an input file changes; Ctrl-C ends it
-
   -q, --quiet
           Print no diagnostics
 

@@ -4,7 +4,7 @@ members = ["crates/*"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/easymikey/sofi"
 readme = "readme.md"
@@ -16,14 +16,14 @@ sofi-maud = { path = "crates/sofi-maud", version = "0.1.0" }
 sofi-leptos = { path = "crates/sofi-leptos", version = "0.1.0" }
 sofi-dioxus = { path = "crates/sofi-dioxus", version = "0.1.0" }
 clap = { version = "4", features = ["derive"] }
+deunicode = "1"
 heck = "0.5"
 insta = "1.49"
-oxc_allocator = "=0.157.0"
-oxc_ast = "=0.157.0"
-oxc_parser = "=0.157.0"
-oxc_resolver = "=11.24.3"
-oxc_span = "=0.157.0"
+wildmatch = "2"
 strsim = "0.11"
+swc_common = { version = "27", default-features = false }
+swc_ecma_ast = "30"
+swc_ecma_parser = { version = "47", features = ["typescript"] }
 prettyplease = "0.2"
 proc-macro2 = "1"
 quote = "1"

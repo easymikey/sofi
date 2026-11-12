@@ -75,8 +75,6 @@ enum Line<'a> {
     Keep {
         path: &'a Path,
     },
-    /// `--watch` saw an input change and generates again.
-    Regenerated,
 }
 
 /// The lines telling of `effects`: warnings (unless quiet); with `Check` the
@@ -182,18 +180,6 @@ fn diff(path: &Path, old: &str, new: &str) -> String {
         .to_string()
 }
 
-/// The line `--watch` prints before it generates again.
-pub(crate) fn regenerated(format: Format) -> Report {
-    Report {
-        stdout: Vec::new(),
-        stderr: text_or_json(
-            &Line::Regenerated,
-            format,
-            "sofi: an input changed, generating again",
-        ),
-    }
-}
-
 /// One error line per message.
 pub(crate) fn errors(
     messages: impl IntoIterator<Item = String>,
@@ -234,7 +220,7 @@ mod tests {
 
     use sofi_core::Effect;
 
-    use super::{Format, Mode, Report, View, effects, errors, regenerated};
+    use super::{Format, Mode, Report, View, effects, errors};
 
     const fn view(mode: Mode, format: Format) -> View {
         View {
@@ -328,18 +314,6 @@ mod tests {
         assert_eq!(
             errors(["boom".to_owned()], Format::Json).stderr,
             [r#"{"kind":"error","message":"boom"}"#]
-        );
-    }
-
-    #[test]
-    fn watch_says_when_it_generates_again() {
-        assert_eq!(
-            regenerated(Format::Json).stderr,
-            [r#"{"kind":"regenerated"}"#]
-        );
-        assert_eq!(
-            regenerated(Format::Text).stderr,
-            ["sofi: an input changed, generating again"]
         );
     }
 

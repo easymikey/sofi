@@ -1,7 +1,18 @@
 # Changelog
 
 ## Unreleased
+- Changed: `.d.ts` specifiers are resolved by sofi itself, not by `oxc_resolver`: relative files, the library's own name through its `exports` map, and packages in `node_modules`.
+- Named types and enums are read from `.d.ts` files with `swc_ecma_parser` instead of `oxc_parser` (`ir.rs` still uses oxc for now).
+- Breaking: `sofi gen --watch` is removed; use `build.rs` or a file watcher (see "Regenerate on change" in the readme).
+- Breaking: `sofi-cli` is now the crate `sofi` (binary + library facade with features `maud`, `leptos`, `dioxus`, `cli`).
+- `?` is a one-character wildcard in `only` and `except` globs (tag globs are matched with `wildmatch`); `rename` patterns reject it with the new `RenameProblem::QuestionMark`.
 - New `Diagnostic::InvalidPackageJson { path, problem }`: a package.json that is not valid JSON is reported instead of silently ignored; package.json is parsed once.
+- Fixed: a manifest path that starts with `..` (such as `../../fixtures/dist/custom-elements.json`) no longer turns its named types into `Unknown`.
+
+- TypeScript is parsed with swc instead of oxc; the minimum Rust version is 1.88 (`just msrv` checks it).
+
+### Fixed
+- An event typed `CustomEvent<Name>` with `Name` a type the library declares in a file other than the element's `.d.ts` (the usual case, as declaration files drop imports only the `@fires` tag uses) now gets a generated `Name` type as its detail instead of staying text; a name two files declare is not guessed.
 
 ### Security
 - Workspace lints forbid `unsafe_code`; `deny.toml` checks advisories, licenses and sources, and `cargo deny check` runs in `just gate` and CI.
@@ -47,6 +58,8 @@
 - Html and maud element structs have `new()` and one setter per field; leptos and dioxus structs have neither (`Backend::SETTERS`, `Setters::Omitted`), so their generated files shrink by about 3.8k lines each for shoelace.
 - Every element struct converts into `Html`; `Html` collects from an iterator or an array of parts, concatenated in order (`SlButton::new().children([Html::from("Inbox "), badge.into()])`); a marker trait `Renders` backs the blanket `From`.
 - Dioxus: slot fields keep their plain name when a property has the same name (were `*_slot`).
+- Breaking: names of non-ASCII tags, attributes and values come from `deunicode` (`Ёлка` is `Iolka`, `中` is `Zhong`, was `Elka` and `U4e2d`); regenerate and rename uses.
+- Fixed: the generated `js_number` prints what JS `String(n)` prints: `1e21` is `1e+21` (was `1e21`) and `-0.0` is `0` (was `-0`).
 - An attribute named `default` gets the setter `default_2` (it shadowed `Default::default`, so `new()` failed to compile); the generated macro is `__sofi_globals!` and is `#[allow(unused_macros)]` in the features layout.
 
 ### CLI

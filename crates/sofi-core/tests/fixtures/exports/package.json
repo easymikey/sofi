@@ -1,0 +1,8 @@
+{
+  "name": "exports-kit",
+  "type": "module",
+  "exports": {
+    "./*.js": { "import": { "types": "./types/*.d.ts" } },
+    "./sizes": { "types": ["./types/sizes.d.ts"] }
+  }
+}
