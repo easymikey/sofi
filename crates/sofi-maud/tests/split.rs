@@ -70,7 +70,7 @@ fn split_module_renders_like_one_file() {
     let button = shoelace_split::SlButton::default().to_string();
     assert!(button.starts_with("<sl-button"), "{button}");
     assert!(
-        shoelace_split::script_tags(&[shoelace_split::Tag::SlDialog], "/")
+        shoelace_split::script_tags(&[shoelace_split::Tag::SlDialog])
             .contains("icon-button")
     );
 }

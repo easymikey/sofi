@@ -59,7 +59,7 @@ fn names_itself_maud() -> Result<(), Box<dyn std::error::Error>> {
     let diagnostic = sofi_core::Diagnostic::Unsupported {
         backend: <sofi_maud::Maud as sofi_core::Backend>::NAME,
         tag: "x-0b2".parse()?,
-        what: sofi_core::port::Unsupported::Tag,
+        what: sofi_core::backend::Unsupported::Tag,
     };
     assert!(diagnostic.to_string().contains("Maud"), "{diagnostic}");
     Ok(())

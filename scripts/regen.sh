@@ -1,12 +1,14 @@
 #!/bin/sh
 set -e
 cd "$(dirname "$0")/../crates/sofi-core"
+# The fixtures resolve dependency types from the checked-in package cache.
+C="$PWD/tests/fixtures/cache"
 cargo build -q -p sofi
 B=../../target/debug/sofi
-g() { $B gen "$@" >/dev/null; }
+g() { $B gen "$@" --cache "$C" >/dev/null; }
 # `gd`/`gl`: run in the backend crate, for its own fixtures.
-gd() { (cd ../sofi-dioxus && ../../target/debug/sofi gen "$@" >/dev/null); }
-gl() { (cd ../sofi-leptos && ../../target/debug/sofi gen "$@" >/dev/null); }
+gd() { (cd ../sofi-dioxus && ../../target/debug/sofi gen "$@" --cache "$C" >/dev/null); }
+gl() { (cd ../sofi-leptos && ../../target/debug/sofi gen "$@" --cache "$C" >/dev/null); }
 F=tests/fixtures; G=tests/generated; M=../sofi-maud/tests/generated; L=../sofi-leptos/tests/generated; D=../sofi-dioxus/tests/generated
 g $F/bare.json -o $G/bare.rs
 g $F/reserved.json -o $G/reserved.rs

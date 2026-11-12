@@ -8,7 +8,7 @@ use quote::{ToTokens, format_ident};
 use syn::parse_quote;
 
 use super::{Bodies, Printed};
-use crate::{Error, ir::Element};
+use crate::{Error, model::Element};
 
 /// The files of a split module.
 pub(crate) struct Split {

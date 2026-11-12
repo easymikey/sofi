@@ -10,6 +10,7 @@ import { UiElement } from './ui-base.js';
  * @cssproperty --ui-button-color - The text color.
  */
 export declare class UiButton extends UiElement {
+    static styles: import("lit").CSSResult;
     /** The text for assistive technology. */
     label: string;
     /** How often the button was pressed. */

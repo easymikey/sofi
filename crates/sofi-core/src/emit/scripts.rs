@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{Names, pascal};
 use crate::{
-    ir::{Element, Module, ModuleSpecifier},
+    model::{Element, Module, ModuleSpecifier},
     tag::TagName,
 };
 
@@ -31,12 +31,23 @@ pub(crate) fn specifiers(elements: &mut [Element], package_json: &Value) {
         let module = module.as_str().trim_start_matches("./");
         let path =
             dir.map_or_else(|| module.to_owned(), |dir| format!("{dir}/{module}"));
+        let path = built(&path);
         let path = package_json
             .get("exports")
             .and_then(|exports| exported(exports, &path))
             .unwrap_or(path);
         element.module = Module::Specifier(ModuleSpecifier::new(name, &path));
     }
+}
+
+/// `path` with a TypeScript source extension turned into the JavaScript the
+/// build writes; declarations stay.
+fn built(path: &str) -> String {
+    [(".mts", ".mjs"), (".cts", ".cjs"), (".ts", ".js")]
+        .iter()
+        .filter(|_| !path.ends_with(".d.ts"))
+        .find_map(|(from, to)| Some(format!("{}{to}", path.strip_suffix(from)?)))
+        .unwrap_or_else(|| path.to_owned())
 }
 
 /// The subpath under which `exports` exposes the file `path`, without `./`.
@@ -63,14 +74,21 @@ fn exported(exports: &Value, path: &str) -> Option<String> {
 /// per tag the file knows or depends on, and the `module_imports` and
 /// `script_tags` functions over it; nothing for the client backends (`tag`
 /// is `None`).
+#[expect(clippy::too_many_lines, reason = "one quote! of the generated items")]
 pub(crate) fn items(
     elements: &[Element],
     structs: &[Ident],
     outside: &[&Element],
     tag: Option<&Ident>,
+    imports: &str,
 ) -> TokenStream {
+    let map = quote! {
+        /// The import map that loads the library's modules and the packages
+        /// they import, as JSON; `sofi assets` vendors the files it names.
+        pub const IMPORT_MAP: &str = #imports;
+    };
     let Some(tag) = tag else {
-        return TokenStream::new();
+        return map;
     };
     let consts = elements.iter().zip(structs).map(|(element, name)| {
         let module = element.module.as_str();
@@ -96,6 +114,8 @@ pub(crate) fn items(
         .map(|row| dependencies(row, &rows, &variants))
         .collect();
     quote! {
+        #map
+
         #(#consts)*
 
         /// A tag of the file, then each tag they render that the file leaves
@@ -157,30 +177,36 @@ pub(crate) fn items(
             .map_or_else(Vec::new, |(_, _, modules)| modules)
         }
 
-        /// One `<script type="module" src="{base}/{module}">` per module of
-        /// [`module_imports`], attribute-escaped.
+        /// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before
+        /// any module script.
         #[must_use]
-        pub fn script_tags(tags: &[#tag], base: &str) -> String {
+        pub fn importmap() -> String {
+            ["<script type=\"importmap\">", IMPORT_MAP, "</script>"].concat()
+        }
+
+        /// One `<script type="module">import "{module}";</script>` per module
+        /// of [`module_imports`]; the page's [`importmap`] resolves the
+        /// specifier to the built file.
+        #[must_use]
+        pub fn script_tags(tags: &[#tag]) -> String {
             module_imports(tags)
                 .into_iter()
                 .flat_map(|module| {
-                    let src: String = base
+                    let quoted: String = module
                         .chars()
-                        .chain(core::iter::once('/'))
-                        .chain(module.chars())
                         .map(|c| match c {
-                            '&' => "&amp;".to_owned(),
-                            '"' => "&quot;".to_owned(),
-                            '<' => "&lt;".to_owned(),
-                            '>' => "&gt;".to_owned(),
-                            '\'' => "&#39;".to_owned(),
+                            '"' | '\\' => format!("\\{c}"),
+                            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => {
+                                format!("\\u{:04x}", u32::from(c))
+                            }
+                            c if c.is_control() => format!("\\u{:04x}", u32::from(c)),
                             c => c.to_string(),
                         })
                         .collect();
                     [
-                        "<script type=\"module\" src=\"".to_owned(),
-                        src,
-                        "\"></script>".to_owned(),
+                        "<script type=\"module\">import \"".to_owned(),
+                        quoted,
+                        "\";</script>".to_owned(),
                     ]
                 })
                 .collect()

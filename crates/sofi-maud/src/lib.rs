@@ -91,7 +91,7 @@
 use std::path::PathBuf;
 
 use quote::quote;
-use sofi_core::{Backend, Content, Equality, port};
+use sofi_core::{Backend, Content, Equality, backend};
 pub use sofi_core::{Errors, Plan};
 
 /// The elements of a manifest, generated with [`Maud`].
@@ -124,11 +124,14 @@ impl Backend for Maud {
         }
     }
 
-    fn element_items(&self, element: &port::ElementCode<'_>) -> port::Emitted {
-        let allow = port::expect_deprecated(element.element.deprecated.as_ref());
+    fn element_items(
+        &self,
+        element: &backend::ElementCode<'_>,
+    ) -> backend::BackendOutput {
+        let allow = backend::expect_deprecated(element.element.deprecated.as_ref());
         let name = element.struct_name;
         // The element's `Display` output is already HTML: write it unescaped.
-        port::Emitted {
+        backend::BackendOutput {
             tokens: quote! {
                 #allow
                 impl maud::Render for #name {
@@ -137,20 +140,29 @@ impl Backend for Maud {
                     }
                 }
             },
-            ..port::Emitted::default()
+            ..backend::BackendOutput::default()
         }
     }
 
-    fn module_items(&self, _module: &port::ModuleCode<'_>) -> port::Emitted {
-        port::Emitted {
+    fn module_items(
+        &self,
+        _module: &backend::ModuleCode<'_>,
+    ) -> backend::BackendOutput {
+        backend::BackendOutput {
             tokens: quote! {
                 /// [`script_tags`] as maud markup.
                 #[must_use]
-                pub fn script_markup(tags: &[Tag], base: &str) -> maud::Markup {
-                    maud::PreEscaped(script_tags(tags, base))
+                pub fn script_markup(tags: &[Tag]) -> maud::Markup {
+                    maud::PreEscaped(script_tags(tags))
+                }
+
+                /// [`importmap`] as maud markup.
+                #[must_use]
+                pub fn importmap_markup() -> maud::Markup {
+                    maud::PreEscaped(importmap())
                 }
             },
-            ..port::Emitted::default()
+            ..backend::BackendOutput::default()
         }
     }
 }

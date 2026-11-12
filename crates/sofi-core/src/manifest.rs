@@ -187,7 +187,7 @@ fn preferred_type<'de, D: serde::Deserializer<'de>>(
 
 #[cfg(test)]
 mod tests {
-    use crate::ir::Kind;
+    use crate::model::AttributeKind;
 
     /// A `parsedType` union beats an unresolvable alias in `type`.
     #[test]
@@ -199,14 +199,14 @@ mod tests {
         let manifest = serde_json::from_str::<super::Manifest>(json).ok();
         let elements = manifest
             .as_ref()
-            .map(|manifest| crate::ir::elements(manifest, None, &mut Vec::new()))
+            .map(|manifest| crate::model::elements(manifest, None, &mut Vec::new()))
             .unwrap_or_default();
         let kind = elements
             .first()
             .and_then(|e| e.attributes.first())
             .map(|a| &a.ty.kind);
         assert!(
-            matches!(kind, Some(Kind::Union(members)) if members.len() == 2),
+            matches!(kind, Some(AttributeKind::Union(members)) if members.len() == 2),
             "{kind:?}"
         );
     }

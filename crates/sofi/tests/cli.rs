@@ -33,6 +33,18 @@ fn sofi(args: &[&OsStr]) -> io::Result<Output> {
     Command::new(env!("CARGO_BIN_EXE_sofi"))
         .arg("gen")
         .args(args)
+        .arg("--cache")
+        .arg(fixture("cache"))
+        .output()
+}
+
+/// `sofi fetch --manifest {manifest}` with the cache at `cache`.
+fn fetch(manifest: &Path, cache: &Path) -> io::Result<Output> {
+    Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .args(["fetch", "--manifest"])
+        .arg(manifest)
+        .arg("--cache")
+        .arg(cache)
         .output()
 }
 
@@ -176,7 +188,10 @@ fn package_json_types_finds_dts_root() -> TestResult {
         r#"{ "name": "@lion/ui", "types": "dist-types/index.d.ts" }"#,
     )?;
     copy_dir(&fixture("lion/dist-types"), &dir.join("dist-types"))?;
-    copy_dir(&fixture("lion/node_modules"), &dir.join("node_modules"))?;
+    std::fs::copy(
+        fixture("lion/package-lock.json"),
+        dir.join("package-lock.json"),
+    )?;
     let discovered = sofi(&[
         manifest.as_os_str(),
         "-o".as_ref(),
@@ -198,6 +213,156 @@ fn package_json_types_finds_dts_root() -> TestResult {
         std::fs::read_to_string(dir.join("ui.rs"))?,
         std::fs::read_to_string(explicit)?
     );
+    Ok(())
+}
+
+#[test]
+fn fetch_without_a_lock_file_says_to_run_npm_install() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let manifest = tmp.path().join("custom-elements.json");
+    std::fs::copy(fixture("button.json"), &manifest)?;
+    let output = fetch(&manifest, &tmp.path().join("cache"))?;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output)
+            .contains("has no package-lock.json; run npm install there once"),
+        "{}",
+        stderr(&output)
+    );
+    Ok(())
+}
+
+#[test]
+fn fetch_leaves_a_package_that_is_cached_alone() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let manifest = tmp.path().join("custom-elements.json");
+    std::fs::copy(fixture("button.json"), &manifest)?;
+    std::fs::write(
+        tmp.path().join("package-lock.json"),
+        r#"{"lockfileVersion": 3, "packages": {"": {}, "node_modules/lit": {
+            "version": "3.3.1", "resolved": "https://registry.npmjs.org/lit/-/lit-3.3.1.tgz",
+            "integrity": "sha512-x"}}}"#,
+    )?;
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir_all(cache.join("npm/lit@3.3.1"))?;
+    let output = fetch(&manifest, &cache)?;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("0 fetched, 1 already cached"),
+        "{}",
+        stdout(&output)
+    );
+    Ok(())
+}
+
+/// The files under `dir`, relative and sorted.
+fn listed(dir: &Path) -> TestResult<Vec<String>> {
+    let entries = std::fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
+    let (dirs, files): (Vec<_>, Vec<_>) =
+        entries.iter().partition(|entry| entry.path().is_dir());
+    let inner = dirs
+        .iter()
+        .map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            listed(&entry.path()).map(|found| {
+                found
+                    .into_iter()
+                    .map(|file| format!("{name}/{file}"))
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect::<TestResult<Vec<_>>>()?
+        .concat();
+    Ok(files
+        .iter()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .chain(inner)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect())
+}
+
+#[test]
+fn assets_copies_the_files_the_import_map_reaches_once() -> TestResult {
+    // given a library with a lock, built JavaScript and a cached dependency
+    let tmp = tempfile::tempdir()?;
+    let lib = tmp.path().join("lib");
+    std::fs::create_dir_all(lib.join("dist/src"))?;
+    std::fs::copy(
+        fixture("button.json"),
+        lib.join("dist/custom-elements.json"),
+    )?;
+    std::fs::write(
+        lib.join("package.json"),
+        r#"{"name": "kit", "version": "1.0.0"}"#,
+    )?;
+    std::fs::write(lib.join("dist/src/a.js"), "export {}")?;
+    std::fs::write(lib.join("dist/src/a.d.ts"), "export {}")?;
+    std::fs::write(
+        lib.join("package-lock.json"),
+        r#"{"lockfileVersion": 3, "packages": {"": {}, "node_modules/lit": {
+            "version": "3.3.1", "resolved": "x", "integrity": "sha512-x"}}}"#,
+    )?;
+    let package = tmp.path().join("cache/npm/lit@3.3.1");
+    std::fs::create_dir_all(package.join("node_modules/inner"))?;
+    [
+        "index.js",
+        "index.js.map",
+        "index.d.ts",
+        "package.json",
+        "node_modules/inner/x.js",
+    ]
+    .iter()
+    .try_for_each(|file| std::fs::write(package.join(file), "{}"))?;
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_sofi"))
+            .arg("assets")
+            .arg(tmp.path().join("out"))
+            .arg("--manifest")
+            .arg(lib.join("dist/custom-elements.json"))
+            .arg("--cache")
+            .arg(tmp.path().join("cache"))
+            .output()
+    };
+
+    // when assets runs twice
+    let first = run()?;
+    let second = run()?;
+
+    // then only runtime files are copied, and the second run writes nothing
+    assert!(first.status.success(), "{}", stderr(&first));
+    assert_eq!(
+        listed(&tmp.path().join("out"))?,
+        [
+            "kit@1.0.0/dist/custom-elements.json",
+            "kit@1.0.0/dist/src/a.js",
+            "kit@1.0.0/package-lock.json",
+            "kit@1.0.0/package.json",
+            "lit@3.3.1/index.js",
+            "lit@3.3.1/package.json",
+        ]
+    );
+    assert!(
+        stdout(&second).contains("0 files written"),
+        "{}",
+        stdout(&second)
+    );
+    Ok(())
+}
+
+/// The runtime packages of `fixtures/ui-kit` from the real registry.
+#[test]
+#[ignore = "network"]
+fn fetch_installs_the_locked_packages_of_ui_kit() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/ui-kit/dist/custom-elements.json");
+    let output = fetch(&manifest, tmp.path())?;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(tmp.path().join("npm/lit@3.3.1/package.json").is_file());
+    assert!(!tmp.path().join("npm/typescript@5.9.2").exists());
+    let again = fetch(&manifest, tmp.path())?;
+    assert!(stdout(&again).contains("0 fetched"), "{}", stdout(&again));
     Ok(())
 }
 

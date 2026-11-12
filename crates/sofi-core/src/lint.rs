@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{Generated, ir};
+use crate::{Generated, model};
 
 /// One mistake in markup.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,7 +158,7 @@ pub(crate) struct Checker {
 }
 
 impl Checker {
-    pub(crate) fn new(elements: &[ir::Element]) -> Self {
+    pub(crate) fn new(elements: &[model::Element]) -> Self {
         let elements: HashMap<String, Known> = elements
             .iter()
             .map(|element| {
@@ -178,7 +178,7 @@ impl Checker {
                         element
                             .slots
                             .iter()
-                            .any(|s| matches!(s, ir::Slot::Default))
+                            .any(|s| matches!(s, model::Slot::Default))
                             .then(String::new),
                     )
                     .collect();
@@ -265,16 +265,20 @@ impl Checker {
 }
 
 /// The literals a closed union allows; `None` for any other type.
-fn literals(kind: &ir::Kind) -> Option<Vec<String>> {
-    let (ir::Kind::Union(members) | ir::Kind::Named { members, .. }) = kind else {
+fn literals(kind: &model::AttributeKind) -> Option<Vec<String>> {
+    let (model::AttributeKind::Union(members)
+    | model::AttributeKind::Alias { members, .. }) = kind
+    else {
         return None;
     };
     members
         .iter()
         .map(|member| match member {
-            ir::Member::StringLiteral { value, .. } => Some(value.clone()),
-            ir::Member::NumberLiteral { text, .. } => Some(text.clone()),
-            ir::Member::String | ir::Member::Number | ir::Member::Boolean => None,
+            model::UnionMember::StringLiteral { value, .. } => Some(value.clone()),
+            model::UnionMember::NumberLiteral { text, .. } => Some(text.clone()),
+            model::UnionMember::String
+            | model::UnionMember::Number
+            | model::UnionMember::Boolean => None,
         })
         .collect()
 }

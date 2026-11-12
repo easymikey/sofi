@@ -16,12 +16,13 @@ use crate::{
     Errors,
     Generated,
     GlobProblem,
+    ImportBase,
     RenameProblem,
     Scripts,
     TagName,
-    disk,
     error::{all, both},
-    ir,
+    inputs,
+    model,
     tag::is_tag_char,
 };
 
@@ -49,6 +50,8 @@ use crate::{
 pub struct Elements<B> {
     pub(crate) manifest: PathBuf,
     types: Option<PathBuf>,
+    imports: ImportBase,
+    cache: Option<PathBuf>,
     tags: Tags,
     rename: Rename,
     backend: B,
@@ -84,6 +87,8 @@ impl<B: Backend + Default> Elements<B> {
         Self {
             manifest: manifest.into(),
             types: None,
+            imports: ImportBase::default(),
+            cache: None,
             tags: Tags::default(),
             rename: Rename::default(),
             backend: B::default(),
@@ -136,6 +141,24 @@ impl<B: Backend + Default> Elements<B> {
         }
     }
 
+    /// Where the generated import map serves the library and its
+    /// dependencies from; default: self-hosted at `/vendor`.
+    pub fn import_base(self, base: ImportBase) -> Self {
+        Self {
+            imports: base,
+            ..self
+        }
+    }
+
+    /// The cache `sofi fetch` filled, which dependency types are read from;
+    /// default: `$XDG_CACHE_HOME/sofi`, else `~/.cache/sofi`.
+    pub fn cache(self, dir: impl Into<PathBuf>) -> Self {
+        Self {
+            cache: Some(dir.into()),
+            ..self
+        }
+    }
+
     /// Reads the manifest, package.json and `.d.ts` files, then generates
     /// the module. The header names the manifest path as given.
     ///
@@ -155,7 +178,12 @@ impl<B: Backend + Default> Elements<B> {
     /// As [`generate`](Self::generate), without the check that an element is
     /// kept.
     fn generate_unchecked(&self) -> Result<Generated, Errors> {
-        match disk::read(&self.manifest, self.types.as_deref()) {
+        match inputs::read(
+            &self.manifest,
+            self.types.as_deref(),
+            &self.imports,
+            self.cache.as_deref(),
+        ) {
             Ok(inputs) => crate::generate_core(
                 &inputs.manifest,
                 &self.manifest.display().to_string(),
@@ -166,7 +194,9 @@ impl<B: Backend + Default> Elements<B> {
                 &self.rename,
             )
             .map(|generated| {
-                generated.watching(inputs.package_json.map(|package| package.path))
+                generated
+                    .also(inputs.missing)
+                    .watching(inputs.package_json.map(|package| package.path))
             }),
             Err(read) => Err(match both(self.tags.parse(), self.rename.parse()) {
                 Ok(_) => Errors::from(read),
@@ -507,7 +537,7 @@ impl Rules {
 /// Every renamed tag among the tags and dependencies of `elements` that is
 /// invalid, once each, in order.
 pub(crate) fn invalid_tags<'a>(
-    elements: impl Iterator<Item = &'a ir::Element>,
+    elements: impl Iterator<Item = &'a model::Element>,
     scripts: Scripts,
     rules: &Rules,
 ) -> Result<(), Errors> {
@@ -523,7 +553,7 @@ pub(crate) fn invalid_tags<'a>(
 
 /// The dependencies of `element` that the module names: with `scripts`
 /// omitted it names none.
-fn dependencies(element: &ir::Element, scripts: Scripts) -> &[TagName] {
+fn dependencies(element: &model::Element, scripts: Scripts) -> &[TagName] {
     match scripts {
         Scripts::Included => &element.dependencies,
         Scripts::Omitted => &[],
@@ -532,23 +562,26 @@ fn dependencies(element: &ir::Element, scripts: Scripts) -> &[TagName] {
 
 /// `elements` renamed, or every error of the ones that fail.
 pub(crate) fn rename_all(
-    elements: impl IntoIterator<Item = ir::Element>,
+    elements: impl IntoIterator<Item = model::Element>,
     rules: &Rules,
-) -> Result<Vec<ir::Element>, Errors> {
+) -> Result<Vec<model::Element>, Errors> {
     all(elements
         .into_iter()
         .map(|element| rename_element(element, rules).map_err(Errors::from)))
 }
 
 /// `element` with its tag and dependencies renamed.
-fn rename_element(element: ir::Element, rules: &Rules) -> Result<ir::Element, Error> {
+fn rename_element(
+    element: model::Element,
+    rules: &Rules,
+) -> Result<model::Element, Error> {
     let tag = rules.rename(&element.tag)?;
     let dependencies = element
         .dependencies
         .iter()
         .map(|dependency| rules.rename_or_keep(dependency))
         .collect();
-    Ok(ir::Element {
+    Ok(model::Element {
         tag,
         dependencies,
         ..element

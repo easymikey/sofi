@@ -207,6 +207,14 @@ impl XP {
     clippy::allow_attributes,
     reason = "a crate may use only some of the elements"
 )]
+/// The import map that loads the library's modules and the packages
+/// they import, as JSON; `sofi assets` vendors the files it names.
+pub const IMPORT_MAP: &str = "{\"imports\":{}}";
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Dioxus components, one per element, named like the element structs.
 pub mod components {
     use dioxus::prelude::*;

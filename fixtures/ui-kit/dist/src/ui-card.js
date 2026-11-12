@@ -4,7 +4,7 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
     else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
     return c > 3 && r && Object.defineProperty(target, key, r), r;
 };
-import { html } from 'lit';
+import { css, html } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import { UiElement } from './ui-base.js';
 /**
@@ -22,6 +22,21 @@ let UiCard = class UiCard extends UiElement {
         /** The title of the card. */
         this.heading = '';
     }
+    static { this.styles = css `
+    :host {
+      display: block;
+      border: 1px solid #d1d5db;
+      border-radius: 0.75rem;
+      margin: 0.75rem 0;
+      overflow: hidden;
+    }
+    [part='body'] { padding: var(--ui-card-padding, 1rem); }
+    [part='footer'] {
+      padding: var(--ui-card-padding, 1rem);
+      border-top: 1px solid #e5e7eb;
+      background: #f9fafb;
+    }
+  `; }
     render() {
         return html `${this.header}<div part="body"><slot></slot></div>
       <div part="footer"><slot name="footer"></slot></div>`;

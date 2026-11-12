@@ -8,6 +8,7 @@ import { UiElement } from './ui-base.js';
  * @cssproperty --ui-badge-background - The background color.
  */
 export declare class UiBadge extends UiElement {
+    static styles: import("lit").CSSResult;
     /** The size of the badge. */
     size: Size;
     render(): import("lit-html").TemplateResult<1>;

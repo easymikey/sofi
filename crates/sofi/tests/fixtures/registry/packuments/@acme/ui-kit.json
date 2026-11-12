@@ -1,0 +1,32 @@
+{
+  "name": "@acme/ui-kit",
+  "dist-tags": {
+    "latest": "1.1.0"
+  },
+  "versions": {
+    "1.0.0": {
+      "name": "@acme/ui-kit",
+      "version": "1.0.0",
+      "dependencies": {
+        "@acme/icons": "^1.0.0",
+        "lit": "^3.0.0"
+      },
+      "dist": {
+        "tarball": "{registry}/tarballs/@acme/ui-kit/ui-kit-1.0.0.tgz",
+        "integrity": "sha512-ivimcdqPuIdk5nxglluZnDiqyiE9lE41LjXGD2MZj99EvKDIpugD/cfydQk7YidZaNdrhbJWO+0N1E+hLqEkdg=="
+      }
+    },
+    "1.1.0": {
+      "name": "@acme/ui-kit",
+      "version": "1.1.0",
+      "dependencies": {
+        "@acme/icons": "^1.0.0",
+        "lit": "^3.1.0"
+      },
+      "dist": {
+        "tarball": "{registry}/tarballs/@acme/ui-kit/ui-kit-1.1.0.tgz",
+        "integrity": "sha512-mutAvIA7zHPpbUnOkY4BYLyfLGb1NmlnRKExfNk15t4ZitbqxsRBmKFLSVIEWicoRDKtwjy5yFWjWJj32t4yFA=="
+      }
+    }
+  }
+}

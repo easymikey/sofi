@@ -1,8 +1,14 @@
 # Changelog
 
 ## Unreleased
-- Changed: `.d.ts` specifiers are resolved by sofi itself, not by `oxc_resolver`: relative files, the library's own name through its `exports` map, and packages in `node_modules`.
-- Named types and enums are read from `.d.ts` files with `swc_ecma_parser` instead of `oxc_parser` (`ir.rs` still uses oxc for now).
+- Changed: renamed public types, no aliases: `plan::Shape` to `Layout` (CLI `LayoutArg` too), model `Shape`, `Member`, `Kind`, `AttrType` to `JsonShape`, `UnionMember`, `AttributeKind`, `AttributeType`, `AttributeKind::Host` and `Detail::Host` to `JsOnly`, `AttributeKind::Named` to `Alias`, `EditorData`, `EditorElement`, `EditorName` to `CustomData`, `CustomDataElement`, `CustomDataName`.
+- Added: registries and tokens from `.npmrc` (project, then `~/.npmrc`): `registry=`, `@scope:registry=` and `//host/:_authToken=` with `${VAR}`; a package goes to its scope's registry, a token only to its own host, and a refused request or an unknown private scope prints the line to add.
+- Added: every generated module exposes `IMPORT_MAP` (JSON) and, with scripts, `importmap()` (the `<script type="importmap">` tag; maud: `importmap_markup()`). The map is computed at generation time from the library's `package-lock.json`, the cached `package.json` files and the library's own `exports`; `ImportBase` (`Elements::import_base`) picks self-hosted (`/vendor`) or a CDN.
+- Breaking: `script_tags` and `script_markup` no longer take a base; they write `<script type="module">import "<specifier>";</script>` and the page's import map resolves it.
+- Fixed: the package.json above a manifest that its `customElements` names is found, and `.ts` module paths become the `.js` the package exports, so scripts load the built JavaScript.
+- Changed: `.d.ts` specifiers are resolved by sofi itself, not by `oxc_resolver`: relative files, the library's own name through its `exports` map, and the packages the library's `package-lock.json` names, read from the cache (there is no `node_modules` lookup).
+- Added: `sofi fetch` downloads the packages of a library's `package-lock.json` into the cache (`$XDG_CACHE_HOME/sofi`, else `~/.cache/sofi`), verifying each tarball's integrity hash; it is the only command that uses the network.
+- Named types and enums are read from `.d.ts` files with `swc_ecma_parser` instead of `oxc_parser` (`model.rs` still uses oxc for now).
 - Breaking: `sofi gen --watch` is removed; use `build.rs` or a file watcher (see "Regenerate on change" in the readme).
 - Breaking: `sofi-cli` is now the crate `sofi` (binary + library facade with features `maud`, `leptos`, `dioxus`, `cli`).
 - `?` is a one-character wildcard in `only` and `except` globs (tag globs are matched with `wildmatch`); `rename` patterns reject it with the new `RenameProblem::QuestionMark`.
@@ -12,13 +18,14 @@
 - TypeScript is parsed with swc instead of oxc; the minimum Rust version is 1.88 (`just msrv` checks it).
 
 ### Fixed
+- `sofi fetch` sends the `.npmrc` token of a tarball's host, so a library from a private registry downloads instead of failing with 401; a refused tarball prints the `.npmrc` line to add.
 - An event typed `CustomEvent<Name>` with `Name` a type the library declares in a file other than the element's `.d.ts` (the usual case, as declaration files drop imports only the `@fires` tag uses) now gets a generated `Name` type as its detail instead of staying text; a name two files declare is not guessed.
 
 ### Security
 - Workspace lints forbid `unsafe_code`; `deny.toml` checks advisories, licenses and sources, and `cargo deny check` runs in `just gate` and CI.
 - Attribute and slot names of a manifest that are empty or hold whitespace, control characters or `"'<>/=` are skipped with the new `Diagnostic::InvalidName { tag, name }`, and the generated `write_pairs` skips `data`/`aria`/`extra` pairs with such names, so neither can inject attributes into the markup.
 - Manifest text can no longer inject cargo instructions: every diagnostic line a build script prints starts with `cargo::warning=` (text is split at `\n` and `\r`), diagnostics quote module paths and member names with `{:?}`, and the CLI drops control characters (ANSI/OSC) from text output.
-- Type resolution stays inside the package: a `.d.ts` is read only when its canonical path (symlinks followed) is under the types directory, the manifest directory or a `node_modules` of the manifest directory or one of its ancestors, so a module `path` with `../`, a `package.json` `types` that leaves the manifest directory (ignored) and a `.d.ts` re-export outside the package read nothing; the elements are reported by the existing `Diagnostic::Unresolved`.
+- Type resolution stays inside the package: a `.d.ts` is read only when its canonical path (symlinks followed) is under the types directory, the manifest directory or the package cache, so a module `path` with `../`, a `package.json` `types` that leaves the manifest directory (ignored) and a `.d.ts` re-export outside the package read nothing; the elements are reported by the existing `Diagnostic::Unresolved`.
 - Hostile manifests no longer blow up time or stack: `Names::fresh` is linear for repeated names, a bare `\r` in a description is a line break in the generated rustdoc instead of breaking the compile, and the superclass walk, the `.d.ts` import closure and the generated `module_imports` are iterative.
 
 ### Library

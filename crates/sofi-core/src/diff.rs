@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::ir::{Element, Kind, Member, Shape, Slot};
+use crate::model::{AttributeKind, Element, JsonShape, Slot, UnionMember};
 
 /// Whether a [`Change`] can break code written against the old module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,13 +54,13 @@ pub(crate) fn elements(old: &[Element], new: &[Element]) -> Vec<Change> {
 }
 
 fn element(old: &Element, new: &Element, push: &mut impl FnMut(Impact, String)) {
-    let attrs = |e: &Element| -> BTreeMap<String, Kind> {
+    let attrs = |e: &Element| -> BTreeMap<String, AttributeKind> {
         e.attributes
             .iter()
             .map(|a| (a.name.clone(), a.ty.kind.clone()))
             .collect()
     };
-    let props = |e: &Element| -> BTreeMap<String, Kind> {
+    let props = |e: &Element| -> BTreeMap<String, AttributeKind> {
         e.properties
             .iter()
             .map(|p| (p.name.clone(), p.kind.clone()))
@@ -122,8 +122,8 @@ fn compare<V>(
 
 fn typed(
     noun: &str,
-    old: &BTreeMap<String, Kind>,
-    new: &BTreeMap<String, Kind>,
+    old: &BTreeMap<String, AttributeKind>,
+    new: &BTreeMap<String, AttributeKind>,
     push: &mut impl FnMut(Impact, String),
 ) {
     compare(noun, old, new, push, |name, old, new, push| {
@@ -156,41 +156,46 @@ fn typed(
 }
 
 /// The literal values of an all-literal union, quoted as in TS.
-fn literals(kind: &Kind) -> Option<Vec<String>> {
-    let (Kind::Union(members) | Kind::Named { members, .. }) = kind else {
+fn literals(kind: &AttributeKind) -> Option<Vec<String>> {
+    let (AttributeKind::Union(members) | AttributeKind::Alias { members, .. }) = kind
+    else {
         return None;
     };
     members
         .iter()
         .map(|member| match member {
-            Member::StringLiteral { value, .. } => Some(format!("{value:?}")),
-            Member::NumberLiteral { text, .. } => Some(text.clone()),
-            Member::String | Member::Number | Member::Boolean => None,
+            UnionMember::StringLiteral { value, .. } => Some(format!("{value:?}")),
+            UnionMember::NumberLiteral { text, .. } => Some(text.clone()),
+            UnionMember::String | UnionMember::Number | UnionMember::Boolean => None,
         })
         .collect()
 }
 
 /// The Rust type a field of `kind` gets, short: an anonymous union is
 /// `enum`, a JSON value its shape.
-fn rust_type(kind: &Kind) -> String {
+fn rust_type(kind: &AttributeKind) -> String {
     match kind {
-        Kind::String | Kind::Host(_) | Kind::Unknown(_) => "String".to_owned(),
-        Kind::Number => "f64".to_owned(),
-        Kind::Boolean => "bool".to_owned(),
-        Kind::Union(members) => union(members),
-        Kind::Named { name, .. } => name.clone(),
-        Kind::Json(shape) => shape_type(shape),
+        AttributeKind::String
+        | AttributeKind::JsOnly(_)
+        | AttributeKind::Unknown(_) => "String".to_owned(),
+        AttributeKind::Number => "f64".to_owned(),
+        AttributeKind::Boolean => "bool".to_owned(),
+        AttributeKind::Union(members) => union(members),
+        AttributeKind::Alias { name, .. } => name.clone(),
+        AttributeKind::Json(shape) => shape_type(shape),
     }
 }
 
-fn union(members: &[Member]) -> String {
+fn union(members: &[UnionMember]) -> String {
     let open: Vec<&str> = members
         .iter()
         .filter_map(|member| match member {
-            Member::String => Some("String"),
-            Member::Number => Some("f64"),
-            Member::Boolean => Some("bool"),
-            Member::StringLiteral { .. } | Member::NumberLiteral { .. } => None,
+            UnionMember::String => Some("String"),
+            UnionMember::Number => Some("f64"),
+            UnionMember::Boolean => Some("bool"),
+            UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. } => {
+                None
+            }
         })
         .collect();
     if open.is_empty() {
@@ -200,29 +205,29 @@ fn union(members: &[Member]) -> String {
     }
 }
 
-fn shape_type(shape: &Shape) -> String {
+fn shape_type(shape: &JsonShape) -> String {
     match shape {
-        Shape::String => "String".to_owned(),
-        Shape::Number => "f64".to_owned(),
-        Shape::Boolean => "bool".to_owned(),
-        Shape::Union {
+        JsonShape::String => "String".to_owned(),
+        JsonShape::Number => "f64".to_owned(),
+        JsonShape::Boolean => "bool".to_owned(),
+        JsonShape::Union {
             name: Some(name), ..
         }
-        | Shape::Object {
+        | JsonShape::Object {
             name: Some(name), ..
         } => name.clone(),
-        Shape::Union { members, .. } => union(members),
-        Shape::Object { name: None, .. } => "struct".to_owned(),
-        Shape::Array(item) | Shape::OneOrMany(item) => {
+        JsonShape::Union { members, .. } => union(members),
+        JsonShape::Object { name: None, .. } => "struct".to_owned(),
+        JsonShape::Array(item) | JsonShape::OneOrMany(item) => {
             format!("Vec<{}>", shape_type(item))
         }
-        Shape::Tuple(items) => {
+        JsonShape::Tuple(items) => {
             let items: Vec<String> = items.iter().map(|(s, _)| shape_type(s)).collect();
             format!("({})", items.join(", "))
         }
-        Shape::Rest { first, rest } => {
+        JsonShape::Rest { first, rest } => {
             format!("({}, Vec<{}>)", shape_type(first), shape_type(rest))
         }
-        Shape::Map(value) => format!("BTreeMap<String, {}>", shape_type(value)),
+        JsonShape::Map(value) => format!("BTreeMap<String, {}>", shape_type(value)),
     }
 }

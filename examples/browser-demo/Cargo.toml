@@ -1,0 +1,14 @@
+[package]
+name = "browser-demo"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Standalone: the repository gate does not build it.
+[workspace]
+
+[dependencies]
+maud = "0.27"
+
+[build-dependencies]
+sofi = { path = "../../crates/sofi", default-features = false, features = ["maud"] }

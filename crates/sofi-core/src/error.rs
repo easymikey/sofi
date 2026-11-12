@@ -368,6 +368,14 @@ pub enum Diagnostic {
         /// Their names, attributes first.
         names: Vec<String>,
     },
+    /// A package the lock names that a `.d.ts` imports, but the cache lacks,
+    /// so the types it holds are typed `Unknown`; `sofi fetch` fills the cache.
+    MissingDependency {
+        /// The package name.
+        name: String,
+        /// The version the lock names.
+        version: String,
+    },
     /// A `rename` rule that renames no kept tag: no tag matches its `from`
     /// pattern, or an earlier rule renames them first.
     UnusedRename {
@@ -405,6 +413,10 @@ impl fmt::Display for Diagnostic {
             Self::InvalidPackageJson { path, problem } => {
                 write!(f, "{}: {problem}", path.display())
             }
+            Self::MissingDependency { name, version } => write!(
+                f,
+                "dependency {name}@{version} is not in the cache; run sofi fetch"
+            ),
             Self::UnusedRename { from } => {
                 write!(f, "rename {from:?} renames no kept tag")
             }

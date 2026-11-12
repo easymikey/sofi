@@ -35,6 +35,12 @@ similar = "2.7"
 tempfile = "3"
 thiserror = "2"
 toml = "1"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+sha2 = "0.10"
+base64 = "0.22"
+nodejs-semver = "7"
 
 [workspace.lints.rust]
 warnings = { level = "deny", priority = -1 }

@@ -22,29 +22,30 @@
 //! reports the [`Effect`]s without writing; [`Elements::generate`] returns the
 //! module of one manifest, whose `Display` is the code.
 
-mod backend;
 mod cargo;
+mod declarations;
 mod diff;
 mod disk;
 mod elements;
 mod emit;
 mod error;
+mod importmap;
+mod inputs;
+mod lint;
+mod manifest;
 #[expect(
     missing_docs,
     reason = "model types for ports, named after the manifest fields"
 )]
-mod ir;
-mod lint;
-mod manifest;
-mod named;
+mod model;
 mod plan;
+mod resolution;
 mod tag;
 
 use std::path::{Path, PathBuf};
 
 pub use backend::{Backend, Content, Equality, Html, Interop, Scripts, Setters};
 pub use diff::{Change, Impact};
-use disk::PackageJson;
 pub use elements::{Elements, html};
 use elements::{Rename, Tags};
 use emit::GENERATED_HEADER;
@@ -56,11 +57,14 @@ pub use error::{
     PlacementProblem,
     RenameProblem,
 };
+pub use importmap::ImportBase;
+use inputs::PackageJson;
 pub use lint::{Finding, FindingKind, Linter, Syntax};
 pub use plan::{Effect, FeatureTable, Plan};
+#[doc(hidden)] pub use resolution::{cache_root, package_dir};
 pub use tag::{InvalidTagName, TagName};
-pub mod port;
-pub use port::Unsupported;
+pub mod backend;
+pub use backend::Unsupported;
 
 /// The generated module and what the person running sofi should hear about.
 #[derive(Debug)]
@@ -103,7 +107,7 @@ impl Generated {
     }
 
     /// The elements the module emits, under their renamed tags.
-    pub(crate) fn elements(&self) -> &[ir::Element] {
+    pub(crate) fn elements(&self) -> &[model::Element] {
         &self.parts.elements
     }
 
@@ -128,11 +132,11 @@ fn parse_manifest(
 fn lowered(
     manifest_json: &str,
     path: &Path,
-    package: Option<&named::Declarations>,
+    package: Option<&declarations::Declarations>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<Vec<ir::Element>, Error> {
+) -> Result<Vec<model::Element>, Error> {
     let manifest = parse_manifest(manifest_json, path)?;
-    Ok(ir::elements(&manifest, package, diagnostics))
+    Ok(model::elements(&manifest, package, diagnostics))
 }
 
 /// What changes for Rust users between the elements of two modules, in tag
@@ -169,7 +173,7 @@ pub(crate) fn generate_core(
     manifest_json: &str,
     source: &str,
     backend: &dyn backend::Erased,
-    package: Option<&named::Declarations>,
+    package: Option<&declarations::Declarations>,
     package_json: Option<&PackageJson>,
     tags: &Tags,
     rename: &Rename,
@@ -207,14 +211,16 @@ pub(crate) fn generate_core(
             let names: Vec<String> = element
                 .attributes
                 .iter()
-                .filter(|attribute| matches!(attribute.ty.kind, ir::Kind::Unknown(_)))
+                .filter(|attribute| {
+                    matches!(attribute.ty.kind, model::AttributeKind::Unknown(_))
+                })
                 .map(|attribute| attribute.name.clone())
                 .chain(
                     element
                         .properties
                         .iter()
                         .filter(|property| {
-                            matches!(property.kind, ir::Kind::Unknown(_))
+                            matches!(property.kind, model::AttributeKind::Unknown(_))
                         })
                         .map(|property| property.name.clone()),
                 )
@@ -235,6 +241,7 @@ pub(crate) fn generate_core(
         Some(PackageJson {
             path,
             value: Err(problem),
+            ..
         }) => {
             diagnostics.push(Diagnostic::InvalidPackageJson {
                 path: path.clone(),
@@ -245,15 +252,17 @@ pub(crate) fn generate_core(
     }
     diagnostics.extend(unresolved);
     diagnostics.extend(backend.diagnostics(&elements));
+    let imports = import_map(package_json, &elements, &dependencies);
     let (printed, structs) = emit::file(
         &elements,
         &dependencies.iter().collect::<Vec<_>>(),
         source,
         backend,
+        &imports,
     )?;
     let code = printed.code();
     let read_files = package
-        .map(named::Declarations::read_files)
+        .map(declarations::Declarations::read_files)
         .unwrap_or_default();
     Ok(Generated {
         code,
@@ -263,8 +272,32 @@ pub(crate) fn generate_core(
     })
 }
 
+/// The JSON import map of the library whose package.json is `package_json`:
+/// its dependencies, its name and the modules of `elements` and `dependencies`.
+fn import_map(
+    package_json: Option<&PackageJson>,
+    elements: &[model::Element],
+    dependencies: &[model::Element],
+) -> String {
+    package_json
+        .and_then(|found| {
+            let value = found.value.as_ref().ok()?;
+            Some(
+                found.imports.with_library(
+                    value,
+                    elements
+                        .iter()
+                        .chain(dependencies)
+                        .map(|element| element.module.as_str()),
+                ),
+            )
+        })
+        .unwrap_or_default()
+        .json()
+}
+
 /// The elements, the dependencies and the rename diagnostics of [`emitted`].
-type Emitted = (Vec<ir::Element>, Vec<ir::Element>, Vec<Diagnostic>);
+type Emitted = (Vec<model::Element>, Vec<model::Element>, Vec<Diagnostic>);
 
 /// What the module emits of the `all` elements: those `selection` keeps and,
 /// with `scripts` included, the dependencies reached from them, all renamed
@@ -273,7 +306,7 @@ type Emitted = (Vec<ir::Element>, Vec<ir::Element>, Vec<Diagnostic>);
 /// dependencies `all` lacks. A tag that `rules` make invalid is an error only
 /// when the module emits it.
 fn emitted(
-    all: Vec<ir::Element>,
+    all: Vec<model::Element>,
     selection: &elements::Selection,
     rules: &elements::Rules,
     scripts: Scripts,
@@ -321,12 +354,12 @@ type Unknown = (TagName, TagName);
 /// each other, and are not kept themselves, by tag, and the
 /// dependencies `all` lacks.
 fn dependency_elements<'a>(
-    kept: impl Iterator<Item = &'a ir::Element> + Clone,
-    all: &'a [ir::Element],
-) -> (Vec<&'a ir::Element>, Vec<Unknown>) {
+    kept: impl Iterator<Item = &'a model::Element> + Clone,
+    all: &'a [model::Element],
+) -> (Vec<&'a model::Element>, Vec<Unknown>) {
     let seen = kept.clone().map(|element| element.tag.clone()).collect();
     let (found, unknown) = reachable(edges(kept), seen, all);
-    let found: std::collections::BTreeMap<&str, &ir::Element> = found
+    let found: std::collections::BTreeMap<&str, &model::Element> = found
         .into_iter()
         .map(|element| (element.tag.as_str(), element))
         .collect();
@@ -335,7 +368,7 @@ fn dependency_elements<'a>(
 
 /// Each dependency of `elements` keyed by the tag that renders it.
 fn edges<'a>(
-    elements: impl Iterator<Item = &'a ir::Element>,
+    elements: impl Iterator<Item = &'a model::Element>,
 ) -> std::collections::BTreeMap<TagName, TagName> {
     elements
         .flat_map(|element| {
@@ -352,8 +385,8 @@ fn edges<'a>(
 fn reachable(
     pending: std::collections::BTreeMap<TagName, TagName>,
     seen: std::collections::BTreeSet<TagName>,
-    all: &[ir::Element],
-) -> (Vec<&ir::Element>, Vec<Unknown>) {
+    all: &[model::Element],
+) -> (Vec<&model::Element>, Vec<Unknown>) {
     let fresh: Vec<(TagName, TagName)> = pending
         .into_iter()
         .filter(|(dependency, _)| !seen.contains(dependency))
@@ -373,7 +406,8 @@ fn reachable(
                 .ok_or((tag, dependency))
         })
         .partition(Result::is_ok);
-    let found: Vec<&ir::Element> = found.into_iter().filter_map(Result::ok).collect();
+    let found: Vec<&model::Element> =
+        found.into_iter().filter_map(Result::ok).collect();
     let (more, more_unknown) = reachable(edges(found.iter().copied()), seen, all);
     (
         found.into_iter().chain(more).collect(),
@@ -387,7 +421,7 @@ fn reachable(
 
 /// What editors show for one element: VS Code custom data and the like.
 #[derive(Debug, serde::Serialize)]
-pub struct EditorElement {
+pub struct CustomDataElement {
     /// The custom element tag.
     pub tag: String,
     /// The description, else the summary.
@@ -395,9 +429,9 @@ pub struct EditorElement {
     /// Attributes, own and inherited.
     pub attributes: Vec<EditorAttribute>,
     /// CSS custom properties, own and inherited.
-    pub css_properties: Vec<EditorName>,
+    pub css_properties: Vec<CustomDataName>,
     /// CSS shadow parts, own and inherited.
-    pub parts: Vec<EditorName>,
+    pub parts: Vec<CustomDataName>,
 }
 
 /// An attribute and the literal values its type allows.
@@ -413,40 +447,40 @@ pub struct EditorAttribute {
 
 /// A name and the first line of its description, empty when absent.
 #[derive(Debug, serde::Serialize)]
-pub struct EditorName {
+pub struct CustomDataName {
     /// The name.
     pub name: String,
     /// The first line of its description.
     pub description: String,
 }
 
-/// The editor metadata of a [`Generated`] module, one [`EditorElement`]
+/// The editor metadata of a [`Generated`] module, one [`CustomDataElement`]
 /// each, under the tags the module emits.
 ///
 /// ```no_run
 /// # fn main() -> Result<(), sofi_core::Errors> {
-/// use sofi_core::{EditorData, html::Elements};
+/// use sofi_core::{CustomDataData, html::Elements};
 ///
 /// let generated = Elements::new("custom-elements.json").generate()?;
-/// let EditorData(elements) = EditorData::from(&generated);
+/// let CustomDataData(elements) = CustomDataData::from(&generated);
 /// # let _ = elements;
 /// # Ok(())
 /// # }
 /// ```
 #[derive(Debug, serde::Serialize)]
-pub struct EditorData(pub Vec<EditorElement>);
+pub struct CustomDataData(pub Vec<CustomDataElement>);
 
-impl From<&Generated> for EditorData {
+impl From<&Generated> for CustomDataData {
     fn from(generated: &Generated) -> Self {
         Self(editor_elements(generated.elements()))
     }
 }
 
 /// The editor metadata of `elements`.
-fn editor_elements(elements: &[ir::Element]) -> Vec<EditorElement> {
-    let names = |list: &[ir::Named]| {
+fn editor_elements(elements: &[model::Element]) -> Vec<CustomDataElement> {
+    let names = |list: &[model::Named]| {
         list.iter()
-            .map(|item| EditorName {
+            .map(|item| CustomDataName {
                 name: item.name.clone(),
                 description: item.description.clone(),
             })
@@ -454,7 +488,7 @@ fn editor_elements(elements: &[ir::Element]) -> Vec<EditorElement> {
     };
     elements
         .iter()
-        .map(|element| EditorElement {
+        .map(|element| CustomDataElement {
             description: element.description.clone().or(element.summary.clone()),
             attributes: element
                 .attributes
@@ -463,28 +497,27 @@ fn editor_elements(elements: &[ir::Element]) -> Vec<EditorElement> {
                     name: attribute.name.clone(),
                     description: attribute.description.clone(),
                     values: match &attribute.ty.kind {
-                        ir::Kind::Union(members) | ir::Kind::Named { members, .. } => {
-                            members
-                                .iter()
-                                .filter_map(|member| match member {
-                                    ir::Member::StringLiteral { value, .. } => {
-                                        Some(value.clone())
-                                    }
-                                    ir::Member::NumberLiteral { text, .. } => {
-                                        Some(text.clone())
-                                    }
-                                    ir::Member::String
-                                    | ir::Member::Number
-                                    | ir::Member::Boolean => None,
-                                })
-                                .collect()
-                        }
-                        ir::Kind::String
-                        | ir::Kind::Number
-                        | ir::Kind::Boolean
-                        | ir::Kind::Json(_)
-                        | ir::Kind::Host(_)
-                        | ir::Kind::Unknown(_) => Vec::new(),
+                        model::AttributeKind::Union(members)
+                        | model::AttributeKind::Alias { members, .. } => members
+                            .iter()
+                            .filter_map(|member| match member {
+                                model::UnionMember::StringLiteral { value, .. } => {
+                                    Some(value.clone())
+                                }
+                                model::UnionMember::NumberLiteral { text, .. } => {
+                                    Some(text.clone())
+                                }
+                                model::UnionMember::String
+                                | model::UnionMember::Number
+                                | model::UnionMember::Boolean => None,
+                            })
+                            .collect(),
+                        model::AttributeKind::String
+                        | model::AttributeKind::Number
+                        | model::AttributeKind::Boolean
+                        | model::AttributeKind::Json(_)
+                        | model::AttributeKind::JsOnly(_)
+                        | model::AttributeKind::Unknown(_) => Vec::new(),
                     },
                 })
                 .collect(),
@@ -492,7 +525,7 @@ fn editor_elements(elements: &[ir::Element]) -> Vec<EditorElement> {
                 .style
                 .css_properties
                 .iter()
-                .map(|item| EditorName {
+                .map(|item| CustomDataName {
                     name: item.name.clone(),
                     description: item.description.clone(),
                 })

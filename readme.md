@@ -5,7 +5,7 @@ sofi turns a Custom Elements Manifest (`custom-elements.json`) into Rust: a stru
 ## Install
 
 ```sh
-cargo install sofi-cli
+cargo install sofi
 ```
 
 The binary is called `sofi`. The library is `sofi-core` (`sofi_core::{Elements, Plan}`) for build scripts and tools.
@@ -37,12 +37,12 @@ fn save_button() -> String {
 }
 
 fn page_scripts() -> String {
-    script_tags(&[Tag::SlDialog], "/assets")
+    script_tags(&[Tag::SlDialog])
     // a script per module: dialog, icon-button, icon
 }
 ```
 
-The generated `Tag` enum has a variant per element and per tag the elements render internally, and `script_tags(&[Tag::SlDialog], "/assets")` writes one `<script type="module">` per module those tags need, dependencies included (`module_imports` returns the module paths). `Tag::name` gives the tag as the page writes it. With `--types`, the manifest's `package.json` turns module paths into import specifiers such as `@shoelace-style/shoelace/dist/components/dialog/dialog.js`.
+The generated `Tag` enum has a variant per element and per tag the elements render internally, and `script_tags(&[Tag::SlDialog])` writes one `<script type="module">import "…";</script>` per module those tags need (resolved by the page's import map: `importmap()` writes it, `sofi assets` vendors the files), dependencies included (`module_imports` returns the module paths). `Tag::name` gives the tag as the page writes it. With `--types`, the manifest's `package.json` turns module paths into import specifiers such as `@shoelace-style/shoelace/dist/components/dialog/dialog.js`.
 
 ### maud
 

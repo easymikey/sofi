@@ -8,6 +8,7 @@ import { UiElement } from './ui-base.js';
  * @csspart item - One item.
  */
 export declare class UiList extends UiElement {
+    static styles: import("lit").CSSResult;
     /** The items to show. */
     items: string[];
     /** How the list lays itself out. */

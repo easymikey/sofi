@@ -23976,6 +23976,14 @@ impl SlTreeItemEvent {
     clippy::allow_attributes,
     reason = "a crate may use only some of the elements"
 )]
+/// The import map that loads the library's modules and the packages
+/// they import, as JSON; `sofi assets` vendors the files it names.
+pub const IMPORT_MAP: &str = "{\"imports\":{}}";
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 /// Leptos components wrapping the elements, for client-side rendering.
 pub mod components {
     #[allow(

@@ -71,20 +71,20 @@ use sofi_core::{
     Interop,
     Scripts,
     Setters,
-    port::{
+    backend::{
         Access,
+        AttributeKind,
+        BackendOutput,
         Bodies,
         Children,
         Element,
         ElementCode,
-        Emitted,
         Helper,
         ModuleCode,
         Names,
         PropertyStorage,
         Slot,
-        TypeKind as Kind,
-        UnionMember as Member,
+        UnionMember,
         Unsupported,
         doc_attributes as docs,
         field_base,
@@ -139,22 +139,22 @@ impl Backend for Leptos {
             .collect()
     }
 
-    fn element_items(&self, _element: &ElementCode<'_>) -> Emitted {
-        Emitted::default()
+    fn element_items(&self, _element: &ElementCode<'_>) -> BackendOutput {
+        BackendOutput::default()
     }
 
-    fn module_items(&self, module: &ModuleCode<'_>) -> Emitted {
+    fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
         components(module)
     }
 }
 
 /// `pub mod components` with a component per element.
-fn components(module: &ModuleCode<'_>) -> Emitted {
+fn components(module: &ModuleCode<'_>) -> BackendOutput {
     let items = module
         .elements
         .iter()
         .map(component)
-        .fold(Emitted::default(), Emitted::merge);
+        .fold(BackendOutput::default(), BackendOutput::merge);
     let components = &items.tokens;
     let tokens = quote! {
         /// Leptos components wrapping the elements, for client-side rendering.
@@ -165,7 +165,7 @@ fn components(module: &ModuleCode<'_>) -> Emitted {
             #components
         }
     };
-    Emitted { tokens, ..items }
+    BackendOutput { tokens, ..items }
 }
 
 /// Names of `element` that [`component`] skips because [`markup_name`]
@@ -198,7 +198,7 @@ fn markup_name(name: &str, extra: char) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == extra)
 }
 
-fn component(code: &ElementCode<'_>) -> Emitted {
+fn component(code: &ElementCode<'_>) -> BackendOutput {
     let (element, name) = (code.element, code.struct_name);
     let mut taken = Names::default();
     let has_children = code.children == Children::Default;
@@ -279,7 +279,7 @@ fn component(code: &ElementCode<'_>) -> Emitted {
             view! { #body }
         }
     };
-    Emitted {
+    BackendOutput {
         tokens,
         helpers,
         bodies: Bodies::default().with(
@@ -287,7 +287,7 @@ fn component(code: &ElementCode<'_>) -> Emitted {
             "view",
             leptos_markup(element.tag.as_ref(), &markup, &slots),
         ),
-        ..Emitted::default()
+        ..BackendOutput::default()
     }
 }
 
@@ -359,15 +359,15 @@ fn events(
 
 /// The expression turning `value: T` into `Option<String>`, `None` for an
 /// absent boolean attribute, and the helpers it calls.
-fn attribute_value(kind: &Kind) -> (TokenStream, BTreeSet<Helper>) {
+fn attribute_value(kind: &AttributeKind) -> (TokenStream, BTreeSet<Helper>) {
     match kind {
-        Kind::Boolean => (quote! { value.then(String::new) }, BTreeSet::new()),
-        Kind::String | Kind::Host(_) | Kind::Unknown(_) => {
-            (quote! { Some(value) }, BTreeSet::new())
-        }
-        Kind::Number => (quote! { Some(js_number(value)) }, BTreeSet::new()),
-        Kind::Json(shape) => {
-            let Emitted {
+        AttributeKind::Boolean => (quote! { value.then(String::new) }, BTreeSet::new()),
+        AttributeKind::String
+        | AttributeKind::JsOnly(_)
+        | AttributeKind::Unknown(_) => (quote! { Some(value) }, BTreeSet::new()),
+        AttributeKind::Number => (quote! { Some(js_number(value)) }, BTreeSet::new()),
+        AttributeKind::Json(shape) => {
+            let BackendOutput {
                 tokens: write,
                 helpers,
                 ..
@@ -377,14 +377,17 @@ fn attribute_value(kind: &Kind) -> (TokenStream, BTreeSet<Helper>) {
                 helpers,
             )
         }
-        Kind::Union(members) | Kind::Named { members, .. }
+        AttributeKind::Union(members) | AttributeKind::Alias { members, .. }
             if members.iter().any(|member| {
-                matches!(member, Member::String | Member::Number | Member::Boolean)
+                matches!(
+                    member,
+                    UnionMember::String | UnionMember::Number | UnionMember::Boolean
+                )
             }) =>
         {
             (quote! { Some(value.to_string()) }, BTreeSet::new())
         }
-        Kind::Union(_) | Kind::Named { .. } => {
+        AttributeKind::Union(_) | AttributeKind::Alias { .. } => {
             (quote! { Some(value.as_str().to_owned()) }, BTreeSet::new())
         }
     }

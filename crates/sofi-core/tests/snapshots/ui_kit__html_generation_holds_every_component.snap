@@ -1664,9 +1664,16 @@ impl UiListEvent {
     clippy::allow_attributes,
     reason = "a crate may use only some of the elements"
 )]
+/// The import map that loads the library's modules and the packages
+/// they import, as JSON; `sofi assets` vendors the files it names.
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl UiBadge {
     /// The import specifier of the module that defines the tag.
-    pub const MODULE: &str = "src/ui-badge.ts";
+    pub const MODULE: &str = "@sofi-fixtures/ui-kit/ui-badge.js";
     /// Tags the element renders internally, best effort: the
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
@@ -1678,7 +1685,7 @@ impl UiBadge {
 )]
 impl UiButton {
     /// The import specifier of the module that defines the tag.
-    pub const MODULE: &str = "src/ui-button.ts";
+    pub const MODULE: &str = "@sofi-fixtures/ui-kit/ui-button.js";
     /// Tags the element renders internally, best effort: the
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
@@ -1690,7 +1697,7 @@ impl UiButton {
 )]
 impl UiCard {
     /// The import specifier of the module that defines the tag.
-    pub const MODULE: &str = "src/ui-card.ts";
+    pub const MODULE: &str = "@sofi-fixtures/ui-kit/ui-card.js";
     /// Tags the element renders internally, best effort: the
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
@@ -1702,7 +1709,7 @@ impl UiCard {
 )]
 impl UiList {
     /// The import specifier of the module that defines the tag.
-    pub const MODULE: &str = "src/ui-list.ts";
+    pub const MODULE: &str = "@sofi-fixtures/ui-kit/ui-list.js";
     /// Tags the element renders internally, best effort: the
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
@@ -1748,10 +1755,10 @@ impl Tag {
     /// The tag, its module and its dependencies.
     const fn row(self) -> (&'static str, &'static str, &'static [Self]) {
         match self {
-            Self::UiBadge => ("ui-badge", "src/ui-badge.ts", &[]),
-            Self::UiButton => ("ui-button", "src/ui-button.ts", &[]),
-            Self::UiCard => ("ui-card", "src/ui-card.ts", &[]),
-            Self::UiList => ("ui-list", "src/ui-list.ts", &[]),
+            Self::UiBadge => ("ui-badge", "@sofi-fixtures/ui-kit/ui-badge.js", &[]),
+            Self::UiButton => ("ui-button", "@sofi-fixtures/ui-kit/ui-button.js", &[]),
+            Self::UiCard => ("ui-card", "@sofi-fixtures/ui-kit/ui-card.js", &[]),
+            Self::UiList => ("ui-list", "@sofi-fixtures/ui-kit/ui-list.js", &[]),
         }
     }
 }
@@ -1794,27 +1801,41 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
     clippy::allow_attributes,
     reason = "a crate may use only some of the elements"
 )]
-/// One `<script type="module" src="{base}/{module}">` per module of
-/// [`module_imports`], attribute-escaped.
+/// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before
+/// any module script.
 #[must_use]
-pub fn script_tags(tags: &[Tag], base: &str) -> String {
+pub fn importmap() -> String {
+    ["<script type=\"importmap\">", IMPORT_MAP, "</script>"].concat()
+}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
+/// One `<script type="module">import "{module}";</script>` per module
+/// of [`module_imports`]; the page's [`importmap`] resolves the
+/// specifier to the built file.
+#[must_use]
+pub fn script_tags(tags: &[Tag]) -> String {
     module_imports(tags)
         .into_iter()
         .flat_map(|module| {
-            let src: String = base
+            let quoted: String = module
                 .chars()
-                .chain(core::iter::once('/'))
-                .chain(module.chars())
                 .map(|c| match c {
-                    '&' => "&amp;".to_owned(),
-                    '"' => "&quot;".to_owned(),
-                    '<' => "&lt;".to_owned(),
-                    '>' => "&gt;".to_owned(),
-                    '\'' => "&#39;".to_owned(),
+                    '"' | '\\' => format!("\\{c}"),
+                    '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => {
+                        format!("\\u{:04x}", u32::from(c))
+                    }
+                    c if c.is_control() => format!("\\u{:04x}", u32::from(c)),
                     c => c.to_string(),
                 })
                 .collect();
-            ["<script type=\"module\" src=\"".to_owned(), src, "\"></script>".to_owned()]
+            [
+                "<script type=\"module\">import \"".to_owned(),
+                quoted,
+                "\";</script>".to_owned(),
+            ]
         })
         .collect()
 }

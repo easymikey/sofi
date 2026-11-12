@@ -71,7 +71,7 @@ impl BackendChoice {
     Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum, serde::Deserialize,
 )]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum LayoutArg {
+pub(crate) enum Layout {
     /// A file per manifest.
     #[default]
     File,
@@ -82,7 +82,7 @@ pub(crate) enum LayoutArg {
     Features,
 }
 
-impl LayoutArg {
+impl Layout {
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::File => "file",
@@ -109,7 +109,7 @@ pub(crate) struct Entry {
     pub backend: BackendChoice,
     /// How the module is laid out.
     #[serde(default)]
-    pub layout: LayoutArg,
+    pub layout: Layout,
     /// Globs of the tags to keep.
     #[serde(default)]
     pub only: Vec<String>,
@@ -223,21 +223,17 @@ pub(crate) enum Target {
 impl Target {
     /// The target of `output` with `layout` for `count` manifests, or every
     /// problem with the combination.
-    fn new(
-        output: &Path,
-        layout: LayoutArg,
-        count: usize,
-    ) -> Result<Self, Vec<Problem>> {
+    fn new(output: &Path, layout: Layout, count: usize) -> Result<Self, Vec<Problem>> {
         let is_file = output.extension().is_some_and(|ext| ext == "rs");
         let name = output.file_name().map(PathBuf::from);
         let root = output.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-        let wants_dir = !is_file && layout != LayoutArg::File;
+        let wants_dir = !is_file && layout != Layout::File;
         let problems: Vec<Problem> = [
             (is_file && count > 1).then(|| Problem::FileForMany {
                 output: output.to_path_buf(),
                 count,
             }),
-            (is_file && layout != LayoutArg::File).then(|| Problem::LayoutForFile {
+            (is_file && layout != Layout::File).then(|| Problem::LayoutForFile {
                 layout: layout.name(),
                 output: output.to_path_buf(),
             }),
@@ -255,15 +251,15 @@ impl Target {
         .collect();
         let target = match (is_file, layout, name) {
             (true, _, Some(name)) => Some(Self::File { root, name }),
-            (false, LayoutArg::File, _) => Some(Self::Each {
+            (false, Layout::File, _) => Some(Self::Each {
                 root: output.to_path_buf(),
             }),
-            (false, LayoutArg::Modules, Some(dir)) => Some(Self::Dir {
+            (false, Layout::Modules, Some(dir)) => Some(Self::Dir {
                 root,
                 dir,
                 split: Split::Modules,
             }),
-            (false, LayoutArg::Features, Some(dir)) => Some(Self::Dir {
+            (false, Layout::Features, Some(dir)) => Some(Self::Dir {
                 root,
                 dir,
                 split: Split::Features,
@@ -319,6 +315,7 @@ pub(crate) struct Job {
     except: Vec<String>,
     rename: Vec<RenameRule>,
     types: Option<PathBuf>,
+    cache: Option<PathBuf>,
     target: Target,
 }
 
@@ -348,6 +345,7 @@ impl TryFrom<Entry> for Job {
                 except: entry.except,
                 rename: entry.rename,
                 types: entry.types,
+                cache: None,
                 target,
             })
             .ok_or(problems)
@@ -358,6 +356,11 @@ impl Job {
     /// The manifests to generate.
     pub(crate) fn manifests(&self) -> &[PathBuf] {
         &self.manifests
+    }
+
+    /// This job reading dependency types from `cache` instead of the default.
+    pub(crate) fn cache(self, cache: Option<PathBuf>) -> Self {
+        Self { cache, ..self }
     }
 
     /// Where the modules go.
@@ -402,6 +405,7 @@ impl Job {
             elements.only(&self.only).except(&self.except),
             Elements::types,
         );
+        let elements = self.cache.iter().fold(elements, Elements::cache);
         self.rename.iter().fold(elements, |elements, rule| {
             elements.rename(&rule.from, &rule.to)
         })
@@ -440,44 +444,46 @@ pub(crate) fn parse_config(
             message: error.message().to_owned(),
         }]
     })?;
-    let (jobs, failed): (Vec<_>, Vec<_>) =
-        file.entries
-            .into_iter()
-            .enumerate()
-            .map(|(index, entry)| {
-                let misfit = (print_features && entry.layout != LayoutArg::Features)
-                    .then(|| Problem::PrintFeatures {
+    let (jobs, failed): (Vec<_>, Vec<_>) = file
+        .entries
+        .into_iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let misfit =
+                (print_features && entry.layout != Layout::Features).then(|| {
+                    Problem::PrintFeatures {
                         layout: entry.layout.name(),
-                    });
-                let job = Job::try_from(Entry {
-                    manifests: entry
-                        .manifests
-                        .iter()
-                        .map(|manifest| dir.join(manifest))
-                        .collect(),
-                    output: dir.join(&entry.output),
-                    types: entry.types.map(|types| dir.join(types)),
-                    ..entry
+                    }
                 });
-                match (job, misfit) {
-                    (Ok(job), None) => Ok(job),
-                    (job, misfit) => Err(misfit
-                        .into_iter()
-                        .chain(job.err().into_iter().flatten())
-                        .collect::<Vec<_>>()),
-                }
-                .map_err(|problems| {
-                    problems
-                        .into_iter()
-                        .map(|problem| Problem::Entry {
-                            path: path.to_path_buf(),
-                            index: index + 1,
-                            problem: Box::new(problem),
-                        })
-                        .collect::<Vec<_>>()
-                })
+            let job = Job::try_from(Entry {
+                manifests: entry
+                    .manifests
+                    .iter()
+                    .map(|manifest| dir.join(manifest))
+                    .collect(),
+                output: dir.join(&entry.output),
+                types: entry.types.map(|types| dir.join(types)),
+                ..entry
+            });
+            match (job, misfit) {
+                (Ok(job), None) => Ok(job),
+                (job, misfit) => Err(misfit
+                    .into_iter()
+                    .chain(job.err().into_iter().flatten())
+                    .collect::<Vec<_>>()),
+            }
+            .map_err(|problems| {
+                problems
+                    .into_iter()
+                    .map(|problem| Problem::Entry {
+                        path: path.to_path_buf(),
+                        index: index + 1,
+                        problem: Box::new(problem),
+                    })
+                    .collect::<Vec<_>>()
             })
-            .partition(Result::is_ok);
+        })
+        .partition(Result::is_ok);
     let problems: Vec<Problem> = failed
         .into_iter()
         .filter_map(Result::err)
@@ -501,14 +507,14 @@ mod tests {
     use clap::ValueEnum as _;
     use sofi_core::Effect;
 
-    use super::{BackendChoice, Entry, Job, LayoutArg, Problem, Target, parse_config};
+    use super::{BackendChoice, Entry, Job, Layout, Problem, Target, parse_config};
 
     const BUTTON: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../sofi-core/tests/fixtures/button.json"
     );
 
-    fn entry(manifests: &[&str], output: &str, layout: LayoutArg) -> Entry {
+    fn entry(manifests: &[&str], output: &str, layout: Layout) -> Entry {
         Entry {
             manifests: manifests.iter().map(Into::into).collect(),
             output: output.into(),
@@ -542,7 +548,7 @@ mod tests {
             .map(|backend| {
                 let job = Job::try_from(Entry {
                     backend: *backend,
-                    ..entry(&[BUTTON], "out/button.rs", LayoutArg::File)
+                    ..entry(&[BUTTON], "out/button.rs", Layout::File)
                 })
                 .unwrap();
                 match job.plan(|_| "button".to_owned()).check(job.target().root()) {
@@ -570,20 +576,20 @@ mod tests {
             Job::try_from(entry(&[BUTTON], output, layout)).map(|job| job.target)
         };
         assert_eq!(
-            target("src/a.rs", LayoutArg::File).unwrap(),
+            target("src/a.rs", Layout::File).unwrap(),
             Target::File {
                 root: "src".into(),
                 name: "a.rs".into()
             }
         );
         assert_eq!(
-            target("src/gen", LayoutArg::File).unwrap(),
+            target("src/gen", Layout::File).unwrap(),
             Target::Each {
                 root: "src/gen".into()
             }
         );
         assert!(matches!(
-            target("src/gen", LayoutArg::Features).unwrap(),
+            target("src/gen", Layout::Features).unwrap(),
             Target::Dir { root, dir, .. } if root == Path::new("src") && dir == Path::new("gen")
         ));
     }
@@ -591,12 +597,12 @@ mod tests {
     #[test]
     fn every_problem_of_an_entry_arrives_together() {
         let problems = Job::try_from(Entry {
-            ..entry(&[BUTTON, BUTTON], "x.rs", LayoutArg::Modules)
+            ..entry(&[BUTTON, BUTTON], "x.rs", Layout::Modules)
         })
         .unwrap_err();
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert_eq!(
-            Job::try_from(entry(&[], "x", LayoutArg::File)).unwrap_err(),
+            Job::try_from(entry(&[], "x", Layout::File)).unwrap_err(),
             [Problem::NoManifests]
         );
     }

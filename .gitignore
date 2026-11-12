@@ -26,3 +26,4 @@ __pycache__/
 *.pending-snap
 /dist/
 *.snap.new
+examples/browser-demo/static/vendor

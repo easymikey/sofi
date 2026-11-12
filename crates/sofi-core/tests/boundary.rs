@@ -13,6 +13,7 @@ fn diagnostics(dir: &str) -> Result<Vec<Diagnostic>, Box<dyn std::error::Error>>
     Ok(Elements::new(format!(
         "tests/fixtures/boundary/{dir}/custom-elements.json"
     ))
+    .cache("tests/fixtures/cache")
     .generate()?
     .diagnostics()
     .cloned()
@@ -35,10 +36,40 @@ fn types_outside_the_package_are_not_read(#[case] dir: &str) -> Test {
     Ok(())
 }
 
-/// `mode` is typed `Mode` from `node_modules/dep` inside the package.
+/// `mode` is typed `Mode` from `dep`, which the package's lock puts in the
+/// cache.
 #[test]
-fn types_from_the_package_node_modules_are_read() -> Test {
+fn types_from_a_cached_dependency_are_read() -> Test {
     assert_eq!(diagnostics("inside-ok")?, []);
+    Ok(())
+}
+
+/// The lock names `dep`, but the cache lacks it: a diagnostic, not a silent
+/// `Unknown`.
+#[test]
+fn a_locked_dependency_missing_from_the_cache_is_reported() -> Test {
+    // given a library whose lock names a package the cache does not hold
+    let empty = tempfile::tempdir()?;
+    // when it is generated
+    let found: Vec<Diagnostic> =
+        Elements::new("tests/fixtures/boundary/inside-ok/custom-elements.json")
+            .cache(empty.path())
+            .generate()?
+            .diagnostics()
+            .cloned()
+            .collect();
+    // then the diagnostic names the package and the fix
+    assert!(found.contains(&Diagnostic::MissingDependency {
+        name: "dep".to_owned(),
+        version: "1.0.0".to_owned(),
+    }));
+    assert_eq!(
+        found
+            .iter()
+            .map(ToString::to_string)
+            .find(|text| text.contains("dep@")),
+        Some("dependency dep@1.0.0 is not in the cache; run sofi fetch".to_owned())
+    );
     Ok(())
 }
 

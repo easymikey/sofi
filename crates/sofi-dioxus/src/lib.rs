@@ -71,20 +71,20 @@ use sofi_core::{
     Interop,
     Scripts,
     Setters,
-    port::{
+    backend::{
         Access,
         Attribute,
+        AttributeKind,
+        BackendOutput,
         Bodies,
         Children,
         Element,
         ElementCode,
-        Emitted,
         Helper,
         ModuleCode,
         Names,
         Slot,
-        TypeKind as Kind,
-        UnionMember as Member,
+        UnionMember,
         Unsupported,
         dioxus_markup,
         doc_attributes as docs,
@@ -139,11 +139,11 @@ impl Backend for Dioxus {
         invalid_markup_tag(element).into_iter().collect()
     }
 
-    fn element_items(&self, _element: &ElementCode<'_>) -> Emitted {
-        Emitted::default()
+    fn element_items(&self, _element: &ElementCode<'_>) -> BackendOutput {
+        BackendOutput::default()
     }
 
-    fn module_items(&self, module: &ModuleCode<'_>) -> Emitted {
+    fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
         let events = module
             .elements
             .iter()
@@ -158,9 +158,9 @@ impl Backend for Dioxus {
             .elements
             .iter()
             .map(component)
-            .fold(Emitted::default(), Emitted::merge);
+            .fold(BackendOutput::default(), BackendOutput::merge);
         let tokens = components_module(&items.tokens, events, properties);
-        Emitted { tokens, ..items }
+        BackendOutput { tokens, ..items }
     }
 }
 
@@ -276,7 +276,7 @@ fn listeners() -> TokenStream {
 /// `#[component] fn #name` rendering the element: one optional prop per
 /// attribute (as the element struct has them), one per named slot and
 /// `children`.
-fn component(code: &ElementCode<'_>) -> Emitted {
+fn component(code: &ElementCode<'_>) -> BackendOutput {
     let (element, name) = (code.element, code.struct_name);
     let children = code.children == Children::Default;
     // Props are named in a copy of the struct's names, so they never rename a
@@ -361,7 +361,7 @@ fn component(code: &ElementCode<'_>) -> Emitted {
             rsx! { #body }
         }
     };
-    Emitted {
+    BackendOutput {
         tokens,
         helpers,
         bodies: Bodies::default().with(
@@ -369,7 +369,7 @@ fn component(code: &ElementCode<'_>) -> Emitted {
             "rsx",
             dioxus_markup(element.tag.as_ref(), &attributes, &children_render),
         ),
-        ..Emitted::default()
+        ..BackendOutput::default()
     }
 }
 
@@ -471,16 +471,16 @@ fn attributes(
 /// `None` leaves the attribute out.
 fn value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<Helper>) {
     match &attribute.ty.kind {
-        Kind::Boolean => (
+        AttributeKind::Boolean => (
             quote! { #field.filter(|on| *on).map(|_| "") },
             BTreeSet::new(),
         ),
-        Kind::String | Kind::Host(_) | Kind::Unknown(_) => {
-            (quote! { #field }, BTreeSet::new())
-        }
-        Kind::Number => (quote! { #field.map(js_number) }, BTreeSet::new()),
-        Kind::Json(shape) => {
-            let Emitted {
+        AttributeKind::String
+        | AttributeKind::JsOnly(_)
+        | AttributeKind::Unknown(_) => (quote! { #field }, BTreeSet::new()),
+        AttributeKind::Number => (quote! { #field.map(js_number) }, BTreeSet::new()),
+        AttributeKind::Json(shape) => {
+            let BackendOutput {
                 tokens: write,
                 helpers,
                 ..
@@ -496,9 +496,12 @@ fn value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<Helper>
                 helpers,
             )
         }
-        Kind::Union(members) | Kind::Named { members, .. }
+        AttributeKind::Union(members) | AttributeKind::Alias { members, .. }
             if members.iter().any(|member| {
-                matches!(member, Member::String | Member::Number | Member::Boolean)
+                matches!(
+                    member,
+                    UnionMember::String | UnionMember::Number | UnionMember::Boolean
+                )
             }) =>
         {
             (
@@ -506,7 +509,7 @@ fn value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<Helper>
                 BTreeSet::new(),
             )
         }
-        Kind::Union(_) | Kind::Named { .. } => (
+        AttributeKind::Union(_) | AttributeKind::Alias { .. } => (
             quote! { #field.as_ref().map(|value| value.as_str().to_owned()) },
             BTreeSet::new(),
         ),

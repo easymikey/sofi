@@ -9,7 +9,7 @@ use sofi_core::{
     Diagnostic,
     Elements,
     Scripts,
-    port::{self, Element, Unsupported},
+    backend::{self, Element, Unsupported},
 };
 
 /// A port that reports only invalid tags.
@@ -21,7 +21,7 @@ impl Backend for OneFile {
     const SCRIPTS: Scripts = Scripts::Omitted;
 
     fn unsupported(&self, element: &Element) -> Vec<Unsupported> {
-        port::invalid_markup_tag(element).into_iter().collect()
+        backend::invalid_markup_tag(element).into_iter().collect()
     }
 }
 

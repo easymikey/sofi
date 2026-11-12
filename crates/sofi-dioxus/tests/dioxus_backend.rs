@@ -5,7 +5,7 @@
 mod common;
 
 use rstest::rstest;
-use sofi_core::{Backend, Diagnostic, Effect, port::Unsupported};
+use sofi_core::{Backend, Diagnostic, Effect, backend::Unsupported};
 use sofi_dioxus::{Dioxus, Elements, Plan};
 
 /// Fixture name, checked-in backend file.

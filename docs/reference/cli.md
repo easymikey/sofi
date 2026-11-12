@@ -1,6 +1,6 @@
 # CLI
 
-The `sofi` binary has four subcommands. The `[[gen]]` keys of `sofi.toml` are in [sofi-toml.md](sofi-toml.md).
+The `sofi` binary has five subcommands. The `[[gen]]` keys of `sofi.toml` are in [sofi-toml.md](sofi-toml.md).
 
 ```text
 Command line for sofi: Rust types from a Custom Elements Manifest
@@ -12,6 +12,7 @@ Commands:
   init  Write a `sofi.toml` with an entry per package in `node_modules` that has a custom-elements.json
   diff  Compare the elements of two custom-elements.json files as the generated Rust sees them; exit 1 when a change is breaking
   lint  Check custom elements in HTML files and maud `html!` blocks of `.rs` files against a manifest; exit 1 when anything is found
+  fetch  Download the packages the library's package-lock.json names into the cache `sofi gen` reads dependency types from; the only command that uses the network
   help  Print this message or the help of the given subcommand(s)
 
 Options:
@@ -210,6 +211,30 @@ Example:
 
 Exit status: 0 no finding, 1 finding, 2 error.
 ```
+
+## sofi fetch
+
+A library's dependencies are not in a `node_modules`: `sofi gen` reads their types from a cache, at the versions the library's `package-lock.json` names. `sofi fetch` fills that cache from the lock's `resolved` URLs, checks each tarball against its `integrity` hash, and skips packages that are already there and the lock's dev-only ones. It is the only command that uses the network; `sofi gen` and `build.rs` read the cache offline. A library without a lock is an error: run `npm install` in it once.
+
+```text
+Download the packages the library's package-lock.json names into the cache `sofi gen` reads dependency types from; the only command that uses the network
+
+Usage: sofi fetch [OPTIONS]
+
+Options:
+      --manifest <MANIFEST>  The library's custom-elements.json; its package-lock.json is the nearest one above it. Default: the manifests of the config file
+      --config <PATH>        The config file read when there is no `--manifest` [default: sofi.toml]
+  -h, --help                 Print help
+
+Examples:
+  sofi fetch --manifest ui/custom-elements.json
+  sofi fetch        # every manifest of sofi.toml
+
+The cache is $XDG_CACHE_HOME/sofi, else ~/.cache/sofi.
+Exit status: 0 done, 2 error.
+```
+
+A package is at `<cache>/npm/<name>@<version>/`.
 
 ## JSON lines
 

@@ -1,0 +1,44 @@
+{
+  "name": "lit",
+  "dist-tags": {
+    "latest": "3.3.1"
+  },
+  "versions": {
+    "2.8.0": {
+      "name": "lit",
+      "version": "2.8.0",
+      "dependencies": {},
+      "dist": {
+        "tarball": "{registry}/tarballs/lit/lit-2.8.0.tgz",
+        "integrity": "sha512-qqEWPLhUulPdHmS+/CYqkXJPygBNjpf/j0+Ou8zNmJ1MVlWj2lZhFnZSth4WWsTGPKfpHz8MIhgDdQozJYZFXw=="
+      }
+    },
+    "3.0.0": {
+      "name": "lit",
+      "version": "3.0.0",
+      "dependencies": {},
+      "dist": {
+        "tarball": "{registry}/tarballs/lit/lit-3.0.0.tgz",
+        "integrity": "sha512-EDmxD7VYz1Pr0SWIDzAOpytO0JC5jDXaHfu0TlrFw58wbPt5Ox7ceQF/BZfi2FHRU6V4rggNVf3YG+kKxdcaaA=="
+      }
+    },
+    "3.1.0": {
+      "name": "lit",
+      "version": "3.1.0",
+      "dependencies": {},
+      "dist": {
+        "tarball": "{registry}/tarballs/lit/lit-3.1.0.tgz",
+        "integrity": "sha512-iVgxK5siCYLeTo8P1CXH8YobjeFun/Qs5GUQooAfO2qL6VYHjfVNdsqY/soBM4NM6x5Tnlshvlh3iVx5QKaAeA=="
+      }
+    },
+    "3.3.1": {
+      "name": "lit",
+      "version": "3.3.1",
+      "dependencies": {},
+      "dist": {
+        "tarball": "{registry}/tarballs/lit/lit-3.3.1.tgz",
+        "integrity": "sha512-8TDMWCi20rYCA1oq7wjmMD3BmzBKEHjx2oZ1d3ubYuR1BDm7RIMEwZgVYu0haBnLGFdr7dLG0HdsOKy2hiIrWw=="
+      }
+    }
+  }
+}

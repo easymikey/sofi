@@ -1,7 +1,7 @@
 #![expect(clippy::disallowed_methods, reason = "the test inspects files on disk")]
 #![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 //! The `fixtures/ui-kit` library, generated from its own directory only: no
-//! package.json or `node_modules` above it.
+//! `node_modules` above it; its package.json sits above the manifest.
 
 use std::path::{Path, PathBuf};
 
@@ -21,10 +21,15 @@ fn manifest() -> std::io::Result<PathBuf> {
 
 /// The generated module with the machine-specific manifest path masked.
 fn generated_text(manifest: &Path) -> Result<String, Box<dyn std::error::Error>> {
+    // The import map depends on which packages the machine's cache holds.
     Ok(Elements::new(manifest)
         .generate()?
         .to_string()
-        .replace(&manifest.display().to_string(), "<manifest>"))
+        .replace(&manifest.display().to_string(), "<manifest>")
+        .lines()
+        .filter(|line| !line.starts_with("pub const IMPORT_MAP"))
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 /// The `Unresolved` diagnostics of the library read from `manifest`.

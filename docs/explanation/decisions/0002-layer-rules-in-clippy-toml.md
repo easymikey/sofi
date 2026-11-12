@@ -5,7 +5,7 @@
 
 ## Context
 
-sofi is a functional core with an imperative shell: manifests, package files and generated files are read and written only in `sofi-core/src/disk.rs`, the cargo environment is read only in `sofi-core/src/cargo.rs`, and the CLI owns the terminal. Until now only review kept it that way; a stray `std::fs::read_to_string` in the core would have compiled.
+sofi is a functional core with an imperative shell: manifests, package files and generated files are read and written only in `sofi-core/src/disk.rs`, `inputs.rs` and `resolution.rs`, the cargo environment is read only in `sofi-core/src/cargo.rs`, and the CLI owns the terminal. Until now only review kept it that way; a stray `std::fs::read_to_string` in the core would have compiled.
 
 ## Options
 
@@ -15,7 +15,7 @@ sofi is a functional core with an imperative shell: manifests, package files and
 
 ## Decision
 
-Each library crate (`sofi-core`, `sofi-maud`, `sofi-leptos`, `sofi-dioxus`) has a `clippy.toml` that bans filesystem, environment, process and sleep calls. `disk.rs` and `cargo.rs` carry `#![expect(clippy::disallowed_methods, reason = "the imperative shell")]`; tests that set up files carry the same expect with their own reason. Lint levels stay in the workspace `Cargo.toml`; `clippy.toml` holds only the lists. clippy reads the nearest file only, so the four files repeat one list.
+Each library crate (`sofi-core`, `sofi-maud`, `sofi-leptos`, `sofi-dioxus`) has a `clippy.toml` that bans filesystem, environment, process and sleep calls. `disk.rs`, `inputs.rs`, `resolution.rs` and `cargo.rs` carry `#![expect(clippy::disallowed_methods, reason = "the imperative shell")]`; tests that set up files carry the same expect with their own reason. Lint levels stay in the workspace `Cargo.toml`; `clippy.toml` holds only the lists. clippy reads the nearest file only, so the four files repeat one list.
 
 ## Consequences
 

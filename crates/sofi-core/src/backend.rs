@@ -1,10 +1,29 @@
-//! The [`Backend`] trait: everything a port adds to the module core generates.
+//! The [`Backend`] trait: everything a port adds to the module core generates,
+//! and what a port builds on: element views, identifiers, [`BackendOutput`],
+//! JSON value writers, markup printers and docs helpers.
 
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
-use proc_macro2::TokenStream;
+use proc_macro2::{Ident, TokenStream};
 
-use crate::{Diagnostic, error::Unsupported, port};
+pub use crate::{
+    Diagnostic,
+    emit::{
+        Bodies,
+        Names,
+        PropertyStorage,
+        dioxus_markup,
+        docs as doc_attributes,
+        expect_deprecated,
+        field_base,
+        field_ident,
+        leptos_markup,
+        property_type,
+        slot_base,
+    },
+    error::Unsupported,
+    model::{Access, Attribute, AttributeKind, Element, JsonShape, Slot, UnionMember},
+};
 
 /// What a backend adds to the module core generates: a profile of consts
 /// about the target, and pure methods for what it cannot express and what it
@@ -51,20 +70,20 @@ pub trait Backend: Send + Sync + fmt::Debug {
     /// What this backend's markup cannot express of `element` (a tag or names
     /// it rejects). Core adds the tag and [`Backend::NAME`] to make the
     /// [`Diagnostic`]s.
-    fn unsupported(&self, _element: &port::Element) -> Vec<Unsupported> {
+    fn unsupported(&self, _element: &Element) -> Vec<Unsupported> {
         Vec::new()
     }
 
     /// Items after each element's struct and `Display` impl (maud:
     /// `impl maud::Render`).
-    fn element_items(&self, _element: &port::ElementCode<'_>) -> port::Emitted {
-        port::Emitted::default()
+    fn element_items(&self, _element: &ElementCode<'_>) -> BackendOutput {
+        BackendOutput::default()
     }
 
     /// Items once per module, after every element's (leptos and dioxus:
     /// `pub mod components`; maud: `script_markup`).
-    fn module_items(&self, _module: &port::ModuleCode<'_>) -> port::Emitted {
-        port::Emitted::default()
+    fn module_items(&self, _module: &ModuleCode<'_>) -> BackendOutput {
+        BackendOutput::default()
     }
 }
 
@@ -90,11 +109,11 @@ pub(crate) trait Erased: Sync {
     fn reserved_field_names(&self) -> &'static [&'static str];
     /// The [`Diagnostic::Unsupported`] of every element, from
     /// [`Backend::unsupported`].
-    fn diagnostics(&self, elements: &[port::Element]) -> Vec<Diagnostic>;
+    fn diagnostics(&self, elements: &[Element]) -> Vec<Diagnostic>;
     /// [`Backend::element_items`].
-    fn element_items(&self, element: &port::ElementCode<'_>) -> port::Emitted;
+    fn element_items(&self, element: &ElementCode<'_>) -> BackendOutput;
     /// [`Backend::module_items`].
-    fn module_items(&self, module: &port::ModuleCode<'_>) -> port::Emitted;
+    fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput;
 }
 
 impl<B: Backend> Erased for B {
@@ -132,7 +151,7 @@ impl<B: Backend> Erased for B {
         B::RESERVED_FIELDS
     }
 
-    fn diagnostics(&self, elements: &[port::Element]) -> Vec<Diagnostic> {
+    fn diagnostics(&self, elements: &[Element]) -> Vec<Diagnostic> {
         elements
             .iter()
             .flat_map(|element| {
@@ -147,11 +166,11 @@ impl<B: Backend> Erased for B {
             .collect()
     }
 
-    fn element_items(&self, element: &port::ElementCode<'_>) -> port::Emitted {
+    fn element_items(&self, element: &ElementCode<'_>) -> BackendOutput {
         B::element_items(self, element)
     }
 
-    fn module_items(&self, module: &port::ModuleCode<'_>) -> port::Emitted {
+    fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
         B::module_items(self, module)
     }
 }
@@ -226,4 +245,141 @@ pub struct Html;
 
 impl Backend for Html {
     const NAME: &'static str = "html";
+}
+
+/// A runtime function core generates once, when some emitted code calls it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Helper {
+    /// `write_json_str`, which JSON writers of strings and maps call.
+    WriteJsonStr,
+}
+
+/// What a port emits: code, items for the file, the helpers the code calls
+/// and the markup bodies it left as placeholders.
+#[derive(Debug, Default)]
+pub struct BackendOutput {
+    /// The code itself.
+    pub tokens: TokenStream,
+    /// Items the code needs next to the generated types.
+    pub items: Vec<TokenStream>,
+    /// Helpers `tokens` and `items` call.
+    pub helpers: BTreeSet<Helper>,
+    /// The `view!` and `rsx!` bodies behind the placeholders in `tokens`.
+    pub bodies: Bodies,
+}
+
+impl BackendOutput {
+    /// What both emitted: the code of `self`, then the code of `other`.
+    #[must_use]
+    pub fn merge(self, other: Self) -> Self {
+        Self {
+            tokens: [self.tokens, other.tokens].into_iter().collect(),
+            items: self.items.into_iter().chain(other.items).collect(),
+            helpers: self.helpers.into_iter().chain(other.helpers).collect(),
+            bodies: self.bodies.merge(other.bodies),
+        }
+    }
+}
+
+/// Whether an element has the default slot, which becomes its children.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Children {
+    /// The element renders what is put between its tags.
+    Default,
+    /// The element has no default slot.
+    Absent,
+}
+
+/// An attribute of an element and the field of the element struct it became.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct FieldCode<'a> {
+    /// The field name.
+    pub ident: &'a Ident,
+    /// The field's Rust type, without `Option`.
+    pub ty: &'a TokenStream,
+    /// The attribute the field holds.
+    pub attribute: &'a Attribute,
+}
+
+/// An element and the Rust code core generated for it so far.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct ElementCode<'a> {
+    /// The element in the model.
+    pub element: &'a Element,
+    /// The name of its struct.
+    pub struct_name: &'a Ident,
+    /// Its attribute fields, in attribute order.
+    pub fields: &'a [FieldCode<'a>],
+    /// Whether it has children.
+    pub children: Children,
+    /// The field names the struct took before its slots and global
+    /// attributes: `children`, the names the backend reserves, then the
+    /// attributes. Take a port's own prop names from a clone, so they never
+    /// rename a slot or a global.
+    pub field_names: &'a Names,
+}
+
+/// Every element of the module being generated.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct ModuleCode<'a> {
+    /// The elements, in module order.
+    pub elements: &'a [ElementCode<'a>],
+}
+
+/// [`Unsupported::Tag`] for an `element` whose tag is not a token sequence, so
+/// markup has to omit it.
+#[must_use]
+pub fn invalid_markup_tag(element: &Element) -> Option<Unsupported> {
+    element
+        .tag
+        .as_str()
+        .parse::<TokenStream>()
+        .is_err()
+        .then_some(Unsupported::Tag)
+}
+
+/// Statements appending the reference `value` of `shape` as JSON to the
+/// `out: &mut String` in scope. The helpers they call are in the result.
+#[must_use]
+pub fn json_value_expression(shape: &JsonShape, value: &Ident) -> BackendOutput {
+    let (tokens, writes_str) = crate::emit::json_written(shape, value);
+    BackendOutput {
+        tokens,
+        helpers: writes_str
+            .then_some(Helper::WriteJsonStr)
+            .into_iter()
+            .collect(),
+        ..BackendOutput::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proc_macro2::Span;
+
+    use super::*;
+
+    fn helpers(shape: &JsonShape) -> BTreeSet<Helper> {
+        json_value_expression(shape, &Ident::new("value", Span::call_site())).helpers
+    }
+
+    #[test]
+    fn strings_and_maps_call_write_json_str() {
+        let calls = BTreeSet::from([Helper::WriteJsonStr]);
+        assert_eq!(helpers(&JsonShape::String), calls);
+        assert_eq!(helpers(&JsonShape::Map(Box::new(JsonShape::Number))), calls);
+        assert_eq!(
+            helpers(&JsonShape::Array(Box::new(JsonShape::String))),
+            calls
+        );
+    }
+
+    #[test]
+    fn numbers_and_booleans_call_no_helper() {
+        assert!(helpers(&JsonShape::Number).is_empty());
+        assert!(helpers(&JsonShape::Boolean).is_empty());
+    }
 }

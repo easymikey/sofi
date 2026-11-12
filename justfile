@@ -63,3 +63,9 @@ regen:
 
 style:
     sh scripts/style.sh
+
+# Serves every ui-kit component rendered by the generated maud code; prints the URL.
+demo:
+    cargo run -q -p sofi -- fetch --manifest fixtures/ui-kit/dist/custom-elements.json
+    cargo run -q -p sofi -- assets examples/browser-demo/static/vendor --manifest fixtures/ui-kit/dist/custom-elements.json
+    cargo run -q --manifest-path examples/browser-demo/Cargo.toml

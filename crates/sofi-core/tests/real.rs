@@ -26,9 +26,10 @@ pub mod generated {
 
 /// The checked-in file for a fixture equals a fresh generation.
 fn assert_current(name: &str, source: &str, checked_in: &str, package: Option<&str>) {
-    let elements = package
-        .into_iter()
-        .fold(Elements::new(source), Elements::types);
+    let elements = package.into_iter().fold(
+        Elements::new(source).cache("tests/fixtures/cache"),
+        Elements::types,
+    );
     let fresh = elements
         .generate()
         .map_or_else(|error| error.to_string(), |generated| generated.to_string());
@@ -44,7 +45,10 @@ fn assert_unresolved(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let generated = package
         .into_iter()
-        .fold(Elements::new(source), Elements::types)
+        .fold(
+            Elements::new(source).cache("tests/fixtures/cache"),
+            Elements::types,
+        )
         .generate()?;
     let report = generated
         .diagnostics()
@@ -170,8 +174,8 @@ fn script_tags_pull_in_dependencies() {
         ]
     );
     assert_eq!(
-        script_tags(&[Tag::SlIcon], "/a\"b"),
-        r#"<script type="module" src="/a&quot;b/components/icon/icon.js"></script>"#
+        script_tags(&[Tag::SlIcon]),
+        r#"<script type="module">import "components/icon/icon.js";</script>"#
     );
 }
 

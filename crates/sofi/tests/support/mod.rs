@@ -1,0 +1,136 @@
+//! A tiny npm registry for the tests: the packuments and tarballs of
+//! `tests/fixtures/registry` (rebuilt by `tests/support/registry-fixtures.sh`)
+//! over HTTP on a free local port, with an optional required bearer token.
+
+use std::{
+    io::{self, BufRead, BufReader, Write},
+    net::{TcpListener, TcpStream},
+    path::Path,
+    process::{Command, Output},
+    sync::mpsc::{self, Receiver, Sender},
+};
+
+pub(crate) struct MiniRegistry {
+    pub(crate) url: String,
+    seen: Receiver<Option<String>>,
+}
+
+impl MiniRegistry {
+    /// Serves until the test process ends; with a `token`, anything else gets
+    /// 401.
+    pub(crate) fn start(token: Option<&str>) -> io::Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let (base, token) = (url.clone(), token.map(str::to_owned));
+        let (sender, seen) = mpsc::channel();
+        std::thread::spawn(move || {
+            listener.incoming().flatten().for_each(|stream| {
+                // A client that hangs up early only loses its own answer.
+                drop(serve(stream, &base, token.as_deref(), &sender));
+            });
+        });
+        Ok(Self { url, seen })
+    }
+
+    /// The `Authorization` header of each request so far (`None`: it had
+    /// none).
+    pub(crate) fn authorizations(&self) -> Vec<Option<String>> {
+        self.seen.try_iter().collect()
+    }
+
+    /// The registry's host and port, as the errors name it.
+    pub(crate) fn host(&self) -> &str {
+        self.url.trim_start_matches("http://")
+    }
+
+    /// `sofi debug-resolve` of `specs` with this registry as the default one,
+    /// with `token` as its token when there is one.
+    pub(crate) fn resolve(
+        &self,
+        specs: &[&str],
+        token: Option<&str>,
+    ) -> io::Result<Output> {
+        let npmrc = format!(
+            "registry={}\n{}",
+            self.url,
+            token
+                .map(|token| format!("//{}/:_authToken={token}\n", self.host()))
+                .unwrap_or_default()
+        );
+        debug_resolve(&npmrc, "", &[], specs)
+    }
+}
+
+/// `sofi debug-resolve` of `specs` in a project whose `.npmrc` says `project`
+/// and a home whose `.npmrc` says `home`, with only `env` in its environment.
+pub(crate) fn debug_resolve(
+    project: &str,
+    home: &str,
+    env: &[(&str, &str)],
+    specs: &[&str],
+) -> io::Result<Output> {
+    let (project_dir, home_dir) = (tempfile::tempdir()?, tempfile::tempdir()?);
+    std::fs::write(project_dir.path().join(".npmrc"), project)?;
+    std::fs::write(home_dir.path().join(".npmrc"), home)?;
+    Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .current_dir(project_dir.path())
+        .env_clear()
+        .envs(env.iter().copied())
+        .arg("debug-resolve")
+        .args(specs)
+        .arg("--home")
+        .arg(home_dir.path())
+        .output()
+}
+
+fn serve(
+    mut stream: TcpStream,
+    base: &str,
+    token: Option<&str>,
+    seen: &Sender<Option<String>>,
+) -> io::Result<()> {
+    let head: Vec<String> = BufReader::new(stream.try_clone()?)
+        .lines()
+        .map_while(Result::ok)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    let path = head
+        .first()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .unwrap_or("/");
+    let authorization = head
+        .iter()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        .map(|(_, value)| value.trim().to_owned());
+    // Told before the answer, so a client that has it has been counted.
+    drop(seen.send(authorization.clone()));
+    let authorized =
+        token.is_none_or(|token| authorization == Some(format!("Bearer {token}")));
+    let (status, body) = answer(path, authorized, base);
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )?;
+    stream.write_all(&body)
+}
+
+/// The status line and body for `path`: `/name` (a scoped name as
+/// `@scope%2fname`) is a packument, `/tarballs/...` a tarball.
+fn answer(path: &str, authorized: bool, base: &str) -> (&'static str, Vec<u8>) {
+    let file = path.trim_start_matches('/').replace("%2f", "/");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/registry");
+    if !authorized {
+        return ("401 Unauthorized", Vec::new());
+    }
+    let found = if file.contains("..") {
+        Err(io::ErrorKind::NotFound.into())
+    } else if file.starts_with("tarballs/") {
+        std::fs::read(root.join(&file))
+    } else {
+        std::fs::read_to_string(root.join("packuments").join(format!("{file}.json")))
+            .map(|text| text.replace("{registry}", base).into_bytes())
+    };
+    found.map_or(("404 Not Found", Vec::new()), |body| ("200 OK", body))
+}

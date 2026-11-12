@@ -1,7 +1,8 @@
 //! Where generated modules go: a [`Plan`] says which [`Elements`] land at
 //! which path under an output root it does not know, and `run`, `write_to`
 //! and `check` interpret it. Everything here is pure except the calls into
-//! `disk.rs` (reads and writes) and `cargo.rs` (`run`).
+//! `disk.rs` (writes), `inputs.rs` and `resolution.rs` (reads) and `cargo.rs`
+//! (`run`).
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -25,7 +26,7 @@ use crate::{
     disk,
     emit::{self, Link},
     error::both,
-    ir,
+    model,
 };
 
 /// Where the modules of several [`Elements`] go, relative to an output root
@@ -70,13 +71,13 @@ pub struct Plan {
 #[derive(Debug, Clone)]
 struct Placement {
     path: PathBuf,
-    shape: Shape,
+    shape: Layout,
     elements: Arc<dyn Describe>,
 }
 
 /// What the path of a placement names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shape {
+enum Layout {
     /// One file.
     File,
     /// A directory with `mod.rs` and a file per element.
@@ -108,7 +109,7 @@ impl Plan {
         path: impl Into<PathBuf>,
         elements: Elements<B>,
     ) -> Self {
-        Self::placed(path.into(), Shape::File, elements)
+        Self::placed(path.into(), Layout::File, elements)
     }
 
     /// The module of `elements` as the directory `dir`: `mod.rs` for what
@@ -118,7 +119,7 @@ impl Plan {
         dir: impl Into<PathBuf>,
         elements: Elements<B>,
     ) -> Self {
-        Self::placed(dir.into(), Shape::Modules, elements)
+        Self::placed(dir.into(), Layout::Modules, elements)
     }
 
     /// As [`modules`](Self::modules), each element module behind the cargo
@@ -128,12 +129,12 @@ impl Plan {
         dir: impl Into<PathBuf>,
         elements: Elements<B>,
     ) -> Self {
-        Self::placed(dir.into(), Shape::Features, elements)
+        Self::placed(dir.into(), Layout::Features, elements)
     }
 
     fn placed<B: Backend + Default + 'static>(
         path: PathBuf,
-        shape: Shape,
+        shape: Layout,
         elements: Elements<B>,
     ) -> Self {
         Self {
@@ -333,7 +334,7 @@ impl Staged {
 pub(crate) struct Placed {
     manifest: PathBuf,
     path: PathBuf,
-    shape: Shape,
+    shape: Layout,
     files: Vec<(PathBuf, String)>,
     features: Option<FeatureTable>,
     generated: Generated,
@@ -361,9 +362,9 @@ impl Placement {
         let dir = slashed(&self.path);
         let link = link(&dir);
         let (files, features) = match self.shape {
-            Shape::File => (vec![(self.path.clone(), generated.code.clone())], None),
-            Shape::Modules => (generated.modules(&self.path, self.shape, link)?, None),
-            Shape::Features => (
+            Layout::File => (vec![(self.path.clone(), generated.code.clone())], None),
+            Layout::Modules => (generated.modules(&self.path, self.shape, link)?, None),
+            Layout::Features => (
                 generated.modules(&self.path, self.shape, link)?,
                 Some(generated.feature_table()?),
             ),
@@ -383,8 +384,8 @@ impl Placed {
     /// The module directory under `root`; none for a single file.
     pub(crate) fn dir(&self, root: &Path) -> Option<PathBuf> {
         match self.shape {
-            Shape::File => None,
-            Shape::Modules | Shape::Features => Some(root.join(&self.path)),
+            Layout::File => None,
+            Layout::Modules | Layout::Features => Some(root.join(&self.path)),
         }
     }
 
@@ -588,7 +589,7 @@ fn normal(path: &Path) -> PathBuf {
 #[derive(Debug)]
 pub(crate) struct Parts {
     /// The elements the module emits, under their renamed tags.
-    pub(crate) elements: Vec<ir::Element>,
+    pub(crate) elements: Vec<model::Element>,
     /// The struct names of `elements`, in order; text because a `proc_macro2`
     /// identifier is not `Send`.
     structs: Vec<String>,
@@ -602,7 +603,7 @@ pub(crate) struct Parts {
 impl Parts {
     pub(crate) fn new(
         printed: emit::Printed,
-        elements: Vec<ir::Element>,
+        elements: Vec<model::Element>,
         structs: &[Ident],
     ) -> Self {
         Self {
@@ -622,6 +623,14 @@ impl Parts {
 }
 
 impl Generated {
+    /// This module with `diagnostics` after its own.
+    pub(crate) fn also(self, diagnostics: Vec<Diagnostic>) -> Self {
+        Self {
+            diagnostics: self.diagnostics.into_iter().chain(diagnostics).collect(),
+            ..self
+        }
+    }
+
     /// This module, generated from a manifest with the package.json at
     /// `path`, when there is one.
     pub(crate) fn watching(self, path: Option<PathBuf>) -> Self {
@@ -639,7 +648,7 @@ impl Generated {
     fn modules(
         &self,
         dir: &Path,
-        shape: Shape,
+        shape: Layout,
         link: Link<'_>,
     ) -> Result<Vec<(PathBuf, String)>, Errors> {
         let parts = &self.parts;
@@ -647,7 +656,7 @@ impl Generated {
             &parts.printed,
             &parts.elements,
             &parts.idents()?,
-            shape == Shape::Features,
+            shape == Layout::Features,
             link,
         )?;
         Ok(once(("mod.rs".to_owned(), split.shared))

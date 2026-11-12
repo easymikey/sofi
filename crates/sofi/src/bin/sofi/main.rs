@@ -7,14 +7,19 @@ use std::{
     process::ExitCode,
 };
 
+mod assets;
 mod config;
+mod fetch;
 mod lint;
+mod npmrc;
+mod registry;
 mod report;
+mod resolve;
 
 use clap::{Parser, Subcommand};
-use config::{BackendChoice, Entry, Job, LayoutArg, Problem, RenameRule};
+use config::{BackendChoice, Entry, Job, Layout, Problem, RenameRule};
 use report::{Format, Mode, Report, View};
-use sofi_core::{EditorData, Effect, Error, Errors, Generated, Impact};
+use sofi_core::{CustomDataData, Effect, Error, Errors, Generated, Impact};
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
@@ -51,6 +56,29 @@ Exit status: 0 no breaking change, 1 breaking change, 2 error.")]
 
 Exit status: 0 no finding, 1 finding, 2 error.")]
     Lint(lint::Lint),
+    /// Download the packages the library's package-lock.json names into the
+    /// cache `sofi gen` reads dependency types from; the only command that
+    /// uses the network.
+    #[command(after_help = "Examples:
+  sofi fetch --manifest ui/custom-elements.json
+  sofi fetch        # every manifest of sofi.toml
+
+The cache is $XDG_CACHE_HOME/sofi, else ~/.cache/sofi.
+Exit status: 0 done, 2 error.")]
+    Fetch(fetch::Fetch),
+    /// Copy the JavaScript the generated import map points at, the library's
+    /// built files and its dependencies from the cache, into a directory the
+    /// web server serves (`sofi fetch` first).
+    #[command(after_help = "Examples:
+  sofi assets static/vendor --manifest ui/custom-elements.json
+  sofi assets static/vendor        # every manifest of sofi.toml
+
+Files that are already up to date are left alone.
+Exit status: 0 done, 2 error.")]
+    Assets(assets::Assets),
+    /// Resolve `name@range` against an npm registry and print the pinned tree.
+    #[command(hide = true)]
+    DebugResolve(resolve::DebugResolve),
 }
 
 #[derive(Debug, clap::Args)]
@@ -120,8 +148,8 @@ struct Gen {
     /// `file`: a file per manifest; `modules`: `-o` is a directory with
     /// `mod.rs` and a file per element; `features`: as `modules`, each
     /// element module behind the cargo feature named after its tag.
-    #[arg(long, value_enum, default_value_t = LayoutArg::File)]
-    layout: LayoutArg,
+    #[arg(long, value_enum, default_value_t = Layout::File)]
+    layout: Layout,
     /// With `--layout features`, print the `[features]` table for Cargo.toml.
     #[arg(long)]
     print_features: bool,
@@ -137,6 +165,9 @@ struct Gen {
     /// Print no diagnostics.
     #[arg(short, long)]
     quiet: bool,
+    /// The package cache to read dependency types from; for tests.
+    #[arg(long, hide = true)]
+    cache: Option<PathBuf>,
     /// Also write VS Code `html.customData` JSON for the elements here.
     #[arg(long, value_name = "PATH")]
     vscode_data: Option<PathBuf>,
@@ -160,6 +191,37 @@ fn main() -> ExitCode {
         Command::Lint(args) => {
             exit_code(lint::lint(&args, &mut std::io::stderr().lock()))
         }
+        Command::Assets(args) => exit_code(
+            assets::assets(&args, &mut std::io::stdout().lock()).map_or_else(
+                |error| {
+                    print(&report::errors([error.to_string()], Format::Text));
+                    Outcome::Failed
+                },
+                |()| Outcome::Clean,
+            ),
+        ),
+        Command::DebugResolve(args) => exit_code(
+            resolve::debug_resolve(&args, &mut std::io::stdout().lock()).map_or_else(
+                |error| {
+                    print(&report::errors(
+                        std::iter::once(error.to_string())
+                            .chain(error.help().map(|help| format!("help: {help}"))),
+                        Format::Text,
+                    ));
+                    Outcome::Failed
+                },
+                |()| Outcome::Clean,
+            ),
+        ),
+        Command::Fetch(args) => exit_code(
+            fetch::fetch(&args, &mut std::io::stdout().lock()).map_or_else(
+                |error| {
+                    print(&report::errors([error.to_string()], Format::Text));
+                    Outcome::Failed
+                },
+                |()| Outcome::Clean,
+            ),
+        ),
     }
 }
 
@@ -265,7 +327,7 @@ fn jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
                     })
             },
             |output| {
-                if args.print_features && args.layout != LayoutArg::Features {
+                if args.print_features && args.layout != Layout::Features {
                     return Err(vec![Problem::PrintFeatures {
                         layout: args.layout.name(),
                     }]);
@@ -283,6 +345,11 @@ fn jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
                 .map(|job| vec![job])
             },
         )
+        .map(|jobs| {
+            jobs.into_iter()
+                .map(|job| job.cache(args.cache.clone()))
+                .collect()
+        })
 }
 
 /// Writes or checks the plan of `job`, then the editor data when asked for.
@@ -344,13 +411,13 @@ fn write_editor_data(flags: &Gen, job: &Job) -> Result<(), Errors> {
     if flags.vscode_data.is_none() && flags.css_data.is_none() {
         return Ok(());
     }
-    let editor: Vec<sofi_core::EditorElement> = job
+    let editor: Vec<sofi_core::CustomDataElement> = job
         .manifests()
         .iter()
         .map(|manifest| job.editor_elements(manifest).generate())
         .collect::<Result<Vec<_>, Errors>>()?
         .iter()
-        .flat_map(|generated| EditorData::from(generated).0)
+        .flat_map(|generated| CustomDataData::from(generated).0)
         .collect();
     [
         (&flags.vscode_data, html_data(&editor)),
@@ -454,7 +521,7 @@ fn diff(args: &Diff, stderr: &mut impl std::io::Write) -> Outcome {
 }
 
 /// VS Code `html.customData`: tags with their attributes and literal values.
-fn html_data(elements: &[sofi_core::EditorElement]) -> serde_json::Value {
+fn html_data(elements: &[sofi_core::CustomDataElement]) -> serde_json::Value {
     let tags: Vec<serde_json::Value> = elements
         .iter()
         .map(|element| {
@@ -485,7 +552,7 @@ fn html_data(elements: &[sofi_core::EditorElement]) -> serde_json::Value {
 }
 
 /// VS Code `css.customData`: custom properties and `::part()` pseudo-elements.
-fn css_data(elements: &[sofi_core::EditorElement]) -> serde_json::Value {
+fn css_data(elements: &[sofi_core::CustomDataElement]) -> serde_json::Value {
     let properties: Vec<serde_json::Value> = elements
         .iter()
         .flat_map(|element| &element.css_properties)

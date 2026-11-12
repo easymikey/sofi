@@ -2,7 +2,7 @@
 
 #![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 
-use sofi_core::{Diagnostic, html::Elements, port::Unsupported};
+use sofi_core::{Diagnostic, backend::Unsupported, html::Elements};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 

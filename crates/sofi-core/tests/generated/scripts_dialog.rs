@@ -872,6 +872,14 @@ impl SlDialogEvent {
     clippy::allow_attributes,
     reason = "a crate may use only some of the elements"
 )]
+/// The import map that loads the library's modules and the packages
+/// they import, as JSON; `sofi assets` vendors the files it names.
+pub const IMPORT_MAP: &str = "{\"imports\":{}}";
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
 impl SlDialog {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@shoelace-style/shoelace/dist/components/dialog/dialog.js";
@@ -977,27 +985,41 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
     clippy::allow_attributes,
     reason = "a crate may use only some of the elements"
 )]
-/// One `<script type="module" src="{base}/{module}">` per module of
-/// [`module_imports`], attribute-escaped.
+/// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before
+/// any module script.
 #[must_use]
-pub fn script_tags(tags: &[Tag], base: &str) -> String {
+pub fn importmap() -> String {
+    ["<script type=\"importmap\">", IMPORT_MAP, "</script>"].concat()
+}
+#[allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "a crate may use only some of the elements"
+)]
+/// One `<script type="module">import "{module}";</script>` per module
+/// of [`module_imports`]; the page's [`importmap`] resolves the
+/// specifier to the built file.
+#[must_use]
+pub fn script_tags(tags: &[Tag]) -> String {
     module_imports(tags)
         .into_iter()
         .flat_map(|module| {
-            let src: String = base
+            let quoted: String = module
                 .chars()
-                .chain(core::iter::once('/'))
-                .chain(module.chars())
                 .map(|c| match c {
-                    '&' => "&amp;".to_owned(),
-                    '"' => "&quot;".to_owned(),
-                    '<' => "&lt;".to_owned(),
-                    '>' => "&gt;".to_owned(),
-                    '\'' => "&#39;".to_owned(),
+                    '"' | '\\' => format!("\\{c}"),
+                    '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => {
+                        format!("\\u{:04x}", u32::from(c))
+                    }
+                    c if c.is_control() => format!("\\u{:04x}", u32::from(c)),
                     c => c.to_string(),
                 })
                 .collect();
-            ["<script type=\"module\" src=\"".to_owned(), src, "\"></script>".to_owned()]
+            [
+                "<script type=\"module\">import \"".to_owned(),
+                quoted,
+                "\";</script>".to_owned(),
+            ]
         })
         .collect()
 }

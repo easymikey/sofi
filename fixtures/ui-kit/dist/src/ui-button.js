@@ -4,7 +4,7 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
     else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
     return c > 3 && r && Object.defineProperty(target, key, r), r;
 };
-import { html } from 'lit';
+import { css, html } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import { UiElement } from './ui-base.js';
 /**
@@ -30,6 +30,37 @@ let UiButton = class UiButton extends UiElement {
         /** The role of the button. */
         this.variant = 'primary';
     }
+    static { this.styles = css `
+    :host { display: inline-block; }
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4em;
+      padding: 0.5em 1em;
+      border: 1px solid transparent;
+      border-radius: 0.5rem;
+      font: inherit;
+      cursor: pointer;
+      background: #2563eb;
+      color: var(--ui-button-color, #fff);
+      transition: filter 0.12s, box-shadow 0.12s;
+    }
+    button:hover:not(:disabled) { filter: brightness(1.1); }
+    button:active:not(:disabled) { filter: brightness(0.9); }
+    button:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.45); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    :host([variant='secondary']) button {
+      background: transparent;
+      color: var(--ui-button-color, #1f2937);
+      border-color: #9ca3af;
+    }
+    :host([variant='danger']) button { background: #dc2626; }
+    :host([variant='danger']) button:focus-visible { box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.45); }
+    :host([tone='accent']) button { border-color: #7c3aed; }
+    :host([variant='secondary'][tone='accent']) button { color: var(--ui-button-color, #7c3aed); }
+    :host([variant='primary'][tone='accent']) button { background: #7c3aed; }
+    ::slotted([slot='icon']) { margin-right: 0.25em; }
+  `; }
     press(event) {
         this.count += 1;
         this.dispatchEvent(new CustomEvent('ui-press', {

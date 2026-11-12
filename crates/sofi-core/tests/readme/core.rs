@@ -21,7 +21,7 @@ fn save_button() -> String {
 }
 
 fn page_scripts() -> String {
-    script_tags(&[Tag::SlDialog], "/assets")
+    script_tags(&[Tag::SlDialog])
     // a script per module: dialog, icon-button, icon
 }
 
@@ -39,9 +39,9 @@ fn loads_the_dialog_and_its_dependencies() {
     assert_eq!(
         page_scripts(),
         concat!(
-            r#"<script type="module" src="/assets/components/dialog/dialog.js"></script>"#,
-            r#"<script type="module" src="/assets/components/icon-button/icon-button.js"></script>"#,
-            r#"<script type="module" src="/assets/components/icon/icon.js"></script>"#,
+            r#"<script type="module">import "components/dialog/dialog.js";</script>"#,
+            r#"<script type="module">import "components/icon-button/icon-button.js";</script>"#,
+            r#"<script type="module">import "components/icon/icon.js";</script>"#,
         )
     );
     assert_eq!(Tag::SlDialog.name(), "sl-dialog");

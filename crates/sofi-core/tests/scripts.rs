@@ -85,9 +85,9 @@ fn shoelace_dialog_pulls_in_icon_button() {
         [DIALOG_JS, ICON_BUTTON_JS, ICON_JS]
     );
     assert_eq!(
-        script_tags(&[Tag::SlDialog], "/base"),
+        script_tags(&[Tag::SlDialog]),
         format!(
-            r#"<script type="module" src="/base/{DIALOG_JS}"></script><script type="module" src="/base/{ICON_BUTTON_JS}"></script><script type="module" src="/base/{ICON_JS}"></script>"#
+            r#"<script type="module">import "{DIALOG_JS}";</script><script type="module">import "{ICON_BUTTON_JS}";</script><script type="module">import "{ICON_JS}";</script>"#
         )
     );
 }
