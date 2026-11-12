@@ -17,12 +17,14 @@ use crate::{
 /// package.json at or above `manifest_dir`. A file that cannot be read, or is
 /// outside the [`Boundary`] of `root` and `manifest_dir`, declares nothing.
 /// Packages come from the `cache`; the diagnostics name the locked packages a
-/// specifier led to that the cache lacks.
+/// specifier led to that the cache lacks. `pins`, when given, stand in for the
+/// package-lock.json.
 pub(crate) fn declarations(
     root: &Path,
     manifest_dir: &Path,
     entries: impl IntoIterator<Item = PathBuf>,
     cache: Option<&Path>,
+    pins: Option<&serde_json::Value>,
 ) -> (Declarations, Vec<Diagnostic>) {
     // The library's package.json is the nearest one above the manifest, as
     // Node finds a package's own name.
@@ -32,13 +34,16 @@ pub(crate) fn declarations(
     });
     // The lock is the nearest package-lock.json above the types, else above
     // the manifest.
-    let lock = [root, manifest_dir]
-        .into_iter()
-        .flat_map(Path::ancestors)
-        .find_map(|dir| {
-            let text = std::fs::read_to_string(dir.join("package-lock.json")).ok()?;
-            serde_json::from_str(&text).ok()
-        });
+    let lock = pins.cloned().or_else(|| {
+        [root, manifest_dir]
+            .into_iter()
+            .flat_map(Path::ancestors)
+            .find_map(|dir| {
+                let text =
+                    std::fs::read_to_string(dir.join("package-lock.json")).ok()?;
+                serde_json::from_str(&text).ok()
+            })
+    });
     let scope = Scope {
         library: found.as_ref().map(|(dir, package_json)| Library {
             root: dir,
@@ -62,6 +67,7 @@ pub(crate) fn declarations(
             .filter_map(|(file, module)| module.map(|module| (file, module)))
             .collect(),
         cache.and_then(|at| std::fs::canonicalize(at.join("npm")).ok()),
+        std::fs::canonicalize(root).ok(),
     );
     let missing = scope
         .missing

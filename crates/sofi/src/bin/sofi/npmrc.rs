@@ -95,7 +95,8 @@ fn picked(
         .collect()
 }
 
-fn read(path: &Path) -> Result<String, Error> {
+/// The text of the file at `path`; a missing file is an empty one.
+pub(crate) fn read(path: &Path) -> Result<String, Error> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),

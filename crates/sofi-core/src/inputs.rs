@@ -51,6 +51,7 @@ pub(crate) fn read(
     types: Option<&Path>,
     base: &ImportBase,
     cache: Option<&Path>,
+    pins: Option<&serde_json::Value>,
 ) -> Result<Inputs, Error> {
     let cache = cache.map(Path::to_path_buf).or_else(cache_root);
     let text = std::fs::read_to_string(manifest).map_err(|source| Error::Read {
@@ -70,7 +71,7 @@ pub(crate) fn read(
     };
     let dir = absolute(&shown)?;
     let package_json = owning_package_json(manifest).map(|(path, raw)| {
-        PackageJson::parse(path, &raw, lock_imports(&dir, base, cache.as_deref()))
+        PackageJson::parse(path, &raw, lock_imports(&dir, base, cache.as_deref(), pins))
     });
     // The types sit relative to a package.json next to the manifest only.
     let adjacent = package_json
@@ -85,6 +86,7 @@ pub(crate) fn read(
                 &dir,
                 declarations::entries(&package, &parsed),
                 cache.as_deref(),
+                pins,
             )
         })
         .unzip();
@@ -117,8 +119,14 @@ fn owning_package_json(manifest: &Path) -> Option<(PathBuf, String)> {
 }
 
 /// The import map entries of the packages the nearest package-lock.json at or
-/// above `dir` names, with the package.json files of the cache.
-fn lock_imports(dir: &Path, base: &ImportBase, cache: Option<&Path>) -> Imports {
+/// above `dir` names (or `pins`, when given), with the package.json files of
+/// the cache.
+fn lock_imports(
+    dir: &Path,
+    base: &ImportBase,
+    cache: Option<&Path>,
+    pins: Option<&serde_json::Value>,
+) -> Imports {
     let cached = |name: &str, version: &str| {
         let cached_dir = cache.and_then(|root| package_dir(root, name, version))?;
         serde_json::from_str(
@@ -126,10 +134,13 @@ fn lock_imports(dir: &Path, base: &ImportBase, cache: Option<&Path>) -> Imports 
         )
         .ok()
     };
-    dir.ancestors()
-        .find_map(|dir| {
-            let text = std::fs::read_to_string(dir.join("package-lock.json")).ok()?;
-            serde_json::from_str(&text).ok()
+    pins.cloned()
+        .or_else(|| {
+            dir.ancestors().find_map(|dir| {
+                let text =
+                    std::fs::read_to_string(dir.join("package-lock.json")).ok()?;
+                serde_json::from_str(&text).ok()
+            })
         })
         .map_or_else(
             || Imports {

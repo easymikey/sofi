@@ -40,6 +40,9 @@ pub(crate) struct Declarations {
     /// The canonical `npm` directory of the package cache; a file under it is
     /// a dependency's.
     cache: Option<PathBuf>,
+    /// The canonical types directory of the library being generated: its
+    /// files are not a dependency's even when the library sits in the cache.
+    own: Option<PathBuf>,
 }
 
 /// One step of a lookup chain: the `(file, name)` pair being resolved and
@@ -149,11 +152,13 @@ impl Declarations {
         root: PathBuf,
         modules: HashMap<PathBuf, DeclarationFile>,
         cache: Option<PathBuf>,
+        own: Option<PathBuf>,
     ) -> Self {
         Self {
             root,
             modules,
             cache,
+            own,
         }
     }
 
@@ -309,6 +314,9 @@ impl Declarations {
     /// directory `file` lies in, if any.
     fn dependency_root<'f>(&self, file: &'f Path) -> Option<&'f Path> {
         let cache = self.cache.as_deref()?;
+        if self.own.as_deref().is_some_and(|own| file.starts_with(own)) {
+            return None;
+        }
         file.ancestors().find(|dir| {
             dir.parent().is_some_and(|parent| {
                 parent == cache
@@ -642,6 +650,7 @@ mod tests {
             root,
             modules.iter().map(|module| entry(root, module)),
             Some(Path::new("tests/fixtures/cache")),
+            None,
         )
         .0
     }
@@ -677,6 +686,7 @@ mod tests {
             Path::new("tests/fixtures/lion/dist-types"),
             [cycle.to_path_buf()],
             Some(Path::new("tests/fixtures/cache")),
+            None,
         )
         .0;
         assert!(package.lookup(cycle, "Missing", &[], None).is_none());
@@ -725,8 +735,12 @@ mod tests {
 
     #[test]
     fn dependency_root_of_plain_and_scoped_packages() {
-        let package =
-            Declarations::new(PathBuf::new(), HashMap::new(), Some("/c/npm".into()));
+        let package = Declarations::new(
+            PathBuf::new(),
+            HashMap::new(),
+            Some("/c/npm".into()),
+            None,
+        );
         let root = |path: &str| {
             package
                 .dependency_root(Path::new(path))

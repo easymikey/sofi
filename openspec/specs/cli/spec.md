@@ -58,10 +58,46 @@ Flag and config problems (file output with many manifests, a layout needing a di
 - **THEN** the table is on stdout (crates/sofi-cli/tests/cli.rs `print_features_prints_the_table_on_stdout`)
 
 ### Requirement: sofi.toml
-With no manifests, `gen` SHALL run every `[[gen]]` of the config file. Keys SHALL be `manifests` (required, non-empty), `output` (required), `types`, `backend`, `layout`, `only`, `except`, `rename` (list of `"from=to"`, first match wins). Unknown keys SHALL be an error naming key and file. Paths SHALL be relative to the config file's directory. Entry problems SHALL be named `sofi.toml [[gen]] #N: ...`.
+With no manifests, `gen` SHALL run every `[dependencies]` entry of the config file, keyed by the library's npm package name. Keys SHALL be `path` (required: the library directory; its package.json `name` SHALL equal the key and its `customElements` names the manifest), `output` (required), `version` (an npm range, exclusive with `path`: a registry dependency), `types`, `backend`, `layout`, `only`, `except`, `rename` (list of `"from=to"`, first match wins). Unknown keys SHALL be an error naming key and file. Paths SHALL be relative to the config file's directory. Entry problems SHALL be named `sofi.toml [dependencies] "<name>": ...`. A registry dependency SHALL read its library from `<cache>/npm/<name>@<pinned version>`, the version of its `[pins]` entry (written only by sofi: exact `version` and `integrity` of every package of the tree), and SHALL be a problem when it has no pin, the pin does not satisfy the range, or the package is not in the cache; `gen` SHALL NOT use the network. `sofi fetch` SHALL download each pin missing from the cache from the registry `.npmrc` routes its name to and SHALL refuse a tarball that does not match the pin's integrity, installing nothing of it. Tarball URLs SHALL be `https`, or `http` for `127.0.0.1` and `localhost`.
+
+`sofi add <name>[@range]` SHALL resolve the package with the range of every registry dependency of the config file through `.npmrc`, fetch the packages, write the entry `"<name>" = { version, backend, output }` (`^<picked version>` unless a range was given, `output` defaulting to `src/<module name>.rs`) and replace `[pins]` with every package of the tree, keeping the rest of the file as written, and create the file when missing. An existing entry SHALL change only where a flag or a range is given. `--registry URL` SHALL append `@scope:registry=URL` to the project `.npmrc` unless it has the line, SHALL write no token, and SHALL be an error for an unscoped name. It SHALL print `+ <name> <version>` or `~ <name> <old> -> <new>` for each pin that is new or changed, and a resolution error SHALL keep its `.npmrc` help line.
+
+#### Scenario: Add
+- **WHEN** `sofi add @acme/ui-kit` runs in an empty project
+- **THEN** `sofi.toml` has the entry with `^<latest>` and the pins of the whole tree with integrity, the cache holds them, and `sofi gen` works (crates/sofi/tests/add.rs `adding_a_package_to_an_empty_project_pins_its_tree_and_generates`)
+
+`sofi add <dir>` (an argument starting with `.`, `/` or `~`, or naming an existing directory beside the config file) SHALL write the path dependency `"<name>" = { path = "<dir as given>", backend, output }` with `name` from the directory's package.json, SHALL re-resolve every root so `[pins]` stays right (the registry ranges, and the `dependencies` and `peerDependencies` of the package.json of every path library, each asked by `<name>@<version> (path <dir>)`), SHALL fetch the pinned packages into the cache, SHALL NOT read the library's package-lock.json, and SHALL fail naming both askers when two roots ask incompatible ranges of one package; a path library's dependency without a pin or a cached package SHALL be a problem of `gen` that names it and says to run `sofi add` or `sofi fetch`; `sofi fetch` and `sofi assets` without `--manifest` SHALL use the pins (assets also the path libraries), and SHALL print `+ <name> (path <dir>)`. A directory whose package.json is unreadable or has no `name` or no `customElements` SHALL be an error naming the file that writes nothing, and `--registry` with a directory SHALL be an error.
+
+#### Scenario: Add a library directory
+- **WHEN** `sofi add ../ui-kit` runs next to a library directory
+- **THEN** the entry has `path` and `sofi gen` writes what the manifest generates (crates/sofi/tests/add.rs `adding_a_library_directory_pins_its_dependencies_without_a_lock_file`)
+
+#### Scenario: A path library and a registry entry disagree
+- **WHEN** a path library asks a range of a package that a registry entry's tree excludes
+- **THEN** `sofi add` fails naming both askers (`a_registry_entry_and_a_path_library_asking_incompatible_ranges_conflict`)
+
+#### Scenario: A path library's dependency is not pinned
+- **WHEN** `sofi gen` runs and `[pins]` lacks a package the library depends on
+- **THEN** the problem names the package and says to run `sofi add` (`a_library_dependency_without_a_pin_says_to_add_it`)
+
+#### Scenario: Add a directory that is not a library
+- **WHEN** the directory has no `customElements`, or `--registry` is given with it
+- **THEN** it is an error that writes nothing (`a_directory_without_custom_elements_is_an_error_that_writes_nothing`, `registry_with_a_directory_is_an_error_that_writes_nothing`)
+
+#### Scenario: Add keeps the file
+- **WHEN** `sofi add` runs on a file with comments and a path dependency
+- **THEN** they are unchanged (`adding_keeps_the_comments_and_the_other_entries_of_the_file`)
+
+#### Scenario: Add with a registry
+- **WHEN** `sofi add --registry URL @acme/ui-kit` runs where `.npmrc` does not route `@acme`
+- **THEN** `.npmrc` gains exactly the scope line, once (`registry_adds_the_scope_line_to_the_npmrc_and_nothing_else`)
+
+#### Scenario: Add again
+- **WHEN** `sofi add` names an entry already in the file with another range
+- **THEN** the range and the pins change, the other keys stay, and the output lists the changed pins (`adding_a_name_again_changes_its_range_and_pins_and_says_so`)
 
 #### Scenario: Keys mirror flags
-- **WHEN** a `[[gen]]` uses the keys above
+- **WHEN** a `[dependencies]` entry uses the keys above
 - **THEN** it produces the same output as the flags (crates/sofi-cli/tests/cli.rs `config_keys_mirror_the_flags`, `gen_without_manifests_runs_every_config_entry`)
 
 #### Scenario: Unknown key and entry problems
@@ -123,7 +159,7 @@ Diagnostics and drift SHALL go to stderr (`diff` and `lint` results to stdout). 
 - **THEN** a finding is printed and exit is 1 (crates/sofi-cli/tests/cli.rs `lint_prints_findings_and_fails`, `lint_rejects_a_rename_without_to`)
 
 ### Requirement: init
-`sofi init [--backend B]` SHALL write `sofi.toml` with a `[[gen]]` per package in `node_modules` (scoped ones included, sorted) that has a custom-elements.json (package.json `customElements` or the default name), `output = "src/elements/<module>.rs"`. It SHALL refuse to overwrite an existing `sofi.toml` and fail when no manifest is found.
+`sofi init [--backend B]` SHALL write `sofi.toml` with a `[dependencies]` path entry per package in `node_modules` (scoped ones included, sorted) that has a custom-elements.json (package.json `customElements` or the default name), `output = "src/elements/<module>.rs"`. It SHALL refuse to overwrite an existing `sofi.toml` and fail when no manifest is found.
 
 #### Scenario: Once per package
 - **WHEN** `init` runs twice

@@ -1,8 +1,12 @@
 //! What `sofi gen` is asked to do: command-line flags and `sofi.toml` entries
 //! become [`Job`]s, and a job becomes a [`Plan`]. Pure: reading files,
 //! writing and printing are `main.rs`.
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
+use nodejs_semver::{Range, Version};
 use sofi_core::{Backend, Elements, Plan};
 
 /// A rename rule written `FROM=TO`, as a command line or config value.
@@ -92,33 +96,205 @@ impl Layout {
     }
 }
 
-/// One generation as written: the `sofi gen` flags, or a `[[gen]]` table of
-/// the config file.
-#[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+/// One generation: the `sofi gen` flags, or a dependency of the config file
+/// resolved to its manifest.
+#[derive(Debug)]
 pub(crate) struct Entry {
     /// Paths to custom-elements.json files.
     pub manifests: Vec<PathBuf>,
     /// A `.rs` file, or a directory.
     pub output: PathBuf,
     /// Directory of the `.d.ts` files the manifests' module paths map onto.
-    #[serde(default)]
     pub types: Option<PathBuf>,
     /// What the generated code plugs into.
-    #[serde(default)]
     pub backend: BackendChoice,
     /// How the module is laid out.
-    #[serde(default)]
     pub layout: Layout,
     /// Globs of the tags to keep.
-    #[serde(default)]
     pub only: Vec<String>,
     /// Globs of the tags to drop.
-    #[serde(default)]
     pub except: Vec<String>,
     /// Rename rules written `FROM=TO`, the first match wins.
-    #[serde(default)]
     pub rename: Vec<RenameRule>,
+    /// The exact version of every pinned package, by name, which stand in for
+    /// the library's package-lock.json; none for a manifest given as a flag.
+    pub pins: Option<BTreeMap<String, String>>,
+}
+
+/// One `[pins]` entry of the config file: the exact version of a package of
+/// the resolved tree and the digest its tarball must have.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Pin {
+    /// The exact version.
+    pub(crate) version: String,
+    /// The `sha512-<base64>` of the tarball.
+    pub(crate) integrity: String,
+}
+
+/// One `[dependencies]` entry of the config file as written.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Dependency {
+    /// The library directory of a path dependency.
+    #[serde(default)]
+    path: Option<PathBuf>,
+    /// The npm range of a registry dependency.
+    #[serde(default)]
+    version: Option<String>,
+    /// A `.rs` file, or a directory.
+    output: PathBuf,
+    #[serde(default)]
+    types: Option<PathBuf>,
+    #[serde(default)]
+    backend: BackendChoice,
+    #[serde(default)]
+    layout: Layout,
+    #[serde(default)]
+    only: Vec<String>,
+    #[serde(default)]
+    except: Vec<String>,
+    #[serde(default)]
+    rename: Vec<RenameRule>,
+}
+
+impl Dependency {
+    /// The entry of the dependency `name`, its paths relative to `dir`: the
+    /// manifest is the `customElements` of the library's package.json. A
+    /// registry dependency's library is the package its pin names in `cache`;
+    /// the dependencies of a path dependency's library must be pinned, and
+    /// cached when `cache` is known.
+    fn entry(
+        self,
+        name: &str,
+        dir: &Path,
+        pins: &BTreeMap<String, Pin>,
+        cache: Option<&Path>,
+    ) -> Result<Entry, Problem> {
+        let (library, is_path) = match (self.path, self.version) {
+            (Some(path), None) => Ok((dir.join(path), true)),
+            (None, Some(range)) => pinned_library(name, &range, pins, cache)
+                .map(|library| (library, false)),
+            (None, None) => Err(Problem::NoSource),
+            (Some(_), Some(_)) => Err(Problem::TwoSources),
+        }?;
+        let (package_json, text) = read_package_json(&library)?;
+        let found = crate::package_field(Some(&text), &["name"]);
+        if found.as_deref() != Some(name) {
+            return Err(Problem::NameMismatch {
+                name: name.to_owned(),
+                path: package_json,
+                found: found.unwrap_or_default(),
+            });
+        }
+        let manifest = crate::package_field(Some(&text), &["customElements"])
+            .map(|field| library.join(field.trim_start_matches("./")))
+            .ok_or(Problem::NoCustomElements { path: package_json })?;
+        if is_path {
+            pinned_dependencies(&text, pins, cache)?;
+        }
+        Ok(Entry {
+            manifests: vec![manifest],
+            output: dir.join(self.output),
+            types: self.types.map(|types| dir.join(types)),
+            backend: self.backend,
+            layout: self.layout,
+            only: self.only,
+            except: self.except,
+            rename: self.rename,
+            pins: Some(
+                pins.iter()
+                    .map(|(package, pin)| (package.clone(), pin.version.clone()))
+                    .collect(),
+            ),
+        })
+    }
+}
+
+/// The path and the text of the package.json of the library `library`.
+fn read_package_json(library: &Path) -> Result<(PathBuf, String), Problem> {
+    let path = library.join("package.json");
+    std::fs::read_to_string(&path)
+        .map(|text| (path.clone(), text))
+        .map_err(|error| Problem::PackageJson {
+            path,
+            message: error.to_string(),
+        })
+}
+
+/// The `name` of the library in the directory `library`, which must have one
+/// and a `customElements` field.
+pub(crate) fn library_name(library: &Path) -> Result<String, Problem> {
+    let (path, text) = read_package_json(library)?;
+    crate::package_field(Some(&text), &["customElements"])
+        .ok_or_else(|| Problem::NoCustomElements { path: path.clone() })?;
+    crate::package_field(Some(&text), &["name"]).ok_or(Problem::NoName { path })
+}
+
+/// The (name, range) of the packages the package.json `text` needs at run
+/// time: its `dependencies` and `peerDependencies`.
+pub(crate) fn library_dependencies(text: &str) -> Vec<(String, String)> {
+    let package: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    ["dependencies", "peerDependencies"]
+        .iter()
+        .filter_map(|field| package.get(field)?.as_object())
+        .flatten()
+        .filter_map(|(name, range)| Some((name.clone(), range.as_str()?.to_owned())))
+        .collect()
+}
+
+/// Whether every runtime dependency of the library whose package.json is
+/// `text` is in `pins` and, when `cache` is known, fetched.
+fn pinned_dependencies(
+    text: &str,
+    pins: &BTreeMap<String, Pin>,
+    cache: Option<&Path>,
+) -> Result<(), Problem> {
+    library_dependencies(text).iter().try_for_each(|(name, _)| {
+        let pin = pins
+            .get(name)
+            .ok_or_else(|| Problem::NotPinned { name: name.clone() })?;
+        cache.map_or(Ok(()), |root| {
+            sofi_core::package_dir(root, name, &pin.version)
+                .filter(|package| package.is_dir())
+                .map(drop)
+                .ok_or_else(|| Problem::NotCached {
+                    name: name.clone(),
+                    version: pin.version.clone(),
+                })
+        })
+    })
+}
+
+/// The directory in `cache` of the package `name` as `pins` hold it, which
+/// must satisfy `range` and be fetched.
+fn pinned_library(
+    name: &str,
+    range: &str,
+    pins: &BTreeMap<String, Pin>,
+    cache: Option<&Path>,
+) -> Result<PathBuf, Problem> {
+    let pin = pins.get(name).ok_or_else(|| Problem::NotPinned {
+        name: name.to_owned(),
+    })?;
+    let wanted = Range::parse(range).map_err(|error| Problem::BadRange {
+        range: range.to_owned(),
+        message: error.to_string(),
+    })?;
+    Version::parse(&pin.version)
+        .ok()
+        .filter(|version| version.satisfies(&wanted))
+        .ok_or_else(|| Problem::PinOutsideRange {
+            version: pin.version.clone(),
+            range: range.to_owned(),
+        })?;
+    let root = cache.ok_or(Problem::NoCache)?;
+    sofi_core::package_dir(root, name, &pin.version)
+        .filter(|library| library.join("package.json").is_file())
+        .ok_or_else(|| Problem::NotCached {
+            name: name.to_owned(),
+            version: pin.version.clone(),
+        })
 }
 
 /// Something wrong with a [`Job`] or the config file.
@@ -173,13 +349,83 @@ pub(crate) enum Problem {
         /// The layout.
         layout: &'static str,
     },
-    /// A problem of one `[[gen]]` entry of the config file.
-    #[error("{} [[gen]] #{index}: {problem}", path.display())]
+    /// A registry dependency, or a dependency of a path library, has no entry
+    /// in `[pins]`.
+    #[error("{name} has no pin in [pins]; run `sofi add` or `sofi update` to write it")]
+    NotPinned {
+        /// The package.
+        name: String,
+    },
+    /// The `version` of a registry dependency is not an npm range.
+    #[error("cannot read the range {range}: {message}")]
+    BadRange {
+        /// The range as written.
+        range: String,
+        /// What is wrong with it.
+        message: String,
+    },
+    /// The pinned version is not in the dependency's range.
+    #[error("the pin {version} does not satisfy {range}; run `sofi update`")]
+    PinOutsideRange {
+        /// The pinned version.
+        version: String,
+        /// The range of the dependency.
+        range: String,
+    },
+    /// A registry dependency needs the cache, which has no place to be.
+    #[error("no cache directory: set XDG_CACHE_HOME or HOME")]
+    NoCache,
+    /// The pinned package is not in the cache.
+    #[error("{name}@{version} is not in the cache; run `sofi fetch`")]
+    NotCached {
+        /// The package.
+        name: String,
+        /// The pinned version.
+        version: String,
+    },
+    /// A dependency has neither `path` nor `version`.
+    #[error("needs a path")]
+    NoSource,
+    /// A dependency has both `path` and `version`.
+    #[error("path and version are exclusive")]
+    TwoSources,
+    /// The library's package.json cannot be read.
+    #[error("{}: {message}", path.display())]
+    PackageJson {
+        /// The package.json.
+        path: PathBuf,
+        /// What is wrong with it.
+        message: String,
+    },
+    /// The package.json has no `name`.
+    #[error("{} has no name field", path.display())]
+    NoName {
+        /// The package.json.
+        path: PathBuf,
+    },
+    /// The dependency key is not the package.json `name`.
+    #[error("{} names {found:?}, not {name:?}", path.display())]
+    NameMismatch {
+        /// The dependency key.
+        name: String,
+        /// The package.json.
+        path: PathBuf,
+        /// Its `name`, empty when it has none.
+        found: String,
+    },
+    /// The package.json has no `customElements` field.
+    #[error("{} has no customElements field", path.display())]
+    NoCustomElements {
+        /// The package.json.
+        path: PathBuf,
+    },
+    /// A problem of one `[dependencies]` entry of the config file.
+    #[error("{} [dependencies] {name:?}: {problem}", path.display())]
     Entry {
         /// The config file.
         path: PathBuf,
-        /// The entry's position, from 1.
-        index: usize,
+        /// The dependency key.
+        name: String,
         /// What is wrong with it.
         problem: Box<Problem>,
     },
@@ -316,6 +562,7 @@ pub(crate) struct Job {
     rename: Vec<RenameRule>,
     types: Option<PathBuf>,
     cache: Option<PathBuf>,
+    pins: Option<BTreeMap<String, String>>,
     target: Target,
 }
 
@@ -346,6 +593,7 @@ impl TryFrom<Entry> for Job {
                 rename: entry.rename,
                 types: entry.types,
                 cache: None,
+                pins: entry.pins,
                 target,
             })
             .ok_or(problems)
@@ -406,6 +654,10 @@ impl Job {
             Elements::types,
         );
         let elements = self.cache.iter().fold(elements, Elements::cache);
+        let elements = self
+            .pins
+            .iter()
+            .fold(elements, |elements, pins| elements.pins(pins.clone()));
         self.rename.iter().fold(elements, |elements, rule| {
             elements.rename(&rule.from, &rule.to)
         })
@@ -422,78 +674,131 @@ impl Job {
     }
 }
 
-/// The `[[gen]]` tables of the config file `path` with `text`, as jobs whose
-/// paths are relative to the file's directory, or every problem.
-///
-/// With `print_features`, an entry without the `features` layout is a problem.
-pub(crate) fn parse_config(
-    path: &Path,
-    text: &str,
-    print_features: bool,
-) -> Result<Vec<Job>, Vec<Problem>> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct File {
-        #[serde(rename = "gen")]
-        entries: Vec<Entry>,
-    }
-    let dir = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-    let file: File = toml::from_str(text).map_err(|error| {
-        vec![Problem::Config {
-            path: path.to_path_buf(),
-            message: error.message().to_owned(),
-        }]
-    })?;
-    let (jobs, failed): (Vec<_>, Vec<_>) = file
-        .entries
-        .into_iter()
-        .enumerate()
-        .map(|(index, entry)| {
-            let misfit =
-                (print_features && entry.layout != Layout::Features).then(|| {
-                    Problem::PrintFeatures {
-                        layout: entry.layout.name(),
-                    }
-                });
-            let job = Job::try_from(Entry {
-                manifests: entry
-                    .manifests
-                    .iter()
-                    .map(|manifest| dir.join(manifest))
-                    .collect(),
-                output: dir.join(&entry.output),
-                types: entry.types.map(|types| dir.join(types)),
-                ..entry
-            });
-            match (job, misfit) {
-                (Ok(job), None) => Ok(job),
-                (job, misfit) => Err(misfit
-                    .into_iter()
-                    .chain(job.err().into_iter().flatten())
-                    .collect::<Vec<_>>()),
-            }
-            .map_err(|problems| {
-                problems
-                    .into_iter()
-                    .map(|problem| Problem::Entry {
-                        path: path.to_path_buf(),
-                        index: index + 1,
-                        problem: Box::new(problem),
-                    })
-                    .collect::<Vec<_>>()
-            })
+/// The config file as written.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    dependencies: BTreeMap<String, Dependency>,
+    #[serde(default)]
+    pins: BTreeMap<String, Pin>,
+}
+
+/// The config file `path` with `text`, and the directory its paths are
+/// relative to.
+fn read_file(path: &Path, text: &str) -> Result<(PathBuf, File), Vec<Problem>> {
+    toml::from_str(text)
+        .map(|file| {
+            (
+                path.parent().map_or_else(PathBuf::new, Path::to_path_buf),
+                file,
+            )
         })
-        .partition(Result::is_ok);
+        .map_err(|error| {
+            vec![Problem::Config {
+                path: path.to_path_buf(),
+                message: error.message().to_owned(),
+            }]
+        })
+}
+
+/// `problems` of the dependency `name` of the config file `path`.
+fn of_entry(path: &Path, name: &str, problems: Vec<Problem>) -> Vec<Problem> {
+    problems
+        .into_iter()
+        .map(|problem| Problem::Entry {
+            path: path.to_path_buf(),
+            name: name.to_owned(),
+            problem: Box::new(problem),
+        })
+        .collect()
+}
+
+/// The values of `results`, or every problem of the failed ones.
+fn together<T>(
+    results: impl Iterator<Item = Result<T, Vec<Problem>>>,
+) -> Result<Vec<T>, Vec<Problem>> {
+    let (found, failed): (Vec<_>, Vec<_>) = results.partition(Result::is_ok);
     let problems: Vec<Problem> = failed
         .into_iter()
         .filter_map(Result::err)
         .flatten()
         .collect();
     if problems.is_empty() {
-        Ok(jobs.into_iter().filter_map(Result::ok).collect())
+        Ok(found.into_iter().filter_map(Result::ok).collect())
     } else {
         Err(problems)
     }
+}
+
+/// The `[dependencies]` of the config file `path` with `text`, as jobs whose
+/// paths are relative to the file's directory, or every problem. A registry
+/// dependency reads its pinned package from `cache`.
+///
+/// With `print_features`, an entry without the `features` layout is a problem.
+pub(crate) fn parse_config(
+    path: &Path,
+    text: &str,
+    print_features: bool,
+    cache: Option<&Path>,
+) -> Result<Vec<Job>, Vec<Problem>> {
+    let (dir, file) = read_file(path, text)?;
+    together(file.dependencies.into_iter().map(|(name, dependency)| {
+        let layout = dependency.layout;
+        let misfit = (print_features && layout != Layout::Features).then(|| {
+            Problem::PrintFeatures {
+                layout: layout.name(),
+            }
+        });
+        let job = dependency
+            .entry(&name, &dir, &file.pins, cache)
+            .map_err(|problem| vec![problem])
+            .and_then(Job::try_from);
+        match (job, misfit) {
+            (Ok(job), None) => Ok(job),
+            (job, misfit) => Err(misfit
+                .into_iter()
+                .chain(job.err().into_iter().flatten())
+                .collect::<Vec<_>>()),
+        }
+        .map_err(|problems| of_entry(path, &name, problems))
+    }))
+}
+
+/// The library directories of the path dependencies and the pins of a config
+/// file.
+pub(crate) type FetchInputs = (Vec<PathBuf>, BTreeMap<String, Pin>);
+
+/// What `sofi fetch` reads of the config file `path` with `text`: the library
+/// directories of the path dependencies, each named as its key says, and the
+/// `[pins]`.
+pub(crate) fn fetch_inputs(
+    path: &Path,
+    text: &str,
+) -> Result<FetchInputs, Vec<Problem>> {
+    let (dir, file) = read_file(path, text)?;
+    together(
+        file.dependencies
+            .into_iter()
+            .filter_map(|(name, dependency)| {
+                dependency.path.map(|library| (name, dir.join(library)))
+            })
+            .map(|(name, library)| {
+                library_name(&library)
+                    .and_then(|found| {
+                        if found == name {
+                            Ok(library.clone())
+                        } else {
+                            Err(Problem::NameMismatch {
+                                name: name.clone(),
+                                path: library.join("package.json"),
+                                found,
+                            })
+                        }
+                    })
+                    .map_err(|problem| of_entry(path, &name, vec![problem]))
+            }),
+    )
+    .map(|libraries| (libraries, file.pins))
 }
 
 #[cfg(test)]
@@ -524,6 +829,7 @@ mod tests {
             only: Vec::new(),
             except: Vec::new(),
             rename: Vec::new(),
+            pins: None,
         }
     }
 
@@ -607,15 +913,43 @@ mod tests {
         );
     }
 
+    /// A directory holding the libraries `a` and `b` (manifest
+    /// `dist/cem.json`).
+    fn libraries() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        ["a", "b"]
+            .into_iter()
+            .try_for_each(|name| {
+                std::fs::create_dir(tmp.path().join(name))?;
+                std::fs::write(
+                    tmp.path().join(name).join("package.json"),
+                    format!(
+                        r#"{{ "name": "{name}", "customElements": "./dist/cem.json" }}"#
+                    ),
+                )
+            })
+            .unwrap();
+        tmp
+    }
+
     #[test]
     fn config_entries_are_relative_to_the_config_file() {
-        let text = "[[gen]]\nmanifests = [\"a.json\"]\noutput = \"out\"\nonly = [\"x-*\"]\nlayout = \"modules\"\n";
-        let jobs = parse_config(Path::new("app/sofi.toml"), text, false).unwrap();
+        let tmp = libraries();
+        let config = tmp.path().join("sofi.toml");
+        let text = "[dependencies]\na = { path = \"a\", output = \"out\", only = [\"x-*\"], layout = \"modules\" }\n";
+        let jobs = parse_config(&config, text, false, None).unwrap();
         assert_eq!(jobs.len(), 1);
-        assert_eq!(jobs.first().unwrap().manifests(), [Path::new("app/a.json")]);
-        assert_eq!(jobs.first().unwrap().target().root(), Path::new("app"));
-        let unknown =
-            parse_config(Path::new("sofi.toml"), "[[gen]]\ncolour = 1\n", false);
+        assert_eq!(
+            jobs.first().unwrap().manifests(),
+            [tmp.path().join("a/dist/cem.json")]
+        );
+        assert_eq!(jobs.first().unwrap().target().root(), tmp.path());
+        let unknown = parse_config(
+            Path::new("sofi.toml"),
+            "[dependencies]\na = { colour = 1 }\n",
+            false,
+            None,
+        );
         assert!(matches!(
             unknown.unwrap_err().as_slice(),
             [Problem::Config { .. }]
@@ -624,18 +958,15 @@ mod tests {
 
     #[test]
     fn print_features_needs_every_entry_in_the_features_layout() {
-        let text = "[[gen]]\nmanifests = [\"a.json\"]\noutput = \"a\"\nlayout = \"features\"\n\n[[gen]]\nmanifests = [\"b.json\"]\noutput = \"b.rs\"\n";
+        let tmp = libraries();
+        let config = tmp.path().join("sofi.toml");
+        let text = "[dependencies]\na = { path = \"a\", output = \"a\", layout = \"features\" }\nb = { path = \"b\", output = \"b.rs\" }\n";
+        assert_eq!(parse_config(&config, text, false, None).unwrap().len(), 2);
         assert_eq!(
-            parse_config(Path::new("sofi.toml"), text, false)
-                .unwrap()
-                .len(),
-            2
-        );
-        assert_eq!(
-            parse_config(Path::new("sofi.toml"), text, true).unwrap_err(),
+            parse_config(&config, text, true, None).unwrap_err(),
             [Problem::Entry {
-                path: "sofi.toml".into(),
-                index: 2,
+                path: config,
+                name: "b".into(),
                 problem: Box::new(Problem::PrintFeatures { layout: "file" }),
             }]
         );

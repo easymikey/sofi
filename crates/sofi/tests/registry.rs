@@ -6,7 +6,7 @@ mod support;
 
 use std::process::Output;
 
-use support::{MiniRegistry, debug_resolve};
+use support::{MiniRegistry, add};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -18,12 +18,13 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// The `name@version` of each line of a resolution.
+/// The `name@version` of each pin `sofi add` says is new.
 fn pinned(output: &Output) -> Vec<String> {
     stdout(output)
         .lines()
-        .filter_map(|line| line.split_whitespace().next())
-        .map(str::to_owned)
+        .filter_map(|line| line.strip_prefix("+ "))
+        .filter_map(|line| line.split_once(' '))
+        .map(|(name, version)| format!("{name}@{version}"))
         .collect()
 }
 
@@ -34,7 +35,7 @@ fn a_range_pins_the_highest_matching_version_and_its_transitive_packages() -> Te
     let registry = MiniRegistry::start(None)?;
 
     // when the kit is asked for with a tilde range
-    let output = registry.resolve(&["@acme/ui-kit@~1.0.0"], None)?;
+    let output = registry.add(&["@acme/ui-kit@~1.0.0"], None)?;
 
     // then the kit stays on 1.0.0 and its packages are pinned at their highest
     assert_eq!(output.status.code(), Some(0));
@@ -46,27 +47,25 @@ fn a_range_pins_the_highest_matching_version_and_its_transitive_packages() -> Te
 }
 
 #[test]
-fn every_pinned_package_comes_with_its_tarball_and_integrity() -> TestResult {
+fn every_pinned_package_comes_with_its_integrity_and_is_downloaded() -> TestResult {
     // given a registry
     let registry = MiniRegistry::start(None)?;
 
-    // when the kit is resolved
-    let output = registry.resolve(&["@acme/ui-kit@^1"], None)?;
+    // when the kit is added
+    let added = registry.add(&["@acme/ui-kit@^1"], None)?;
 
-    // then each line says where to download the package and how to verify it
-    let lit = stdout(&output)
-        .lines()
-        .find(|line| line.starts_with("lit@"))
-        .map(str::to_owned)
-        .ok_or("lit is not pinned")?;
+    // then lit is pinned with a sha512 integrity and its tarball is in the
+    // cache
+    let config = std::fs::read_to_string(added.project.path().join("sofi.toml"))?;
+    assert!(
+        config.contains("lit = { version = \"3.3.1\", integrity = \"sha512-"),
+        "{config}"
+    );
     assert_eq!(
-        pinned(&output).get(1).map(String::as_str),
+        pinned(&added).get(1).map(String::as_str),
         Some("@acme/ui-kit@1.1.0")
     );
-    assert!(lit.starts_with(&format!(
-        "lit@3.3.1 {}/tarballs/lit/lit-3.3.1.tgz sha512-",
-        registry.url
-    )));
+    assert!(added.project.path().join("cache/npm/lit@3.3.1").is_dir());
     Ok(())
 }
 
@@ -76,7 +75,7 @@ fn two_libraries_that_need_different_lit_majors_conflict_naming_both() -> TestRe
     let registry = MiniRegistry::start(None)?;
 
     // when both are asked for
-    let output = registry.resolve(&["@acme/ui-kit@^1", "@acme/legacy"], None)?;
+    let output = registry.add(&["@acme/ui-kit@^1", "@acme/legacy"], None)?;
 
     // then nothing is pinned and the error names lit and both requesters
     assert_eq!(output.status.code(), Some(2));
@@ -93,9 +92,9 @@ fn a_registry_that_wants_a_token_is_named_when_there_is_none_or_it_is_wrong()
     let registry = MiniRegistry::start(Some("s3cret"))?;
 
     // when a library is resolved without a token or with a wrong one
-    let without = registry.resolve(&["lit"], None)?;
-    let wrong = registry.resolve(&["lit"], Some("nope"))?;
-    let right = registry.resolve(&["lit"], Some("s3cret"))?;
+    let without = registry.add(&["lit"], None)?;
+    let wrong = registry.add(&["lit"], Some("nope"))?;
+    let right = registry.add(&["lit"], Some("s3cret"))?;
 
     // then the first two fail naming the registry host, the last one resolves
     let refusal = format!("{} needs a token for lit", registry.host());
@@ -112,7 +111,7 @@ fn an_unknown_package_is_reported_by_name() -> TestResult {
     let registry = MiniRegistry::start(None)?;
 
     // when it is asked for
-    let output = registry.resolve(&["nope@^1"], None)?;
+    let output = registry.add(&["nope@^1"], None)?;
 
     // then the error names the package and the registry
     assert_eq!(output.status.code(), Some(2));
@@ -121,20 +120,6 @@ fn an_unknown_package_is_reported_by_name() -> TestResult {
         registry.host()
     )));
     Ok(())
-}
-
-/// The tarball origin of each pinned package: `(name@version, registry url)`.
-fn origins(output: &Output) -> Vec<(String, String)> {
-    stdout(output)
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            Some((
-                fields.next()?.to_owned(),
-                fields.next()?.split("/tarballs/").next()?.to_owned(),
-            ))
-        })
-        .collect()
 }
 
 #[test]
@@ -151,28 +136,28 @@ fn a_scope_goes_to_its_registry_with_the_token_and_the_rest_to_the_public_one()
         private.host()
     );
 
-    // when the kit and, through it, its icons and lit are resolved
-    let output = debug_resolve(
+    // when the kit and, through it, its icons and lit are added
+    let output = add(
         &npmrc,
         "",
         &[("ACME_TOKEN", "s3cret")],
         &["@acme/ui-kit@^1"],
     )?;
 
-    // then the scoped packages come from the private registry, lit from the
-    // public one, and only the private one ever saw the token
+    // then the three packages are pinned, the private registry was asked with
+    // the token, and the public one, asked for lit only, never saw the token
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(
-        origins(&output),
-        [
-            ("@acme/icons@1.2.0".to_owned(), private.url.clone()),
-            ("@acme/ui-kit@1.1.0".to_owned(), private.url.clone()),
-            ("lit@3.3.1".to_owned(), public.url.clone()),
-        ]
+        pinned(&output),
+        ["@acme/icons@1.2.0", "@acme/ui-kit@1.1.0", "lit@3.3.1"]
     );
     let bearer = Some("Bearer s3cret".to_owned());
-    assert_eq!(private.authorizations(), [bearer.clone(), bearer]);
-    assert_eq!(public.authorizations(), [None]);
+    let (asked_private, asked_public) =
+        (private.authorizations(), public.authorizations());
+    assert!(
+        !asked_private.is_empty() && asked_private.iter().all(|seen| *seen == bearer)
+    );
+    assert!(!asked_public.is_empty() && asked_public.iter().all(Option::is_none));
     Ok(())
 }
 
@@ -183,7 +168,7 @@ fn a_scope_without_a_token_line_says_which_line_to_add() -> TestResult {
     let npmrc = format!("@acme:registry={}\n", private.url);
 
     // when the kit is resolved
-    let output = debug_resolve(&npmrc, "", &[], &["@acme/ui-kit"])?;
+    let output = add(&npmrc, "", &[], &["@acme/ui-kit"])?;
 
     // then the error names the host and package, and the help the exact line
     assert_eq!(output.status.code(), Some(2));
@@ -208,7 +193,7 @@ fn a_token_variable_that_is_not_set_is_named() -> TestResult {
     );
 
     // when anything is resolved
-    let output = debug_resolve(&npmrc, "", &[], &["lit"])?;
+    let output = add(&npmrc, "", &[], &["lit"])?;
 
     // then the error names the variable and nothing was requested
     assert_eq!(output.status.code(), Some(2));
@@ -229,7 +214,7 @@ fn the_project_npmrc_wins_over_home_and_home_fills_in_what_it_lacks() -> TestRes
     );
 
     // when lit is resolved
-    let output = debug_resolve(&project, &home, &[], &["lit"])?;
+    let output = add(&project, &home, &[], &["lit"])?;
 
     // then the project's registry is asked with the home's token
     assert_eq!(pinned(&output), ["lit@3.3.1"]);
@@ -245,7 +230,7 @@ fn an_unknown_scoped_package_on_the_default_registry_hints_at_a_scope_line()
     let npmrc = format!("registry={}\n", public.url);
 
     // when it is asked for
-    let output = debug_resolve(&npmrc, "", &[], &["@nope/pkg"])?;
+    let output = add(&npmrc, "", &[], &["@nope/pkg"])?;
 
     // then the help gives the line to add
     assert_eq!(output.status.code(), Some(2));

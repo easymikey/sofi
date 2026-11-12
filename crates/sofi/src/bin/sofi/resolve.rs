@@ -4,14 +4,12 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
-    io::Write,
-    path::{Path, PathBuf},
 };
 
 use nodejs_semver::{Range, Version};
 
 use crate::{
-    npmrc::{self, Npmrc},
+    npmrc,
     registry::{self, Packument, Release},
 };
 
@@ -30,6 +28,8 @@ pub(crate) enum Requester {
         name: String,
         version: Version,
     },
+    /// A library directory of the project, as `name@version (path dir)`.
+    Library(String),
 }
 
 impl fmt::Display for Requester {
@@ -37,6 +37,7 @@ impl fmt::Display for Requester {
         match self {
             Self::Root => write!(out, "the project"),
             Self::Package { name, version } => write!(out, "{name}@{version}"),
+            Self::Library(label) => write!(out, "{label}"),
         }
     }
 }
@@ -114,8 +115,8 @@ struct Entry {
 
 type Entries = BTreeMap<String, Entry>;
 
-/// Resolves `roots` (package name, npm range) through `source`, which answers
-/// with the packument of a package.
+/// Resolves `roots` (package name, range asked and by whom) through `source`,
+/// which answers with the packument of a package.
 ///
 /// One version per package: the `latest` dist-tag when it satisfies every
 /// range asked for the package, else the highest version that does. The tree
@@ -123,7 +124,7 @@ type Entries = BTreeMap<String, Entry>;
 // shortcut: no backtracking; a version picked on a partial view that is later
 // replaced can still raise a conflict, upgrade when a real tree does.
 pub(crate) fn resolve(
-    roots: &[(String, String)],
+    roots: &[(String, Ask)],
     source: &impl Fn(&str) -> Result<Packument, registry::Error>,
 ) -> Result<Resolution, Error> {
     settle(roots, source, &BTreeMap::new(), MAX_ROUNDS).map(|entries| Resolution {
@@ -155,7 +156,7 @@ fn versions(entries: &Entries) -> BTreeMap<&str, &Version> {
 
 /// Steps from `entries` until a step changes no version.
 fn settle(
-    roots: &[(String, String)],
+    roots: &[(String, Ask)],
     source: &impl Fn(&str) -> Result<Packument, registry::Error>,
     entries: &Entries,
     rounds: u8,
@@ -172,23 +173,11 @@ fn settle(
 
 /// Picks a version for every package the roots reach through `known`.
 fn step(
-    roots: &[(String, String)],
+    roots: &[(String, Ask)],
     source: &impl Fn(&str) -> Result<Packument, registry::Error>,
     known: &Entries,
 ) -> Result<Entries, Error> {
-    let root_asks = roots
-        .iter()
-        .map(|(name, range)| {
-            (
-                name.clone(),
-                Ask {
-                    range: range.clone(),
-                    by: Requester::Root,
-                },
-            )
-        })
-        .collect();
-    group(&gather(known, root_asks, &BTreeSet::new()))
+    group(&gather(known, roots.to_vec(), &BTreeSet::new()))
         .into_iter()
         .map(|(name, asks)| {
             let packument = known
@@ -301,66 +290,6 @@ fn pick(
         })
 }
 
-/// A hidden command to try the engine: `sofi debug-resolve lit@^3`, with the
-/// registries and tokens of the `.npmrc` files.
-#[derive(Debug, clap::Args)]
-pub(crate) struct DebugResolve {
-    /// `name@range` (`@scope/name@range` for a scoped package); no range is
-    /// `*`.
-    #[arg(required = true, value_parser = parse_spec)]
-    specs: Vec<(String, String)>,
-    /// The directory whose `.npmrc` comes after the project's; for tests.
-    /// Default: `$HOME`.
-    #[arg(long, value_name = "DIR")]
-    home: Option<PathBuf>,
-}
-
-fn parse_spec(text: &str) -> Result<(String, String), String> {
-    let (name, range) = text
-        .rsplit_once('@')
-        .filter(|(name, _)| !name.is_empty())
-        .unwrap_or((text, "*"));
-    if name.is_empty() {
-        Err(format!("{text}: no package name"))
-    } else {
-        Ok((name.to_owned(), range.to_owned()))
-    }
-}
-
-/// Runs `sofi debug-resolve`: a line `name@version tarball integrity` per
-/// package of the tree.
-pub(crate) fn debug_resolve(
-    args: &DebugResolve,
-    out: &mut impl Write,
-) -> Result<(), Error> {
-    let home = args
-        .home
-        .clone()
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
-    let npmrc = Npmrc::load(Path::new("."), home.as_deref(), &|name| {
-        std::env::var(name).ok()
-    })?;
-    let resolution = resolve(&args.specs, &|name| npmrc.packument(name))?;
-    resolution
-        .pins
-        .iter()
-        .filter_map(|(name, version)| {
-            resolution
-                .sources
-                .get(name)
-                .map(|source| (name, version, source))
-        })
-        .for_each(|(name, version, source)| {
-            // A closed stream only loses the notes, not the run.
-            drop(writeln!(
-                out,
-                "{name}@{version} {} {}",
-                source.tarball, source.integrity
-            ));
-        });
-    Ok(())
-}
-
 #[cfg(test)]
 #[expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 mod tests {
@@ -429,10 +358,18 @@ mod tests {
         }
     }
 
-    fn roots(requests: &[(&str, &str)]) -> Vec<(String, String)> {
+    fn roots(requests: &[(&str, &str)]) -> Vec<(String, Ask)> {
         requests
             .iter()
-            .map(|(name, range)| ((*name).to_owned(), (*range).to_owned()))
+            .map(|(name, range)| {
+                (
+                    (*name).to_owned(),
+                    Ask {
+                        range: (*range).to_owned(),
+                        by: Requester::Root,
+                    },
+                )
+            })
             .collect()
     }
 
@@ -497,19 +434,5 @@ mod tests {
         assert!(failure(&[("lib", "banana")]).is_some_and(|error| {
             error.starts_with("lib: cannot read the range banana")
         }));
-    }
-
-    #[test]
-    fn a_spec_splits_at_the_last_at_sign_but_not_a_scope() {
-        assert_eq!(parse_spec("lit@^3"), Ok(("lit".into(), "^3".into())));
-        assert_eq!(
-            parse_spec("@acme/ui-kit@~1.0.0"),
-            Ok(("@acme/ui-kit".into(), "~1.0.0".into()))
-        );
-        assert_eq!(
-            parse_spec("@acme/icons"),
-            Ok(("@acme/icons".into(), "*".into()))
-        );
-        assert_eq!(parse_spec("lit"), Ok(("lit".into(), "*".into())));
     }
 }

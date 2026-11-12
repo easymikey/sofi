@@ -29,6 +29,17 @@ fn copy_dir(from: &Path, to: &Path) -> TestResult {
         .try_for_each(|dir| copy_dir(&dir.path(), &to.join(dir.file_name())))
 }
 
+/// A library `name` in `dir` whose `customElements` is a copy of `manifest`.
+fn library(dir: &Path, name: &str, manifest: &Path) -> TestResult {
+    std::fs::create_dir_all(dir.join(name))?;
+    std::fs::write(
+        dir.join(name).join("package.json"),
+        format!(r#"{{ "name": "{name}", "customElements": "custom-elements.json" }}"#),
+    )?;
+    std::fs::copy(manifest, dir.join(name).join("custom-elements.json"))?;
+    Ok(())
+}
+
 fn sofi(args: &[&OsStr]) -> io::Result<Output> {
     Command::new(env!("CARGO_BIN_EXE_sofi"))
         .arg("gen")
@@ -542,10 +553,7 @@ fn backend_core_is_rejected() -> TestResult {
     let config = dir.join("sofi.toml");
     std::fs::write(
         &config,
-        format!(
-            "[[gen]]\nmanifests = [{:?}]\noutput = \"x.rs\"\nbackend = \"core\"\n",
-            fixture("button.json")
-        ),
+        "[dependencies]\nx = { path = \"x\", output = \"x.rs\", backend = \"core\" }\n",
     )?;
     let toml = sofi(&["--config".as_ref(), config.as_os_str()])?;
     assert!(!toml.status.success());
@@ -563,13 +571,11 @@ fn backend_core_is_rejected() -> TestResult {
 fn gen_without_manifests_runs_every_config_entry() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
+    library(dir, "a", &fixture("button.json"))?;
+    library(dir, "b", &fixture("named.json"))?;
     std::fs::write(
         dir.join("sofi.toml"),
-        format!(
-            "[[gen]]\nmanifests = [{:?}]\noutput = \"out/a.rs\"\n\n[[gen]]\nmanifests = [{:?}]\noutput = \"out/b.rs\"\nbackend = \"maud\"\n",
-            fixture("button.json"),
-            fixture("named.json"),
-        ),
+        "[dependencies]\na = { path = \"a\", output = \"out/a.rs\" }\nb = { path = \"b\", output = \"out/b.rs\", backend = \"maud\" }\n",
     )?;
     let output = sofi(&["--config".as_ref(), dir.join("sofi.toml").as_os_str()])?;
     assert!(output.status.success(), "{}", stderr(&output));
@@ -584,7 +590,7 @@ fn unknown_config_key_names_key_and_file() -> TestResult {
     let config = tmp.path().join("sofi.toml");
     std::fs::write(
         &config,
-        "[[gen]]\nmanifests = []\noutput = \"x\"\ncolour = 1\n",
+        "[dependencies]\nx = { path = \"x\", output = \"x\", colour = 1 }\n",
     )?;
     let output = sofi(&["--config".as_ref(), config.as_os_str()])?;
     assert!(!output.status.success());
@@ -606,6 +612,10 @@ fn init_writes_an_entry_per_package_once() -> TestResult {
     std::fs::create_dir_all(&plain)?;
     std::fs::create_dir_all(&scoped)?;
     std::fs::copy(fixture("button.json"), plain.join("custom-elements.json"))?;
+    std::fs::write(
+        plain.join("package.json"),
+        r#"{ "name": "a-kit", "customElements": "custom-elements.json" }"#,
+    )?;
     std::fs::copy(fixture("button.json"), scoped.join("cem.json"))?;
     std::fs::write(
         dir.join("node_modules/@scope/b-kit/package.json"),
@@ -625,11 +635,9 @@ fn init_writes_an_entry_per_package_once() -> TestResult {
         "{config}"
     );
     assert!(
-        config.contains("node_modules/@scope/b-kit/dist/cem.json"),
-        "{config}"
-    );
-    assert!(
-        config.contains(r#"output = "src/elements/b_kit.rs""#),
+        config.contains(
+            r#""@scope/b-kit" = { path = "node_modules/@scope/b-kit", backend = "maud", output = "src/elements/b_kit.rs" }"#
+        ),
         "{config}"
     );
     assert_eq!(config.matches(r#"backend = "maud""#).count(), 2, "{config}");
@@ -902,12 +910,10 @@ fn bad_glob_and_bad_rename_pattern_arrive_together() -> TestResult {
 fn config_keys_mirror_the_flags() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
+    library(dir, "shoelace", &fixture("shoelace-2.20.1.json"))?;
     std::fs::write(
         dir.join("sofi.toml"),
-        format!(
-            "[[gen]]\nmanifests = [{:?}]\noutput = \"out\"\nlayout = \"modules\"\nonly = [\"sl-*\"]\nexcept = [\"sl-icon\"]\nrename = [\"sl-*=acme-*\"]\n",
-            fixture("shoelace-2.20.1.json"),
-        ),
+        "[dependencies]\nshoelace = { path = \"shoelace\", output = \"out\", layout = \"modules\", only = [\"sl-*\"], except = [\"sl-icon\"], rename = [\"sl-*=acme-*\"] }\n",
     )?;
     let output = sofi(&[
         "--config".as_ref(),
@@ -1059,11 +1065,13 @@ fn lint_errors_are_json_with_format_json() -> TestResult {
 fn config_problems_name_their_entry() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
+    library(dir, "a", &fixture("button.json"))?;
+    library(dir, "b", &fixture("named.json"))?;
     std::fs::write(
         dir.join("sofi.toml"),
-        "[[gen]]\nmanifests = [\"a.json\", \"b.json\"]\noutput = \"x.rs\"\n\n\
-         [[gen]]\nmanifests = [\"a.json\"]\noutput = \"y\"\n\n\
-         [[gen]]\nmanifests = []\noutput = \"z.rs\"\n",
+        "[dependencies]\na = { path = \"a\", output = \"x.rs\", layout = \"modules\" }\n\
+         b = { path = \"b\", output = \"y\" }\n\
+         c = { path = \"a\", output = \"z.rs\" }\n",
     )?;
     let config = dir.join("sofi.toml");
     let output = sofi(&["--config".as_ref(), config.as_os_str()])?;
@@ -1074,11 +1082,15 @@ fn config_problems_name_their_entry() -> TestResult {
         lines,
         [
             format!(
-                "sofi: {} [[gen]] #1: output {} is a file but 2 manifests were given",
+                "sofi: {} [dependencies] \"a\": layout modules writes a directory, not {}",
                 config.display(),
                 dir.join("x.rs").display()
             ),
-            format!("sofi: {} [[gen]] #3: manifests is empty", config.display()),
+            format!(
+                "sofi: {} [dependencies] \"c\": {} names \"a\", not \"c\"",
+                config.display(),
+                dir.join("a/package.json").display()
+            ),
         ],
         "{text}"
     );

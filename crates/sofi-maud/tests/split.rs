@@ -36,32 +36,36 @@ fn shoelace(
 }
 
 /// The text of the file written at `name`, if any.
-fn written<'effects>(
-    effects: &'effects [sofi_core::Effect],
-    name: &str,
-) -> Option<&'effects str> {
+fn written(effects: &[sofi_core::Effect], name: &str) -> Option<String> {
     effects
         .iter()
-        .filter_map(|effect| {
-            let sofi_core::Effect::Write { path, new, .. } = effect else {
-                return None;
-            };
-            Some((path, new.as_str()))
+        .filter_map(|effect| serde_json::to_value(effect).ok())
+        .find(|effect| {
+            effect.pointer("/kind").and_then(serde_json::Value::as_str) == Some("write")
+                && effect
+                    .pointer("/path")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|path| path.ends_with(name))
         })
-        .find(|(path, _)| path.ends_with(name))
-        .map(|(_, text)| text)
+        .and_then(|effect| {
+            effect
+                .pointer("/new")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
 }
 
-/// The `[features]` tables of `effects`.
+/// The `[features]` tables of `effects`, as serialized: a list of
+/// `[feature, [needs]]` pairs.
 fn feature_tables(effects: &[sofi_core::Effect]) -> Vec<String> {
     effects
         .iter()
-        .filter_map(|effect| {
-            let sofi_core::Effect::Features { table, .. } = effect else {
-                return None;
-            };
-            Some(table.to_string())
+        .filter_map(|effect| serde_json::to_value(effect).ok())
+        .filter(|effect| {
+            effect.pointer("/kind").and_then(serde_json::Value::as_str)
+                == Some("features")
         })
+        .filter_map(|effect| effect.pointer("/table").map(ToString::to_string))
         .collect()
 }
 
@@ -112,14 +116,12 @@ fn features_gate_modules_and_follow_dependencies()
     );
     assert!(mod_rs.contains("pub enum Tag"), "{mod_rs}");
     let tables = feature_tables(&effects);
-    let [table] = tables.as_slice() else {
-        return Err(format!("expected one feature table, got {tables:?}").into());
-    };
+    assert_eq!(tables.len(), 1, "{tables:?}");
     assert!(
-        table
-            .lines()
-            .any(|line| line == "\"sl-dialog\" = [\"sl-icon-button\"]"),
-        "{table}"
+        tables
+            .iter()
+            .any(|table| table.contains(r#"["sl-dialog",["sl-icon-button"]]"#)),
+        "{tables:?}"
     );
     Ok(())
 }

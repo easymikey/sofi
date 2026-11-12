@@ -5,7 +5,7 @@
 mod common;
 
 use rstest::rstest;
-use sofi_core::{Backend, Diagnostic, Effect, backend::Unsupported};
+use sofi_core::{Backend, Diagnostic, backend::Unsupported};
 use sofi_dioxus::{Dioxus, Elements, Plan};
 
 /// Fixture name, checked-in backend file.
@@ -103,12 +103,23 @@ fn one_file_and_modules_components() -> Result<(Option<String>, Option<String>),
     let effects = Plan::modules("elements", Elements::new(&manifest))
         .check(&root)
         .map_err(|errors| errors.to_string())?;
-    let mod_rs = effects.into_iter().find(|effect| {
-        matches!(effect, Effect::Write { path, .. } if path.ends_with("elements/mod.rs"))
-    });
-    let Some(Effect::Write { new, .. }) = mod_rs else {
-        return Err("no write of elements/mod.rs".to_owned());
-    };
+    let new = effects
+        .iter()
+        .filter_map(|effect| serde_json::to_value(effect).ok())
+        .find(|effect| {
+            effect.pointer("/kind").and_then(serde_json::Value::as_str) == Some("write")
+                && effect
+                    .pointer("/path")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|path| path.ends_with("elements/mod.rs"))
+        })
+        .and_then(|effect| {
+            effect
+                .pointer("/new")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .ok_or_else(|| "no write of elements/mod.rs".to_owned())?;
     Ok((
         components(&one).map(str::to_owned),
         components(&new).map(str::to_owned),

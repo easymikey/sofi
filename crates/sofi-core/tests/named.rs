@@ -75,17 +75,23 @@ fn a_run_reports_the_d_ts_files_generation_reads_as_inputs() {
     let effects = sofi_core::Plan::file("named.rs", elements(PACKAGE))
         .check(&dir)
         .map_err(|errors| errors.to_string());
-    let inputs: Vec<&std::path::Path> = effects
+    let inputs: Vec<std::path::PathBuf> = effects
         .iter()
         .flatten()
         .filter_map(|effect| {
-            let sofi_core::Effect::Input { path } = effect else {
-                return None;
-            };
-            Some(path.as_path())
+            serde_json::to_value(effect).ok().filter(|value| {
+                value.pointer("/kind").and_then(serde_json::Value::as_str)
+                    == Some("input")
+            })
+        })
+        .filter_map(|value| {
+            value
+                .pointer("/path")
+                .and_then(serde_json::Value::as_str)
+                .map(std::path::PathBuf::from)
         })
         .collect();
-    assert!(inputs.contains(&std::path::Path::new("tests/fixtures/named.json")));
+    assert!(inputs.contains(&std::path::PathBuf::from("tests/fixtures/named.json")));
     assert!(
         inputs
             .iter()

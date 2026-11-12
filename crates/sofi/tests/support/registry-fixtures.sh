@@ -24,6 +24,9 @@ release() {
         '.name = $n | .version = $v | .dependencies = $d | del(.private, .devDependencies)' \
         "$root/fixtures/ui-kit/package.json" >"$pkg/package.json"
       cp -R "$root/fixtures/ui-kit/dist" "$pkg/dist"
+      # The declarations import the library by its own name.
+      find "$pkg/dist" -type f -exec sed -i.bak "s|@sofi-fixtures/ui-kit|$name|g" {} +
+      find "$pkg/dist" -name '*.bak' -delete
       ;;
     *)
       jq -n --arg n "$name" --arg v "$version" --argjson d "$deps" \

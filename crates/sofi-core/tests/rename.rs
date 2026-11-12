@@ -151,9 +151,21 @@ mod elements {
                 kinds.as_slice(),
                 [
                     Error::Glob { .. },
-                    Error::Rename { problem: RenameProblem::MoreThanOneStar, .. },
-                    Error::Rename { problem: RenameProblem::UnequalStars, from, to },
-                ] if from == "sl-*" && to == "acme"
+                    Error::Rename {
+                        problem: RenameProblem::MoreThanOneStar,
+                        ..
+                    },
+                    Error::Rename {
+                        problem: RenameProblem::UnequalStars,
+                        ..
+                    },
+                ]
+            ),
+            "{shown}"
+        );
+        assert!(
+            shown.contains(
+                "cannot rename \"sl-*\" to \"acme\": the patterns need the same number of `*`"
             ),
             "{shown}"
         );
@@ -167,10 +179,18 @@ mod elements {
         assert!(shown.starts_with("3 errors:\n"), "{shown}");
         let invalid =
             failure(&Elements::new(BUTTON).only(["X Y"]).rename("sl-*", "*"))?;
+        let invalid_shown = invalid.to_string();
         let invalid_kinds: Vec<_> = invalid.into_iter().collect();
         assert!(
-            matches!(invalid_kinds.as_slice(), [Error::Glob { .. }, Error::RenamedTag { renamed, .. }] if renamed == "button"),
+            matches!(
+                invalid_kinds.as_slice(),
+                [Error::Glob { .. }, Error::RenamedTag { .. }]
+            ),
             "{invalid_kinds:?}"
+        );
+        assert!(
+            invalid_shown.contains("gives \"button\""),
+            "{invalid_shown}"
         );
         Ok(())
     }
@@ -191,14 +211,16 @@ mod elements {
             .generate()?;
         let globs: Vec<_> = generated
             .diagnostics()
-            .filter_map(|diagnostic| {
-                let Diagnostic::UnusedGlob { glob, .. } = diagnostic else {
-                    return None;
-                };
-                Some(glob.as_str())
-            })
+            .filter(|diagnostic| matches!(diagnostic, Diagnostic::UnusedGlob { .. }))
+            .map(ToString::to_string)
             .collect();
-        assert_eq!(globs, ["zz-*", "md-*"]);
+        assert_eq!(
+            globs,
+            [
+                r#"tag glob "zz-*" matches no tag"#,
+                r#"tag glob "md-*" matches no tag"#,
+            ]
+        );
         Ok(())
     }
 
@@ -222,16 +244,12 @@ mod elements {
         Ok(())
     }
 
-    fn unused(elements: &Elements) -> Result<Vec<String>, Errors> {
+    fn unused(elements: &Elements) -> Result<Vec<Diagnostic>, Errors> {
         Ok(elements
             .generate()?
             .diagnostics()
-            .filter_map(|diagnostic| {
-                let Diagnostic::UnusedRename { from } = diagnostic else {
-                    return None;
-                };
-                Some(from.clone())
-            })
+            .filter(|diagnostic| matches!(diagnostic, Diagnostic::UnusedRename { .. }))
+            .cloned()
             .collect())
     }
 
@@ -243,7 +261,12 @@ mod elements {
             .rename("sl-*", "acme-*");
         let code = text(&elements)?;
         assert!(code.contains("<acme-badge"), "{code}");
-        assert_eq!(unused(&elements)?, ["sl-icon"]);
+        assert_eq!(
+            unused(&elements)?,
+            [Diagnostic::UnusedRename {
+                from: "sl-icon".to_owned()
+            }]
+        );
         Ok(())
     }
 
@@ -254,7 +277,7 @@ mod elements {
             .rename("sl-icon-button", "acme-icon-button");
         let code = text(&elements)?;
         assert!(code.contains("acme-icon-button"), "{code}");
-        assert_eq!(unused(&elements)?, Vec::<String>::new());
+        assert_eq!(unused(&elements)?, Vec::<Diagnostic>::new());
         Ok(())
     }
 
@@ -265,11 +288,13 @@ mod elements {
                 .only(["sl-dialog"])
                 .rename("sl-icon-button", "button"),
         )?;
+        let shown = errors.to_string();
         let kinds: Vec<_> = errors.into_iter().collect();
         assert!(
-            matches!(kinds.as_slice(), [Error::RenamedTag { renamed, .. }] if renamed == "button"),
+            matches!(kinds.as_slice(), [Error::RenamedTag { .. }]),
             "{kinds:?}"
         );
+        assert!(shown.contains("gives \"button\""), "{shown}");
         Ok(())
     }
 

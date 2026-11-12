@@ -27,8 +27,6 @@ pub enum ImportBase {
     /// Self-hosted: each package at `{base}/{name}@{version}/`, where
     /// `sofi assets` puts it.
     Vendor(String),
-    /// A CDN in the style of esm.sh: each package at `{base}/{name}@{version}`.
-    Cdn(String),
 }
 
 impl Default for ImportBase {
@@ -38,9 +36,9 @@ impl Default for ImportBase {
 }
 
 impl ImportBase {
-    /// The URL of the package directory (self-hosted) or entry (CDN).
+    /// The URL of the package directory.
     fn package(&self, name: &str, version: &str) -> String {
-        let (Self::Vendor(base) | Self::Cdn(base)) = self;
+        let Self::Vendor(base) = self;
         format!("{}/{name}@{version}", base.trim_end_matches('/'))
     }
 }
@@ -91,12 +89,8 @@ impl Imports {
             })
             .flat_map(|(name, version)| {
                 let package = base.package(name, version);
-                let entry_url = match &base {
-                    ImportBase::Cdn(_) => Some(package.clone()),
-                    ImportBase::Vendor(_) => read(name, version)
-                        .map(|json| format!("{package}/{}", entry(&json))),
-                };
-                entry_url
+                read(name, version)
+                    .map(|json| format!("{package}/{}", entry(&json)))
                     .map(|file| (name.to_owned(), file))
                     .into_iter()
                     .chain([(format!("{name}/"), format!("{package}/"))])
@@ -231,23 +225,6 @@ mod tests {
                 ("lit/", "/vendor/lit@3.3.1/"),
                 ("missing/", "/vendor/missing@2.0.0/"),
             ]
-        );
-    }
-
-    #[test]
-    fn a_cdn_map_needs_no_cached_package() {
-        let imports = Imports::of_lock(
-            &lock(),
-            |_, _| None,
-            ImportBase::Cdn("https://esm.sh/".to_owned()),
-        );
-        assert_eq!(
-            imports.dependencies.0.get("lit").map(String::as_str),
-            Some("https://esm.sh/lit@3.3.1")
-        );
-        assert_eq!(
-            imports.dependencies.0.get("lit/").map(String::as_str),
-            Some("https://esm.sh/lit@3.3.1/")
         );
     }
 

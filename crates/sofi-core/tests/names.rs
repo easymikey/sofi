@@ -16,6 +16,7 @@ pub mod names;
 use std::{collections::BTreeSet, error::Error};
 
 use names::{Level, Size, Size2, XA, XAB, XAMode, XD};
+use quote::ToTokens;
 use rstest::rstest;
 use sofi_core::html::Elements;
 
@@ -112,28 +113,21 @@ fn same_alias_name_with_different_definitions_stays_apart() {
     assert_eq!(XD::default().size.unwrap_or_default(), Size::Small);
 }
 
-/// The name of a struct item.
-fn struct_name(item: &syn::Item) -> Option<String> {
-    let syn::Item::Struct(item) = item else {
-        return None;
-    };
-    Some(item.ident.to_string())
-}
-
-/// The name of an enum item.
-fn enum_name(item: &syn::Item) -> Option<String> {
-    let syn::Item::Enum(item) = item else {
-        return None;
-    };
-    Some(item.ident.to_string())
-}
-
 /// Names of the structs and enums at the top level of `source`.
 fn type_names(source: &str) -> syn::Result<Vec<String>> {
     Ok(syn::parse_file(source)?
         .items
         .iter()
-        .filter_map(|item| struct_name(item).or_else(|| enum_name(item)))
+        .filter_map(|item| {
+            let tokens = item.to_token_stream();
+            syn::parse2::<syn::ItemStruct>(tokens.clone())
+                .map(|parsed| parsed.ident)
+                .or_else(|_| {
+                    syn::parse2::<syn::ItemEnum>(tokens).map(|parsed| parsed.ident)
+                })
+                .ok()
+                .map(|ident| ident.to_string())
+        })
         .collect())
 }
 

@@ -7,6 +7,7 @@ use std::{
     process::ExitCode,
 };
 
+mod add;
 mod assets;
 mod config;
 mod fetch;
@@ -34,7 +35,7 @@ enum Command {
     #[command(after_help = "Examples:
   sofi gen custom-elements.json -o src/elements.rs
   sofi gen a.json b.json -o src/generated/ --only 'sl-*' --rename 'sl-*=acme-*' --check
-  sofi gen          # every [[gen]] entry of sofi.toml
+  sofi gen          # every [dependencies] entry of sofi.toml
 
 Exit status: 0 clean, 1 drift under --check, 2 error.")]
     Gen(Box<Gen>),
@@ -56,12 +57,12 @@ Exit status: 0 no breaking change, 1 breaking change, 2 error.")]
 
 Exit status: 0 no finding, 1 finding, 2 error.")]
     Lint(lint::Lint),
-    /// Download the packages the library's package-lock.json names into the
-    /// cache `sofi gen` reads dependency types from; the only command that
-    /// uses the network.
+    /// Download the packages of `[pins]` into the cache `sofi gen` reads
+    /// dependency types from (with `--manifest`, those the library's
+    /// package-lock.json names); the only command that uses the network.
     #[command(after_help = "Examples:
   sofi fetch --manifest ui/custom-elements.json
-  sofi fetch        # every manifest of sofi.toml
+  sofi fetch        # every pin of sofi.toml
 
 The cache is $XDG_CACHE_HOME/sofi, else ~/.cache/sofi.
 Exit status: 0 done, 2 error.")]
@@ -71,14 +72,24 @@ Exit status: 0 done, 2 error.")]
     /// web server serves (`sofi fetch` first).
     #[command(after_help = "Examples:
   sofi assets static/vendor --manifest ui/custom-elements.json
-  sofi assets static/vendor        # every manifest of sofi.toml
+  sofi assets static/vendor        # the path libraries and pins of sofi.toml
 
 Files that are already up to date are left alone.
 Exit status: 0 done, 2 error.")]
     Assets(assets::Assets),
-    /// Resolve `name@range` against an npm registry and print the pinned tree.
-    #[command(hide = true)]
-    DebugResolve(resolve::DebugResolve),
+    /// Add a library from an npm registry to `sofi.toml`: resolve its tree,
+    /// write the entry and the `[pins]`, and fetch the packages; a library
+    /// directory is added as a path dependency.
+    #[command(after_help = "Examples:
+  sofi add @acme/ui-kit
+  sofi add @acme/ui-kit@^1 --backend maud --output src/ui.rs
+  sofi add @acme/ui-kit --registry https://npm.acme.dev/
+  sofi add ../ui-kit
+
+A pin line is printed for each package that is new (+) or changed (~).
+Registries and tokens come from .npmrc.
+Exit status: 0 done, 2 error.")]
+    Add(add::Add),
 }
 
 #[derive(Debug, clap::Args)]
@@ -111,18 +122,19 @@ struct Init {
 
 #[derive(Debug, clap::Args)]
 struct Gen {
-    /// Paths to custom-elements.json files; none runs every `[[gen]]` entry
-    /// of the config file instead.
+    /// Paths to custom-elements.json files; none runs every `[dependencies]`
+    /// entry of the config file instead.
     #[arg(requires = "output")]
     manifests: Vec<PathBuf>,
     /// Output directory, or a `.rs` file when there is one manifest.
     #[arg(short, long)]
     output: Option<PathBuf>,
-    /// The config file read when no manifests are given: one `[[gen]]` table
-    /// per run with the keys `manifests` (required list of paths), `output`
-    /// (required path), `types` (path), `backend` (`html`, `maud`, `dioxus`,
-    /// `leptos`), `layout` (`file`, `modules`, `features`), `only` and
-    /// `except` (lists of tag globs) and `rename` (list of `FROM=TO`).
+    /// The config file read when no manifests are given: one `[dependencies]`
+    /// entry per run, keyed by the npm package name, with the keys `path`
+    /// (the library directory), `output` (required path), `types` (path),
+    /// `backend` (`html`, `maud`, `dioxus`, `leptos`), `layout` (`file`,
+    /// `modules`, `features`), `only` and `except` (lists of tag globs) and
+    /// `rename` (list of `FROM=TO`).
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     config: PathBuf,
     /// Directory of the `.d.ts` files the manifest's module paths map onto;
@@ -200,8 +212,8 @@ fn main() -> ExitCode {
                 |()| Outcome::Clean,
             ),
         ),
-        Command::DebugResolve(args) => exit_code(
-            resolve::debug_resolve(&args, &mut std::io::stdout().lock()).map_or_else(
+        Command::Add(args) => {
+            exit_code(add::add(&args, &mut std::io::stdout().lock()).map_or_else(
                 |error| {
                     print(&report::errors(
                         std::iter::once(error.to_string())
@@ -211,8 +223,8 @@ fn main() -> ExitCode {
                     Outcome::Failed
                 },
                 |()| Outcome::Clean,
-            ),
-        ),
+            ))
+        }
         Command::Fetch(args) => exit_code(
             fetch::fetch(&args, &mut std::io::stdout().lock()).map_or_else(
                 |error| {
@@ -323,7 +335,15 @@ fn jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
                         }]
                     })
                     .and_then(|text| {
-                        config::parse_config(&args.config, &text, args.print_features)
+                        config::parse_config(
+                            &args.config,
+                            &text,
+                            args.print_features,
+                            args.cache
+                                .clone()
+                                .or_else(sofi_core::cache_root)
+                                .as_deref(),
+                        )
                     })
             },
             |output| {
@@ -341,6 +361,7 @@ fn jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
                     only: args.only.clone(),
                     except: args.except.clone(),
                     rename: args.rename.clone(),
+                    pins: None,
                 })
                 .map(|job| vec![job])
             },
@@ -579,43 +600,43 @@ fn init(args: &Init) -> Result<(), CliError> {
     if config.exists() {
         return Err(CliError::ConfigExists { path: config });
     }
-    let mut entries = Vec::new();
-    for package in packages(Path::new("node_modules")) {
-        let package_json = std::fs::read_to_string(package.join("package.json")).ok();
-        let manifest = package.join(
-            package_field(package_json.as_deref(), &["customElements"])
-                .unwrap_or_else(|| "custom-elements.json".to_owned()),
-        );
-        if !manifest.is_file() {
-            continue;
-        }
-        let quote =
-            |path: &Path| toml::Value::from(path.display().to_string()).to_string();
-        let output = Path::new("src/elements")
-            .join(match package_json.as_deref() {
-                Some(_) => module_name(&manifest, package_json.as_deref()),
-                None => rust_name(
-                    &package.file_name().unwrap_or_default().to_string_lossy(),
-                ),
+    let quote = |text: &str| toml::Value::from(text).to_string();
+    let backend = args
+        .backend
+        .map(|backend| format!("backend = \"{}\", ", backend.name()))
+        .unwrap_or_default();
+    // A path dependency needs the package name and `customElements`, so a
+    // package without either is skipped.
+    let entries: Vec<String> = packages(Path::new("node_modules"))
+        .iter()
+        .filter_map(|package| {
+            let package_json =
+                std::fs::read_to_string(package.join("package.json")).ok();
+            let name = package_field(package_json.as_deref(), &["name"])?;
+            let manifest = package
+                .join(package_field(package_json.as_deref(), &["customElements"])?);
+            let output = Path::new("src/elements")
+                .join(module_name(&manifest, package_json.as_deref()))
+                .with_extension("rs");
+            manifest.is_file().then(|| {
+                format!(
+                    "{} = {{ path = {}, {backend}output = {} }}\n",
+                    quote(&name),
+                    quote(&package.display().to_string()),
+                    quote(&output.display().to_string())
+                )
             })
-            .with_extension("rs");
-        let backend = args
-            .backend
-            .map(|backend| format!("backend = \"{}\"\n", backend.name()))
-            .unwrap_or_default();
-        entries.push(format!(
-            "[[gen]]\nmanifests = [{}]\noutput = {}\n{backend}",
-            quote(&manifest),
-            quote(&output)
-        ));
-    }
+        })
+        .collect();
     if entries.is_empty() {
         return Err(CliError::NoManifests);
     }
-    std::fs::write(&config, entries.join("\n")).map_err(|source| Error::Write {
-        path: config,
-        source,
-    })?;
+    std::fs::write(&config, format!("[dependencies]\n{}", entries.concat())).map_err(
+        |source| Error::Write {
+            path: config,
+            source,
+        },
+    )?;
     Ok(())
 }
 

@@ -35,6 +35,7 @@ similar = "2.7"
 tempfile = "3"
 thiserror = "2"
 toml = "1"
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 flate2 = "1"
 tar = { version = "0.4", default-features = false }

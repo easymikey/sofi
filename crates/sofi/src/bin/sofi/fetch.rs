@@ -1,19 +1,20 @@
-//! `sofi fetch`: the packages a library's package-lock.json names, into the
-//! cache that `sofi gen` reads types from. The only command that uses the
-//! network.
+//! `sofi fetch`: the packages of `[pins]`, or those a library's
+//! package-lock.json names for a manifest given as a flag, into the cache that
+//! `sofi gen` reads types from. The only command that uses the network.
 
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     io::{Read, Write},
     path::{Component, Path, PathBuf},
     time::Duration,
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use nodejs_semver::Version;
 use sha2::{Digest as _, Sha512};
 
 use crate::{
-    config,
+    config::{self, Pin},
     npmrc::{self, Npmrc, token_key},
     registry,
 };
@@ -24,7 +25,7 @@ const MAX_TARBALL: u64 = 256 * 1024 * 1024;
 #[derive(Debug, clap::Args)]
 pub(crate) struct Fetch {
     /// The library's custom-elements.json; its package-lock.json is the
-    /// nearest one above it. Default: the manifests of the config file.
+    /// nearest one above it. Default: the `[pins]` of the config file.
     #[arg(long)]
     manifest: Option<PathBuf>,
     /// The config file read when there is no `--manifest`.
@@ -188,10 +189,19 @@ fn refusal(package: &Locked) -> String {
     format!("{refused}; {}", refused.help().unwrap_or_default())
 }
 
+/// Whether `url` is plain http to this machine, which a test registry uses.
+fn is_loopback(url: &str) -> bool {
+    let host = registry::host(url);
+    let (name, port) = host.split_once(':').unwrap_or((host, ""));
+    url.starts_with("http://")
+        && matches!(name, "127.0.0.1" | "localhost")
+        && port.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// The tarball of `package`.
 fn download(package: &Locked, npmrc: &Npmrc) -> Result<Vec<u8>, String> {
     let url = &package.resolved;
-    if !url.starts_with("https://") {
+    if !(url.starts_with("https://") || is_loopback(url)) {
         return Err(format!("{url} is not an https URL"));
     }
     request(npmrc, url)
@@ -230,6 +240,50 @@ fn ensure(package: &Locked, root: &Path, npmrc: &Npmrc) -> Result<bool, Error> {
     Ok(true)
 }
 
+/// Puts the package `name` at the version of `pin` into the cache under
+/// `root` unless it is there, asking the registry `npmrc` routes `name` to for
+/// the tarball's URL; whether it was fetched. The tarball must match the pin's
+/// integrity, whatever the registry says.
+fn ensure_pinned(
+    name: &str,
+    pin: &Pin,
+    root: &Path,
+    npmrc: &Npmrc,
+) -> Result<bool, Error> {
+    let pending = Locked {
+        name: name.to_owned(),
+        version: pin.version.clone(),
+        resolved: String::new(),
+        integrity: pin.integrity.clone(),
+    };
+    let dir = pending
+        .dir(root)
+        .ok_or_else(|| pending.failed("the name or version is not a plain path"))?;
+    if dir.is_dir() {
+        return Ok(false);
+    }
+    let resolved = npmrc
+        .packument(name)
+        .map_err(|error| {
+            pending.failed(format!("{error}; {}", error.help().unwrap_or_default()))
+        })
+        .and_then(|packument| {
+            Version::parse(&pin.version)
+                .ok()
+                .and_then(|version| packument.releases.get(&version).cloned())
+                .map(|release| release.tarball)
+                .ok_or_else(|| pending.failed("the registry has no such version"))
+        })?;
+    ensure(
+        &Locked {
+            resolved,
+            ..pending
+        },
+        root,
+        npmrc,
+    )
+}
+
 /// The nearest package-lock.json above (or in) the directory of `manifest`.
 pub(crate) fn lock_of(manifest: &Path) -> Result<PathBuf, Error> {
     let dir = manifest.parent().unwrap_or_else(|| Path::new(""));
@@ -251,42 +305,29 @@ pub(crate) fn lock_of(manifest: &Path) -> Result<PathBuf, Error> {
         })
 }
 
-/// The manifests to fetch for: `--manifest`, else the config file's.
-pub(crate) fn manifests(
-    manifest: Option<&PathBuf>,
-    config_path: &Path,
-) -> Result<Vec<PathBuf>, Error> {
-    manifest.map_or_else(
-        || {
-            let text = std::fs::read_to_string(config_path).map_err(|error| {
-                Error::Unreadable {
-                    path: config_path.display().to_string(),
-                    message: error.to_string(),
-                }
-            })?;
-            config::parse_config(config_path, &text, false)
-                .map(|jobs| {
-                    jobs.iter()
-                        .flat_map(|job| job.manifests().iter().cloned())
-                        .collect()
-                })
-                .map_err(|problems| {
-                    Error::Config(
-                        problems
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join("\n"),
-                    )
-                })
-        },
-        |manifest| Ok(vec![manifest.clone()]),
-    )
+/// The library directories of the path dependencies and the pins of the
+/// config file.
+pub(crate) fn inputs(config_path: &Path) -> Result<config::FetchInputs, Error> {
+    let text =
+        std::fs::read_to_string(config_path).map_err(|error| Error::Unreadable {
+            path: config_path.display().to_string(),
+            message: error.to_string(),
+        })?;
+    config::fetch_inputs(config_path, &text).map_err(|problems| {
+        Error::Config(
+            problems
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    })
 }
 
 /// Installs what `lock` names into the cache under `root`, one line per
-/// package fetched and a summary.
-fn fetch_lock(
+/// package fetched and a summary; for a manifest given as a flag, which has no
+/// `[pins]`.
+pub(crate) fn fetch_lock(
     lock: &Path,
     root: &Path,
     npmrc: &Npmrc,
@@ -326,18 +367,42 @@ fn fetch_lock(
 
 /// Runs `sofi fetch`.
 pub(crate) fn fetch(args: &Fetch, out: &mut impl Write) -> Result<(), Error> {
-    let locks = manifests(args.manifest.as_ref(), &args.config)?
-        .iter()
-        .map(|manifest| lock_of(manifest))
-        .collect::<Result<BTreeSet<_>, _>>()?;
     let root = cache_dir(args.cache.as_ref())?;
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let npmrc = Npmrc::load(Path::new("."), home.as_deref(), &|name| {
         std::env::var(name).ok()
     })?;
-    locks
-        .iter()
-        .try_for_each(|lock| fetch_lock(lock, &root, &npmrc, out))
+    match &args.manifest {
+        Some(manifest) => fetch_lock(&lock_of(manifest)?, &root, &npmrc, out),
+        None => fetch_pins(&inputs(&args.config)?.1, &root, &npmrc, out),
+    }
+}
+
+/// Installs the packages of `pins` into the cache under `root`, one line per
+/// package fetched and a summary.
+pub(crate) fn fetch_pins(
+    pins: &BTreeMap<String, Pin>,
+    root: &Path,
+    npmrc: &Npmrc,
+    out: &mut impl Write,
+) -> Result<(), Error> {
+    let fetched = pins.iter().try_fold(0_usize, |count, (name, pin)| {
+        ensure_pinned(name, pin, root, npmrc).map(|new| {
+            if new {
+                // A closed stream only loses the notes, not the run.
+                drop(writeln!(out, "fetched {name}@{}", pin.version));
+            }
+            count + usize::from(new)
+        })
+    })?;
+    if !pins.is_empty() {
+        drop(writeln!(
+            out,
+            "[pins]: {fetched} fetched, {} already cached",
+            pins.len() - fetched
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -444,6 +509,31 @@ mod tests {
         assert_eq!(dir("@a/b", "1.0.0"), Some("/c/npm/@a/b@1.0.0".into()));
         assert_eq!(dir("../x", "1"), None);
         assert_eq!(dir("a", "1/../../x"), None);
+    }
+
+    #[test]
+    fn only_https_and_local_http_tarballs_are_downloaded() -> TestResult {
+        let npmrc = npmrc_of("")?;
+        let refused = |url: &str| {
+            let package = Locked {
+                resolved: url.to_owned(),
+                ..package("lit", "3.3.1")
+            };
+            download(&package, &npmrc).err().unwrap_or_default()
+        };
+        assert!(
+            refused("http://registry.acme.dev/lit.tgz").contains("not an https URL")
+        );
+        assert!(
+            refused("http://127.0.0.1@acme.dev/lit.tgz").contains("not an https URL")
+        );
+        assert!(
+            refused("http://localhost:80@acme.dev/lit.tgz")
+                .contains("not an https URL")
+        );
+        assert!(!refused("http://127.0.0.1:1/lit.tgz").contains("not an https URL"));
+        assert!(!refused("http://localhost:1/lit.tgz").contains("not an https URL"));
+        Ok(())
     }
 
     #[test]

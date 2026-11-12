@@ -52,6 +52,8 @@ pub struct Elements<B> {
     types: Option<PathBuf>,
     imports: ImportBase,
     cache: Option<PathBuf>,
+    /// The packages pinned for the library, shaped as a package-lock.json.
+    pins: Option<serde_json::Value>,
     tags: Tags,
     rename: Rename,
     backend: B,
@@ -89,6 +91,7 @@ impl<B: Backend + Default> Elements<B> {
             types: None,
             imports: ImportBase::default(),
             cache: None,
+            pins: None,
             tags: Tags::default(),
             rename: Rename::default(),
             backend: B::default(),
@@ -159,6 +162,26 @@ impl<B: Backend + Default> Elements<B> {
         }
     }
 
+    /// The exact `(name, version)` of every package of the library's tree,
+    /// read instead of a package-lock.json when looking for the `.d.ts` files
+    /// and import map entries of its dependencies.
+    #[doc(hidden)]
+    pub fn pins(self, pins: impl IntoIterator<Item = (String, String)>) -> Self {
+        let packages: serde_json::Map<String, serde_json::Value> = pins
+            .into_iter()
+            .map(|(name, version)| {
+                (
+                    format!("node_modules/{name}"),
+                    serde_json::json!({ "version": version }),
+                )
+            })
+            .collect();
+        Self {
+            pins: Some(serde_json::json!({ "packages": packages })),
+            ..self
+        }
+    }
+
     /// Reads the manifest, package.json and `.d.ts` files, then generates
     /// the module. The header names the manifest path as given.
     ///
@@ -183,6 +206,7 @@ impl<B: Backend + Default> Elements<B> {
             self.types.as_deref(),
             &self.imports,
             self.cache.as_deref(),
+            self.pins.as_ref(),
         ) {
             Ok(inputs) => crate::generate_core(
                 &inputs.manifest,

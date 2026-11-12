@@ -5,6 +5,7 @@
 use std::{
     io::{self, BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
+    ops::Deref,
     path::Path,
     process::{Command, Output},
     sync::mpsc::{self, Receiver, Sender},
@@ -43,13 +44,9 @@ impl MiniRegistry {
         self.url.trim_start_matches("http://")
     }
 
-    /// `sofi debug-resolve` of `specs` with this registry as the default one,
-    /// with `token` as its token when there is one.
-    pub(crate) fn resolve(
-        &self,
-        specs: &[&str],
-        token: Option<&str>,
-    ) -> io::Result<Output> {
+    /// `sofi add` of `specs` with this registry as the default one, with
+    /// `token` as its token when there is one.
+    pub(crate) fn add(&self, specs: &[&str], token: Option<&str>) -> io::Result<Added> {
         let npmrc = format!(
             "registry={}\n{}",
             self.url,
@@ -57,30 +54,54 @@ impl MiniRegistry {
                 .map(|token| format!("//{}/:_authToken={token}\n", self.host()))
                 .unwrap_or_default()
         );
-        debug_resolve(&npmrc, "", &[], specs)
+        add(&npmrc, "", &[], specs)
     }
 }
 
-/// `sofi debug-resolve` of `specs` in a project whose `.npmrc` says `project`
-/// and a home whose `.npmrc` says `home`, with only `env` in its environment.
-pub(crate) fn debug_resolve(
+/// What the last `sofi add` of a run printed, and the project it ran in.
+pub(crate) struct Added {
+    pub(crate) output: Output,
+    pub(crate) project: tempfile::TempDir,
+}
+
+impl Deref for Added {
+    type Target = Output;
+
+    fn deref(&self) -> &Output {
+        &self.output
+    }
+}
+
+/// `sofi add` of each of `specs` in turn in a project whose `.npmrc` says
+/// `project` and a home whose `.npmrc` says `home`, with only `env` in its
+/// environment and the cache in the project.
+pub(crate) fn add(
     project: &str,
     home: &str,
     env: &[(&str, &str)],
     specs: &[&str],
-) -> io::Result<Output> {
+) -> io::Result<Added> {
     let (project_dir, home_dir) = (tempfile::tempdir()?, tempfile::tempdir()?);
     std::fs::write(project_dir.path().join(".npmrc"), project)?;
     std::fs::write(home_dir.path().join(".npmrc"), home)?;
-    Command::new(env!("CARGO_BIN_EXE_sofi"))
-        .current_dir(project_dir.path())
-        .env_clear()
-        .envs(env.iter().copied())
-        .arg("debug-resolve")
-        .args(specs)
-        .arg("--home")
-        .arg(home_dir.path())
-        .output()
+    let output = specs
+        .iter()
+        .try_fold(None, |_, spec| {
+            Command::new(env!("CARGO_BIN_EXE_sofi"))
+                .current_dir(project_dir.path())
+                .env_clear()
+                .envs(env.iter().copied())
+                .env("HOME", home_dir.path())
+                .args(["add", spec, "--cache"])
+                .arg(project_dir.path().join("cache"))
+                .output()
+                .map(Some)
+        })?
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    Ok(Added {
+        output,
+        project: project_dir,
+    })
 }
 
 fn serve(

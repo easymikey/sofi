@@ -2,6 +2,7 @@
 
 #![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 
+use quote::ToTokens;
 use sofi_core::{Diagnostic, backend::Unsupported, html::Elements};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -16,23 +17,12 @@ fn public_types(code: &str) -> Result<Vec<String>, syn::Error> {
 }
 
 fn type_name(item: &syn::Item) -> Option<String> {
-    struct_name(item)
-        .or_else(|| enum_name(item))
-        .map(ToString::to_string)
-}
-
-fn struct_name(item: &syn::Item) -> Option<&syn::Ident> {
-    let syn::Item::Struct(item) = item else {
-        return None;
-    };
-    Some(&item.ident)
-}
-
-fn enum_name(item: &syn::Item) -> Option<&syn::Ident> {
-    let syn::Item::Enum(item) = item else {
-        return None;
-    };
-    Some(&item.ident)
+    let tokens = item.to_token_stream();
+    syn::parse2::<syn::ItemStruct>(tokens.clone())
+        .map(|parsed| parsed.ident)
+        .or_else(|_| syn::parse2::<syn::ItemEnum>(tokens).map(|parsed| parsed.ident))
+        .ok()
+        .map(|ident| ident.to_string())
 }
 
 /// The names of the `pub fn`s in the inherent `impl` blocks of `ty` in `code`.
@@ -41,25 +31,29 @@ fn methods(code: &str, ty: &str) -> Result<Vec<String>, syn::Error> {
         .items
         .iter()
         .filter_map(|item| inherent_impl(item, ty))
-        .flat_map(|item| item.items.iter().filter_map(method_name))
+        .flat_map(|item| {
+            item.items
+                .iter()
+                .filter_map(method_name)
+                .collect::<Vec<_>>()
+        })
         .collect())
 }
 
-fn inherent_impl<'a>(item: &'a syn::Item, ty: &str) -> Option<&'a syn::ItemImpl> {
-    let syn::Item::Impl(item) = item else {
-        return None;
-    };
-    let syn::Type::Path(path) = item.self_ty.as_ref() else {
-        return None;
-    };
-    Some(item).filter(|item| item.trait_.is_none() && path.path.is_ident(ty))
+fn inherent_impl(item: &syn::Item, ty: &str) -> Option<syn::ItemImpl> {
+    syn::parse2::<syn::ItemImpl>(item.to_token_stream())
+        .ok()
+        .filter(|item| {
+            item.trait_.is_none()
+                && syn::parse2::<syn::Path>(item.self_ty.to_token_stream())
+                    .is_ok_and(|path| path.is_ident(ty))
+        })
 }
 
 fn method_name(item: &syn::ImplItem) -> Option<String> {
-    let syn::ImplItem::Fn(item) = item else {
-        return None;
-    };
-    Some(item.sig.ident.to_string())
+    syn::parse2::<syn::ImplItemFn>(item.to_token_stream())
+        .ok()
+        .map(|item| item.sig.ident.to_string())
 }
 
 #[test]
@@ -117,11 +111,19 @@ fn a_package_json_that_is_not_json_is_a_diagnostic() -> Test {
     let generated = Elements::new("tests/fixtures/broken-package/custom-elements.json")
         .generate()?;
     let found: Vec<&Diagnostic> = generated.diagnostics().collect();
-    let [Diagnostic::InvalidPackageJson { path, problem }] = found.as_slice() else {
-        return Err(format!("{found:?}").into());
-    };
-    assert!(path.ends_with("broken-package/package.json"), "{path:?}");
-    assert_ne!(problem, "");
+    assert!(
+        matches!(found.as_slice(), [Diagnostic::InvalidPackageJson { .. }]),
+        "{found:?}"
+    );
+    // Displays as `<path>: <problem>`; the problem is not empty.
+    let shown: Vec<String> = found.iter().map(ToString::to_string).collect();
+    assert!(
+        shown
+            .first()
+            .is_some_and(|text| text.contains("broken-package/package.json: ")
+                && !text.ends_with(": ")),
+        "{shown:?}"
+    );
     Ok(())
 }
 
