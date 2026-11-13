@@ -1,9 +1,7 @@
-#![expect(
-    missing_docs,
-    reason = "the included generated modules carry only upstream docs"
-)]
+#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! Properties without an attribute and host-typed attributes.
 
+#[rustfmt::skip]
 #[path = "generated/properties.rs"] pub mod properties;
 
 use properties::{Property, XProps};
@@ -37,8 +35,5 @@ fn lists_properties_and_renders_attributes_only() {
         label: Some("l".to_owned()),
         ..Default::default()
     };
-    assert_eq!(
-        element.to_string(),
-        "<x-props anchor=\"a\" target=\"t\" label=\"l\"></x-props>"
-    );
+    assert_eq!(element.to_string(), "<x-props anchor=\"a\" target=\"t\" label=\"l\"></x-props>");
 }

@@ -33,10 +33,7 @@ mod importmap;
 mod inputs;
 mod lint;
 mod manifest;
-#[expect(
-    missing_docs,
-    reason = "model types for ports, named after the manifest fields"
-)]
+#[expect(missing_docs, reason = "model types for ports, named after the manifest fields")]
 mod model;
 mod plan;
 mod resolution;
@@ -49,19 +46,13 @@ pub use diff::{Change, Impact};
 pub use elements::{Elements, html};
 use elements::{Rename, Tags};
 use emit::GENERATED_HEADER;
-pub use error::{
-    Diagnostic,
-    Error,
-    Errors,
-    GlobProblem,
-    PlacementProblem,
-    RenameProblem,
-};
+pub use error::{Diagnostic, Error, Errors, GlobProblem, PlacementProblem, RenameProblem};
 pub use importmap::ImportBase;
 use inputs::PackageJson;
 pub use lint::{Finding, FindingKind, Linter, Syntax};
 pub use plan::{Effect, FeatureTable, Plan};
-#[doc(hidden)] pub use resolution::{cache_root, package_dir};
+#[doc(hidden)]
+pub use resolution::{cache_root, package_dir};
 pub use tag::{InvalidTagName, TagName};
 pub mod backend;
 pub use backend::Unsupported;
@@ -118,14 +109,9 @@ impl Generated {
 }
 
 /// The manifest JSON parsed; `path` names it in the error.
-fn parse_manifest(
-    manifest_json: &str,
-    path: &Path,
-) -> Result<manifest::Manifest, Error> {
-    serde_json::from_str(manifest_json).map_err(|source| Error::Json {
-        path: path.to_path_buf(),
-        source,
-    })
+fn parse_manifest(manifest_json: &str, path: &Path) -> Result<manifest::Manifest, Error> {
+    serde_json::from_str(manifest_json)
+        .map_err(|source| Error::Json { path: path.to_path_buf(), source })
 }
 
 /// Every element of the manifest JSON, which `path` names.
@@ -179,13 +165,12 @@ pub(crate) fn generate_core(
     rename: &Rename,
 ) -> Result<Generated, Errors> {
     let mut diagnostics = Vec::new();
-    let all = lowered(manifest_json, Path::new(source), package, &mut diagnostics)
-        .map_err(Errors::from);
+    let all =
+        lowered(manifest_json, Path::new(source), package, &mut diagnostics).map_err(Errors::from);
     let rules = rename.parse();
-    let known: Vec<&str> = all.as_ref().map_or_else(
-        |_| Vec::new(),
-        |all| all.iter().map(|e| e.tag.as_str()).collect(),
-    );
+    let known: Vec<&str> = all
+        .as_ref()
+        .map_or_else(|_| Vec::new(), |all| all.iter().map(|e| e.tag.as_str()).collect());
     let selection = tags.parse_among(&known);
     // Without a selection nothing says what the module emits: check every tag.
     let checked = match (&all, &selection, &rules) {
@@ -197,10 +182,7 @@ pub(crate) fn generate_core(
     let (((all, selection), rules), ()) =
         error::both(error::both(error::both(all, selection), rules), checked)?;
     if all.is_empty() {
-        return Err(Error::NoElements {
-            manifest: PathBuf::from(source),
-        }
-        .into());
+        return Err(Error::NoElements { manifest: PathBuf::from(source) }.into());
     }
     let (mut elements, mut dependencies, rename_diagnostics) =
         emitted(all, &selection, &rules, backend.scripts())?;
@@ -211,9 +193,7 @@ pub(crate) fn generate_core(
             let names: Vec<String> = element
                 .attributes
                 .iter()
-                .filter(|attribute| {
-                    matches!(attribute.ty.kind, model::AttributeKind::Unknown(_))
-                })
+                .filter(|attribute| matches!(attribute.ty.kind, model::AttributeKind::Unknown(_)))
                 .map(|attribute| attribute.name.clone())
                 .chain(
                     element
@@ -225,24 +205,15 @@ pub(crate) fn generate_core(
                         .map(|property| property.name.clone()),
                 )
                 .collect();
-            (!names.is_empty()).then(|| Diagnostic::Unresolved {
-                tag: element.tag.clone(),
-                names,
-            })
+            (!names.is_empty()).then(|| Diagnostic::Unresolved { tag: element.tag.clone(), names })
         })
         .collect();
     match package_json {
-        Some(PackageJson {
-            value: Ok(value), ..
-        }) => {
+        Some(PackageJson { value: Ok(value), .. }) => {
             emit::specifiers(&mut elements, value);
             emit::specifiers(&mut dependencies, value);
         }
-        Some(PackageJson {
-            path,
-            value: Err(problem),
-            ..
-        }) => {
+        Some(PackageJson { path, value: Err(problem), .. }) => {
             diagnostics.push(Diagnostic::InvalidPackageJson {
                 path: path.clone(),
                 problem: problem.clone(),
@@ -253,17 +224,10 @@ pub(crate) fn generate_core(
     diagnostics.extend(unresolved);
     diagnostics.extend(backend.diagnostics(&elements));
     let imports = import_map(package_json, &elements, &dependencies);
-    let (printed, structs) = emit::file(
-        &elements,
-        &dependencies.iter().collect::<Vec<_>>(),
-        source,
-        backend,
-        &imports,
-    )?;
+    let (printed, structs) =
+        emit::file(&elements, &dependencies.iter().collect::<Vec<_>>(), source, backend, &imports)?;
     let code = printed.code();
-    let read_files = package
-        .map(declarations::Declarations::read_files)
-        .unwrap_or_default();
+    let read_files = package.map(declarations::Declarations::read_files).unwrap_or_default();
     Ok(Generated {
         code,
         diagnostics,
@@ -282,15 +246,10 @@ fn import_map(
     package_json
         .and_then(|found| {
             let value = found.value.as_ref().ok()?;
-            Some(
-                found.imports.with_library(
-                    value,
-                    elements
-                        .iter()
-                        .chain(dependencies)
-                        .map(|element| element.module.as_str()),
-                ),
-            )
+            Some(found.imports.with_library(
+                value,
+                elements.iter().chain(dependencies).map(|element| element.module.as_str()),
+            ))
         })
         .unwrap_or_default()
         .json()
@@ -311,12 +270,10 @@ fn emitted(
     rules: &elements::Rules,
     scripts: Scripts,
 ) -> Result<Emitted, Errors> {
-    let unused_globs: Vec<_> = selection
-        .unused(all.iter().map(|element| element.tag.as_str()))
-        .collect();
-    let (kept, others): (Vec<_>, Vec<_>) = all
-        .into_iter()
-        .partition(|element| selection.keeps(element.tag.as_str()));
+    let unused_globs: Vec<_> =
+        selection.unused(all.iter().map(|element| element.tag.as_str())).collect();
+    let (kept, others): (Vec<_>, Vec<_>) =
+        all.into_iter().partition(|element| selection.keeps(element.tag.as_str()));
     let (reached, unknown) = match scripts {
         Scripts::Included => dependency_elements(kept.iter(), &others),
         Scripts::Omitted => (Vec::new(), Vec::new()),
@@ -331,14 +288,10 @@ fn emitted(
             dependency: rules.rename_or_keep(&dependency),
         }
     }));
-    let reached: std::collections::BTreeSet<String> = reached
-        .iter()
-        .map(|element| element.tag.to_string())
-        .collect();
+    let reached: std::collections::BTreeSet<String> =
+        reached.iter().map(|element| element.tag.to_string()).collect();
     let mut dependencies = elements::rename_all(
-        others
-            .into_iter()
-            .filter(|element| reached.contains(element.tag.as_str())),
+        others.into_iter().filter(|element| reached.contains(element.tag.as_str())),
         rules,
     )?;
     dependencies.sort_by(|a, b| a.tag.cmp(&b.tag));
@@ -359,10 +312,8 @@ fn dependency_elements<'a>(
 ) -> (Vec<&'a model::Element>, Vec<Unknown>) {
     let seen = kept.clone().map(|element| element.tag.clone()).collect();
     let (found, unknown) = reachable(edges(kept), seen, all);
-    let found: std::collections::BTreeMap<&str, &model::Element> = found
-        .into_iter()
-        .map(|element| (element.tag.as_str(), element))
-        .collect();
+    let found: std::collections::BTreeMap<&str, &model::Element> =
+        found.into_iter().map(|element| (element.tag.as_str(), element)).collect();
     (found.into_values().collect(), unknown)
 }
 
@@ -372,10 +323,7 @@ fn edges<'a>(
 ) -> std::collections::BTreeMap<TagName, TagName> {
     elements
         .flat_map(|element| {
-            element
-                .dependencies
-                .iter()
-                .map(|dependency| (dependency.clone(), element.tag.clone()))
+            element.dependencies.iter().map(|dependency| (dependency.clone(), element.tag.clone()))
         })
         .collect()
 }
@@ -387,35 +335,24 @@ fn reachable(
     seen: std::collections::BTreeSet<TagName>,
     all: &[model::Element],
 ) -> (Vec<&model::Element>, Vec<Unknown>) {
-    let fresh: Vec<(TagName, TagName)> = pending
-        .into_iter()
-        .filter(|(dependency, _)| !seen.contains(dependency))
-        .collect();
+    let fresh: Vec<(TagName, TagName)> =
+        pending.into_iter().filter(|(dependency, _)| !seen.contains(dependency)).collect();
     if fresh.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let seen = seen
-        .into_iter()
-        .chain(fresh.iter().map(|(dependency, _)| dependency.clone()))
-        .collect();
+    let seen =
+        seen.into_iter().chain(fresh.iter().map(|(dependency, _)| dependency.clone())).collect();
     let (found, unknown): (Vec<_>, Vec<_>) = fresh
         .into_iter()
         .map(|(dependency, tag)| {
-            all.iter()
-                .find(|element| element.tag == dependency)
-                .ok_or((tag, dependency))
+            all.iter().find(|element| element.tag == dependency).ok_or((tag, dependency))
         })
         .partition(Result::is_ok);
-    let found: Vec<&model::Element> =
-        found.into_iter().filter_map(Result::ok).collect();
+    let found: Vec<&model::Element> = found.into_iter().filter_map(Result::ok).collect();
     let (more, more_unknown) = reachable(edges(found.iter().copied()), seen, all);
     (
         found.into_iter().chain(more).collect(),
-        unknown
-            .into_iter()
-            .filter_map(Result::err)
-            .chain(more_unknown)
-            .collect(),
+        unknown.into_iter().filter_map(Result::err).chain(more_unknown).collect(),
     )
 }
 
@@ -537,21 +474,14 @@ fn editor_elements(elements: &[model::Element]) -> Vec<CustomDataElement> {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::panic_in_result_fn,
-    reason = "assertions in tests that use `?`"
-)]
+#[expect(clippy::panic_in_result_fn, reason = "assertions in tests that use `?`")]
 mod tests {
     use super::*;
 
     /// The elements of the fixture manifest `name` of this crate's tests.
     fn generated(name: &str) -> Result<Generated, Errors> {
-        html::Elements::new(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures")
-                .join(name),
-        )
-        .generate()
+        html::Elements::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name))
+            .generate()
     }
 
     #[test]
@@ -562,11 +492,7 @@ mod tests {
         assert_eq!(added.len(), module.elements().len());
         assert!(added.iter().all(|change| change.what == "element added"));
         assert_eq!(removed.len(), added.len());
-        assert!(
-            removed
-                .iter()
-                .all(|change| change.what == "element removed")
-        );
+        assert!(removed.iter().all(|change| change.what == "element removed"));
         Ok(())
     }
 

@@ -1,4 +1,4 @@
-//! The maud port of sofi: [`Maud`] adds `maud::Render` for each
+//! The maud backend of sofi: [`Maud`] adds `maud::Render` for each
 //! generated element and `script_markup`.
 //!
 //! A build script needs only `sofi-maud` as a build-dependency:
@@ -124,10 +124,7 @@ impl Backend for Maud {
         }
     }
 
-    fn element_items(
-        &self,
-        element: &backend::ElementCode<'_>,
-    ) -> backend::BackendOutput {
+    fn element_items(&self, element: &backend::ElementCode<'_>) -> backend::BackendOutput {
         let allow = backend::expect_deprecated(element.element.deprecated.as_ref());
         let name = element.struct_name;
         // The element's `Display` output is already HTML: write it unescaped.
@@ -144,10 +141,7 @@ impl Backend for Maud {
         }
     }
 
-    fn module_items(
-        &self,
-        _module: &backend::ModuleCode<'_>,
-    ) -> backend::BackendOutput {
+    fn module_items(&self, _module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
         backend::BackendOutput {
             tokens: quote! {
                 /// [`script_tags`] as maud markup.

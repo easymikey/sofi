@@ -2,7 +2,7 @@
 //! library a build script uses.
 //!
 //! Install the command with `cargo install sofi`. A build script depends on
-//! the library without the command and names the ports it generates for:
+//! the library without the command and names the backends it generates for:
 //! `sofi = { version = "0.1", default-features = false, features = ["maud"] }`
 //! under `[build-dependencies]`.
 //!

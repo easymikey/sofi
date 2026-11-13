@@ -56,10 +56,7 @@ mod elements {
         assert!(
             matches!(
                 kinds.as_slice(),
-                [Error::Rename {
-                    problem: RenameProblem::QuestionMark,
-                    ..
-                }]
+                [Error::Rename { problem: RenameProblem::QuestionMark, .. }]
             ),
             "{kinds:?}"
         );
@@ -103,17 +100,11 @@ mod elements {
         let all = Elements::new(SHOELACE);
         let both = text(&all.clone().only(["sl-button"]).only(["sl-badge"]))?;
         assert_eq!(both, text(&all.clone().only(["sl-button", "sl-badge"]))?);
-        assert!(
-            both.contains("SlBadge") && both.contains("SlButton"),
-            "{both}"
-        );
+        assert!(both.contains("SlBadge") && both.contains("SlButton"), "{both}");
         assert!(!both.contains("pub struct SlIcon "), "{both}");
         assert_eq!(text(&all.clone().only(Vec::<String>::new()))?, text(&all)?);
         let fewer = text(&all.except(["sl-icon*"]).except(["sl-button"]))?;
-        assert!(
-            fewer.contains("SlBadge") && !fewer.contains("pub struct SlIcon "),
-            "{fewer}"
-        );
+        assert!(fewer.contains("SlBadge") && !fewer.contains("pub struct SlIcon "), "{fewer}");
         assert!(!fewer.contains("pub struct SlButton "), "{fewer}");
         Ok(())
     }
@@ -121,14 +112,8 @@ mod elements {
     #[test]
     fn settings_select_by_the_manifest_tag_whatever_the_order() -> Test {
         let base = || Elements::new(SHOELACE);
-        let a = base()
-            .only(["sl-b*"])
-            .except(["sl-badge"])
-            .rename("sl-*", "acme-*");
-        let b = base()
-            .rename("sl-*", "acme-*")
-            .except(["sl-badge"])
-            .only(["sl-b*"]);
+        let a = base().only(["sl-b*"]).except(["sl-badge"]).rename("sl-*", "acme-*");
+        let b = base().rename("sl-*", "acme-*").except(["sl-badge"]).only(["sl-b*"]);
         let code = text(&a)?;
         assert_eq!(code, text(&b)?);
         assert!(code.contains("<acme-button"), "{code}");
@@ -139,10 +124,7 @@ mod elements {
     #[test]
     fn bad_patterns_globs_and_results_are_reported_together() -> Test {
         let errors = failure(
-            &Elements::new(BUTTON)
-                .only(["X Y"])
-                .rename("a-*-*", "b-*")
-                .rename("sl-*", "acme"),
+            &Elements::new(BUTTON).only(["X Y"]).rename("a-*-*", "b-*").rename("sl-*", "acme"),
         )?;
         let shown = errors.to_string();
         let kinds: Vec<_> = errors.into_iter().collect();
@@ -151,14 +133,8 @@ mod elements {
                 kinds.as_slice(),
                 [
                     Error::Glob { .. },
-                    Error::Rename {
-                        problem: RenameProblem::MoreThanOneStar,
-                        ..
-                    },
-                    Error::Rename {
-                        problem: RenameProblem::UnequalStars,
-                        ..
-                    },
+                    Error::Rename { problem: RenameProblem::MoreThanOneStar, .. },
+                    Error::Rename { problem: RenameProblem::UnequalStars, .. },
                 ]
             ),
             "{shown}"
@@ -170,45 +146,32 @@ mod elements {
             "{shown}"
         );
         assert!(
-            shown.contains(
-                "cannot rename \"a-*-*\" to \"b-*\": a pattern has more than one `*`"
-            ),
+            shown.contains("cannot rename \"a-*-*\" to \"b-*\": a pattern has more than one `*`"),
             "{shown}"
         );
         assert_eq!(shown.lines().count(), 4, "{shown}");
         assert!(shown.starts_with("3 errors:\n"), "{shown}");
-        let invalid =
-            failure(&Elements::new(BUTTON).only(["X Y"]).rename("sl-*", "*"))?;
+        let invalid = failure(&Elements::new(BUTTON).only(["X Y"]).rename("sl-*", "*"))?;
         let invalid_shown = invalid.to_string();
         let invalid_kinds: Vec<_> = invalid.into_iter().collect();
         assert!(
-            matches!(
-                invalid_kinds.as_slice(),
-                [Error::Glob { .. }, Error::RenamedTag { .. }]
-            ),
+            matches!(invalid_kinds.as_slice(), [Error::Glob { .. }, Error::RenamedTag { .. }]),
             "{invalid_kinds:?}"
         );
-        assert!(
-            invalid_shown.contains("gives \"button\""),
-            "{invalid_shown}"
-        );
+        assert!(invalid_shown.contains("gives \"button\""), "{invalid_shown}");
         Ok(())
     }
 
     #[test]
     fn missing_manifest_and_bad_glob_are_reported_together() -> Test {
-        let errors =
-            failure(&Elements::new("tests/fixtures/missing.json").only(["X Y"]))?;
+        let errors = failure(&Elements::new("tests/fixtures/missing.json").only(["X Y"]))?;
         assert_eq!(errors.into_iter().count(), 2);
         Ok(())
     }
 
     #[test]
     fn a_glob_that_matches_no_tag_is_reported() -> Test {
-        let generated = Elements::new(BUTTON)
-            .only(["sl-*", "zz-*"])
-            .except(["md-*"])
-            .generate()?;
+        let generated = Elements::new(BUTTON).only(["sl-*", "zz-*"]).except(["md-*"]).generate()?;
         let globs: Vec<_> = generated
             .diagnostics()
             .filter(|diagnostic| matches!(diagnostic, Diagnostic::UnusedGlob { .. }))
@@ -216,19 +179,14 @@ mod elements {
             .collect();
         assert_eq!(
             globs,
-            [
-                r#"tag glob "zz-*" matches no tag"#,
-                r#"tag glob "md-*" matches no tag"#,
-            ]
+            [r#"tag glob "zz-*" matches no tag"#, r#"tag glob "md-*" matches no tag"#,]
         );
         Ok(())
     }
 
     #[test]
     fn a_glob_that_matches_no_tag_suggests_the_closest_tag() -> Test {
-        let generated = Elements::new(BUTTON)
-            .only(["sl-button", "sl-buton", "zz-*"])
-            .generate()?;
+        let generated = Elements::new(BUTTON).only(["sl-button", "sl-buton", "zz-*"]).generate()?;
         let texts: Vec<_> = generated
             .diagnostics()
             .filter(|diagnostic| matches!(diagnostic, Diagnostic::UnusedGlob { .. }))
@@ -261,12 +219,7 @@ mod elements {
             .rename("sl-*", "acme-*");
         let code = text(&elements)?;
         assert!(code.contains("<acme-badge"), "{code}");
-        assert_eq!(
-            unused(&elements)?,
-            [Diagnostic::UnusedRename {
-                from: "sl-icon".to_owned()
-            }]
-        );
+        assert_eq!(unused(&elements)?, [Diagnostic::UnusedRename { from: "sl-icon".to_owned() }]);
         Ok(())
     }
 
@@ -284,16 +237,11 @@ mod elements {
     #[test]
     fn a_rename_of_an_emitted_dependency_is_still_validated() -> Test {
         let errors = failure(
-            &Elements::new(SHOELACE)
-                .only(["sl-dialog"])
-                .rename("sl-icon-button", "button"),
+            &Elements::new(SHOELACE).only(["sl-dialog"]).rename("sl-icon-button", "button"),
         )?;
         let shown = errors.to_string();
         let kinds: Vec<_> = errors.into_iter().collect();
-        assert!(
-            matches!(kinds.as_slice(), [Error::RenamedTag { .. }]),
-            "{kinds:?}"
-        );
+        assert!(matches!(kinds.as_slice(), [Error::RenamedTag { .. }]), "{kinds:?}");
         assert!(shown.contains("gives \"button\""), "{shown}");
         Ok(())
     }
@@ -309,9 +257,8 @@ mod elements {
             .diagnostics()
             .filter(|diagnostic| matches!(diagnostic, Diagnostic::UnusedRename { .. }))
             .collect();
-        let expected = ["md-*", "sl-button"].map(|from| Diagnostic::UnusedRename {
-            from: from.to_owned(),
-        });
+        let expected =
+            ["md-*", "sl-button"].map(|from| Diagnostic::UnusedRename { from: from.to_owned() });
         assert_eq!(unused, expected.iter().collect::<Vec<_>>());
         Ok(())
     }

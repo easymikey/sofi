@@ -1,5 +1,5 @@
 // style: legacy
-//! The leptos port of sofi: [`Leptos`] adds a `components` module with
+//! The leptos backend of sofi: [`Leptos`] adds a `components` module with
 //! one `#[component]` per element, wrapping the custom element for client-side
 //! rendering. Named slots are `ViewFn` props, so a closure can be passed.
 //!
@@ -67,33 +67,12 @@ use std::{collections::BTreeSet, path::PathBuf};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use sofi_core::{
-    Backend,
-    Interop,
-    Scripts,
-    Setters,
+    Backend, Interop, Scripts, Setters,
     backend::{
-        Access,
-        AttributeKind,
-        BackendOutput,
-        Bodies,
-        Children,
-        Element,
-        ElementCode,
-        Helper,
-        ModuleCode,
-        Names,
-        PropertyStorage,
-        Slot,
-        UnionMember,
-        Unsupported,
-        doc_attributes as docs,
-        field_base,
-        field_ident,
-        invalid_markup_tag,
-        json_value_expression,
-        leptos_markup,
-        property_type,
-        slot_base,
+        Access, AttributeKind, BackendOutput, Bodies, Children, Element, ElementCode, Helper,
+        ModuleCode, Names, PropertyStorage, Slot, UnionMember, Unsupported, doc_attributes as docs,
+        field_base, field_ident, invalid_markup_tag, json_value_expression, leptos_markup,
+        property_type, slot_base,
     },
 };
 pub use sofi_core::{Errors, Plan};
@@ -133,9 +112,7 @@ impl Backend for Leptos {
     fn unsupported(&self, element: &Element) -> Vec<Unsupported> {
         invalid_markup_tag(element)
             .into_iter()
-            .chain(
-                skipped_names(element).map(|name| Unsupported::Name(name.to_owned())),
-            )
+            .chain(skipped_names(element).map(|name| Unsupported::Name(name.to_owned())))
             .collect()
     }
 
@@ -150,11 +127,8 @@ impl Backend for Leptos {
 
 /// `pub mod components` with a component per element.
 fn components(module: &ModuleCode<'_>) -> BackendOutput {
-    let items = module
-        .elements
-        .iter()
-        .map(component)
-        .fold(BackendOutput::default(), BackendOutput::merge);
+    let items =
+        module.elements.iter().map(component).fold(BackendOutput::default(), BackendOutput::merge);
     let components = &items.tokens;
     let tokens = quote! {
         /// Leptos components wrapping the elements, for client-side rendering.
@@ -193,9 +167,7 @@ fn skipped_names(element: &Element) -> impl Iterator<Item = &str> {
 /// Whether `name` can follow `attr:`, `prop:` or `on:` in `view!`.
 fn markup_name(name: &str, extra: char) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphabetic())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == extra)
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == extra)
 }
 
 fn component(code: &ElementCode<'_>) -> BackendOutput {
@@ -228,14 +200,10 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
             )
         })
         .collect();
-    let helpers: BTreeSet<Helper> = parts
-        .iter()
-        .flat_map(|(_, _, called)| called.iter().copied())
-        .collect();
-    let (mut props, mut markup): (Vec<_>, Vec<_>) = parts
-        .into_iter()
-        .map(|(prop, entry, _)| (prop, entry))
-        .unzip();
+    let helpers: BTreeSet<Helper> =
+        parts.iter().flat_map(|(_, _, called)| called.iter().copied()).collect();
+    let (mut props, mut markup): (Vec<_>, Vec<_>) =
+        parts.into_iter().map(|(prop, entry, _)| (prop, entry)).unzip();
     properties(element, &mut taken, &mut props, &mut markup);
     let mut slots = Vec::new();
     if has_children {
@@ -247,11 +215,7 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         slots.push("{children.map(|children| children())}".to_owned());
     }
     for slot in &element.slots {
-        let Slot::Named {
-            name: slot,
-            description,
-        } = slot
-        else {
+        let Slot::Named { name: slot, description } = slot else {
             continue;
         };
         let prop = field_ident(&taken.fresh(&slot_base(&taken, slot)));
@@ -335,8 +299,7 @@ fn events(
         if !markup_name(&event.name, '-') {
             continue;
         }
-        let prop =
-            field_ident(&taken.fresh(&format!("on_{}", field_base(&event.name))));
+        let prop = field_ident(&taken.fresh(&format!("on_{}", field_base(&event.name))));
         let note = format!(" Called on `{}`.", event.name);
         props.push(quote! {
             #[doc = #note]
@@ -362,16 +325,13 @@ fn events(
 fn attribute_value(kind: &AttributeKind) -> (TokenStream, BTreeSet<Helper>) {
     match kind {
         AttributeKind::Boolean => (quote! { value.then(String::new) }, BTreeSet::new()),
-        AttributeKind::String
-        | AttributeKind::JsOnly(_)
-        | AttributeKind::Unknown(_) => (quote! { Some(value) }, BTreeSet::new()),
+        AttributeKind::String | AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => {
+            (quote! { Some(value) }, BTreeSet::new())
+        }
         AttributeKind::Number => (quote! { Some(js_number(value)) }, BTreeSet::new()),
         AttributeKind::Json(shape) => {
-            let BackendOutput {
-                tokens: write,
-                helpers,
-                ..
-            } = json_value_expression(shape, &format_ident!("value"));
+            let BackendOutput { tokens: write, helpers, .. } =
+                json_value_expression(shape, &format_ident!("value"));
             (
                 quote! { let value = &value; let out = &mut String::new(); #write Some(out.clone()) },
                 helpers,
@@ -379,10 +339,7 @@ fn attribute_value(kind: &AttributeKind) -> (TokenStream, BTreeSet<Helper>) {
         }
         AttributeKind::Union(members) | AttributeKind::Alias { members, .. }
             if members.iter().any(|member| {
-                matches!(
-                    member,
-                    UnionMember::String | UnionMember::Number | UnionMember::Boolean
-                )
+                matches!(member, UnionMember::String | UnionMember::Number | UnionMember::Boolean)
             }) =>
         {
             (quote! { Some(value.to_string()) }, BTreeSet::new())

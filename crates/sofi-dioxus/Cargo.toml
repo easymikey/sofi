@@ -9,7 +9,7 @@ readme.workspace = true
 authors.workspace = true
 keywords = ["custom-elements", "web-components", "codegen", "dioxus"]
 categories = ["development-tools"]
-description = "dioxus port of sofi: a dioxus component per generated element"
+description = "dioxus backend of sofi: a dioxus component per generated element"
 include = ["src/**/*.rs", "Cargo.toml"]
 
 [dependencies]

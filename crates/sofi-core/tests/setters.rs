@@ -1,12 +1,11 @@
-#![expect(
-    missing_docs,
-    reason = "the included generated modules carry only upstream docs"
-)]
+#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! The generated element structs: `new()`, one setter per field,
 //! `__sofi_globals!` for the HTML global attributes, and the names setters
 //! leave to traits.
 
+#[rustfmt::skip]
 #[path = "generated/button.rs"] pub mod button;
+#[rustfmt::skip]
 #[path = "generated/reserved.rs"] pub mod reserved;
 
 use button::{Html, SlButton, SlButtonVariant};
@@ -33,14 +32,8 @@ fn new_equals_default() {
 #[test]
 fn fields_stay_public_for_an_option() {
     let maybe_label = Some("Go".to_owned());
-    let button = SlButton {
-        label: maybe_label,
-        ..SlButton::new().disabled(true)
-    };
-    assert_eq!(
-        button.to_string(),
-        r#"<sl-button label="Go" disabled></sl-button>"#
-    );
+    let button = SlButton { label: maybe_label, ..SlButton::new().disabled(true) };
+    assert_eq!(button.to_string(), r#"<sl-button label="Go" disabled></sl-button>"#);
 }
 
 #[test]
@@ -59,15 +52,8 @@ fn pair_setters_append_and_slots_set() {
 
 #[test]
 fn reserved_names_take_a_suffix() {
-    let tabs = reserved::XTabs::new()
-        .new_2("a")
-        .clone_2("b")
-        .into_2("c")
-        .to_string_2("d");
-    assert_eq!(
-        tabs.to_string(),
-        r#"<x-tabs new="a" clone="b" into="c" to-string="d"></x-tabs>"#
-    );
+    let tabs = reserved::XTabs::new().new_2("a").clone_2("b").into_2("c").to_string_2("d");
+    assert_eq!(tabs.to_string(), r#"<x-tabs new="a" clone="b" into="c" to-string="d"></x-tabs>"#);
 }
 
 #[test]

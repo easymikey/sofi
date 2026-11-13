@@ -28,20 +28,13 @@ pub struct Change {
 
 /// Changes from `old` to `new`, by tag.
 pub(crate) fn elements(old: &[Element], new: &[Element]) -> Vec<Change> {
-    let old: BTreeMap<&str, &Element> =
-        old.iter().map(|e| (e.tag.as_str(), e)).collect();
-    let new: BTreeMap<&str, &Element> =
-        new.iter().map(|e| (e.tag.as_str(), e)).collect();
+    let old: BTreeMap<&str, &Element> = old.iter().map(|e| (e.tag.as_str(), e)).collect();
+    let new: BTreeMap<&str, &Element> = new.iter().map(|e| (e.tag.as_str(), e)).collect();
     let mut out = Vec::new();
-    let tags: std::collections::BTreeSet<&str> =
-        old.keys().chain(new.keys()).copied().collect();
+    let tags: std::collections::BTreeSet<&str> = old.keys().chain(new.keys()).copied().collect();
     for tag in tags {
         let mut push = |impact, what: String| {
-            out.push(Change {
-                impact,
-                tag: tag.to_owned(),
-                what,
-            });
+            out.push(Change { impact, tag: tag.to_owned(), what });
         };
         match (old.get(tag), new.get(tag)) {
             (Some(_), None) => push(Impact::Breaking, "element removed".to_owned()),
@@ -55,22 +48,13 @@ pub(crate) fn elements(old: &[Element], new: &[Element]) -> Vec<Change> {
 
 fn element(old: &Element, new: &Element, push: &mut impl FnMut(Impact, String)) {
     let attrs = |e: &Element| -> BTreeMap<String, AttributeKind> {
-        e.attributes
-            .iter()
-            .map(|a| (a.name.clone(), a.ty.kind.clone()))
-            .collect()
+        e.attributes.iter().map(|a| (a.name.clone(), a.ty.kind.clone())).collect()
     };
     let props = |e: &Element| -> BTreeMap<String, AttributeKind> {
-        e.properties
-            .iter()
-            .map(|p| (p.name.clone(), p.kind.clone()))
-            .collect()
+        e.properties.iter().map(|p| (p.name.clone(), p.kind.clone())).collect()
     };
     let events = |e: &Element| -> BTreeMap<String, String> {
-        e.events
-            .iter()
-            .map(|v| (v.name.clone(), v.text.clone()))
-            .collect()
+        e.events.iter().map(|v| (v.name.clone(), v.text.clone())).collect()
     };
     let slots = |e: &Element| -> BTreeMap<String, String> {
         e.slots
@@ -83,20 +67,11 @@ fn element(old: &Element, new: &Element, push: &mut impl FnMut(Impact, String)) 
     };
     typed("attribute", &attrs(old), &attrs(new), push);
     typed("property", &props(old), &props(new), push);
-    compare(
-        "event",
-        &events(old),
-        &events(new),
-        push,
-        |name, old, new, push| {
-            if old != new {
-                push(
-                    Impact::Breaking,
-                    format!("event `{name}` detail type `{old}` → `{new}`"),
-                );
-            }
-        },
-    );
+    compare("event", &events(old), &events(new), push, |name, old, new, push| {
+        if old != new {
+            push(Impact::Breaking, format!("event `{name}` detail type `{old}` → `{new}`"));
+        }
+    });
     compare("slot", &slots(old), &slots(new), push, |_, _, _, _| {});
 }
 
@@ -126,39 +101,26 @@ fn typed(
     new: &BTreeMap<String, AttributeKind>,
     push: &mut impl FnMut(Impact, String),
 ) {
-    compare(noun, old, new, push, |name, old, new, push| {
-        match (literals(old), literals(new)) {
-            (Some(before), Some(after)) if rust_type(old) == rust_type(new) => {
-                for value in before.iter().filter(|v| !after.contains(v)) {
-                    push(
-                        Impact::Breaking,
-                        format!("{noun} `{name}` variant {value} removed"),
-                    );
-                }
-                for value in after.iter().filter(|v| !before.contains(v)) {
-                    push(
-                        Impact::Additive,
-                        format!("{noun} `{name}` variant {value} added"),
-                    );
-                }
+    compare(noun, old, new, push, |name, old, new, push| match (literals(old), literals(new)) {
+        (Some(before), Some(after)) if rust_type(old) == rust_type(new) => {
+            for value in before.iter().filter(|v| !after.contains(v)) {
+                push(Impact::Breaking, format!("{noun} `{name}` variant {value} removed"));
             }
-            _ if old != new => push(
-                Impact::Breaking,
-                format!(
-                    "{noun} `{name}` type `{}` → `{}`",
-                    rust_type(old),
-                    rust_type(new)
-                ),
-            ),
-            _ => {}
+            for value in after.iter().filter(|v| !before.contains(v)) {
+                push(Impact::Additive, format!("{noun} `{name}` variant {value} added"));
+            }
         }
+        _ if old != new => push(
+            Impact::Breaking,
+            format!("{noun} `{name}` type `{}` → `{}`", rust_type(old), rust_type(new)),
+        ),
+        _ => {}
     });
 }
 
 /// The literal values of an all-literal union, quoted as in TS.
 fn literals(kind: &AttributeKind) -> Option<Vec<String>> {
-    let (AttributeKind::Union(members) | AttributeKind::Alias { members, .. }) = kind
-    else {
+    let (AttributeKind::Union(members) | AttributeKind::Alias { members, .. }) = kind else {
         return None;
     };
     members
@@ -175,9 +137,9 @@ fn literals(kind: &AttributeKind) -> Option<Vec<String>> {
 /// `enum`, a JSON value its shape.
 fn rust_type(kind: &AttributeKind) -> String {
     match kind {
-        AttributeKind::String
-        | AttributeKind::JsOnly(_)
-        | AttributeKind::Unknown(_) => "String".to_owned(),
+        AttributeKind::String | AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => {
+            "String".to_owned()
+        }
         AttributeKind::Number => "f64".to_owned(),
         AttributeKind::Boolean => "bool".to_owned(),
         AttributeKind::Union(members) => union(members),
@@ -193,9 +155,7 @@ fn union(members: &[UnionMember]) -> String {
             UnionMember::String => Some("String"),
             UnionMember::Number => Some("f64"),
             UnionMember::Boolean => Some("bool"),
-            UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. } => {
-                None
-            }
+            UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. } => None,
         })
         .collect();
     if open.is_empty() {
@@ -210,12 +170,9 @@ fn shape_type(shape: &JsonShape) -> String {
         JsonShape::String => "String".to_owned(),
         JsonShape::Number => "f64".to_owned(),
         JsonShape::Boolean => "bool".to_owned(),
-        JsonShape::Union {
-            name: Some(name), ..
+        JsonShape::Union { name: Some(name), .. } | JsonShape::Object { name: Some(name), .. } => {
+            name.clone()
         }
-        | JsonShape::Object {
-            name: Some(name), ..
-        } => name.clone(),
         JsonShape::Union { members, .. } => union(members),
         JsonShape::Object { name: None, .. } => "struct".to_owned(),
         JsonShape::Array(item) | JsonShape::OneOrMany(item) => {

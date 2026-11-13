@@ -37,9 +37,7 @@ fn unresolved(manifest: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>
     Ok(Elements::new(manifest)
         .generate()?
         .diagnostics()
-        .filter(|diagnostic| {
-            matches!(diagnostic, sofi_core::Diagnostic::Unresolved { .. })
-        })
+        .filter(|diagnostic| matches!(diagnostic, sofi_core::Diagnostic::Unresolved { .. }))
         .map(ToString::to_string)
         .collect())
 }

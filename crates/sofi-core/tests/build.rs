@@ -40,7 +40,7 @@ fn run(out: &Path, build_script: &str) -> Result<Ran, Box<dyn Error>> {
             .filter_map(|line| line.split_once("cargo::"))
             .map(|(_, line)| format!("cargo::{line}"))
             .collect(),
-        output: stdout + &String::from_utf8(ran.stderr)?,
+        output: format!("{stdout}{}", String::from_utf8(ran.stderr)?),
     })
 }
 
@@ -48,9 +48,7 @@ fn run(out: &Path, build_script: &str) -> Result<Ran, Box<dyn Error>> {
 fn field(effect: &Effect, kind: &str, name: &str) -> Option<serde_json::Value> {
     serde_json::to_value(effect)
         .ok()
-        .filter(|value| {
-            value.pointer("/kind").and_then(serde_json::Value::as_str) == Some(kind)
-        })
+        .filter(|value| value.pointer("/kind").and_then(serde_json::Value::as_str) == Some(kind))
         .and_then(|value| value.get(name).cloned())
 }
 
@@ -75,8 +73,7 @@ fn without_warnings(effects: Vec<Effect>) -> Vec<Effect> {
 fn shoelace() -> Plan {
     Plan::modules(
         "shoelace",
-        Elements::new("tests/fixtures/shoelace-2.20.1.json")
-            .only(["sl-button", "sl-badge"]),
+        Elements::new("tests/fixtures/shoelace-2.20.1.json").only(["sl-button", "sl-badge"]),
     )
 }
 
@@ -103,11 +100,7 @@ fn build_script() -> Result<(), Errors> {
 #[test]
 #[ignore = "run by `a_failed_build_still_watches_the_manifest` with OUT_DIR set"]
 fn failing_build_script() -> Result<(), Errors> {
-    Plan::file(
-        "elements.rs",
-        Elements::new("tests/fixtures/missing.json").only(["X Y"]),
-    )
-    .run()
+    Plan::file("elements.rs", Elements::new("tests/fixtures/missing.json").only(["X Y"])).run()
 }
 
 #[test]
@@ -126,8 +119,7 @@ fn rejected_plan_script() -> Result<(), Errors> {
 fn components_script() -> Result<(), Errors> {
     Plan::features(
         "elements",
-        Elements::new("tests/fixtures/shoelace-2.20.1.json")
-            .only(["sl-button", "sl-badge"]),
+        Elements::new("tests/fixtures/shoelace-2.20.1.json").only(["sl-button", "sl-badge"]),
     )
     .run()
 }
@@ -146,13 +138,8 @@ fn two_libraries_in_one_crate() -> Test {
             "cargo::warning=tests/fixtures/button.json: <sl-button> form typed Unknown",
         ]
     );
-    assert!(
-        std::fs::read_to_string(out.join("shoelace.rs"))?
-            .contains("pub struct SlButton")
-    );
-    assert!(
-        std::fs::read_to_string(out.join("material.rs"))?.contains("pub struct XCss")
-    );
+    assert!(std::fs::read_to_string(out.join("shoelace.rs"))?.contains("pub struct SlButton"));
+    assert!(std::fs::read_to_string(out.join("material.rs"))?.contains("pub struct XCss"));
     Ok(())
 }
 
@@ -163,17 +150,14 @@ fn build_writes_elements_rs() -> Test {
     let ran = run(out, "build_script")?;
     assert!(ran.success, "{}", ran.output);
     assert!(
-        ran.cargo
-            .iter()
-            .any(|line| line == "cargo::rerun-if-changed=tests/fixtures/named.json"),
+        ran.cargo.iter().any(|line| line == "cargo::rerun-if-changed=tests/fixtures/named.json"),
         "{:?}",
         ran.cargo
     );
     assert!(
         ran.cargo
             .iter()
-            .any(|line| line.starts_with("cargo::rerun-if-changed=")
-                && line.ends_with(".d.ts")),
+            .any(|line| line.starts_with("cargo::rerun-if-changed=") && line.ends_with(".d.ts")),
         "{:?}",
         ran.cargo
     );
@@ -187,10 +171,7 @@ fn a_failed_build_still_watches_the_manifest() -> Test {
     let out = tmp.path();
     let ran = run(out, "failing_build_script")?;
     assert!(!ran.success);
-    assert_eq!(
-        ran.cargo,
-        ["cargo::rerun-if-changed=tests/fixtures/missing.json"]
-    );
+    assert_eq!(ran.cargo, ["cargo::rerun-if-changed=tests/fixtures/missing.json"]);
     assert!(ran.output.contains("cannot read"), "{}", ran.output);
     assert!(ran.output.contains("tag glob"), "{}", ran.output);
     Ok(())
@@ -209,16 +190,8 @@ fn a_rejected_plan_writes_nothing() -> Test {
             "cargo::rerun-if-changed=tests/fixtures/missing.json",
         ]
     );
-    let errors = [
-        r#"cannot place "/abs.rs": is absolute"#,
-        "overlaps a.rs",
-        "cannot read",
-    ];
-    assert!(
-        errors.iter().all(|error| ran.output.contains(error)),
-        "{}",
-        ran.output
-    );
+    let errors = [r#"cannot place "/abs.rs": is absolute"#, "overlaps a.rs", "cannot read"];
+    assert!(errors.iter().all(|error| ran.output.contains(error)), "{}", ran.output);
     assert!(std::fs::read_dir(out)?.next().is_none());
     Ok(())
 }
@@ -252,16 +225,8 @@ fn every_bad_placement_is_reported_together() -> Test {
     let text = errors.to_string();
     assert_eq!(text.lines().count(), 5, "{text}");
     assert!(text.starts_with("4 errors:\n"), "{text}");
-    let problems = [
-        "is absolute",
-        "has a `..` component",
-        "is empty",
-        "overlaps lib",
-    ];
-    assert!(
-        problems.iter().all(|problem| text.contains(problem)),
-        "{text}"
-    );
+    let problems = ["is absolute", "has a `..` component", "is empty", "overlaps lib"];
+    assert!(problems.iter().all(|problem| text.contains(problem)), "{text}");
     assert!(std::fs::read_dir(root)?.next().is_none());
     Ok(())
 }
@@ -272,10 +237,7 @@ fn modules_are_written_checked_and_cleaned() -> Test {
     let root = tmp.path();
     let dir = root.join("shoelace");
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(
-        dir.join("sl_old.rs"),
-        "// Generated by sofi from old.json. Do not edit.\n",
-    )?;
+    std::fs::write(dir.join("sl_old.rs"), "// Generated by sofi from old.json. Do not edit.\n")?;
     std::fs::write(dir.join("mine.rs"), "fn mine() {}\n")?;
     let plan = shoelace();
     let effects = plan.write_to(root)?;
@@ -283,35 +245,20 @@ fn modules_are_written_checked_and_cleaned() -> Test {
         path: dir.join("sl_old.rs"),
         old: "// Generated by sofi from old.json. Do not edit.\n".to_owned(),
     }));
-    assert!(effects.contains(&Effect::Keep {
-        path: dir.join("mine.rs")
-    }));
+    assert!(effects.contains(&Effect::Keep { path: dir.join("mine.rs") }));
     assert!(dir.join("mod.rs").is_file() && dir.join("sl_button.rs").is_file());
     assert!(!dir.join("sl_old.rs").exists());
     assert!(dir.join("mine.rs").exists());
-    assert_eq!(
-        without_warnings(plan.check(root)?),
-        [Effect::Keep {
-            path: dir.join("mine.rs")
-        }]
-    );
+    assert_eq!(without_warnings(plan.check(root)?), [Effect::Keep { path: dir.join("mine.rs") }]);
     std::fs::write(dir.join("sl_button.rs"), "// Generated by sofi, changed")?;
     let drift = without_warnings(plan.check(root)?);
-    assert!(matches!(
-        drift.as_slice(),
-        [Effect::Write { old: Some(_), .. }, Effect::Keep { .. }]
-    ));
+    assert!(matches!(drift.as_slice(), [Effect::Write { old: Some(_), .. }, Effect::Keep { .. }]));
     assert_eq!(
-        drift
-            .first()
-            .and_then(|effect| field(effect, "write", "old")),
+        drift.first().and_then(|effect| field(effect, "write", "old")),
         Some(serde_json::json!("// Generated by sofi, changed"))
     );
     assert_eq!(
-        written(&drift)
-            .iter()
-            .map(|path| path.ends_with("sl_button.rs"))
-            .collect::<Vec<_>>(),
+        written(&drift).iter().map(|path| path.ends_with("sl_button.rs")).collect::<Vec<_>>(),
         [true]
     );
     Ok(())
@@ -341,10 +288,7 @@ fn unchanged_files_keep_their_mtime() -> Test {
     files
         .iter()
         .map(|path| {
-            std::fs::File::options()
-                .write(true)
-                .open(path)?
-                .set_modified(SystemTime::UNIX_EPOCH)
+            std::fs::File::options().write(true).open(path)?.set_modified(SystemTime::UNIX_EPOCH)
         })
         .collect::<Result<Vec<()>, std::io::Error>>()?;
     assert!(!plan.write_to(root)?.iter().any(Effect::changes_disk));
@@ -361,8 +305,7 @@ fn a_file_placement_is_the_display_text() -> Test {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
     let manifest = "tests/fixtures/button.json";
-    let effects =
-        Plan::file("out/button.rs", Elements::new(manifest)).write_to(root)?;
+    let effects = Plan::file("out/button.rs", Elements::new(manifest)).write_to(root)?;
     let text = Elements::new(manifest).generate()?.to_string();
     assert!(effects.contains(&Effect::Write {
         path: root.join("out/button.rs"),
@@ -378,8 +321,7 @@ fn features_list_each_element() -> Test {
     let root = tmp.path();
     let plan = Plan::features(
         "shoelace",
-        Elements::new("tests/fixtures/shoelace-2.20.1.json")
-            .only(["sl-button", "sl-badge"]),
+        Elements::new("tests/fixtures/shoelace-2.20.1.json").only(["sl-button", "sl-badge"]),
     );
     let table = plan
         .check(root)?
@@ -395,8 +337,7 @@ fn features_list_each_element() -> Test {
 /// Whether `text` has an inner attribute or an inner doc comment, which an
 /// `include!`d file cannot hold.
 fn has_inner_attribute(text: &str) -> bool {
-    text.lines()
-        .any(|line| line.starts_with("#![") || line.starts_with("//!"))
+    text.lines().any(|line| line.starts_with("#![") || line.starts_with("//!"))
 }
 
 #[test]
@@ -422,19 +363,8 @@ fn a_crate_includes_the_modules_from_out_dir() -> Test {
         "mod elements { include!(concat!(env!(\"OUT_DIR\"), \"/elements/mod.rs\")); }\n",
     )?;
     let compiled = Command::new("rustc")
-        .args([
-            "--edition",
-            "2024",
-            "--crate-type",
-            "lib",
-            "--emit=metadata",
-        ])
-        .args([
-            "--cfg",
-            "feature=\"sl-button\"",
-            "--cfg",
-            "feature=\"sl-badge\"",
-        ])
+        .args(["--edition", "2024", "--crate-type", "lib", "--emit=metadata"])
+        .args(["--cfg", "feature=\"sl-button\"", "--cfg", "feature=\"sl-badge\""])
         .arg("--out-dir")
         .arg(out)
         .arg(&lib)
@@ -443,7 +373,7 @@ fn a_crate_includes_the_modules_from_out_dir() -> Test {
     assert!(
         compiled.status.success(),
         "{}",
-        String::from_utf8_lossy(&compiled.stderr)
+        String::from_utf8(compiled.stderr).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
     );
     Ok(())
 }
@@ -466,11 +396,8 @@ fn a_hand_written_file_is_not_overwritten() -> Test {
     std::fs::write(root.join("a.rs"), "// mine")?;
     let plan = Plan::file("a.rs", Elements::new("tests/fixtures/button.json"));
     let errors = plan.write_to(root).err().ok_or("write_to succeeded")?;
-    assert!(
-        errors.to_string().contains("was not written by sofi"),
-        "{errors}"
-    );
-    assert!(plan.check(root).is_err());
+    assert!(errors.to_string().contains("was not written by sofi"), "{errors}");
+    assert_eq!(plan.check(root).ok(), None);
     assert_eq!(std::fs::read_to_string(root.join("a.rs"))?, "// mine");
     Ok(())
 }
@@ -478,10 +405,7 @@ fn a_hand_written_file_is_not_overwritten() -> Test {
 #[test]
 fn each_error_names_its_manifest() -> Test {
     let errors = Plan::from([
-        Plan::file(
-            "a.rs",
-            Elements::new("tests/fixtures/button.json").only(["X Y"]),
-        ),
+        Plan::file("a.rs", Elements::new("tests/fixtures/button.json").only(["X Y"])),
         Plan::file("b.rs", Elements::new("tests/fixtures/css.json").only([""])),
     ])
     .check(tempfile::tempdir()?.path())
@@ -494,14 +418,13 @@ fn each_error_names_its_manifest() -> Test {
     assert!(
         lines
             .get(1)
-            .is_some_and(|line| line
-                .starts_with("  tests/fixtures/button.json: tag glob \"X Y\"")),
+            .is_some_and(|line| line.starts_with("  tests/fixtures/button.json: tag glob \"X Y\"")),
         "{text}"
     );
     assert!(
-        lines.get(2).is_some_and(
-            |line| line.starts_with("  tests/fixtures/css.json: tag glob \"\"")
-        ),
+        lines
+            .get(2)
+            .is_some_and(|line| line.starts_with("  tests/fixtures/css.json: tag glob \"\"")),
         "{text}"
     );
     Ok(())
@@ -514,10 +437,7 @@ fn placement_generation_and_hand_written_errors_come_together() -> Test {
     std::fs::write(root.join("hand.rs"), "// mine\n")?;
     let errors = Plan::from([
         Plan::file("/abs.rs", Elements::new("tests/fixtures/button.json")),
-        Plan::file(
-            "glob.rs",
-            Elements::new("tests/fixtures/button.json").only(["X Y"]),
-        ),
+        Plan::file("glob.rs", Elements::new("tests/fixtures/button.json").only(["X Y"])),
         Plan::file("hand.rs", Elements::new("tests/fixtures/css.json")),
     ])
     .check(root)
@@ -527,13 +447,7 @@ fn placement_generation_and_hand_written_errors_come_together() -> Test {
     assert_eq!(text.lines().count(), 4, "{text}");
     assert!(text.starts_with("3 errors:\n"), "{text}");
     assert!(text.contains(r#"cannot place "/abs.rs""#), "{text}");
-    assert!(
-        text.contains("tests/fixtures/button.json: tag glob \"X Y\""),
-        "{text}"
-    );
-    assert!(
-        text.contains("hand.rs exists and was not written by sofi"),
-        "{text}"
-    );
+    assert!(text.contains("tests/fixtures/button.json: tag glob \"X Y\""), "{text}");
+    assert!(text.contains("hand.rs exists and was not written by sofi"), "{text}");
     Ok(())
 }

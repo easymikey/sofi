@@ -19,7 +19,8 @@ Thumbs.db
 *.swp
 
 # other
-.bin/
+/.bin/
+/.claude/
 /coverage
 __pycache__/
 *.profraw

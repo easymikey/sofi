@@ -1,5 +1,5 @@
 // style: legacy
-//! The dioxus port of sofi: [`Dioxus`] adds Dioxus components
+//! The dioxus backend of sofi: [`Dioxus`] adds Dioxus components
 //! wrapping the custom elements (web renderer).
 //!
 //! `rsx!` in Dioxus 0.7 has no listener for arbitrary custom-element
@@ -67,33 +67,12 @@ use std::{collections::BTreeSet, path::PathBuf};
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use sofi_core::{
-    Backend,
-    Interop,
-    Scripts,
-    Setters,
+    Backend, Interop, Scripts, Setters,
     backend::{
-        Access,
-        Attribute,
-        AttributeKind,
-        BackendOutput,
-        Bodies,
-        Children,
-        Element,
-        ElementCode,
-        Helper,
-        ModuleCode,
-        Names,
-        Slot,
-        UnionMember,
-        Unsupported,
-        dioxus_markup,
-        doc_attributes as docs,
-        field_base,
-        field_ident,
-        invalid_markup_tag,
-        json_value_expression,
-        property_type,
-        slot_base,
+        Access, Attribute, AttributeKind, BackendOutput, Bodies, Children, Element, ElementCode,
+        Helper, ModuleCode, Names, Slot, UnionMember, Unsupported, dioxus_markup,
+        doc_attributes as docs, field_base, field_ident, invalid_markup_tag, json_value_expression,
+        property_type, slot_base,
     },
 };
 pub use sofi_core::{Errors, Plan};
@@ -144,15 +123,9 @@ impl Backend for Dioxus {
     }
 
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
-        let events = module
-            .elements
-            .iter()
-            .any(|code| !code.element.events.is_empty());
+        let events = module.elements.iter().any(|code| !code.element.events.is_empty());
         let properties = module.elements.iter().any(|code| {
-            code.element
-                .properties
-                .iter()
-                .any(|property| property.access == Access::ReadWrite)
+            code.element.properties.iter().any(|property| property.access == Access::ReadWrite)
         });
         let items = module
             .elements
@@ -166,11 +139,7 @@ impl Backend for Dioxus {
 
 /// The `components` module holding the element components; their props
 /// name the element types from the parent module.
-fn components_module(
-    components: &TokenStream,
-    events: bool,
-    properties: bool,
-) -> TokenStream {
+fn components_module(components: &TokenStream, events: bool, properties: bool) -> TokenStream {
     let listeners = events.then(listeners);
     let set = properties.then(|| {
         quote! {
@@ -287,12 +256,7 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         .properties
         .iter()
         .filter(|property| property.access == Access::ReadWrite)
-        .map(|property| {
-            (
-                field_ident(&taken.fresh(&field_base(&property.name))),
-                property,
-            )
-        })
+        .map(|property| (field_ident(&taken.fresh(&field_base(&property.name))), property))
         .collect::<Vec<_>>();
     let (slot_props, slot_renders): (Vec<_>, Vec<_>) =
         slots(element, &mut taken).into_iter().unzip();
@@ -323,11 +287,8 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
             #prop: Option<EventHandler<web_sys::CustomEvent>>,
         }
     });
-    let props: Vec<TokenStream> = field_props
-        .chain(property_props)
-        .chain(slot_props)
-        .chain(event_props)
-        .collect();
+    let props: Vec<TokenStream> =
+        field_props.chain(property_props).chain(slot_props).chain(event_props).collect();
     let values: Vec<TokenStream> = properties
         .iter()
         .map(|(prop, property)| {
@@ -335,23 +296,18 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
             quote! { (#key, #prop.clone().map(wasm_bindgen::JsValue::from)) }
         })
         .collect();
-    let listeners =
-        (!events.is_empty()).then(|| quote! { let sofi_listeners = use_listeners(); });
+    let listeners = (!events.is_empty()).then(|| quote! { let sofi_listeners = use_listeners(); });
     let (sent, mount_properties) = property_statements(&values);
     let setup: Vec<TokenStream> = listeners.into_iter().chain(sent).collect();
     let mount_events = events.iter().map(|(prop, event)| {
         let key = &event.name;
         quote! { listen(&sofi_listeners, sofi_element, #key, #prop); }
     });
-    let mounted: Vec<TokenStream> =
-        mount_properties.into_iter().chain(mount_events).collect();
+    let mounted: Vec<TokenStream> = mount_properties.into_iter().chain(mount_events).collect();
     let (attributes, helpers) = attributes(code, &mounted);
     let children_prop = children.then(|| quote! { children: Element, });
-    let children_render: Vec<String> = children
-        .then(|| "{children}".to_owned())
-        .into_iter()
-        .chain(slot_renders)
-        .collect();
+    let children_render: Vec<String> =
+        children.then(|| "{children}".to_owned()).into_iter().chain(slot_renders).collect();
     let body = Bodies::placeholder(name, "rsx");
     let tokens = quote! {
         #doc
@@ -406,9 +362,7 @@ fn slots(element: &Element, taken: &mut Names) -> Vec<(TokenStream, String)> {
 /// The statements that create the sent-property store and set the values (in
 /// the component body), and that hand the mounted element to the store; none
 /// without `values`.
-fn property_statements(
-    values: &[TokenStream],
-) -> (Option<TokenStream>, Option<TokenStream>) {
+fn property_statements(values: &[TokenStream]) -> (Option<TokenStream>, Option<TokenStream>) {
     let sent = (!values.is_empty()).then(|| {
         quote! {
             let sofi_sent = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(SentProperties::default())));
@@ -456,14 +410,9 @@ fn attributes(
             ((quote! { #key }.to_string(), value), called)
         })
         .collect();
-    let helpers = fields
-        .iter()
-        .flat_map(|(_, called)| called.iter().copied())
-        .collect();
-    let attributes = onmounted
-        .into_iter()
-        .chain(fields.into_iter().map(|(attribute, _)| attribute))
-        .collect();
+    let helpers = fields.iter().flat_map(|(_, called)| called.iter().copied()).collect();
+    let attributes =
+        onmounted.into_iter().chain(fields.into_iter().map(|(attribute, _)| attribute)).collect();
     (attributes, helpers)
 }
 
@@ -471,20 +420,14 @@ fn attributes(
 /// `None` leaves the attribute out.
 fn value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<Helper>) {
     match &attribute.ty.kind {
-        AttributeKind::Boolean => (
-            quote! { #field.filter(|on| *on).map(|_| "") },
-            BTreeSet::new(),
-        ),
-        AttributeKind::String
-        | AttributeKind::JsOnly(_)
-        | AttributeKind::Unknown(_) => (quote! { #field }, BTreeSet::new()),
+        AttributeKind::Boolean => (quote! { #field.filter(|on| *on).map(|_| "") }, BTreeSet::new()),
+        AttributeKind::String | AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => {
+            (quote! { #field }, BTreeSet::new())
+        }
         AttributeKind::Number => (quote! { #field.map(js_number) }, BTreeSet::new()),
         AttributeKind::Json(shape) => {
-            let BackendOutput {
-                tokens: write,
-                helpers,
-                ..
-            } = json_value_expression(shape, &format_ident!("value"));
+            let BackendOutput { tokens: write, helpers, .. } =
+                json_value_expression(shape, &format_ident!("value"));
             (
                 quote! {
                     #field.as_ref().map(|value| {
@@ -498,20 +441,13 @@ fn value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<Helper>
         }
         AttributeKind::Union(members) | AttributeKind::Alias { members, .. }
             if members.iter().any(|member| {
-                matches!(
-                    member,
-                    UnionMember::String | UnionMember::Number | UnionMember::Boolean
-                )
+                matches!(member, UnionMember::String | UnionMember::Number | UnionMember::Boolean)
             }) =>
         {
-            (
-                quote! { #field.as_ref().map(ToString::to_string) },
-                BTreeSet::new(),
-            )
+            (quote! { #field.as_ref().map(ToString::to_string) }, BTreeSet::new())
         }
-        AttributeKind::Union(_) | AttributeKind::Alias { .. } => (
-            quote! { #field.as_ref().map(|value| value.as_str().to_owned()) },
-            BTreeSet::new(),
-        ),
+        AttributeKind::Union(_) | AttributeKind::Alias { .. } => {
+            (quote! { #field.as_ref().map(|value| value.as_str().to_owned()) }, BTreeSet::new())
+        }
     }
 }

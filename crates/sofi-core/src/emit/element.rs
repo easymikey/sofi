@@ -2,39 +2,10 @@
 //! Element codes, the element struct, its properties, events and setters.
 
 use super::{
-    Access,
-    Attribute,
-    AttributeKind,
-    Children,
-    Detail,
-    Element,
-    ElementCode,
-    ElementContent,
-    Erased,
-    Event,
-    FieldCode,
-    Globals,
-    Ident,
-    Json,
-    Names,
-    RESERVED_METHODS,
-    Setters,
-    Slot,
-    TokenStream,
-    TypeNames,
-    UnionMember,
-    deprecation,
-    docs,
-    element_docs,
-    expect_deprecated,
-    field_base,
-    field_ident,
-    format_ident,
-    from_event,
-    globals,
-    pascal,
-    quote,
-    slot_base,
+    Access, Attribute, AttributeKind, Children, Detail, Element, ElementCode, ElementContent,
+    Erased, Event, FieldCode, Globals, Ident, Json, Names, RESERVED_METHODS, Setters, Slot,
+    TokenStream, TypeNames, UnionMember, deprecation, docs, element_docs, expect_deprecated,
+    field_base, field_ident, format_ident, from_event, globals, pascal, quote, slot_base,
     union_enum,
 };
 
@@ -52,23 +23,17 @@ pub(super) fn element_codes<'a>(
         .zip(structs)
         .zip(fields)
         .zip(taken)
-        .map(
-            |(((element, struct_name), fields), field_names)| ElementCode {
-                element,
-                struct_name,
-                fields,
-                field_names,
-                children: if element
-                    .slots
-                    .iter()
-                    .any(|slot| matches!(slot, Slot::Default))
-                {
-                    Children::Default
-                } else {
-                    Children::Absent
-                },
+        .map(|(((element, struct_name), fields), field_names)| ElementCode {
+            element,
+            struct_name,
+            fields,
+            field_names,
+            children: if element.slots.iter().any(|slot| matches!(slot, Slot::Default)) {
+                Children::Default
+            } else {
+                Children::Absent
             },
-        )
+        })
         .collect()
 }
 
@@ -88,11 +53,7 @@ pub(super) fn property_struct(name: &Ident) -> TokenStream {
 }
 
 /// `PROPERTIES` of `element`, nothing when it has none.
-pub(super) fn properties(
-    element: &Element,
-    name: &Ident,
-    property: &Ident,
-) -> TokenStream {
+pub(super) fn properties(element: &Element, name: &Ident, property: &Ident) -> TokenStream {
     if element.properties.is_empty() {
         return TokenStream::new();
     }
@@ -139,12 +100,8 @@ pub(super) fn events(
     }
     let entries = element.events.iter().map(|item: &Event| {
         let (event_name, ty) = (&item.name, &item.text);
-        let description = item
-            .description
-            .as_deref()
-            .and_then(|text| text.lines().next())
-            .unwrap_or("")
-            .trim();
+        let description =
+            item.description.as_deref().and_then(|text| text.lines().next()).unwrap_or("").trim();
         quote! { #event { name: #event_name, ty: #ty, description: #description } }
     });
     let enum_name = json.taken.fresh(&format!("{name}Event"));
@@ -198,20 +155,13 @@ pub(super) fn events(
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "struct, enums, renders and component of one element"
-)]
+#[expect(clippy::too_many_lines, reason = "struct, enums, renders and component of one element")]
 pub(super) fn element(
     element: &Element,
     name: &Ident,
     enums: &[Option<Ident>],
     backend: &dyn Erased,
-    ElementContent {
-        ty: content,
-        write,
-        comparable,
-    }: &ElementContent,
+    ElementContent { ty: content, write, comparable }: &ElementContent,
     json: &mut Json,
 ) -> (TokenStream, Built) {
     let doc = element_docs(element);
@@ -222,10 +172,7 @@ pub(super) fn element(
             .iter()
             .any(|attribute| deprecation(attribute.deprecated.as_ref()).is_some()))
     .then(|| quote! { #[expect(deprecated, reason = "the manifest deprecates it")] });
-    let has_children = element
-        .slots
-        .iter()
-        .any(|slot| matches!(slot, Slot::Default));
+    let has_children = element.slots.iter().any(|slot| matches!(slot, Slot::Default));
     let mut taken = Names::taking(
         has_children
             .then_some("children")
@@ -239,26 +186,21 @@ pub(super) fn element(
         .map(|attribute| field_ident(&taken.fresh(&field_base(&attribute.name))))
         .collect();
     let attribute_names = taken.clone();
-    let enum_items =
-        element
-            .attributes
-            .iter()
-            .zip(enums)
-            .filter_map(|(attribute, id)| match (&attribute.ty.kind, id) {
-                (AttributeKind::Union(members), Some(id)) => {
-                    Some(union_enum(id, attribute.description.as_deref(), members))
-                }
-                _ => None,
-            });
+    let enum_items = element.attributes.iter().zip(enums).filter_map(|(attribute, id)| {
+        match (&attribute.ty.kind, id) {
+            (AttributeKind::Union(members), Some(id)) => {
+                Some(union_enum(id, attribute.description.as_deref(), members))
+            }
+            _ => None,
+        }
+    });
     let enum_items: Vec<TokenStream> = enum_items.collect();
     let (fields, types): (Vec<TokenStream>, Vec<TokenStream>) = element
         .attributes
         .iter()
         .zip(&field_names)
         .zip(enums)
-        .map(|((attribute, field_name), id)| {
-            field(name, attribute, field_name, id.as_ref(), json)
-        })
+        .map(|((attribute, field_name), id)| field(name, attribute, field_name, id.as_ref(), json))
         .unzip();
     let renders: Vec<TokenStream> = element
         .attributes
@@ -267,16 +209,12 @@ pub(super) fn element(
         .map(|(attribute, field_name)| render_attribute(attribute, field_name, json))
         .collect();
     let children_field = has_children.then(|| quote! { pub children: #content, });
-    let children_render =
-        has_children.then(|| quote! { { let value = &self.children; #write } });
+    let children_render = has_children.then(|| quote! { { let value = &self.children; #write } });
     let named: Vec<(Ident, Option<&str>, &str)> = element
         .slots
         .iter()
         .filter_map(|slot| match slot {
-            Slot::Named {
-                name: slot_name,
-                description,
-            } => Some((
+            Slot::Named { name: slot_name, description } => Some((
                 field_ident(&taken.fresh(&slot_base(&taken, slot_name))),
                 description.as_deref(),
                 slot_name.as_str(),
@@ -286,9 +224,7 @@ pub(super) fn element(
         .collect();
     let slot_fields = named.iter().map(|(field, description, slot)| {
         let slot_doc = docs(*description);
-        let note = format!(
-            " Rendered inside `<span slot=\"{slot}\" style=\"display:contents\">`."
-        );
+        let note = format!(" Rendered inside `<span slot=\"{slot}\" style=\"display:contents\">`.");
         quote! { #slot_doc #[doc = #note] pub #field: Option<#content>, }
     });
     let slot_renders = named.iter().map(|(field, _, slot)| {
@@ -303,9 +239,7 @@ pub(super) fn element(
     });
     let slot_setters = named.iter().map(|(field, description, slot)| {
         let slot_doc = docs(*description);
-        let note = format!(
-            " Rendered inside `<span slot=\"{slot}\" style=\"display:contents\">`."
-        );
+        let note = format!(" Rendered inside `<span slot=\"{slot}\" style=\"display:contents\">`.");
         quote! {
             #slot_doc
             #[doc = #note]
@@ -330,20 +264,15 @@ pub(super) fn element(
     });
     // The `__sofi_globals!` impl only names the struct, not a deprecated field.
     let struct_allow = expect_deprecated(element.deprecated.as_ref());
-    let Globals {
-        fields: global_fields,
-        renders: global_renders,
-        setters: global_setters,
-    } = globals(element, name, struct_allow.as_ref(), &mut taken);
-    let members =
-        quote! { #(#fields)* #children_field #(#slot_fields)* #(#global_fields)* };
+    let Globals { fields: global_fields, renders: global_renders, setters: global_setters } =
+        globals(element, name, struct_allow.as_ref(), &mut taken);
+    let members = quote! { #(#fields)* #children_field #(#slot_fields)* #(#global_fields)* };
     let body = if members.is_empty() {
         quote! { ; }
     } else {
         quote! { { #members } }
     };
-    let partial_eq =
-        (*comparable || element.slots.is_empty()).then(|| quote! { , PartialEq });
+    let partial_eq = (*comparable || element.slots.is_empty()).then(|| quote! { , PartialEq });
     let open = format!("<{}", element.tag);
     let close = format!("</{}>", element.tag);
     let with_setters = backend.setters() == Setters::Included;
@@ -388,14 +317,7 @@ pub(super) fn element(
             }
         }
     };
-    (
-        item,
-        Built {
-            idents: field_names,
-            types,
-            taken: attribute_names,
-        },
-    )
+    (item, Built { idents: field_names, types, taken: attribute_names })
 }
 
 /// What [`element`] leaves for ports: the field names and Rust types of the
@@ -409,20 +331,13 @@ pub(super) struct Built {
 /// The setter of `attribute`, whose field is `field` and whose type without
 /// `Option` is `base`: a `bool` flag takes its value, anything else is set
 /// through `Into`.
-pub(super) fn setter(
-    attribute: &Attribute,
-    field: &Ident,
-    base: &TokenStream,
-) -> TokenStream {
+pub(super) fn setter(attribute: &Attribute, field: &Ident, base: &TokenStream) -> TokenStream {
     let doc = docs(attribute.description.as_deref());
     let deprecated = deprecation(attribute.deprecated.as_ref());
     let (ty, init) = if attribute.ty.kind == AttributeKind::Boolean {
         (quote! { bool }, quote! { #field })
     } else {
-        (
-            quote! { impl Into<#base> },
-            quote! { #field: Some(#field.into()) },
-        )
+        (quote! { impl Into<#base> }, quote! { #field: Some(#field.into()) })
     };
     quote! {
         #doc
@@ -488,20 +403,14 @@ pub(super) fn field(
             .and_then(|rest| rest.strip_suffix('\''))
             .map_or_else(|| text.to_owned(), |inner| format!("\"{inner}\""));
         let note = format!(" Default: {text}.");
-        let gap = attribute
-            .description
-            .is_some()
-            .then(|| quote! { #[doc = ""] });
+        let gap = attribute.description.is_some().then(|| quote! { #[doc = ""] });
         quote! { #gap #[doc = #note] }
     });
     let dropped = attribute.dropped.as_ref().map(|host| {
         let note = format!(" Not rendered: `{host}` exists only in JS.");
         quote! { #[doc = #note] }
     });
-    (
-        quote! { #doc #unknown #default #dropped #deprecated pub #name: #full, },
-        base,
-    )
+    (quote! { #doc #unknown #default #dropped #deprecated pub #name: #full, }, base)
 }
 
 pub(super) fn render_attribute(
@@ -515,9 +424,7 @@ pub(super) fn render_attribute(
         AttributeKind::Boolean => {
             return quote! { if self.#field { f.write_str(#bare)?; } };
         }
-        AttributeKind::String
-        | AttributeKind::JsOnly(_)
-        | AttributeKind::Unknown(_) => {
+        AttributeKind::String | AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => {
             quote! { write_escaped(f, value)?; }
         }
         AttributeKind::Number => quote! { f.write_str(&js_number(*value))?; },
@@ -527,10 +434,7 @@ pub(super) fn render_attribute(
         }
         AttributeKind::Union(members) | AttributeKind::Alias { members, .. }
             if members.iter().any(|member| {
-                matches!(
-                    member,
-                    UnionMember::String | UnionMember::Number | UnionMember::Boolean
-                )
+                matches!(member, UnionMember::String | UnionMember::Number | UnionMember::Boolean)
             }) =>
         {
             quote! { write_escaped(f, &value.to_string())?; }
@@ -557,8 +461,5 @@ pub(super) fn struct_names(
         .for_each(|reserved| {
             taken.fresh(&reserved);
         });
-    elements
-        .iter()
-        .map(|element| taken.fresh(&pascal(&element.name)))
-        .collect()
+    elements.iter().map(|element| taken.fresh(&pascal(&element.name))).collect()
 }

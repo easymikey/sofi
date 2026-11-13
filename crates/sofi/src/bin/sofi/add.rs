@@ -26,24 +26,24 @@ pub(crate) struct Add {
     /// A library directory (starting with `.`, `/` or `~`, or an existing
     /// one beside the config file), adds a path dependency.
     #[arg(value_parser = parse_spec)]
-    spec: Spec,
+    pub(crate) spec: Spec,
     /// What the generated code plugs into; default: the entry's, else `html`.
     #[arg(long, value_enum)]
-    backend: Option<BackendChoice>,
+    pub(crate) backend: Option<BackendChoice>,
     /// A `.rs` file, or a directory; default: the entry's, else
     /// `src/<package name>.rs`.
     #[arg(long, value_name = "PATH")]
-    output: Option<PathBuf>,
+    pub(crate) output: Option<PathBuf>,
     /// Appends `@scope:registry=URL` to the `.npmrc` next to the config file,
     /// for a scoped package; a token is never written.
     #[arg(long, value_name = "URL")]
-    registry: Option<String>,
+    pub(crate) registry: Option<String>,
     /// The config file to write; created when missing.
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
-    config: PathBuf,
+    pub(crate) config: PathBuf,
     /// The cache to fill; for tests.
     #[arg(long, hide = true)]
-    cache: Option<PathBuf>,
+    pub(crate) cache: Option<PathBuf>,
 }
 
 /// What `sofi add` is asked to add.
@@ -76,6 +76,8 @@ pub(crate) enum Error {
     Config { path: String, message: String },
     #[error(transparent)]
     Library(#[from] config::Problem),
+    #[error("{} is not valid UTF-8", .0.display())]
+    NotUtf8(PathBuf),
     #[error("--registry is for a registry package, not a path")]
     RegistryWithPath,
     #[error("--registry needs a scoped package like @scope/name, not {0}")]
@@ -84,6 +86,10 @@ pub(crate) enum Error {
     NotATable(&'static str),
     #[error("{0} is not in the resolved tree")]
     Unresolved(String),
+    #[error("{name} is not in [dependencies]; it has: {known}")]
+    UnknownDependency { name: String, known: String },
+    #[error("{0} is not in [dependencies] or [pins]")]
+    UnknownPackage(String),
 }
 
 impl Error {
@@ -95,17 +101,20 @@ impl Error {
             | Self::Fetch(_)
             | Self::Config { .. }
             | Self::Library(_)
+            | Self::NotUtf8(_)
             | Self::RegistryWithPath
             | Self::NoScope(_)
             | Self::NotATable(_)
-            | Self::Unresolved(_) => None,
+            | Self::Unresolved(_)
+            | Self::UnknownDependency { .. }
+            | Self::UnknownPackage(_) => None,
         }
     }
 }
 
 /// A path when it starts like one, else `name@range` split at the last `@` that
 /// is not a scope's; the range is optional.
-fn parse_spec(text: &str) -> Result<Spec, String> {
+pub(crate) fn parse_spec(text: &str) -> Result<Spec, String> {
     if text.starts_with(['.', '/', '~']) {
         return Ok(Spec::Path(text.into()));
     }
@@ -120,11 +129,8 @@ fn parse_spec(text: &str) -> Result<Spec, String> {
     }
 }
 
-fn config_error(path: &Path, message: &impl ToString) -> Error {
-    Error::Config {
-        path: path.display().to_string(),
-        message: message.to_string(),
-    }
+pub(crate) fn config_error(path: &Path, message: &impl ToString) -> Error {
+    Error::Config { path: path.display().to_string(), message: message.to_string() }
 }
 
 /// Appends `@scope:registry=url` to the `.npmrc` in `dir`, unless it has the
@@ -141,30 +147,20 @@ fn route_scope(dir: &Path, name: &str, url: &str) -> Result<(), Error> {
     if text.lines().any(|existing| existing.trim() == line) {
         return Ok(());
     }
-    let separator = if text.is_empty() || text.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
+    let separator = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
     std::fs::write(&path, format!("{text}{separator}{line}\n"))
         .map_err(|error| config_error(&path, &error))
 }
 
 /// A root ask of `range` for the package `name`.
-fn root(name: &str, range: &str, by: Requester) -> (String, Ask) {
-    (
-        name.to_owned(),
-        Ask {
-            range: range.to_owned(),
-            by,
-        },
-    )
+pub(crate) fn root(name: &str, range: &str, by: Requester) -> (String, Ask) {
+    (name.to_owned(), Ask { range: range.to_owned(), by })
 }
 
 /// The roots of the resolution: the range of every `[dependencies]` entry
 /// that has a `version`, and for every entry with a `path` (the library
 /// directories are relative to `dir`) what its package.json depends on.
-fn roots(doc: &DocumentMut, dir: &Path) -> Result<Vec<(String, Ask)>, Error> {
+pub(crate) fn roots(doc: &DocumentMut, dir: &Path) -> Result<Vec<(String, Ask)>, Error> {
     doc.get("dependencies")
         .and_then(Item::as_table_like)
         .into_iter()
@@ -186,15 +182,12 @@ fn roots(doc: &DocumentMut, dir: &Path) -> Result<Vec<(String, Ask)>, Error> {
 /// the directory as the config file writes it.
 fn library_roots(library: &Path, path: &str) -> Result<Vec<(String, Ask)>, Error> {
     let file = library.join("package.json");
-    let text =
-        std::fs::read_to_string(&file).map_err(|error| config_error(&file, &error))?;
+    let text = std::fs::read_to_string(&file).map_err(|error| config_error(&file, &error))?;
     let name = crate::package_field(Some(&text), &["name"]).unwrap_or_default();
     let version = crate::package_field(Some(&text), &["version"]);
     let label = format!(
         "{name}{} (path {path})",
-        version
-            .map(|version| format!("@{version}"))
-            .unwrap_or_default()
+        version.map(|version| format!("@{version}")).unwrap_or_default()
     );
     Ok(config::library_dependencies(&text)
         .iter()
@@ -203,21 +196,28 @@ fn library_roots(library: &Path, path: &str) -> Result<Vec<(String, Ask)>, Error
 }
 
 /// The version of each `[pins]` entry.
-fn old_pins(doc: &DocumentMut) -> BTreeMap<String, String> {
+pub(crate) fn old_pins(doc: &DocumentMut) -> BTreeMap<String, String> {
     doc.get("pins")
         .and_then(Item::as_table_like)
         .into_iter()
         .flat_map(TableLike::iter)
         .filter_map(|(name, item)| {
-            Some((
-                name.to_owned(),
-                item.as_table_like()?.get("version")?.as_str()?.to_owned(),
-            ))
+            Some((name.to_owned(), item.as_table_like()?.get("version")?.as_str()?.to_owned()))
         })
         .collect()
 }
 
-fn pins_of(resolution: &Resolution) -> BTreeMap<String, Pin> {
+/// The names of the `[dependencies]` entries.
+pub(crate) fn dependency_names(doc: &DocumentMut) -> Vec<String> {
+    doc.get("dependencies")
+        .and_then(Item::as_table_like)
+        .into_iter()
+        .flat_map(TableLike::iter)
+        .map(|(name, _)| name.to_owned())
+        .collect()
+}
+
+pub(crate) fn pins_of(resolution: &Resolution) -> BTreeMap<String, Pin> {
     resolution
         .pins
         .iter()
@@ -264,7 +264,7 @@ fn with_dependency(
         Source::Path(path) => {
             // An entry has one source.
             drop(entry.remove("version"));
-            set(entry, "path", &path.to_string_lossy());
+            set(entry, "path", path.to_str().ok_or_else(|| Error::NotUtf8(path.to_path_buf()))?);
         }
     }
     if let Some(backend) = args.backend {
@@ -273,15 +273,11 @@ fn with_dependency(
     let output = args
         .output
         .as_ref()
-        .map(|output| output.to_string_lossy().into_owned())
-        .or_else(|| {
-            fresh.then(|| {
-                format!(
-                    "src/{}.rs",
-                    crate::rust_name(name.rsplit('/').next().unwrap_or(name))
-                )
-            })
-        });
+        .map(|output| {
+            output.to_str().map(str::to_owned).ok_or_else(|| Error::NotUtf8(output.clone()))
+        })
+        .transpose()?
+        .or_else(|| fresh.then(|| default_output(name)));
     if let Some(output) = output {
         set(entry, "output", &output);
     }
@@ -289,7 +285,7 @@ fn with_dependency(
 }
 
 /// `doc` with its `[pins]` replaced by `pins`.
-fn with_pins(mut doc: DocumentMut, pins: &BTreeMap<String, Pin>) -> DocumentMut {
+pub(crate) fn with_pins(mut doc: DocumentMut, pins: &BTreeMap<String, Pin>) -> DocumentMut {
     if pins.is_empty() && doc.get("pins").is_none() {
         return doc;
     }
@@ -299,12 +295,9 @@ fn with_pins(mut doc: DocumentMut, pins: &BTreeMap<String, Pin>) -> DocumentMut 
             (
                 name.as_str(),
                 Item::Value(Value::InlineTable(
-                    [
-                        ("version", pin.version.as_str()),
-                        ("integrity", pin.integrity.as_str()),
-                    ]
-                    .into_iter()
-                    .collect(),
+                    [("version", pin.version.as_str()), ("integrity", pin.integrity.as_str())]
+                        .into_iter()
+                        .collect(),
                 )),
             )
         })
@@ -315,30 +308,34 @@ fn with_pins(mut doc: DocumentMut, pins: &BTreeMap<String, Pin>) -> DocumentMut 
 
 /// One line per pin of `new` that `old` lacks (`+ name version`) or holds at
 /// another version (`~ name old -> new`).
-fn changes(old: &BTreeMap<String, String>, new: &BTreeMap<String, Pin>) -> Vec<String> {
+pub(crate) fn changes(old: &BTreeMap<String, String>, new: &BTreeMap<String, Pin>) -> Vec<String> {
     new.iter()
         .filter_map(|(name, pin)| match old.get(name) {
             None => Some(format!("+ {name} {}", pin.version)),
-            Some(was) if *was != pin.version => {
-                Some(format!("~ {name} {was} -> {}", pin.version))
-            }
+            Some(was) if *was != pin.version => Some(format!("~ {name} {was} -> {}", pin.version)),
             Some(_) => None,
         })
         .collect()
 }
 
 /// The directory the paths of the config file are relative to.
-fn config_dir(config: &Path) -> &Path {
-    config
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
+pub(crate) fn config_dir(config: &Path) -> &Path {
+    config.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."))
 }
 
-fn read_doc(config: &Path) -> Result<DocumentMut, Error> {
-    npmrc::read(config)?
-        .parse()
-        .map_err(|error: toml_edit::TomlError| config_error(config, &error))
+pub(crate) fn read_doc(config: &Path) -> Result<DocumentMut, Error> {
+    npmrc::read(config)?.parse().map_err(|error: toml_edit::TomlError| config_error(config, &error))
+}
+
+/// The `.npmrc` of the project in `dir` over the one in the home directory.
+pub(crate) fn load_npmrc(dir: &Path) -> Result<Npmrc, npmrc::Error> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    Npmrc::load(dir, home.as_deref(), &|variable| std::env::var(variable).ok())
+}
+
+/// `src/<package name>.rs`, the output of a new entry.
+pub(crate) fn default_output(name: &str) -> String {
+    format!("src/{}.rs", crate::rust_name(name.rsplit('/').next().unwrap_or(name)))
 }
 
 /// Resolves `asked`, fetches the tree, and returns it with its pins.
@@ -347,10 +344,7 @@ fn resolve_and_fetch(
     asked: &[(String, Ask)],
     out: &mut impl Write,
 ) -> Result<(Resolution, BTreeMap<String, Pin>), Error> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let npmrc = Npmrc::load(config_dir(&args.config), home.as_deref(), &|variable| {
-        std::env::var(variable).ok()
-    })?;
+    let npmrc = load_npmrc(config_dir(&args.config))?;
     let resolution = resolve::resolve(asked, &|package| npmrc.packument(package))?;
     let pins = pins_of(&resolution);
     let root = fetch::cache_dir(args.cache.as_ref())?;
@@ -374,11 +368,7 @@ fn write_config(
     std::fs::write(&args.config, written.to_string())
         .map_err(|error| config_error(&args.config, &error))?;
     // A closed stream only loses the notes, not the run.
-    drop(
-        said.into_iter()
-            .chain(notes)
-            .try_for_each(|line| writeln!(out, "{line}")),
-    );
+    drop(said.into_iter().chain(notes).try_for_each(|line| writeln!(out, "{line}")));
     Ok(())
 }
 
@@ -410,12 +400,8 @@ fn add_registry(
         .transpose()?;
     let doc = read_doc(&args.config)?;
     let all = roots(&doc, config_dir(&args.config))?;
-    let is_entry =
-        |(root, ask): &(String, Ask)| root == name && ask.by == Requester::Root;
-    let existing = all
-        .iter()
-        .find(|ask| is_entry(ask))
-        .map(|(_, ask)| ask.range.clone());
+    let is_entry = |(root, ask): &(String, Ask)| root == name && ask.by == Requester::Root;
+    let existing = all.iter().find(|ask| is_entry(ask)).map(|(_, ask)| ask.range.clone());
     let asked: Vec<(String, Ask)> = all
         .into_iter()
         .filter(|ask| !is_entry(ask))
@@ -426,22 +412,9 @@ fn add_registry(
         )])
         .collect();
     let (resolution, pins) = resolve_and_fetch(args, &asked, out)?;
-    let picked = resolution
-        .pins
-        .get(name)
-        .ok_or_else(|| Error::Unresolved(name.clone()))?;
-    let version = range
-        .cloned()
-        .or_else(|| existing.is_none().then(|| format!("^{picked}")));
-    write_config(
-        args,
-        doc,
-        name,
-        Source::Version(version.as_deref()),
-        &pins,
-        None,
-        out,
-    )
+    let picked = resolution.pins.get(name).ok_or_else(|| Error::Unresolved(name.clone()))?;
+    let version = range.cloned().or_else(|| existing.is_none().then(|| format!("^{picked}")));
+    write_config(args, doc, name, Source::Version(version.as_deref()), &pins, None, out)
 }
 
 /// A path dependency: every root is resolved again, the registry entries'
@@ -454,10 +427,11 @@ fn add_path(args: &Add, path: &Path, out: &mut impl Write) -> Result<(), Error> 
     let library = config_dir(&args.config).join(path);
     let name = config::library_name(&library)?;
     let doc = read_doc(&args.config)?;
+    let path_text = path.to_str().ok_or_else(|| Error::NotUtf8(path.to_path_buf()))?;
     let asked: Vec<(String, Ask)> = roots(&doc, config_dir(&args.config))?
         .into_iter()
         .filter(|(root, ask)| *root != name || ask.by != Requester::Root)
-        .chain(library_roots(&library, &path.to_string_lossy())?)
+        .chain(library_roots(&library, path_text)?)
         .collect();
     let (_, pins) = resolve_and_fetch(args, &asked, out)?;
     let note = format!("+ {name} (path {})", path.display());
@@ -482,22 +456,13 @@ mod tests {
             cache: None,
         };
         let doc: DocumentMut =
-            "# c\n[dependencies]\nlocal = { path = \"../l\", output = \"src/l.rs\" }\n"
-                .parse()?;
+            "# c\n[dependencies]\nlocal = { path = \"../l\", output = \"src/l.rs\" }\n".parse()?;
         let pins = BTreeMap::from([(
             "lit".to_owned(),
-            Pin {
-                version: "3.3.1".into(),
-                integrity: "sha512-x".into(),
-            },
+            Pin { version: "3.3.1".into(), integrity: "sha512-x".into() },
         )]);
         let written = with_pins(
-            with_dependency(
-                doc,
-                "@acme/ui-kit",
-                &args,
-                Source::Version(Some("^1.1.0")),
-            )?,
+            with_dependency(doc, "@acme/ui-kit", &args, Source::Version(Some("^1.1.0")))?,
             &pins,
         );
         assert_eq!(
@@ -513,13 +478,10 @@ mod tests {
             Ok(Spec::Registry(name.into(), range.map(Into::into)))
         };
         assert_eq!(parse_spec("lit@^3"), registry("lit", Some("^3")));
-        assert_eq!(
-            parse_spec("@acme/ui-kit@~1.0.0"),
-            registry("@acme/ui-kit", Some("~1.0.0"))
-        );
+        assert_eq!(parse_spec("@acme/ui-kit@~1.0.0"), registry("@acme/ui-kit", Some("~1.0.0")));
         assert_eq!(parse_spec("@acme/icons"), registry("@acme/icons", None));
         assert_eq!(parse_spec("lit"), registry("lit", None));
         assert_eq!(parse_spec("../ui"), Ok(Spec::Path("../ui".into())));
-        assert!(parse_spec("").is_err());
+        assert_eq!(parse_spec("").ok(), None);
     }
 }

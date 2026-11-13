@@ -6,6 +6,7 @@
 //! The maud backend: checked-in files are current, compile against `maud`
 //! and render without double escaping.
 
+#[rustfmt::skip]
 #[path = "generated/button.rs"] pub mod button;
 #[expect(
     clippy::cognitive_complexity,
@@ -14,6 +15,7 @@
     clippy::too_many_lines,
     reason = "docs come from upstream manifests; element shapes come from upstream APIs"
 )]
+#[rustfmt::skip]
 #[path = "generated/shoelace.rs"]
 pub mod shoelace;
 
@@ -25,10 +27,7 @@ use rstest::rstest;
 fn code(name: &str) -> String {
     sofi_maud::Elements::new(format!("../sofi-core/tests/fixtures/{name}.json"))
         .generate()
-        .map_or_else(
-            |errors| errors.to_string(),
-            |generated| generated.to_string(),
-        )
+        .map_or_else(|errors| errors.to_string(), |generated| generated.to_string())
 }
 
 #[rstest]
@@ -37,11 +36,7 @@ fn code(name: &str) -> String {
 fn checked_in_file_is_current(#[case] name: &str, #[case] checked_in: &str) {
     assert!(
         code(name)
-            == checked_in.replacen(
-                "from tests/fixtures/",
-                "from ../sofi-core/tests/fixtures/",
-                1,
-            ),
+            == checked_in.replacen("from tests/fixtures/", "from ../sofi-core/tests/fixtures/", 1,),
         "stale generated file for {name}"
     );
 }
@@ -86,10 +81,7 @@ fn renders_inside_html_macro() {
 #[test]
 fn setters_build_an_element_inside_html_macro() {
     let markup = maud::html! { form { (SlButton::new().variant(SlButtonVariant::Danger).children(maud::html! { "Delete" })) } };
-    let from_option = SlButton {
-        label: Some("Go".to_owned()),
-        ..SlButton::new().disabled(true)
-    };
+    let from_option = SlButton { label: Some("Go".to_owned()), ..SlButton::new().disabled(true) };
     assert_eq!(
         markup.into_string(),
         "<form><sl-button variant=\"danger\">Delete</sl-button></form>"
@@ -112,7 +104,8 @@ fn render_to_appends_the_element() {
 
 #[test]
 fn escapes_children_unless_pre_escaped() {
-    let text = maud::html! { (SlButton { children: maud::html! { "<script>" }, ..Default::default() }) };
+    let text =
+        maud::html! { (SlButton { children: maud::html! { "<script>" }, ..Default::default() }) };
     assert_eq!(text.into_string(), "<sl-button>&lt;script&gt;</sl-button>");
     let raw = maud::html! {
         (SlButton { children: maud::PreEscaped("<b>Go</b>".to_owned()), ..Default::default() })

@@ -34,10 +34,7 @@ fn a_subpath_that_exports_does_not_lead_to_is_unresolved() -> Test {
     // then the type stays unresolved
     assert_eq!(
         found,
-        [Diagnostic::Unresolved {
-            tag: "x-a".parse()?,
-            names: vec!["gone".to_owned()],
-        }]
+        [Diagnostic::Unresolved { tag: "x-a".parse()?, names: vec!["gone".to_owned()] }]
     );
     Ok(())
 }

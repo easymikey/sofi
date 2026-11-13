@@ -1,5 +1,5 @@
-//! The [`Backend`] trait: everything a port adds to the module core generates,
-//! and what a port builds on: element views, identifiers, [`BackendOutput`],
+//! The [`Backend`] trait: everything a backend adds to the module core generates,
+//! and what a backend builds on: element views, identifiers, [`BackendOutput`],
 //! JSON value writers, markup printers and docs helpers.
 
 use std::{collections::BTreeSet, fmt};
@@ -9,17 +9,8 @@ use proc_macro2::{Ident, TokenStream};
 pub use crate::{
     Diagnostic,
     emit::{
-        Bodies,
-        Names,
-        PropertyStorage,
-        dioxus_markup,
-        docs as doc_attributes,
-        expect_deprecated,
-        field_base,
-        field_ident,
-        leptos_markup,
-        property_type,
-        slot_base,
+        Bodies, Names, PropertyStorage, dioxus_markup, docs as doc_attributes, expect_deprecated,
+        field_base, field_ident, leptos_markup, property_type, slot_base,
     },
     error::Unsupported,
     model::{Access, Attribute, AttributeKind, Element, JsonShape, Slot, UnionMember},
@@ -141,10 +132,7 @@ impl<B: Backend> Erased for B {
     }
 
     fn reserved_type_names(&self, struct_base: &str) -> Vec<String> {
-        B::RESERVED_SUFFIXES
-            .iter()
-            .map(|suffix| format!("{struct_base}{suffix}"))
-            .collect()
+        B::RESERVED_SUFFIXES.iter().map(|suffix| format!("{struct_base}{suffix}")).collect()
     }
 
     fn reserved_field_names(&self) -> &'static [&'static str] {
@@ -155,12 +143,10 @@ impl<B: Backend> Erased for B {
         elements
             .iter()
             .flat_map(|element| {
-                B::unsupported(self, element).into_iter().map(|what| {
-                    Diagnostic::Unsupported {
-                        backend: B::NAME,
-                        tag: element.tag.clone(),
-                        what,
-                    }
+                B::unsupported(self, element).into_iter().map(|what| Diagnostic::Unsupported {
+                    backend: B::NAME,
+                    tag: element.tag.clone(),
+                    what,
                 })
             })
             .collect()
@@ -333,12 +319,7 @@ pub struct ModuleCode<'a> {
 /// markup has to omit it.
 #[must_use]
 pub fn invalid_markup_tag(element: &Element) -> Option<Unsupported> {
-    element
-        .tag
-        .as_str()
-        .parse::<TokenStream>()
-        .is_err()
-        .then_some(Unsupported::Tag)
+    element.tag.as_str().parse::<TokenStream>().is_err().then_some(Unsupported::Tag)
 }
 
 /// Statements appending the reference `value` of `shape` as JSON to the
@@ -348,10 +329,7 @@ pub fn json_value_expression(shape: &JsonShape, value: &Ident) -> BackendOutput 
     let (tokens, writes_str) = crate::emit::json_written(shape, value);
     BackendOutput {
         tokens,
-        helpers: writes_str
-            .then_some(Helper::WriteJsonStr)
-            .into_iter()
-            .collect(),
+        helpers: writes_str.then_some(Helper::WriteJsonStr).into_iter().collect(),
         ..BackendOutput::default()
     }
 }
@@ -371,10 +349,7 @@ mod tests {
         let calls = BTreeSet::from([Helper::WriteJsonStr]);
         assert_eq!(helpers(&JsonShape::String), calls);
         assert_eq!(helpers(&JsonShape::Map(Box::new(JsonShape::Number))), calls);
-        assert_eq!(
-            helpers(&JsonShape::Array(Box::new(JsonShape::String))),
-            calls
-        );
+        assert_eq!(helpers(&JsonShape::Array(Box::new(JsonShape::String))), calls);
     }
 
     #[test]

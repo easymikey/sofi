@@ -1,7 +1,4 @@
-#![expect(
-    missing_docs,
-    reason = "the included generated modules carry only upstream docs"
-)]
+#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! Awkward names: the `names` fixture compiles, and no file repeats a type
 //! name.
 #![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
@@ -10,6 +7,7 @@
     clippy::too_many_lines,
     reason = "the fixture element has many attributes"
 )]
+#[rustfmt::skip]
 #[path = "generated/names.rs"]
 pub mod names;
 
@@ -62,11 +60,7 @@ fn renders_renamed_fields_under_original_names(#[case] part: &str) {
 #[test]
 fn cyrillic_and_cjk_attribute_names_become_ascii_fields() {
     // given
-    let element = XA {
-        iolka: Some("c".to_owned()),
-        zhong: Some("z".to_owned()),
-        ..XA::default()
-    };
+    let element = XA { iolka: Some("c".to_owned()), zhong: Some("z".to_owned()), ..XA::default() };
 
     // when
     let html = element.to_string();
@@ -89,10 +83,7 @@ fn cyrillic_and_cjk_attribute_names_become_ascii_fields() {
 #[case(f64::NEG_INFINITY, "-Infinity")]
 fn numeric_attributes_print_like_js_string(#[case] number: f64, #[case] text: &str) {
     // given
-    let element = XA {
-        foo_bar_2: Some(number),
-        ..XA::default()
-    };
+    let element = XA { foo_bar_2: Some(number), ..XA::default() };
 
     // when
     let html = element.to_string();
@@ -122,9 +113,7 @@ fn type_names(source: &str) -> syn::Result<Vec<String>> {
             let tokens = item.to_token_stream();
             syn::parse2::<syn::ItemStruct>(tokens.clone())
                 .map(|parsed| parsed.ident)
-                .or_else(|_| {
-                    syn::parse2::<syn::ItemEnum>(tokens).map(|parsed| parsed.ident)
-                })
+                .or_else(|_| syn::parse2::<syn::ItemEnum>(tokens).map(|parsed| parsed.ident))
                 .ok()
                 .map(|ident| ident.to_string())
         })
@@ -139,15 +128,9 @@ fn type_names(source: &str) -> syn::Result<Vec<String>> {
 #[case(include_str!("generated/material_web.rs"))]
 #[case(include_str!("generated/shoelace.rs"))]
 #[case(include_str!("generated/webawesome.rs"))]
-fn every_fixture_has_unique_type_names(
-    #[case] source: &str,
-) -> Result<(), Box<dyn Error>> {
+fn every_fixture_has_unique_type_names(#[case] source: &str) -> Result<(), Box<dyn Error>> {
     let names = type_names(source)?;
     let unique: BTreeSet<&String> = names.iter().collect();
-    assert_eq!(
-        unique.len(),
-        names.len(),
-        "repeated type names in {names:?}"
-    );
+    assert_eq!(unique.len(), names.len(), "repeated type names in {names:?}");
     Ok(())
 }

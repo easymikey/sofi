@@ -36,8 +36,7 @@ pub(super) fn style_builder(
         }
         doc.extend([
             String::new(),
-            " A value holding `;`, `{`, `}` or a line break is dropped, so it"
-                .to_owned(),
+            " A value holding `;`, `{`, `}` or a line break is dropped, so it".to_owned(),
             " cannot add declarations of its own.".to_owned(),
         ]);
         let declaration = format!("{}: ", item.name);
@@ -109,20 +108,8 @@ pub(super) fn selector(enum_name: &Ident, suffix: &str) -> Option<TokenStream> {
 }
 
 use super::{
-    Deprecated,
-    Element,
-    Ident,
-    Named,
-    Names,
-    TokenStream,
-    TypeNames,
-    deprecation,
-    expect_deprecated,
-    field_base,
-    field_ident,
-    format_ident,
-    pascal,
-    quote,
+    Deprecated, Element, Ident, Named, Names, TokenStream, TypeNames, deprecation,
+    expect_deprecated, field_base, field_ident, format_ident, pascal, quote,
 };
 
 /// Generated type names for the style lists, `None` when no element has
@@ -243,11 +230,8 @@ pub(super) fn style(
                 #id { name: #item_name, description: #description, syntax: #syntax, default: #default }
             }
         });
-        let property_names = style
-            .css_properties
-            .iter()
-            .map(|item| (item.name.as_str(), None))
-            .collect();
+        let property_names =
+            style.css_properties.iter().map(|item| (item.name.as_str(), None)).collect();
         push(
             id,
             quote! { &[#(#entries),*] },
@@ -266,12 +250,7 @@ pub(super) fn style(
         );
     }
     if !style.css_properties.is_empty() {
-        enums.push(style_builder(
-            element.tag.as_str(),
-            name,
-            &style.css_properties,
-            taken,
-        ));
+        enums.push(style_builder(element.tag.as_str(), name, &style.css_properties, taken));
     }
     if consts.is_empty() {
         return TokenStream::new();
@@ -288,9 +267,7 @@ pub(super) fn style(
 pub(super) type StyleNames<'a> = Vec<(&'a str, Option<&'a Deprecated>)>;
 
 pub(super) fn names(list: &[Named]) -> StyleNames<'_> {
-    list.iter()
-        .map(|item| (item.name.as_str(), item.deprecated.as_ref()))
-        .collect()
+    list.iter().map(|item| (item.name.as_str(), item.deprecated.as_ref())).collect()
 }
 
 pub(super) fn optional(value: Option<&str>) -> TokenStream {
@@ -304,17 +281,14 @@ pub(super) fn name_enum(
     names: &[(&str, Option<&Deprecated>)],
 ) -> TokenStream {
     let mut taken = Names::default();
-    let variants: Vec<Ident> = names
+    let variants: Vec<Ident> =
+        names.iter().map(|(item, _)| format_ident!("{}", taken.fresh(&pascal(item)))).collect();
+    let marks: Vec<Option<TokenStream>> =
+        names.iter().map(|(_, deprecated)| deprecation(*deprecated)).collect();
+    let allow = marks
         .iter()
-        .map(|(item, _)| format_ident!("{}", taken.fresh(&pascal(item))))
-        .collect();
-    let marks: Vec<Option<TokenStream>> = names
-        .iter()
-        .map(|(_, deprecated)| deprecation(*deprecated))
-        .collect();
-    let allow = marks.iter().any(Option::is_some).then(
-        || quote! { #[expect(deprecated, reason = "the manifest deprecates it")] },
-    );
+        .any(Option::is_some)
+        .then(|| quote! { #[expect(deprecated, reason = "the manifest deprecates it")] });
     let names = names.iter().map(|(item, _)| item);
     let doc = format!(" Names of [`{element}`].");
     quote! {

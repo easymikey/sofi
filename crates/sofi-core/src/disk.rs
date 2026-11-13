@@ -10,8 +10,7 @@ use std::{
 };
 
 use crate::{
-    Effect,
-    Error,
+    Effect, Error,
     plan::{OnDisk, Placed},
 };
 
@@ -45,22 +44,16 @@ pub(crate) fn read_target(root: &Path, placed: &[Placed]) -> Result<OnDisk, Erro
 /// The `.rs` files directly in `dir`; none when it does not exist.
 fn list_rs(dir: &Path) -> Result<Vec<PathBuf>, Error> {
     match std::fs::read_dir(dir) {
-        Ok(entries) => entries
-            .map(|entry| entry.map(|entry| entry.path()))
-            .collect::<Result<Vec<_>, _>>(),
+        Ok(entries) => {
+            entries.map(|entry| entry.map(|entry| entry.path())).collect::<Result<Vec<_>, _>>()
+        }
         Err(source) if source.kind() == ErrorKind::NotFound => Ok(Vec::new()),
         Err(source) => Err(source),
     }
     .map(|paths| {
-        paths
-            .into_iter()
-            .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
-            .collect()
+        paths.into_iter().filter(|path| path.extension().is_some_and(|ext| ext == "rs")).collect()
     })
-    .map_err(|source| Error::Read {
-        path: dir.to_path_buf(),
-        source,
-    })
+    .map_err(|source| Error::Read { path: dir.to_path_buf(), source })
 }
 
 /// Does what `effects` say: writes the files, creating directories, and
@@ -69,10 +62,7 @@ pub(crate) fn apply(effects: &[Effect]) -> Result<(), Error> {
     effects.iter().try_for_each(|effect| match effect {
         Effect::Write { path, new, .. } => write_file(path, new),
         Effect::Remove { path, .. } => {
-            std::fs::remove_file(path).map_err(|source| Error::Write {
-                path: path.clone(),
-                source,
-            })
+            std::fs::remove_file(path).map_err(|source| Error::Write { path: path.clone(), source })
         }
         Effect::Input { .. }
         | Effect::Keep { .. }
@@ -86,10 +76,7 @@ fn write_file(path: &Path, text: &str) -> Result<(), Error> {
     path.parent()
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::write(path, text))
-        .map_err(|source| Error::Write {
-            path: path.to_path_buf(),
-            source,
-        })
+        .map_err(|source| Error::Write { path: path.to_path_buf(), source })
 }
 
 /// The text of `path`, or `None` when it does not exist.
@@ -97,9 +84,6 @@ fn read_existing(path: &Path) -> Result<Option<String>, Error> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(source) if source.kind() == ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(Error::Read {
-            path: path.to_path_buf(),
-            source,
-        }),
+        Err(source) => Err(Error::Read { path: path.to_path_buf(), source }),
     }
 }

@@ -25,11 +25,7 @@ impl FromStr for TagName {
         let valid = text.starts_with(|c: char| c.is_ascii_lowercase())
             && text.contains('-')
             && text.chars().all(is_tag_char);
-        if valid {
-            Ok(Self(text.to_owned()))
-        } else {
-            Err(InvalidTagName(text.to_owned()))
-        }
+        if valid { Ok(Self(text.to_owned())) } else { Err(InvalidTagName(text.to_owned())) }
     }
 }
 
@@ -103,10 +99,7 @@ mod tests {
 
     #[test]
     fn parse_keeps_custom_element_names() {
-        assert_eq!(
-            "sl-button".parse::<TagName>().map(String::from),
-            Ok("sl-button".to_owned())
-        );
+        assert_eq!("sl-button".parse::<TagName>().map(String::from), Ok("sl-button".to_owned()));
     }
 
     #[test]
@@ -129,25 +122,16 @@ mod tests {
     #[test]
     fn parse_keeps_custom_element_characters() {
         assert!(
-            [
-                "x-a",
-                "sl-button-2",
-                "x-a.b",
-                "x-a_b",
-                "my-el0",
-                "my-\u{e9}l\u{e9}m\u{e9}nt"
-            ]
-            .into_iter()
-            .all(|text| text.parse::<TagName>().is_ok())
+            ["x-a", "sl-button-2", "x-a.b", "x-a_b", "my-el0", "my-\u{e9}l\u{e9}m\u{e9}nt"]
+                .into_iter()
+                .all(|text| text.parse::<TagName>().is_ok())
         );
     }
 
     #[test]
     fn parse_error_names_the_text() {
         assert_eq!(
-            "button"
-                .parse::<TagName>()
-                .map_err(|error| error.to_string()),
+            "button".parse::<TagName>().map_err(|error| error.to_string()),
             Err("\"button\" is not a custom element name".to_owned())
         );
     }

@@ -7,9 +7,7 @@ use crate::{Effect, Error, Errors, Plan, emit::Link};
 /// The directory cargo gives a build script: the `OUT_DIR` environment
 /// variable.
 fn out_dir() -> Result<PathBuf, Error> {
-    std::env::var_os("OUT_DIR")
-        .map(PathBuf::from)
-        .ok_or(Error::OutDir)
+    std::env::var_os("OUT_DIR").map(PathBuf::from).ok_or(Error::OutDir)
 }
 
 impl Plan {
@@ -31,20 +29,13 @@ impl Plan {
     /// [`run`](Self::run) with the `OUT_DIR` result and the output given.
     /// Without an `OUT_DIR` nothing is printed: cargo would watch files of a
     /// build that cannot run.
-    fn run_in(
-        &self,
-        out: Result<PathBuf, Error>,
-        stdout: &mut impl Write,
-    ) -> Result<(), Errors> {
+    fn run_in(&self, out: Result<PathBuf, Error>, stdout: &mut impl Write) -> Result<(), Errors> {
         let staged = self.stage(|dir| Link::Include(dir));
         let manifests = staged.manifests.clone();
         let has_out = out.is_ok();
         let effects = staged.resolve(out);
         if has_out {
-            print_all(
-                stdout,
-                &rerun_lines(&manifests, effects.as_deref().unwrap_or_default()),
-            )?;
+            print_all(stdout, &rerun_lines(&manifests, effects.as_deref().unwrap_or_default()))?;
         }
         let effects = effects?;
         crate::disk::apply(&effects)?;
@@ -79,14 +70,12 @@ fn warning_lines(effects: &[Effect]) -> String {
     effects
         .iter()
         .filter_map(|effect| match effect {
-            Effect::Warn {
-                manifest,
-                diagnostic,
-            } => Some(format!("{}: {diagnostic}", manifest.display())),
-            Effect::Features { dir, table } => Some(format!(
-                "add to Cargo.toml for the features of {}:\n{table}",
-                dir.display()
-            )),
+            Effect::Warn { manifest, diagnostic } => {
+                Some(format!("{}: {diagnostic}", manifest.display()))
+            }
+            Effect::Features { dir, table } => {
+                Some(format!("add to Cargo.toml for the features of {}:\n{table}", dir.display()))
+            }
             Effect::Input { .. }
             | Effect::Write { .. }
             | Effect::Remove { .. }
@@ -109,10 +98,7 @@ fn warnings(text: &str) -> String {
 fn print_all(stdout: &mut impl Write, text: &str) -> Result<(), Error> {
     stdout
         .write_all(text.as_bytes())
-        .map_err(|source| Error::Write {
-            path: PathBuf::from("<stdout>"),
-            source,
-        })
+        .map_err(|source| Error::Write { path: PathBuf::from("<stdout>"), source })
 }
 
 #[cfg(test)]
@@ -126,24 +112,19 @@ mod tests {
             manifest: PathBuf::from("custom-elements.json"),
             diagnostic: crate::Diagnostic::InvalidPackageJson {
                 path: PathBuf::from("package.json"),
-                problem: "x\ncargo::rustc-link-arg=-evil\rcargo::rustc-env=A=B"
-                    .to_owned(),
+                problem: "x\ncargo::rustc-link-arg=-evil\rcargo::rustc-env=A=B".to_owned(),
             },
         }];
         let lines = warning_lines(&effects);
         assert!(
-            lines
-                .lines()
-                .all(|line| line.starts_with("cargo::warning=") && !line.contains('\r')),
+            lines.lines().all(|line| line.starts_with("cargo::warning=") && !line.contains('\r')),
             "{lines:?}"
         );
     }
 
     #[test]
     fn rerun_lines_name_each_manifest_and_input_once() {
-        let input = |path: &str| Effect::Input {
-            path: PathBuf::from(path),
-        };
+        let input = |path: &str| Effect::Input { path: PathBuf::from(path) };
         let lines = rerun_lines(
             &[PathBuf::from("a.json"), PathBuf::from("bad.json")],
             &[input("a.json"), input("a/package.json"), input("a/x.d.ts")],
@@ -174,9 +155,8 @@ mod tests {
     #[test]
     fn without_out_dir_nothing_is_printed() {
         let plan = Plan::file("a.rs", crate::html::Elements::new("a.json"));
-        let result = plan
-            .run_in(Err(Error::OutDir), &mut Closed)
-            .map_err(|errors| errors.to_string());
+        let result =
+            plan.run_in(Err(Error::OutDir), &mut Closed).map_err(|errors| errors.to_string());
         assert!(
             result
                 .is_err_and(|text| text.contains("OUT_DIR is not set")
@@ -189,16 +169,16 @@ mod tests {
     fn features_print_the_table_to_add() {
         let effects = [Effect::Features {
             dir: PathBuf::from("elements"),
-            table: FeatureTable(vec![(
-                "sl-button".to_owned(),
-                vec!["sl-icon".to_owned()],
-            )]),
+            table: FeatureTable(vec![("sl-button".to_owned(), vec!["sl-icon".to_owned()])]),
         }];
         assert_eq!(
             warning_lines(&effects),
-            "cargo::warning=add to Cargo.toml for the features of elements:\n\
-             cargo::warning=[features]\n\
-             cargo::warning=\"sl-button\" = [\"sl-icon\"]\n"
+            [
+                "cargo::warning=add to Cargo.toml for the features of elements:\n",
+                "cargo::warning=[features]\n",
+                "cargo::warning=\"sl-button\" = [\"sl-icon\"]\n",
+            ]
+            .concat()
         );
     }
 }

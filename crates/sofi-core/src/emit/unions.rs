@@ -1,16 +1,7 @@
 // style: legacy
 //! Enums for literal unions and their variant names.
 
-use super::{
-    Ident,
-    Names,
-    TokenStream,
-    UnionMember,
-    docs,
-    format_ident,
-    pascal,
-    quote,
-};
+use super::{Ident, Names, TokenStream, UnionMember, docs, format_ident, pascal, quote};
 
 pub(super) fn union_enum(
     name: &Ident,
@@ -60,43 +51,33 @@ pub(super) fn union_enum(
         Some(UnionMember::String) => Some(quote! { String::new() }),
         Some(UnionMember::Number) => Some(quote! { 0.0 }),
         Some(UnionMember::Boolean) => Some(quote! { false }),
-        Some(UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. })
-        | None => None,
+        Some(UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. }) | None => None,
     };
     let derive_default = default_value.is_none().then(|| quote! { Default, });
-    let defs = members
-        .iter()
-        .zip(&variants)
-        .enumerate()
-        .map(|(index, (member, v))| match member {
-            UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. }
-                if index == 0 =>
-            {
-                quote! { #[default] #v }
-            }
-            UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. } => {
-                quote! { #v }
-            }
-            UnionMember::String => quote! { #v(String) },
-            UnionMember::Number => quote! { #v(f64) },
-            UnionMember::Boolean => quote! { #v(bool) },
-        });
-    let arms = members
-        .iter()
-        .zip(&variants)
-        .map(|(member, v)| match member {
-            UnionMember::StringLiteral { value, .. } => {
-                quote! { Self::#v => f.write_str(#value), }
-            }
-            UnionMember::NumberLiteral { text, .. } => {
-                quote! { Self::#v => f.write_str(#text), }
-            }
-            UnionMember::String => quote! { Self::#v(value) => f.write_str(value), },
-            UnionMember::Number => {
-                quote! { Self::#v(value) => f.write_str(&js_number(*value)), }
-            }
-            UnionMember::Boolean => quote! { Self::#v(value) => write!(f, "{value}"), },
-        });
+    let defs = members.iter().zip(&variants).enumerate().map(|(index, (member, v))| match member {
+        UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. } if index == 0 => {
+            quote! { #[default] #v }
+        }
+        UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. } => {
+            quote! { #v }
+        }
+        UnionMember::String => quote! { #v(String) },
+        UnionMember::Number => quote! { #v(f64) },
+        UnionMember::Boolean => quote! { #v(bool) },
+    });
+    let arms = members.iter().zip(&variants).map(|(member, v)| match member {
+        UnionMember::StringLiteral { value, .. } => {
+            quote! { Self::#v => f.write_str(#value), }
+        }
+        UnionMember::NumberLiteral { text, .. } => {
+            quote! { Self::#v => f.write_str(#text), }
+        }
+        UnionMember::String => quote! { Self::#v(value) => f.write_str(value), },
+        UnionMember::Number => {
+            quote! { Self::#v(value) => f.write_str(&js_number(*value)), }
+        }
+        UnionMember::Boolean => quote! { Self::#v(value) => write!(f, "{value}"), },
+    });
     let default = default_value.zip(variants.first()).map(|(value, v)| {
         quote! {
             impl Default for #name {
@@ -143,13 +124,9 @@ pub(super) fn variants(members: &[UnionMember]) -> Vec<Ident> {
         .iter()
         .map(|member| {
             let base = match member {
-                UnionMember::StringLiteral {
-                    label: Some(value), ..
-                }
+                UnionMember::StringLiteral { label: Some(value), .. }
                 | UnionMember::StringLiteral { value, label: None }
-                | UnionMember::NumberLiteral {
-                    label: Some(value), ..
-                } => pascal(value),
+                | UnionMember::NumberLiteral { label: Some(value), .. } => pascal(value),
                 UnionMember::NumberLiteral { text, label: None } => {
                     let text: String = text
                         .replace('.', "_")

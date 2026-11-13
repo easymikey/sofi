@@ -2,7 +2,8 @@
 //! `sofi.toml` and `.npmrc`, what it keeps, and what it says.
 #![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 
-#[expect(dead_code, reason = "shared with tests that read more of it")] mod support;
+#[expect(dead_code, reason = "shared with tests that read more of it")]
+mod support;
 
 use std::{
     io,
@@ -17,11 +18,11 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const KIT: &str = "@acme/ui-kit";
 
 fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
 }
 
 fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
+    String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
 }
 
 /// `sofi <command> <args>` in `dir` with the cache `dir/cache` and an empty
@@ -72,14 +73,8 @@ fn adding_a_package_to_an_empty_project_pins_its_tree_and_generates() -> TestRes
     let text = stderr(&added);
     assert!(added.status.success(), "{text}");
     let at = |pointer: &str| value(project.path(), pointer);
-    assert_eq!(
-        at("/dependencies/@acme~1ui-kit/version")?.as_deref(),
-        Some("^1.1.0")
-    );
-    assert_eq!(
-        at("/dependencies/@acme~1ui-kit/output")?.as_deref(),
-        Some("src/ui_kit.rs")
-    );
+    assert_eq!(at("/dependencies/@acme~1ui-kit/version")?.as_deref(), Some("^1.1.0"));
+    assert_eq!(at("/dependencies/@acme~1ui-kit/output")?.as_deref(), Some("src/ui_kit.rs"));
     assert_eq!(at("/pins/@acme~1ui-kit/version")?.as_deref(), Some("1.1.0"));
     assert_eq!(at("/pins/@acme~1icons/version")?.as_deref(), Some("1.2.0"));
     assert_eq!(at("/pins/lit/version")?.as_deref(), Some("3.3.1"));
@@ -99,10 +94,7 @@ fn adding_keeps_the_comments_and_the_other_entries_of_the_file() -> TestResult {
     let kept = "# generated types of the shop\n[dependencies]\n# the local library\nlocal = { path = \"local\", output = \"src/local.rs\" }\n";
     let project = project(&format!("registry={}\n", registry.url), kept)?;
     std::fs::create_dir(project.path().join("local"))?;
-    std::fs::write(
-        project.path().join("local/package.json"),
-        r#"{ "name": "local" }"#,
-    )?;
+    std::fs::write(project.path().join("local/package.json"), r#"{ "name": "local" }"#)?;
 
     // when the kit is added
     let added = sofi(project.path(), "add", &[KIT])?;
@@ -175,24 +167,11 @@ fn adding_a_name_again_changes_its_range_and_pins_and_says_so() -> TestResult {
     assert!(first.status.success(), "{}", stderr(&first));
     assert!(again.status.success(), "{}", stderr(&again));
     let at = |pointer: &str| value(project.path(), pointer);
-    assert_eq!(
-        at("/dependencies/@acme~1ui-kit/version")?.as_deref(),
-        Some("~1.0.0")
-    );
-    assert_eq!(
-        at("/dependencies/@acme~1ui-kit/backend")?.as_deref(),
-        Some("maud")
-    );
-    assert_eq!(
-        at("/dependencies/@acme~1ui-kit/output")?.as_deref(),
-        Some("src/ui_kit.rs")
-    );
+    assert_eq!(at("/dependencies/@acme~1ui-kit/version")?.as_deref(), Some("~1.0.0"));
+    assert_eq!(at("/dependencies/@acme~1ui-kit/backend")?.as_deref(), Some("maud"));
+    assert_eq!(at("/dependencies/@acme~1ui-kit/output")?.as_deref(), Some("src/ui_kit.rs"));
     assert_eq!(at("/pins/@acme~1ui-kit/version")?.as_deref(), Some("1.0.0"));
-    assert!(
-        stdout(&again).contains("~ @acme/ui-kit 1.1.0 -> 1.0.0"),
-        "{}",
-        stdout(&again)
-    );
+    assert!(stdout(&again).contains("~ @acme/ui-kit 1.1.0 -> 1.0.0"), "{}", stdout(&again));
     Ok(())
 }
 
@@ -215,10 +194,7 @@ fn app_beside_library(
         .then(|| {
             Command::new("cp")
                 .arg("-R")
-                .arg(
-                    Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("../../fixtures/ui-kit/dist/."),
-                )
+                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ui-kit/dist/."))
                 .arg(library.join("dist"))
                 .status()
         })
@@ -227,8 +203,7 @@ fn app_beside_library(
 }
 
 #[test]
-fn adding_a_library_directory_pins_its_dependencies_without_a_lock_file() -> TestResult
-{
+fn adding_a_library_directory_pins_its_dependencies_without_a_lock_file() -> TestResult {
     // given a project next to a library directory that depends on lit and has
     // no package-lock.json
     let registry = MiniRegistry::start(None)?;
@@ -259,10 +234,7 @@ fn adding_a_library_directory_pins_its_dependencies_without_a_lock_file() -> Tes
     // names the pinned lit
     assert!(added.status.success(), "{}", stderr(&added));
     let at = |pointer: &str| value(&app, pointer);
-    assert_eq!(
-        at("/dependencies/@sofi-fixtures~1ui-kit/path")?.as_deref(),
-        Some("../ui-kit")
-    );
+    assert_eq!(at("/dependencies/@sofi-fixtures~1ui-kit/path")?.as_deref(), Some("../ui-kit"));
     assert_eq!(
         at("/dependencies/@sofi-fixtures~1ui-kit/output")?.as_deref(),
         Some("src/ui_kit.rs")
@@ -286,25 +258,21 @@ fn adding_a_library_directory_pins_its_dependencies_without_a_lock_file() -> Tes
     };
     let (configured, flagged) = (lines(&app)?, lines(flagged.path())?);
     let not_map = |line: &&String| !line.starts_with("pub const IMPORT_MAP");
-    let (types, expected): (Vec<_>, Vec<_>) = (
-        configured.iter().filter(not_map).collect(),
-        flagged.iter().filter(not_map).collect(),
-    );
+    let (types, expected): (Vec<_>, Vec<_>) =
+        (configured.iter().filter(not_map).collect(), flagged.iter().filter(not_map).collect());
     assert_eq!(types.iter().zip(&expected).find(|(a, b)| a != b), None);
     assert_eq!(types.len(), expected.len());
     assert!(
         configured
             .iter()
-            .any(|line| line.starts_with("pub const IMPORT_MAP")
-                && line.contains("lit@3.3.1")),
+            .any(|line| line.starts_with("pub const IMPORT_MAP") && line.contains("lit@3.3.1")),
         "{configured:?}"
     );
     Ok(())
 }
 
 #[test]
-fn a_registry_entry_and_a_path_library_asking_incompatible_ranges_conflict()
--> TestResult {
+fn a_registry_entry_and_a_path_library_asking_incompatible_ranges_conflict() -> TestResult {
     // given a project that depends on a registry package wanting lit ^2, next
     // to a library directory wanting lit ^3.1.0
     let registry = MiniRegistry::start(None)?;
@@ -326,9 +294,7 @@ fn a_registry_entry_and_a_path_library_asking_incompatible_ranges_conflict()
     assert_eq!(added.status.code(), Some(2), "{text}");
     assert!(
         text.contains("^2.0.0 (asked by @acme/legacy@1.0.0)")
-            && text.contains(
-                "^3.1.0 (asked by @sofi-fixtures/ui-kit@1.0.0 (path ../ui-kit))"
-            ),
+            && text.contains("^3.1.0 (asked by @sofi-fixtures/ui-kit@1.0.0 (path ../ui-kit))"),
         "{text}"
     );
     assert_eq!(std::fs::read_to_string(app.join("sofi.toml"))?, before);
@@ -392,17 +358,10 @@ fn a_directory_name_is_looked_up_beside_the_config_file() -> TestResult {
         library.join("package.json"),
         r#"{ "name": "kit", "customElements": "./cem.json" }"#,
     )?;
-    std::fs::write(
-        root.path().join("project/.npmrc"),
-        format!("registry={}\n", registry.url),
-    )?;
+    std::fs::write(root.path().join("project/.npmrc"), format!("registry={}\n", registry.url))?;
 
     // when the name is added with --config
-    let added = sofi(
-        root.path(),
-        "add",
-        &["--config", "project/sofi.toml", "libs/kit"],
-    )?;
+    let added = sofi(root.path(), "add", &["--config", "project/sofi.toml", "libs/kit"])?;
 
     // then it is a path dependency, not a registry package
     assert!(added.status.success(), "{}", stderr(&added));

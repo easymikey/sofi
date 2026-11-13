@@ -5,6 +5,7 @@
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/button.rs"]
 pub mod button;
 #[expect(
@@ -12,6 +13,7 @@ pub mod button;
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/button_acme.rs"]
 pub mod button_acme;
 #[expect(
@@ -19,6 +21,7 @@ pub mod button_acme;
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/clash.rs"]
 pub mod clash;
 #[expect(
@@ -32,6 +35,7 @@ pub mod clash;
     clippy::shadow_unrelated,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/details.rs"]
 pub mod details;
 #[expect(
@@ -43,6 +47,7 @@ pub mod details;
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/property.rs"]
 pub mod property;
 #[expect(
@@ -50,6 +55,7 @@ pub mod property;
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/raw.rs"]
 pub mod raw;
 #[expect(
@@ -70,6 +76,7 @@ pub mod raw;
     clippy::useless_conversion,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/shoelace.rs"]
 pub mod shoelace;
 #[expect(
@@ -90,6 +97,7 @@ pub mod shoelace;
     clippy::useless_conversion,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/shoelace_split/mod.rs"]
 pub mod shoelace_split;
 #[expect(
@@ -101,6 +109,7 @@ pub mod shoelace_split;
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/slot_and_property.rs"]
 pub mod slot_and_property;
 
@@ -168,10 +177,7 @@ pub fn slot_and_property_example() -> Element {
 
 #[test]
 fn a_property_named_like_a_slot_keeps_the_slot_field() {
-    let element = slot_and_property::XS {
-        trigger: Some("t".into()),
-        ..Default::default()
-    };
+    let element = slot_and_property::XS { trigger: Some("t".into()), ..Default::default() };
     assert_eq!(
         element.to_string(),
         r#"<x-s><span slot="trigger" style="display:contents">t</span></x-s>"#

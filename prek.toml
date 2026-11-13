@@ -1,0 +1,32 @@
+# prek decides when, just decides how
+# CI runs both stages with --all-files
+
+[[repos]]
+repo = "builtin"
+hooks = [
+    { id = "trailing-whitespace", stages = ["pre-commit"] },
+    { id = "end-of-file-fixer", stages = ["pre-commit"] },
+    { id = "check-merge-conflict", stages = ["pre-commit"] },
+    { id = "check-toml", stages = ["pre-commit"] },
+    { id = "check-yaml", stages = ["pre-commit"] },
+    { id = "check-added-large-files", args = ["--maxkb=500"], stages = ["pre-commit"] },
+]
+
+[[repos]]
+repo = "local"
+hooks = [
+    # commit stage
+    { id = "fmt-check", name = "just fmt-check", entry = "just fmt-check", language = "system", pass_filenames = false, stages = ["pre-commit"] },
+    { id = "spell", name = "just spell", entry = "just spell", language = "system", pass_filenames = false, stages = ["pre-commit"] },
+    # commit message; committed is pinned by cargo-run-bin; a version number in the subject is not checked
+    { id = "committed", name = "committed", entry = "cargo bin committed --commit-file", language = "system", stages = ["commit-msg"] },
+    # push stage
+    { id = "lint", name = "just lint", entry = "just lint", language = "system", pass_filenames = false, stages = ["pre-push"] },
+    { id = "test", name = "just test", entry = "just test", language = "system", pass_filenames = false, stages = ["pre-push"] },
+    { id = "doc", name = "just doc", entry = "just doc", language = "system", pass_filenames = false, stages = ["pre-push"] },
+    { id = "style", name = "just style", entry = "just style", language = "system", pass_filenames = false, stages = ["pre-push"] },
+    { id = "regen-check", name = "just regen-check", entry = "just regen-check", language = "system", pass_filenames = false, stages = ["pre-push"] },
+    { id = "unused-deps", name = "just unused-deps", entry = "just unused-deps", language = "system", pass_filenames = false, stages = ["pre-push"] },
+    # only when a manifest or the lock file changed
+    { id = "deps", name = "just deps", entry = "just deps", language = "system", pass_filenames = false, files = '(^|/)Cargo\.(toml|lock)$', stages = ["pre-push"] },
+]

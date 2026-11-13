@@ -1,11 +1,10 @@
-#![expect(
-    missing_docs,
-    reason = "the included generated modules carry only upstream docs"
-)]
+#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! The Rust examples of `readme.md` compile: each fenced `rust` block appears
 //! verbatim in a compiled file.
 
-#[path = "readme/core.rs"] pub mod core_example;
+#[rustfmt::skip]
+#[path = "readme/core.rs"]
+pub mod core_example;
 
 const README: &str = include_str!("../../../readme.md");
 
@@ -20,11 +19,8 @@ const SOURCES: [&str; 4] = [
 
 #[test]
 fn every_rust_block_is_compiled() {
-    let blocks: Vec<&str> = README
-        .split("```rust\n")
-        .skip(1)
-        .filter_map(|rest| rest.split("```").next())
-        .collect();
+    let blocks: Vec<&str> =
+        README.split("```rust\n").skip(1).filter_map(|rest| rest.split("```").next()).collect();
     assert_eq!(blocks.len(), SOURCES.len());
     let missing: Vec<&str> = blocks
         .into_iter()

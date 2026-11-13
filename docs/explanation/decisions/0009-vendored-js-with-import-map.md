@@ -19,4 +19,4 @@ The import map is the only mode today. It needs no transformation of the library
 
 ## Consequences
 
-The page carries an import map, so every page that uses the elements includes `importmap()` before the module scripts. Import maps cannot serve two versions of one package, which 0007 rules out anyway. The rewrite mode is deferred: when it comes, it is `[assets] mode = "rewrite"` and swc, already a dependency, does the rewriting. Bundling is out of scope.
+The page carries an import map, so every page that uses the elements includes `importmap()` before the module scripts. Import maps cannot serve two versions of one package, which 0007 rules out anyway. The rewrite mode is deferred: when it comes, it is `[vendor] mode = "rewrite"` and swc, already a dependency, does the rewriting. Bundling is out of scope.

@@ -11,11 +11,7 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 fn diagnostics(
     path: impl AsRef<std::path::Path>,
 ) -> Result<Vec<Diagnostic>, Box<dyn std::error::Error>> {
-    Ok(Elements::new(path.as_ref())
-        .generate()?
-        .diagnostics()
-        .cloned()
-        .collect())
+    Ok(Elements::new(path.as_ref()).generate()?.diagnostics().cloned().collect())
 }
 
 #[test]

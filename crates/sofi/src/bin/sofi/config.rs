@@ -24,10 +24,7 @@ impl std::str::FromStr for RenameRule {
 
     fn from_str(rule: &str) -> Result<Self, String> {
         rule.split_once('=')
-            .map(|(from, to)| Self {
-                from: from.to_owned(),
-                to: to.to_owned(),
-            })
+            .map(|(from, to)| Self { from: from.to_owned(), to: to.to_owned() })
             .ok_or_else(|| format!("rename {rule:?} is not FROM=TO"))
     }
 }
@@ -41,9 +38,7 @@ impl TryFrom<String> for RenameRule {
 }
 
 /// A `sofi_core::Backend` as a command line or config value.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum, serde::Deserialize,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum BackendChoice {
     /// Plain markup strings.
@@ -71,9 +66,7 @@ impl BackendChoice {
 }
 
 /// How the generated module is laid out: the `--layout` value.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum, serde::Deserialize,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Layout {
     /// A file per manifest.
@@ -173,8 +166,9 @@ impl Dependency {
     ) -> Result<Entry, Problem> {
         let (library, is_path) = match (self.path, self.version) {
             (Some(path), None) => Ok((dir.join(path), true)),
-            (None, Some(range)) => pinned_library(name, &range, pins, cache)
-                .map(|library| (library, false)),
+            (None, Some(range)) => {
+                pinned_library(name, &range, pins, cache).map(|library| (library, false))
+            }
             (None, None) => Err(Problem::NoSource),
             (Some(_), Some(_)) => Err(Problem::TwoSources),
         }?;
@@ -203,9 +197,7 @@ impl Dependency {
             except: self.except,
             rename: self.rename,
             pins: Some(
-                pins.iter()
-                    .map(|(package, pin)| (package.clone(), pin.version.clone()))
-                    .collect(),
+                pins.iter().map(|(package, pin)| (package.clone(), pin.version.clone())).collect(),
             ),
         })
     }
@@ -216,10 +208,7 @@ fn read_package_json(library: &Path) -> Result<(PathBuf, String), Problem> {
     let path = library.join("package.json");
     std::fs::read_to_string(&path)
         .map(|text| (path.clone(), text))
-        .map_err(|error| Problem::PackageJson {
-            path,
-            message: error.to_string(),
-        })
+        .map_err(|error| Problem::PackageJson { path, message: error.to_string() })
 }
 
 /// The `name` of the library in the directory `library`, which must have one
@@ -251,9 +240,7 @@ fn pinned_dependencies(
     cache: Option<&Path>,
 ) -> Result<(), Problem> {
     library_dependencies(text).iter().try_for_each(|(name, _)| {
-        let pin = pins
-            .get(name)
-            .ok_or_else(|| Problem::NotPinned { name: name.clone() })?;
+        let pin = pins.get(name).ok_or_else(|| Problem::NotPinned { name: name.clone() })?;
         cache.map_or(Ok(()), |root| {
             sofi_core::package_dir(root, name, &pin.version)
                 .filter(|package| package.is_dir())
@@ -274,27 +261,18 @@ fn pinned_library(
     pins: &BTreeMap<String, Pin>,
     cache: Option<&Path>,
 ) -> Result<PathBuf, Problem> {
-    let pin = pins.get(name).ok_or_else(|| Problem::NotPinned {
-        name: name.to_owned(),
-    })?;
+    let pin = pins.get(name).ok_or_else(|| Problem::NotPinned { name: name.to_owned() })?;
     let wanted = Range::parse(range).map_err(|error| Problem::BadRange {
         range: range.to_owned(),
         message: error.to_string(),
     })?;
-    Version::parse(&pin.version)
-        .ok()
-        .filter(|version| version.satisfies(&wanted))
-        .ok_or_else(|| Problem::PinOutsideRange {
-            version: pin.version.clone(),
-            range: range.to_owned(),
-        })?;
+    Version::parse(&pin.version).ok().filter(|version| version.satisfies(&wanted)).ok_or_else(
+        || Problem::PinOutsideRange { version: pin.version.clone(), range: range.to_owned() },
+    )?;
     let root = cache.ok_or(Problem::NoCache)?;
     sofi_core::package_dir(root, name, &pin.version)
         .filter(|library| library.join("package.json").is_file())
-        .ok_or_else(|| Problem::NotCached {
-            name: name.to_owned(),
-            version: pin.version.clone(),
-        })
+        .ok_or_else(|| Problem::NotCached { name: name.to_owned(), version: pin.version.clone() })
 }
 
 /// Something wrong with a [`Job`] or the config file.
@@ -475,10 +453,8 @@ impl Target {
         let root = output.parent().map_or_else(PathBuf::new, Path::to_path_buf);
         let wants_dir = !is_file && layout != Layout::File;
         let problems: Vec<Problem> = [
-            (is_file && count > 1).then(|| Problem::FileForMany {
-                output: output.to_path_buf(),
-                count,
-            }),
+            (is_file && count > 1)
+                .then(|| Problem::FileForMany { output: output.to_path_buf(), count }),
             (is_file && layout != Layout::File).then(|| Problem::LayoutForFile {
                 layout: layout.name(),
                 output: output.to_path_buf(),
@@ -488,28 +464,21 @@ impl Target {
                 output: output.to_path_buf(),
                 count,
             }),
-            (wants_dir && name.is_none()).then(|| Problem::NoDirName {
-                output: output.to_path_buf(),
-            }),
+            (wants_dir && name.is_none())
+                .then(|| Problem::NoDirName { output: output.to_path_buf() }),
         ]
         .into_iter()
         .flatten()
         .collect();
         let target = match (is_file, layout, name) {
             (true, _, Some(name)) => Some(Self::File { root, name }),
-            (false, Layout::File, _) => Some(Self::Each {
-                root: output.to_path_buf(),
-            }),
-            (false, Layout::Modules, Some(dir)) => Some(Self::Dir {
-                root,
-                dir,
-                split: Split::Modules,
-            }),
-            (false, Layout::Features, Some(dir)) => Some(Self::Dir {
-                root,
-                dir,
-                split: Split::Features,
-            }),
+            (false, Layout::File, _) => Some(Self::Each { root: output.to_path_buf() }),
+            (false, Layout::Modules, Some(dir)) => {
+                Some(Self::Dir { root, dir, split: Split::Modules })
+            }
+            (false, Layout::Features, Some(dir)) => {
+                Some(Self::Dir { root, dir, split: Split::Features })
+            }
             (true | false, _, None) => None,
         };
         target.filter(|_| problems.is_empty()).ok_or(problems)
@@ -518,9 +487,7 @@ impl Target {
     /// The directory the plan is written to or checked against.
     pub(crate) fn root(&self) -> &Path {
         match self {
-            Self::File { root, .. } | Self::Each { root } | Self::Dir { root, .. } => {
-                root
-            }
+            Self::File { root, .. } | Self::Each { root } | Self::Dir { root, .. } => root,
         }
     }
 
@@ -534,19 +501,9 @@ impl Target {
     ) -> Plan {
         match self {
             Self::File { name, .. } => Plan::file(name, elements),
-            Self::Each { .. } => {
-                Plan::file(format!("{}.rs", module(manifest)), elements)
-            }
-            Self::Dir {
-                dir,
-                split: Split::Modules,
-                ..
-            } => Plan::modules(dir, elements),
-            Self::Dir {
-                dir,
-                split: Split::Features,
-                ..
-            } => Plan::features(dir, elements),
+            Self::Each { .. } => Plan::file(format!("{}.rs", module(manifest)), elements),
+            Self::Dir { dir, split: Split::Modules, .. } => Plan::modules(dir, elements),
+            Self::Dir { dir, split: Split::Features, .. } => Plan::features(dir, elements),
         }
     }
 }
@@ -622,11 +579,9 @@ impl Job {
         self.manifests
             .iter()
             .map(|manifest| match self.backend {
-                BackendChoice::Html => self.place(
-                    manifest,
-                    sofi_core::html::Elements::new(manifest),
-                    &module,
-                ),
+                BackendChoice::Html => {
+                    self.place(manifest, sofi_core::html::Elements::new(manifest), &module)
+                }
                 BackendChoice::Maud => {
                     self.place(manifest, sofi_maud::Elements::new(manifest), &module)
                 }
@@ -649,18 +604,12 @@ impl Job {
     /// `elements` with the selection, rename rules and `.d.ts` directory of
     /// the job.
     fn described<B: Backend + Default>(&self, elements: Elements<B>) -> Elements<B> {
-        let elements = self.types.iter().fold(
-            elements.only(&self.only).except(&self.except),
-            Elements::types,
-        );
+        let elements =
+            self.types.iter().fold(elements.only(&self.only).except(&self.except), Elements::types);
         let elements = self.cache.iter().fold(elements, Elements::cache);
-        let elements = self
-            .pins
-            .iter()
-            .fold(elements, |elements, pins| elements.pins(pins.clone()));
-        self.rename.iter().fold(elements, |elements, rule| {
-            elements.rename(&rule.from, &rule.to)
-        })
+        let elements =
+            self.pins.iter().fold(elements, |elements, pins| elements.pins(pins.clone()));
+        self.rename.iter().fold(elements, |elements, rule| elements.rename(&rule.from, &rule.to))
     }
 
     fn place<B: Backend + Default + 'static>(
@@ -687,17 +636,9 @@ struct File {
 /// relative to.
 fn read_file(path: &Path, text: &str) -> Result<(PathBuf, File), Vec<Problem>> {
     toml::from_str(text)
-        .map(|file| {
-            (
-                path.parent().map_or_else(PathBuf::new, Path::to_path_buf),
-                file,
-            )
-        })
+        .map(|file| (path.parent().map_or_else(PathBuf::new, Path::to_path_buf), file))
         .map_err(|error| {
-            vec![Problem::Config {
-                path: path.to_path_buf(),
-                message: error.message().to_owned(),
-            }]
+            vec![Problem::Config { path: path.to_path_buf(), message: error.message().to_owned() }]
         })
 }
 
@@ -718,11 +659,7 @@ fn together<T>(
     results: impl Iterator<Item = Result<T, Vec<Problem>>>,
 ) -> Result<Vec<T>, Vec<Problem>> {
     let (found, failed): (Vec<_>, Vec<_>) = results.partition(Result::is_ok);
-    let problems: Vec<Problem> = failed
-        .into_iter()
-        .filter_map(Result::err)
-        .flatten()
-        .collect();
+    let problems: Vec<Problem> = failed.into_iter().filter_map(Result::err).flatten().collect();
     if problems.is_empty() {
         Ok(found.into_iter().filter_map(Result::ok).collect())
     } else {
@@ -744,21 +681,17 @@ pub(crate) fn parse_config(
     let (dir, file) = read_file(path, text)?;
     together(file.dependencies.into_iter().map(|(name, dependency)| {
         let layout = dependency.layout;
-        let misfit = (print_features && layout != Layout::Features).then(|| {
-            Problem::PrintFeatures {
-                layout: layout.name(),
-            }
-        });
+        let misfit = (print_features && layout != Layout::Features)
+            .then(|| Problem::PrintFeatures { layout: layout.name() });
         let job = dependency
             .entry(&name, &dir, &file.pins, cache)
             .map_err(|problem| vec![problem])
             .and_then(Job::try_from);
         match (job, misfit) {
             (Ok(job), None) => Ok(job),
-            (job, misfit) => Err(misfit
-                .into_iter()
-                .chain(job.err().into_iter().flatten())
-                .collect::<Vec<_>>()),
+            (job, misfit) => {
+                Err(misfit.into_iter().chain(job.err().into_iter().flatten()).collect::<Vec<_>>())
+            }
         }
         .map_err(|problems| of_entry(path, &name, problems))
     }))
@@ -771,10 +704,7 @@ pub(crate) type FetchInputs = (Vec<PathBuf>, BTreeMap<String, Pin>);
 /// What `sofi fetch` reads of the config file `path` with `text`: the library
 /// directories of the path dependencies, each named as its key says, and the
 /// `[pins]`.
-pub(crate) fn fetch_inputs(
-    path: &Path,
-    text: &str,
-) -> Result<FetchInputs, Vec<Problem>> {
+pub(crate) fn fetch_inputs(path: &Path, text: &str) -> Result<FetchInputs, Vec<Problem>> {
     let (dir, file) = read_file(path, text)?;
     together(
         file.dependencies
@@ -802,22 +732,16 @@ pub(crate) fn fetch_inputs(
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::unwrap_used,
-    reason = "a failed setup step should fail the test"
-)]
+#[expect(clippy::unwrap_used, reason = "a failed setup step should fail the test")]
 mod tests {
-    use std::{collections::HashSet, path::Path};
+    use std::{collections::BTreeSet, path::Path};
 
     use clap::ValueEnum as _;
-    use sofi_core::Effect;
 
-    use super::{BackendChoice, Entry, Job, Layout, Problem, Target, parse_config};
+    use super::{BackendChoice, Entry, Job, Layout, Problem, Split, Target, parse_config};
 
-    const BUTTON: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../sofi-core/tests/fixtures/button.json"
-    );
+    const BUTTON: &str =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../sofi-core/tests/fixtures/button.json");
 
     fn entry(manifests: &[&str], output: &str, layout: Layout) -> Entry {
         Entry {
@@ -838,9 +762,7 @@ mod tests {
         let names: Vec<(String, &str)> = BackendChoice::value_variants()
             .iter()
             .filter_map(|choice| {
-                choice
-                    .to_possible_value()
-                    .map(|value| (value.get_name().to_owned(), choice.name()))
+                choice.to_possible_value().map(|value| (value.get_name().to_owned(), choice.name()))
             })
             .collect();
         assert_eq!(names.len(), 4);
@@ -849,7 +771,7 @@ mod tests {
 
     #[test]
     fn each_choice_plans_its_own_port() {
-        let modules: HashSet<String> = BackendChoice::value_variants()
+        let modules: BTreeSet<String> = BackendChoice::value_variants()
             .iter()
             .map(|backend| {
                 let job = Job::try_from(Entry {
@@ -857,19 +779,21 @@ mod tests {
                     ..entry(&[BUTTON], "out/button.rs", Layout::File)
                 })
                 .unwrap();
-                match job.plan(|_| "button".to_owned()).check(job.target().root()) {
-                    Ok(effects) => effects
-                        .into_iter()
-                        .find_map(|effect| {
-                            if let Effect::Write { new, .. } = effect {
-                                Some(new)
-                            } else {
-                                None
-                            }
-                        })
-                        .unwrap_or_default(),
-                    Err(errors) => errors.to_string(),
-                }
+                job.plan(|_| "button".to_owned()).check(job.target().root()).map_or_else(
+                    |errors| errors.to_string(),
+                    |effects| {
+                        effects
+                            .iter()
+                            .filter_map(|effect| serde_json::to_value(effect).ok())
+                            .find_map(|effect| {
+                                effect
+                                    .pointer("/new")
+                                    .and_then(serde_json::Value::as_str)
+                                    .map(str::to_owned)
+                            })
+                            .unwrap_or_default()
+                    },
+                )
             })
             .collect();
         assert_eq!(modules.len(), 4, "one distinct module per port");
@@ -878,34 +802,26 @@ mod tests {
 
     #[test]
     fn targets_follow_the_output_and_layout() {
-        let target = |output, layout| {
-            Job::try_from(entry(&[BUTTON], output, layout)).map(|job| job.target)
-        };
+        let target =
+            |output, layout| Job::try_from(entry(&[BUTTON], output, layout)).map(|job| job.target);
         assert_eq!(
             target("src/a.rs", Layout::File).unwrap(),
-            Target::File {
-                root: "src".into(),
-                name: "a.rs".into()
-            }
+            Target::File { root: "src".into(), name: "a.rs".into() }
         );
         assert_eq!(
             target("src/gen", Layout::File).unwrap(),
-            Target::Each {
-                root: "src/gen".into()
-            }
+            Target::Each { root: "src/gen".into() }
         );
-        assert!(matches!(
+        assert_eq!(
             target("src/gen", Layout::Features).unwrap(),
-            Target::Dir { root, dir, .. } if root == Path::new("src") && dir == Path::new("gen")
-        ));
+            Target::Dir { root: "src".into(), dir: "gen".into(), split: Split::Features }
+        );
     }
 
     #[test]
     fn every_problem_of_an_entry_arrives_together() {
-        let problems = Job::try_from(Entry {
-            ..entry(&[BUTTON, BUTTON], "x.rs", Layout::Modules)
-        })
-        .unwrap_err();
+        let problems = Job::try_from(Entry { ..entry(&[BUTTON, BUTTON], "x.rs", Layout::Modules) })
+            .unwrap_err();
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert_eq!(
             Job::try_from(entry(&[], "x", Layout::File)).unwrap_err(),
@@ -923,9 +839,7 @@ mod tests {
                 std::fs::create_dir(tmp.path().join(name))?;
                 std::fs::write(
                     tmp.path().join(name).join("package.json"),
-                    format!(
-                        r#"{{ "name": "{name}", "customElements": "./dist/cem.json" }}"#
-                    ),
+                    format!(r#"{{ "name": "{name}", "customElements": "./dist/cem.json" }}"#),
                 )
             })
             .unwrap();
@@ -939,10 +853,7 @@ mod tests {
         let text = "[dependencies]\na = { path = \"a\", output = \"out\", only = [\"x-*\"], layout = \"modules\" }\n";
         let jobs = parse_config(&config, text, false, None).unwrap();
         assert_eq!(jobs.len(), 1);
-        assert_eq!(
-            jobs.first().unwrap().manifests(),
-            [tmp.path().join("a/dist/cem.json")]
-        );
+        assert_eq!(jobs.first().unwrap().manifests(), [tmp.path().join("a/dist/cem.json")]);
         assert_eq!(jobs.first().unwrap().target().root(), tmp.path());
         let unknown = parse_config(
             Path::new("sofi.toml"),
@@ -950,10 +861,7 @@ mod tests {
             false,
             None,
         );
-        assert!(matches!(
-            unknown.unwrap_err().as_slice(),
-            [Problem::Config { .. }]
-        ));
+        assert!(matches!(unknown.unwrap_err().as_slice(), [Problem::Config { .. }]));
     }
 
     #[test]

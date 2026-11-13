@@ -5,18 +5,8 @@ use std::path::{Path, PathBuf};
 
 use swc_common::{BytePos, FileName, SourceMap, Spanned};
 use swc_ecma_ast::{
-    Decl,
-    EsVersion,
-    ModuleItem,
-    Stmt,
-    TsEntityName,
-    TsFnOrConstructorType,
-    TsKeywordTypeKind,
-    TsLit,
-    TsType,
-    TsTypeOperatorOp,
-    TsTypeRef,
-    TsUnionOrIntersectionType,
+    Decl, EsVersion, ModuleItem, Stmt, TsEntityName, TsFnOrConstructorType, TsKeywordTypeKind,
+    TsLit, TsType, TsTypeOperatorOp, TsTypeRef, TsUnionOrIntersectionType,
 };
 use swc_ecma_parser::{Parser, StringInput, Syntax, TsSyntax, lexer::Lexer};
 
@@ -50,21 +40,12 @@ impl<'p> TypeLookup<'p> {
         file: &Path,
         references: &'p [manifest::Reference],
     ) -> Self {
-        Self {
-            package,
-            file: file.to_path_buf(),
-            references,
-            chain: None,
-            reach: Reach::File,
-        }
+        Self { package, file: file.to_path_buf(), references, chain: None, reach: Reach::File }
     }
 
     /// This scope, also finding names declared anywhere in the package.
     pub(super) fn anywhere(self) -> Self {
-        Self {
-            reach: Reach::Package,
-            ..self
-        }
+        Self { reach: Reach::Package, ..self }
     }
 
     /// The scope of the text that the lookup `chain` found in `file`.
@@ -73,10 +54,7 @@ impl<'p> TypeLookup<'p> {
         file: &Path,
         chain: &'p declarations::Chain<'p>,
     ) -> Self {
-        Self {
-            chain: Some(chain),
-            ..Self::new(package, file, &[])
-        }
+        Self { chain: Some(chain), ..Self::new(package, file, &[]) }
     }
 
     /// The file to look `name` up in: its manifest reference, else this one.
@@ -96,14 +74,12 @@ impl<'p> TypeLookup<'p> {
         name: &str,
         arguments: &[String],
     ) -> Option<declarations::Resolved> {
-        self.package
-            .lookup(&self.file(name), name, arguments, self.chain)
-            .or_else(|| match self.reach {
+        self.package.lookup(&self.file(name), name, arguments, self.chain).or_else(|| {
+            match self.reach {
                 Reach::File => None,
-                Reach::Package => {
-                    self.package.lookup_declared(name, arguments, self.chain)
-                }
-            })
+                Reach::Package => self.package.lookup_declared(name, arguments, self.chain),
+            }
+        })
     }
 
     pub(super) fn declares(&self, name: &str) -> bool {
@@ -148,11 +124,9 @@ pub(crate) fn parse_type(text: &str) -> AttributeType {
 
 /// Parses type text, resolving names through `scope`.
 pub(crate) fn parse_in(text: &str, scope: Option<&TypeLookup<'_>>) -> AttributeType {
-    with_type(text, |ty, source| lower(ty, source, scope)).unwrap_or_else(|| {
-        AttributeType {
-            kind: AttributeKind::Unknown(text.trim().to_owned()),
-            presence: Presence::Required,
-        }
+    with_type(text, |ty, source| lower(ty, source, scope)).unwrap_or_else(|| AttributeType {
+        kind: AttributeKind::Unknown(text.trim().to_owned()),
+        presence: Presence::Required,
     })
 }
 
@@ -166,11 +140,7 @@ pub(super) fn parse_typed(
     match &ty.fallback {
         Some(fallback) if matches!(parsed.kind, AttributeKind::Unknown(_)) => {
             let resolved = parse_in(fallback, scope);
-            if matches!(resolved.kind, AttributeKind::Unknown(_)) {
-                parsed
-            } else {
-                resolved
-            }
+            if matches!(resolved.kind, AttributeKind::Unknown(_)) { parsed } else { resolved }
         }
         _ => parsed,
     }
@@ -178,13 +148,9 @@ pub(super) fn parse_typed(
 
 /// Runs `f` on the parsed type text and the source it was parsed from;
 /// `None` when the text does not parse.
-pub(super) fn with_type<R>(
-    text: &str,
-    f: impl FnOnce(&TsType, &str) -> R,
-) -> Option<R> {
+pub(super) fn with_type<R>(text: &str, f: impl FnOnce(&TsType, &str) -> R) -> Option<R> {
     let source = format!("{PREFIX}{text};");
-    let ty =
-        parse_alias(&source).or_else(|| parse_alias(&function_as_name(&source)))?;
+    let ty = parse_alias(&source).or_else(|| parse_alias(&function_as_name(&source)))?;
     Some(f(&ty, &source))
 }
 
@@ -262,21 +228,15 @@ pub(super) fn function_words_renamed(text: &str) -> String {
                 && !text.get(end(at)..).unwrap_or_default().starts_with(word)
         })
         .fold((String::new(), 0), |(out, last), at| {
-            (
-                out + text.get(last..at).unwrap_or_default() + "__func__",
-                end(at),
-            )
+            (format!("{out}{}__func__", text.get(last..at).unwrap_or_default()), end(at))
         });
-    out + text.get(last..).unwrap_or_default()
+    format!("{out}{}", text.get(last..).unwrap_or_default())
 }
 
 /// The members of union `ty`, or `ty` itself when it is not a union.
 pub(super) fn union_members(ty: &TsType) -> Vec<&TsType> {
     let ty = unparen(ty);
-    if let TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsUnionType(
-        union,
-    )) = ty
-    {
+    if let TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsUnionType(union)) = ty {
         union.types.iter().map(|member| &**member).collect()
     } else {
         vec![ty]
@@ -305,23 +265,18 @@ pub(super) fn union(
                 AttributeKind::String => vec![UnionMember::String],
                 AttributeKind::Number => vec![UnionMember::Number],
                 AttributeKind::Boolean => vec![UnionMember::Boolean],
-                AttributeKind::Union(members)
-                | AttributeKind::Alias { members, .. } => members.clone(),
-                AttributeKind::Json(_)
-                | AttributeKind::JsOnly(_)
-                | AttributeKind::Unknown(_) => return None,
+                AttributeKind::Union(members) | AttributeKind::Alias { members, .. } => {
+                    members.clone()
+                }
+                AttributeKind::Json(_) | AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => {
+                    return None;
+                }
             },
             (Type::StringLiteral(value), None) => {
-                vec![UnionMember::StringLiteral {
-                    value: value.clone(),
-                    label: None,
-                }]
+                vec![UnionMember::StringLiteral { value: value.clone(), label: None }]
             }
             (Type::NumberLiteral(value), None) => {
-                vec![UnionMember::NumberLiteral {
-                    text: format!("{value}"),
-                    label: None,
-                }]
+                vec![UnionMember::NumberLiteral { text: format!("{value}"), label: None }]
             }
             (Type::String, None) => vec![UnionMember::String],
             (Type::Number, None) => vec![UnionMember::Number],
@@ -349,16 +304,11 @@ pub(super) fn union(
     (!out.is_empty()).then_some(out)
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "other type nodes are their own unwrapped form"
-)]
+#[expect(clippy::wildcard_enum_match_arm, reason = "other type nodes are their own unwrapped form")]
 pub(super) fn unparen(ty: &TsType) -> &TsType {
     match ty {
         TsType::TsParenthesizedType(inner) => unparen(&inner.type_ann),
-        TsType::TsTypeOperator(operator)
-            if operator.op == TsTypeOperatorOp::ReadOnly =>
-        {
+        TsType::TsTypeOperator(operator) if operator.op == TsTypeOperatorOp::ReadOnly => {
             unparen(&operator.type_ann)
         }
         _ => ty,
@@ -368,10 +318,7 @@ pub(super) fn unparen(ty: &TsType) -> &TsType {
 /// Pushes the members of `ty`, splicing parenthesised nested unions in.
 pub(super) fn flatten_union<'b>(ty: &'b TsType, out: &mut Vec<&'b TsType>) {
     let ty = unparen(ty);
-    if let TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsUnionType(
-        union,
-    )) = ty
-    {
+    if let TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsUnionType(union)) = ty {
         for member in &union.types {
             flatten_union(member, out);
         }
@@ -385,10 +332,7 @@ pub(super) fn flatten_union<'b>(ty: &'b TsType, out: &mut Vec<&'b TsType>) {
 pub(super) fn text_of<'s>(node: &impl Spanned, source: &'s str) -> &'s str {
     let span = node.span();
     let offset = |pos: BytePos| usize::try_from(pos.0.saturating_sub(1)).ok();
-    offset(span.lo)
-        .zip(offset(span.hi))
-        .and_then(|(lo, hi)| source.get(lo..hi))
-        .unwrap_or_default()
+    offset(span.lo).zip(offset(span.hi)).and_then(|(lo, hi)| source.get(lo..hi)).unwrap_or_default()
 }
 
 #[expect(
@@ -406,40 +350,27 @@ pub(super) fn tree(ty: &TsType, source: &str) -> Type {
             _ => Type::Other(text_of(ty, source).to_owned()),
         },
         TsType::TsLitType(literal) => match &literal.lit {
-            TsLit::Str(value) => {
-                Type::StringLiteral(value.value.to_string_lossy().into_owned())
-            }
+            TsLit::Str(value) => Type::StringLiteral(value.value.to_string_lossy().into_owned()),
             TsLit::Number(value) => Type::NumberLiteral(value.value),
             TsLit::Bool(value) => Type::BooleanLiteral(value.value),
             _ => Type::Other(text_of(ty, source).to_owned()),
         },
-        TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsUnionType(
-            union,
-        )) => Type::Union(
-            union
-                .types
-                .iter()
-                .map(|member| tree(member, source))
-                .collect(),
-        ),
+        TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsUnionType(union)) => {
+            Type::Union(union.types.iter().map(|member| tree(member, source)).collect())
+        }
         TsType::TsParenthesizedType(_) | TsType::TsTypeOperator(_)
             if !std::ptr::eq(unparen(ty), ty) =>
         {
             tree(unparen(ty), source)
         }
-        TsType::TsArrayType(array) => {
-            Type::Array(Box::new(tree(&array.elem_type, source)))
-        }
+        TsType::TsArrayType(array) => Type::Array(Box::new(tree(&array.elem_type, source))),
         TsType::TsTupleType(tuple) => Type::Tuple(
             tuple
                 .elem_types
                 .iter()
                 .map(|element| {
                     if element.label.is_some()
-                        || matches!(
-                            &*element.ty,
-                            TsType::TsOptionalType(_) | TsType::TsRestType(_)
-                        )
+                        || matches!(&*element.ty, TsType::TsOptionalType(_) | TsType::TsRestType(_))
                     {
                         Type::Other(text_of(element, source).to_owned())
                     } else {
@@ -461,19 +392,12 @@ pub(super) fn tree(ty: &TsType, source: &str) -> Type {
                 (TsEntityName::Ident(name), [_])
                     if name.sym == "Array" || name.sym == "ReadonlyArray" =>
                 {
-                    Type::Array(Box::new(
-                        arguments.into_iter().next().unwrap_or(Type::Undefined),
-                    ))
+                    Type::Array(Box::new(arguments.into_iter().next().unwrap_or(Type::Undefined)))
                 }
                 (TsEntityName::Ident(name), []) if name.sym == "String" => Type::String,
                 (TsEntityName::Ident(name), []) if name.sym == "Number" => Type::Number,
-                (TsEntityName::Ident(name), []) if name.sym == "Boolean" => {
-                    Type::Boolean
-                }
-                (name, _) => Type::Reference {
-                    name: text_of(name, source).to_owned(),
-                    arguments,
-                },
+                (TsEntityName::Ident(name), []) if name.sym == "Boolean" => Type::Boolean,
+                (name, _) => Type::Reference { name: text_of(name, source).to_owned(), arguments },
             }
         }
         _ => Type::Other(text_of(ty, source).to_owned()),
@@ -504,27 +428,18 @@ mod tests {
             (
                 "function | null",
                 Type::Union(vec![
-                    Type::Reference {
-                        name: "function".to_owned(),
-                        arguments: Vec::new(),
-                    },
+                    Type::Reference { name: "function".to_owned(), arguments: Vec::new() },
                     Type::Null,
                 ]),
             ),
             (
                 "function | 'function'",
                 Type::Union(vec![
-                    Type::Reference {
-                        name: "function".to_owned(),
-                        arguments: Vec::new(),
-                    },
+                    Type::Reference { name: "function".to_owned(), arguments: Vec::new() },
                     Type::StringLiteral("function".to_owned()),
                 ]),
             ),
-            (
-                "\n | 'a'\n | 'b'",
-                Type::Union(vec![string(), Type::StringLiteral("b".to_owned())]),
-            ),
+            ("\n | 'a'\n | 'b'", Type::Union(vec![string(), Type::StringLiteral("b".to_owned())])),
             ("('a')", string()),
             ("string[]", Type::Array(Box::new(Type::String))),
             ("Array<string>", Type::Array(Box::new(Type::String))),
@@ -532,10 +447,7 @@ mod tests {
                 "string[] | undefined",
                 Type::Union(vec![Type::Array(Box::new(Type::String)), Type::Undefined]),
             ),
-            (
-                "[string, number]",
-                Type::Tuple(vec![Type::String, Type::Number]),
-            ),
+            ("[string, number]", Type::Tuple(vec![Type::String, Type::Number])),
             ("{ a: string }", Type::Object("{ a: string }".to_owned())),
             (
                 "Map<string, number>",
@@ -544,14 +456,11 @@ mod tests {
                     arguments: vec![Type::String, Type::Number],
                 },
             ),
-            (
-                "(value: number) => string",
-                Type::Function("(value: number) => string".to_owned()),
-            ),
+            ("(value: number) => string", Type::Function("(value: number) => string".to_owned())),
             ("keyof T", Type::Other("keyof T".to_owned())),
         ];
-        for (text, expected) in cases {
-            assert_eq!(tree_of(text), expected, "{text}");
-        }
+        let actual = cases.iter().map(|(text, _)| tree_of(text)).collect::<Vec<_>>();
+        let expected = cases.into_iter().map(|(_, tree)| tree).collect::<Vec<_>>();
+        assert_eq!(actual, expected);
     }
 }

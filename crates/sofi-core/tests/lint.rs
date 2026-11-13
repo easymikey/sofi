@@ -49,27 +49,16 @@ fn maud_findings() -> Result<(), Errors> {
 
 #[test]
 fn html_check_is_empty_for_good_markup() -> Result<(), Errors> {
-    assert_eq!(
-        findings(
-            r#"<sl-button variant="danger" slot="x"></sl-button>"#,
-            Syntax::Html
-        )?,
-        []
-    );
-    assert_eq!(
-        findings("<sl-button sise></sl-button>", Syntax::Html)?.len(),
-        1
-    );
+    assert_eq!(findings(r#"<sl-button variant="danger" slot="x"></sl-button>"#, Syntax::Html)?, []);
+    assert_eq!(findings("<sl-button sise></sl-button>", Syntax::Html)?.len(), 1);
     Ok(())
 }
 
 #[test]
 fn renamed_tags_are_checked_under_the_new_name() -> Result<(), Errors> {
     let generated = Elements::new(MANIFEST).rename("sl-*", "x-*").generate()?;
-    let findings = Linter::new(&generated).check(
-        "<x-button varient></x-button><sl-button></sl-button>",
-        Syntax::Html,
-    );
+    let findings = Linter::new(&generated)
+        .check("<x-button varient></x-button><sl-button></sl-button>", Syntax::Html);
     assert_eq!(findings.len(), 1);
     Ok(())
 }

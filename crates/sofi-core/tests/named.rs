@@ -11,10 +11,9 @@ fn elements(types: &str) -> Elements {
 }
 
 fn generated() -> String {
-    elements(PACKAGE).generate().map_or_else(
-        |errors| errors.to_string(),
-        |generated| generated.to_string(),
-    )
+    elements(PACKAGE)
+        .generate()
+        .map_or_else(|errors| errors.to_string(), |generated| generated.to_string())
 }
 
 /// A module can be shared between threads, so a build script or a test
@@ -51,10 +50,7 @@ fn named_types_come_from_the_types_directory() {
     );
     assert_eq!(
         unresolved(PACKAGE),
-        [
-            "<x-a> loop, missing typed Unknown",
-            "<x-b> pick typed Unknown"
-        ]
+        ["<x-a> loop, missing typed Unknown", "<x-b> pick typed Unknown"]
     );
 }
 
@@ -80,30 +76,21 @@ fn a_run_reports_the_d_ts_files_generation_reads_as_inputs() {
         .flatten()
         .filter_map(|effect| {
             serde_json::to_value(effect).ok().filter(|value| {
-                value.pointer("/kind").and_then(serde_json::Value::as_str)
-                    == Some("input")
+                value.pointer("/kind").and_then(serde_json::Value::as_str) == Some("input")
             })
         })
         .filter_map(|value| {
-            value
-                .pointer("/path")
-                .and_then(serde_json::Value::as_str)
-                .map(std::path::PathBuf::from)
+            value.pointer("/path").and_then(serde_json::Value::as_str).map(std::path::PathBuf::from)
         })
         .collect();
     assert!(inputs.contains(&std::path::PathBuf::from("tests/fixtures/named.json")));
     assert!(
-        inputs
-            .iter()
-            .any(|path| path.extension().is_some_and(|ext| ext == "ts")),
+        inputs.iter().any(|path| path.extension().is_some_and(|ext| ext == "ts")),
         "{inputs:?}"
     );
     assert_eq!(
         inputs.len(),
-        inputs
-            .iter()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len(),
+        inputs.iter().collect::<std::collections::BTreeSet<_>>().len(),
         "each input once: {inputs:?}"
     );
 }

@@ -11,10 +11,7 @@ fn button() -> Elements {
 
 /// The error text of generating `elements`, or the code when it succeeds.
 fn error(elements: &Elements) -> String {
-    elements.generate().map_or_else(
-        |errors| errors.to_string(),
-        |generated| generated.to_string(),
-    )
+    elements.generate().map_or_else(|errors| errors.to_string(), |generated| generated.to_string())
 }
 
 #[test]

@@ -187,7 +187,17 @@ fn preferred_type<'de, D: serde::Deserializer<'de>>(
 
 #[cfg(test)]
 mod tests {
-    use crate::model::AttributeKind;
+    use crate::model::{AttributeKind, UnionMember};
+
+    /// A union of string literals without labels.
+    fn union_of(values: &[&str]) -> AttributeKind {
+        AttributeKind::Union(
+            values
+                .iter()
+                .map(|value| UnionMember::StringLiteral { value: (*value).to_owned(), label: None })
+                .collect(),
+        )
+    }
 
     /// A `parsedType` union beats an unresolvable alias in `type`.
     #[test]
@@ -201,13 +211,7 @@ mod tests {
             .as_ref()
             .map(|manifest| crate::model::elements(manifest, None, &mut Vec::new()))
             .unwrap_or_default();
-        let kind = elements
-            .first()
-            .and_then(|e| e.attributes.first())
-            .map(|a| &a.ty.kind);
-        assert!(
-            matches!(kind, Some(AttributeKind::Union(members)) if members.len() == 2),
-            "{kind:?}"
-        );
+        let kind = elements.first().and_then(|e| e.attributes.first()).map(|a| &a.ty.kind);
+        assert_eq!(kind, Some(&union_of(&["s", "m"])));
     }
 }

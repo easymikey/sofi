@@ -2,25 +2,9 @@
 //! JSON read and write code for typed properties.
 
 use super::{
-    BackendOutput,
-    Bodies,
-    Field,
-    Helper,
-    Ident,
-    JsonShape,
-    Names,
-    Presence,
-    TokenStream,
-    TypeNames,
-    UnionMember,
-    field_base,
-    field_ident,
-    format_ident,
-    other_variant,
-    pascal,
-    quote,
-    union_enum,
-    variants,
+    BackendOutput, Bodies, Field, Helper, Ident, JsonShape, Names, Presence, TokenStream,
+    TypeNames, UnionMember, field_base, field_ident, format_ident, other_variant, pascal, quote,
+    union_enum, variants,
 };
 
 /// The number formatter attributes and JSON share: shortest round-trip
@@ -95,9 +79,9 @@ pub(super) struct Json {
     /// Declared types by declared name and definition, with their Rust names.
     pub(super) aliases: Vec<(String, Alias, Ident)>,
     /// Named enums already emitted.
-    pub(super) emitted: std::collections::HashSet<String>,
+    pub(super) emitted: std::collections::BTreeSet<String>,
     /// Named unions that already have a `write_json`.
-    pub(super) written: std::collections::HashSet<String>,
+    pub(super) written: std::collections::BTreeSet<String>,
     pub(super) writes_str: bool,
     /// Types without `write_json`, for event details.
     pub(super) plain: bool,
@@ -133,8 +117,8 @@ impl Json {
             items: Vec::new(),
             taken: TypeNames(taken),
             aliases: Vec::new(),
-            emitted: std::collections::HashSet::new(),
-            written: std::collections::HashSet::new(),
+            emitted: std::collections::BTreeSet::new(),
+            written: std::collections::BTreeSet::new(),
             writes_str: false,
             plain: false,
             client: false,
@@ -150,10 +134,7 @@ impl Json {
             || emitted.helpers.iter().any(|helper| match helper {
                 Helper::WriteJsonStr => true,
             });
-        self.items = std::mem::take(&mut self.items)
-            .into_iter()
-            .chain(emitted.items)
-            .collect();
+        self.items = std::mem::take(&mut self.items).into_iter().chain(emitted.items).collect();
         self.bodies = std::mem::take(&mut self.bodies).merge(emitted.bodies);
         emitted.tokens
     }
@@ -162,16 +143,13 @@ impl Json {
     /// whether it is new: identical definitions share one name, different
     /// ones under the same name get `2`, `3`.
     pub(super) fn alias(&mut self, name: &str, definition: &Alias) -> (Ident, bool) {
-        if let Some((_, _, id)) = self
-            .aliases
-            .iter()
-            .find(|(known, def, _)| known == name && def == definition)
+        if let Some((_, _, id)) =
+            self.aliases.iter().find(|(known, def, _)| known == name && def == definition)
         {
             return (id.clone(), false);
         }
         let id = self.taken.fresh(&pascal(name));
-        self.aliases
-            .push((name.to_owned(), definition.clone(), id.clone()));
+        self.aliases.push((name.to_owned(), definition.clone(), id.clone()));
         (id, true)
     }
 
@@ -184,11 +162,7 @@ impl Json {
     /// it from the `&JsValue` `value`, valid in a body returning `Option`
     /// (`?` gives up on another shape).
     #[expect(clippy::too_many_lines, reason = "one arm per shape")]
-    pub(super) fn typed(
-        &mut self,
-        shape: &JsonShape,
-        base: &str,
-    ) -> (TokenStream, TokenStream) {
+    pub(super) fn typed(&mut self, shape: &JsonShape, base: &str) -> (TokenStream, TokenStream) {
         match shape {
             JsonShape::String => (quote! { String }, quote! { value.as_string()? }),
             JsonShape::Number => (quote! { f64 }, quote! { value.as_f64()? }),
@@ -202,8 +176,7 @@ impl Json {
                     .iter()
                     .enumerate()
                     .map(|(index, (item, presence))| {
-                        let (ty, read) =
-                            self.typed(item, &format!("{base}{}", index + 1));
+                        let (ty, read) = self.typed(item, &format!("{base}{}", index + 1));
                         let at = proc_macro2::Literal::u32_unsuffixed(
                             u32::try_from(index).unwrap_or(u32::MAX),
                         );
@@ -229,10 +202,8 @@ impl Json {
                 let (first_ty, first_read) = self.typed(first, &format!("{base}First"));
                 let (rest_ty, rest_read) = self.typed(rest, &format!("{base}Rest"));
                 if self.client {
-                    let first_read_at =
-                        read_at(&quote! { array.get(0) }, &first_read, false);
-                    let rest_read =
-                        read_array(&quote! { array.iter().skip(1) }, &rest_read);
+                    let first_read_at = read_at(&quote! { array.get(0) }, &first_read, false);
+                    let rest_read = read_array(&quote! { array.iter().skip(1) }, &rest_read);
                     self.items.push(from_js(
                         &id,
                         &quote! {
@@ -273,10 +244,7 @@ impl Json {
                 }
                 (quote! { #id }, read_own(&id))
             }
-            JsonShape::Union {
-                name: Some(name),
-                members,
-            } => {
+            JsonShape::Union { name: Some(name), members } => {
                 let (id, _) = self.alias(name, &Alias::Members(members.clone()));
                 if self.emitted.insert(id.to_string()) {
                     self.items.push(union_enum(&id, None, members));
@@ -290,10 +258,7 @@ impl Json {
                 }
                 (quote! { #id }, read_own(&id))
             }
-            JsonShape::Union {
-                name: None,
-                members,
-            } => {
+            JsonShape::Union { name: None, members } => {
                 let id = self.taken.fresh(base);
                 self.items.push(union_enum(&id, None, members));
                 if !self.plain {
@@ -305,15 +270,10 @@ impl Json {
                 }
                 (quote! { #id }, read_own(&id))
             }
-            JsonShape::Object {
-                name,
-                fields,
-                dropped,
-            } => {
+            JsonShape::Object { name, fields, dropped } => {
                 let id = match name {
                     Some(name) => {
-                        let (id, new) =
-                            self.alias(name, &Alias::Object(fields.clone()));
+                        let (id, new) = self.alias(name, &Alias::Object(fields.clone()));
                         if !new {
                             return (quote! { #id }, read_own(&id));
                         }
@@ -365,8 +325,7 @@ impl Json {
                     return (quote! { #id }, read_own(&id));
                 }
                 let one = self.write(inner, &format_ident!("value"));
-                let many = self
-                    .write(&JsonShape::Array(inner.clone()), &format_ident!("value"));
+                let many = self.write(&JsonShape::Array(inner.clone()), &format_ident!("value"));
                 self.items.push(quote! {
                     #[derive(Debug, Clone, PartialEq)]
                     pub enum #id {
@@ -401,14 +360,9 @@ impl Json {
         dropped: &[String],
     ) -> TokenStream {
         let doc = (!dropped.is_empty()).then(|| {
-            let names = dropped
-                .iter()
-                .map(|name| format!("`{name}`"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let doc = format!(
-                " Leaves out the function members {names}: they only exist in JS."
-            );
+            let names =
+                dropped.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
+            let doc = format!(" Leaves out the function members {names}: they only exist in JS.");
             quote! { #[doc = #doc] }
         });
         let mut defs = Vec::new();
@@ -417,8 +371,7 @@ impl Json {
         let mut taken = Names::default();
         for field in fields {
             let name = field_ident(&taken.fresh(&field_base(&field.name)));
-            let (ty, read) =
-                self.typed(&field.shape, &format!("{id}{}", pascal(&field.name)));
+            let (ty, read) = self.typed(&field.shape, &format!("{id}{}", pascal(&field.name)));
             let raw = &field.name;
             let source = quote! {
                 js_sys::Reflect::get(value, &wasm_bindgen::JsValue::from_str(#raw)).ok()?
@@ -494,17 +447,10 @@ impl Json {
     }
 
     /// `write_json` for a union enum made by [`union_enum`].
-    pub(super) fn union_json(
-        &mut self,
-        id: &Ident,
-        members: &[UnionMember],
-    ) -> TokenStream {
+    pub(super) fn union_json(&mut self, id: &Ident, members: &[UnionMember]) -> TokenStream {
         let variants = variants(members);
         let literal = members.iter().all(|member| {
-            matches!(
-                member,
-                UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. }
-            )
+            matches!(member, UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. })
         });
         let arms: Vec<TokenStream> = members
             .iter()
@@ -526,17 +472,15 @@ impl Json {
                     quote! { Self::#v(value) => { #write } }
                 }
                 UnionMember::Boolean => {
-                    let write =
-                        self.write(&JsonShape::Boolean, &format_ident!("value"));
+                    let write = self.write(&JsonShape::Boolean, &format_ident!("value"));
                     quote! { Self::#v(value) => { #write } }
                 }
             })
             .collect();
         let other = literal.then(|| {
             let other = other_variant(&variants);
-            let string = members
-                .iter()
-                .any(|member| matches!(member, UnionMember::StringLiteral { .. }));
+            let string =
+                members.iter().any(|member| matches!(member, UnionMember::StringLiteral { .. }));
             let write = if string {
                 self.write(&JsonShape::String, &format_ident!("value"))
             } else {
@@ -619,7 +563,7 @@ impl Json {
                 if required == parts.len() {
                     return quote! { out.push('['); #(#parts)* out.push(']'); };
                 }
-                let (head, tail) = parts.split_at(required);
+                let (head, tail) = parts.split_at_checked(required).unwrap_or_default();
                 quote! {
                     out.push('[');
                     #(#head)*
@@ -675,11 +619,7 @@ pub(super) fn read_own(id: &Ident) -> TokenStream {
 
 /// `read` of the value `source`, or of `Some` of it when `optional`:
 /// `None` for undefined or null.
-pub(super) fn read_at(
-    source: &TokenStream,
-    read: &TokenStream,
-    optional: bool,
-) -> TokenStream {
+pub(super) fn read_at(source: &TokenStream, read: &TokenStream, optional: bool) -> TokenStream {
     if optional {
         let read = some(read);
         quote! {
@@ -715,8 +655,7 @@ pub(super) fn read_array(items: &TokenStream, read: &TokenStream) -> TokenStream
 /// `read` as an `Option`: its `?` dropped, or wrapped in `Some`.
 pub(super) fn some(read: &TokenStream) -> TokenStream {
     let mut tokens: Vec<proc_macro2::TokenTree> = read.clone().into_iter().collect();
-    if matches!(tokens.last(), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '?')
-    {
+    if matches!(tokens.last(), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '?') {
         tokens.pop();
         return tokens.into_iter().collect();
     }
@@ -729,46 +668,37 @@ pub(super) fn union_from_js(id: &Ident, members: &[UnionMember]) -> TokenStream 
     let variants = variants(members);
     let (literals, open): (Vec<_>, Vec<_>) =
         members.iter().zip(&variants).partition(|(member, _)| {
-            matches!(
-                member,
-                UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. }
-            )
+            matches!(member, UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. })
         });
-    let checks = literals
-        .into_iter()
-        .chain(open)
-        .map(|(member, v)| match member {
-            UnionMember::StringLiteral { value, .. } => quote! {
-                if value.as_string().as_deref() == Some(#value) {
-                    return Some(Self::#v);
-                }
-            },
-            UnionMember::NumberLiteral { text, .. } => quote! {
-                if value.as_f64().map(js_number).as_deref() == Some(#text) {
-                    return Some(Self::#v);
-                }
-            },
-            UnionMember::String => quote! {
-                if let Some(text) = value.as_string() {
-                    return Some(Self::#v(text));
-                }
-            },
-            UnionMember::Number => quote! {
-                if let Some(number) = value.as_f64() {
-                    return Some(Self::#v(number));
-                }
-            },
-            UnionMember::Boolean => quote! {
-                if let Some(on) = value.as_bool() {
-                    return Some(Self::#v(on));
-                }
-            },
-        });
+    let checks = literals.into_iter().chain(open).map(|(member, v)| match member {
+        UnionMember::StringLiteral { value, .. } => quote! {
+            if value.as_string().as_deref() == Some(#value) {
+                return Some(Self::#v);
+            }
+        },
+        UnionMember::NumberLiteral { text, .. } => quote! {
+            if value.as_f64().map(js_number).as_deref() == Some(#text) {
+                return Some(Self::#v);
+            }
+        },
+        UnionMember::String => quote! {
+            if let Some(text) = value.as_string() {
+                return Some(Self::#v(text));
+            }
+        },
+        UnionMember::Number => quote! {
+            if let Some(number) = value.as_f64() {
+                return Some(Self::#v(number));
+            }
+        },
+        UnionMember::Boolean => quote! {
+            if let Some(on) = value.as_bool() {
+                return Some(Self::#v(on));
+            }
+        },
+    });
     let literal = members.iter().all(|member| {
-        matches!(
-            member,
-            UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. }
-        )
+        matches!(member, UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. })
     });
     let other = literal.then(|| {
         let other = other_variant(&variants);

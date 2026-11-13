@@ -1,31 +1,18 @@
-#![expect(
-    missing_docs,
-    reason = "the included generated modules carry only upstream docs"
-)]
+#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! JSON-valued attributes: freshness and rendering.
 
 #[expect(clippy::too_many_lines, reason = "one attribute per JSON shape")]
+#[rustfmt::skip]
 #[path = "generated/json.rs"]
 pub mod json;
 
-use json::{
-    XData,
-    XDataItems,
-    XDataItemsTags,
-    XDataJob,
-    XDataList,
-    XDataPoint,
-    XDataValue,
-};
+use json::{XData, XDataItems, XDataItemsTags, XDataJob, XDataList, XDataPoint, XDataValue};
 
 #[test]
 fn checked_in_file_is_current() {
     let fresh = sofi_core::html::Elements::new("tests/fixtures/json.json")
         .generate()
-        .map_or_else(
-            |errors| errors.to_string(),
-            |generated| generated.to_string(),
-        );
+        .map_or_else(|errors| errors.to_string(), |generated| generated.to_string());
     assert_eq!(fresh, include_str!("generated/json.rs"));
 }
 
@@ -34,27 +21,18 @@ fn renders_json_attributes() {
     let data = XData {
         tags: Some(vec!["a\"b".to_owned(), "<&>\\".to_owned()]),
         pair: Some(("x".to_owned(), 2.0)),
-        point: Some(XDataPoint {
-            x: f64::NAN,
-            label: None,
-        }),
+        point: Some(XDataPoint { x: f64::NAN, label: None }),
         value: Some(XDataValue::Many(vec!["m".to_owned()])),
         items: Some(vec![
             XDataItems {
                 id: "1".to_owned(),
                 tags: Some(vec![XDataItemsTags::A, XDataItemsTags::B]),
             },
-            XDataItems {
-                id: "2".to_owned(),
-                tags: None,
-            },
+            XDataItems { id: "2".to_owned(), tags: None },
         ]),
         nodes: Some(String::new()),
         range: Some((1.0, None, Some("z".to_owned()))),
-        list: Some(XDataList {
-            first: "a".to_owned(),
-            rest: vec![1.0, 2.0],
-        }),
+        list: Some(XDataList { first: "a".to_owned(), rest: vec![1.0, 2.0] }),
         job: Some(XDataJob::default()),
         ..Default::default()
     };
@@ -69,10 +47,7 @@ fn renders_json_attributes() {
          job=\"{&quot;id&quot;:&quot;&quot;}\"></x-data>"
     );
     let one = XData {
-        point: Some(XDataPoint {
-            x: 1.5,
-            label: Some("l".to_owned()),
-        }),
+        point: Some(XDataPoint { x: 1.5, label: Some("l".to_owned()) }),
         value: Some(XDataValue::One("o".to_owned())),
         ..XData::default()
     };
@@ -84,7 +59,8 @@ fn renders_json_attributes() {
 
 #[test]
 fn names_dropped_function_members() {
-    assert!(include_str!("generated/json.rs").contains(
-        "/// Leaves out the function members `run`, `done`: they only exist in JS."
-    ));
+    assert!(
+        include_str!("generated/json.rs")
+            .contains("/// Leaves out the function members `run`, `done`: they only exist in JS.")
+    );
 }

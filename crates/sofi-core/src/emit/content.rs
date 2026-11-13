@@ -1,16 +1,7 @@
 // style: legacy
 //! The children/slot content type and the HTML content enum.
 
-use super::{
-    Content,
-    Element,
-    Equality,
-    Ident,
-    TokenStream,
-    TypeNames,
-    expect_deprecated,
-    quote,
-};
+use super::{Content, Element, Equality, Ident, TokenStream, TypeNames, expect_deprecated, quote};
 
 /// The type of children and slots in element structs, as [`Content`] and the
 /// content enum's name resolve it.
@@ -23,25 +14,16 @@ pub(super) struct ElementContent {
 
 /// `content` for the elements of a file whose content enum is named `html`
 /// (`None` when no element has slots, so nothing uses the type).
-pub(super) fn element_content(
-    content: Content,
-    html: Option<&Ident>,
-) -> ElementContent {
+pub(super) fn element_content(content: Content, html: Option<&Ident>) -> ElementContent {
     match content {
         Content::Html => ElementContent {
             ty: quote! { #html },
             write: quote! { core::fmt::Display::fmt(value, f)?; },
             comparable: true,
         },
-        Content::Foreign {
-            ty,
-            write,
-            equality,
-        } => ElementContent {
-            ty,
-            write,
-            comparable: equality == Equality::Comparable,
-        },
+        Content::Foreign { ty, write, equality } => {
+            ElementContent { ty, write, comparable: equality == Equality::Comparable }
+        }
     }
 }
 
@@ -52,9 +34,8 @@ pub(super) fn html_name(
     content: &Content,
     taken: &mut TypeNames,
 ) -> Option<Ident> {
-    (matches!(content, Content::Html)
-        && elements.iter().any(|element| !element.slots.is_empty()))
-    .then(|| taken.fresh("Html"))
+    (matches!(content, Content::Html) && elements.iter().any(|element| !element.slots.is_empty()))
+        .then(|| taken.fresh("Html"))
 }
 
 /// Element content for the non-maud backends: text escaped by default, raw

@@ -9,11 +9,7 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 
 /// The names of the public structs and enums in `code`, in order.
 fn public_types(code: &str) -> Result<Vec<String>, syn::Error> {
-    Ok(syn::parse_file(code)?
-        .items
-        .iter()
-        .filter_map(type_name)
-        .collect())
+    Ok(syn::parse_file(code)?.items.iter().filter_map(type_name).collect())
 }
 
 fn type_name(item: &syn::Item) -> Option<String> {
@@ -31,23 +27,16 @@ fn methods(code: &str, ty: &str) -> Result<Vec<String>, syn::Error> {
         .items
         .iter()
         .filter_map(|item| inherent_impl(item, ty))
-        .flat_map(|item| {
-            item.items
-                .iter()
-                .filter_map(method_name)
-                .collect::<Vec<_>>()
-        })
+        .flat_map(|item| item.items.iter().filter_map(method_name).collect::<Vec<_>>())
         .collect())
 }
 
 fn inherent_impl(item: &syn::Item, ty: &str) -> Option<syn::ItemImpl> {
-    syn::parse2::<syn::ItemImpl>(item.to_token_stream())
-        .ok()
-        .filter(|item| {
-            item.trait_.is_none()
-                && syn::parse2::<syn::Path>(item.self_ty.to_token_stream())
-                    .is_ok_and(|path| path.is_ident(ty))
-        })
+    syn::parse2::<syn::ItemImpl>(item.to_token_stream()).ok().filter(|item| {
+        item.trait_.is_none()
+            && syn::parse2::<syn::Path>(item.self_ty.to_token_stream())
+                .is_ok_and(|path| path.is_ident(ty))
+    })
 }
 
 fn method_name(item: &syn::ImplItem) -> Option<String> {
@@ -63,14 +52,8 @@ fn duplicate_tag_and_unresolved_for_every_backend() -> Test {
     assert_eq!(
         found,
         [
-            &Diagnostic::DuplicateTag {
-                tag: "x-a".parse()?,
-                module: "x.js".to_owned(),
-            },
-            &Diagnostic::Unresolved {
-                tag: "x-a".parse()?,
-                names: vec!["mystery".to_owned()],
-            },
+            &Diagnostic::DuplicateTag { tag: "x-a".parse()?, module: "x.js".to_owned() },
+            &Diagnostic::Unresolved { tag: "x-a".parse()?, names: vec!["mystery".to_owned()] },
         ]
     );
     Ok(())
@@ -78,15 +61,9 @@ fn duplicate_tag_and_unresolved_for_every_backend() -> Test {
 
 #[test]
 fn messages_name_the_backend_as_they_did_before_the_trait() -> Test {
-    let maud = Diagnostic::Unsupported {
-        backend: "maud",
-        tag: "x-0b2".parse()?,
-        what: Unsupported::Tag,
-    };
-    assert_eq!(
-        maud.to_string(),
-        "<x-0b2> is not a valid Maud tag, no component markup"
-    );
+    let maud =
+        Diagnostic::Unsupported { backend: "maud", tag: "x-0b2".parse()?, what: Unsupported::Tag };
+    assert_eq!(maud.to_string(), "<x-0b2> is not a valid Maud tag, no component markup");
     Ok(())
 }
 
@@ -96,10 +73,7 @@ fn a_tag_that_is_no_custom_element_name_is_reported_and_skipped() -> Test {
     let found: Vec<&Diagnostic> = generated.diagnostics().collect();
     assert_eq!(
         found,
-        [&Diagnostic::InvalidTag {
-            tag: "Plain".to_owned(),
-            module: "x.js".to_owned(),
-        }]
+        [&Diagnostic::InvalidTag { tag: "Plain".to_owned(), module: "x.js".to_owned() }]
     );
     // The public output is Rust source; the skipped tag has no type.
     assert_eq!(public_types(&generated.to_string())?, ["Html", "XA", "Tag"]);
@@ -108,20 +82,16 @@ fn a_tag_that_is_no_custom_element_name_is_reported_and_skipped() -> Test {
 
 #[test]
 fn a_package_json_that_is_not_json_is_a_diagnostic() -> Test {
-    let generated = Elements::new("tests/fixtures/broken-package/custom-elements.json")
-        .generate()?;
+    let generated =
+        Elements::new("tests/fixtures/broken-package/custom-elements.json").generate()?;
     let found: Vec<&Diagnostic> = generated.diagnostics().collect();
-    assert!(
-        matches!(found.as_slice(), [Diagnostic::InvalidPackageJson { .. }]),
-        "{found:?}"
-    );
+    assert!(matches!(found.as_slice(), [Diagnostic::InvalidPackageJson { .. }]), "{found:?}");
     // Displays as `<path>: <problem>`; the problem is not empty.
     let shown: Vec<String> = found.iter().map(ToString::to_string).collect();
     assert!(
-        shown
-            .first()
-            .is_some_and(|text| text.contains("broken-package/package.json: ")
-                && !text.ends_with(": ")),
+        shown.first().is_some_and(
+            |text| text.contains("broken-package/package.json: ") && !text.ends_with(": ")
+        ),
         "{shown:?}"
     );
     Ok(())
@@ -145,9 +115,6 @@ fn attribute_and_slot_names_that_can_break_markup_are_reported_and_skipped() -> 
         ]
     );
     // The public output is Rust source; the bad names have no setter.
-    assert_eq!(
-        methods(&generated.to_string(), "XA")?,
-        ["new", "ok", "fine"]
-    );
+    assert_eq!(methods(&generated.to_string(), "XA")?, ["new", "ok", "fine"]);
     Ok(())
 }

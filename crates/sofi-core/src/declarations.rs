@@ -2,26 +2,14 @@
 //! Named types (`type X = …`, `enum X { … }`) from a package's `.d.ts` files.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
 use swc_common::{BytePos, FileName, SourceMap, Span, Spanned};
 use swc_ecma_ast::{
-    Decl,
-    ExportSpecifier,
-    Expr,
-    Lit,
-    ModuleDecl,
-    ModuleItem,
-    Stmt,
-    TsEntityName,
-    TsEnumDecl,
-    TsEnumMemberId,
-    TsInterfaceDecl,
-    TsType,
-    TsTypeAliasDecl,
-    TsTypeParamDecl,
+    Decl, ExportSpecifier, Expr, Lit, ModuleDecl, ModuleItem, Stmt, TsEntityName, TsEnumDecl,
+    TsEnumMemberId, TsInterfaceDecl, TsType, TsTypeAliasDecl, TsTypeParamDecl,
 };
 
 use crate::{
@@ -36,7 +24,7 @@ pub(crate) struct Declarations {
     /// The directory the manifest's module paths are relative to.
     pub(crate) root: PathBuf,
     /// Every file that could be read.
-    modules: HashMap<PathBuf, DeclarationFile>,
+    modules: BTreeMap<PathBuf, DeclarationFile>,
     /// The canonical `npm` directory of the package cache; a file under it is
     /// a dependency's.
     cache: Option<PathBuf>,
@@ -68,14 +56,14 @@ impl Chain<'_> {
 /// The names one file declares or brings in.
 #[derive(Debug, Default)]
 pub(crate) struct DeclarationFile {
-    names: HashMap<String, Definition>,
+    names: BTreeMap<String, Definition>,
     /// Every type, interface, enum and class name the file declares, modelled
     /// or not.
-    declared: HashSet<String>,
+    declared: BTreeSet<String>,
     /// Specifiers of `export * from`.
     stars: Vec<String>,
     /// Where each specifier of `import`, `export from` and `export *` leads.
-    resolved: HashMap<String, PathBuf>,
+    resolved: BTreeMap<String, PathBuf>,
 }
 
 impl DeclarationFile {
@@ -140,26 +128,17 @@ fn type_references(declaration: &Declaration) -> impl Iterator<Item = &Reference
     let attributes = declaration.attributes.iter().map(|item| &item.ty);
     let members = declaration.members.iter().map(|item| &item.ty);
     let events = declaration.events.iter().map(|item| &item.ty);
-    attributes
-        .chain(members)
-        .chain(events)
-        .flatten()
-        .flat_map(|ty| &ty.references)
+    attributes.chain(members).chain(events).flatten().flat_map(|ty| &ty.references)
 }
 
 impl Declarations {
     pub(crate) fn new(
         root: PathBuf,
-        modules: HashMap<PathBuf, DeclarationFile>,
+        modules: BTreeMap<PathBuf, DeclarationFile>,
         cache: Option<PathBuf>,
         own: Option<PathBuf>,
     ) -> Self {
-        Self {
-            root,
-            modules,
-            cache,
-            own,
-        }
+        Self { root, modules, cache, own }
     }
 
     /// Looks `name` instantiated with `arguments` (TS type text) up in
@@ -175,11 +154,7 @@ impl Declarations {
         if self.too_deep(file, chain) || Chain::contains(chain, file, name) {
             return None;
         }
-        let link = Chain {
-            file,
-            name,
-            parent: chain,
-        };
+        let link = Chain { file, name, parent: chain };
         self.find(file, name, arguments, &link)
     }
 
@@ -219,24 +194,17 @@ impl Declarations {
                 let filled = params
                     .iter()
                     .enumerate()
-                    .map(|(index, param)| {
-                        arguments.get(index).or(param.default.as_ref()).cloned()
-                    })
+                    .map(|(index, param)| arguments.get(index).or(param.default.as_ref()).cloned())
                     .collect::<Option<Vec<_>>>()?;
                 if arguments.len() > params.len() {
                     return None;
                 }
-                let names: Vec<String> =
-                    params.iter().map(|param| param.name.clone()).collect();
+                let names: Vec<String> = params.iter().map(|param| param.name.clone()).collect();
                 let text = substitute(text, &names, &filled);
                 let name = instance_name(name, arguments);
-                let mut ty = model::parse_in(
-                    &text,
-                    Some(&model::TypeLookup::in_lookup(self, file, link)),
-                );
-                if let AttributeKind::Json(JsonShape::Object { name: object, .. }) =
-                    &mut ty.kind
-                {
+                let mut ty =
+                    model::parse_in(&text, Some(&model::TypeLookup::in_lookup(self, file, link)));
+                if let AttributeKind::Json(JsonShape::Object { name: object, .. }) = &mut ty.kind {
                     object.get_or_insert_with(|| name.clone());
                 }
                 (!matches!(ty.kind, AttributeKind::Unknown(_))).then_some((name, ty))
@@ -248,10 +216,7 @@ impl Declarations {
                     presence: Presence::Required,
                 },
             )),
-            Some(Definition::Import {
-                from,
-                name: imported,
-            }) => {
+            Some(Definition::Import { from, name: imported }) => {
                 self.lookup(module.resolved.get(from)?, imported, arguments, Some(link))
             }
             Some(Definition::Enum(_)) => None,
@@ -265,34 +230,24 @@ impl Declarations {
     }
 
     /// Whether `name` is declared in `file` or what it imports and re-exports.
-    pub(crate) fn declares(
-        &self,
-        file: &Path,
-        name: &str,
-        chain: Option<&Chain<'_>>,
-    ) -> bool {
+    pub(crate) fn declares(&self, file: &Path, name: &str, chain: Option<&Chain<'_>>) -> bool {
         if Chain::contains(chain, file, name) {
             return false;
         }
-        let link = Chain {
-            file,
-            name,
-            parent: chain,
-        };
+        let link = Chain { file, name, parent: chain };
         self.modules.get(file).is_some_and(|module| {
             module.declared.contains(name)
                 || match module.names.get(name) {
-                    Some(Definition::Import {
-                        from,
-                        name: imported,
-                    }) => module.resolved.get(from).is_some_and(|target| {
-                        self.declares(target, imported, Some(&link))
-                    }),
+                    Some(Definition::Import { from, name: imported }) => module
+                        .resolved
+                        .get(from)
+                        .is_some_and(|target| self.declares(target, imported, Some(&link))),
                     Some(Definition::Alias { .. } | Definition::Enum(_)) => true,
                     None => module.stars.iter().any(|from| {
-                        module.resolved.get(from).is_some_and(|target| {
-                            self.declares(target, name, Some(&link))
-                        })
+                        module
+                            .resolved
+                            .get(from)
+                            .is_some_and(|target| self.declares(target, name, Some(&link)))
                     }),
                 }
         })
@@ -304,9 +259,8 @@ impl Declarations {
         let Some(package) = self.dependency_root(file) else {
             return false;
         };
-        let packages: HashSet<&Path> = Chain::steps(chain)
-            .filter_map(|step| self.dependency_root(step.file))
-            .collect();
+        let packages: BTreeSet<&Path> =
+            Chain::steps(chain).filter_map(|step| self.dependency_root(step.file)).collect();
         !packages.contains(package) && packages.len() >= MAX_PACKAGE_DEPTH
     }
 
@@ -321,21 +275,16 @@ impl Declarations {
             dir.parent().is_some_and(|parent| {
                 parent == cache
                     || (parent.parent() == Some(cache)
-                        && parent.file_name().is_some_and(|scope| {
-                            scope.as_encoded_bytes().starts_with(b"@")
-                        }))
+                        && parent
+                            .file_name()
+                            .is_some_and(|scope| scope.as_encoded_bytes().starts_with(b"@")))
             })
         })
     }
 
     /// Every file that was read, sorted.
     pub(crate) fn read_files(&self) -> Vec<PathBuf> {
-        self.modules
-            .keys()
-            .cloned()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect()
+        self.modules.keys().cloned().collect::<BTreeSet<_>>().into_iter().collect()
     }
 }
 
@@ -348,19 +297,13 @@ const MAX_PACKAGE_DEPTH: usize = 8;
 )]
 /// The names `source` declares; `resolve` maps each specifier it imports to
 /// the file it leads to.
-pub(crate) fn parse(
-    source: &str,
-    resolve: impl Fn(&str) -> Option<PathBuf>,
-) -> DeclarationFile {
+pub(crate) fn parse(source: &str, resolve: impl Fn(&str) -> Option<PathBuf>) -> DeclarationFile {
     use swc_ecma_ast::{EsVersion, ImportSpecifier};
     use swc_ecma_parser::{Parser, StringInput, Syntax, TsSyntax, lexer::Lexer};
     let map = SourceMap::default();
     let file = map.new_source_file(FileName::Anon.into(), source.to_owned());
     let lexer = Lexer::new(
-        Syntax::Typescript(TsSyntax {
-            dts: true,
-            ..TsSyntax::default()
-        }),
+        Syntax::Typescript(TsSyntax { dts: true, ..TsSyntax::default() }),
         EsVersion::default(),
         StringInput::from(&*file),
         None,
@@ -370,43 +313,37 @@ pub(crate) fn parse(
         return DeclarationFile::default();
     };
     let base = file.start_pos;
-    let mut module = DeclarationFile::default();
-    for item in &parsed.body {
-        if let Some(name) = item_decl(item).and_then(declared_name) {
-            module.declared.insert(name);
-        }
-        let found = match item {
-            ModuleItem::ModuleDecl(ModuleDecl::ExportNamed(export)) => {
-                for specifier in &export.specifiers {
-                    if let (ExportSpecifier::Named(named), Some(from)) =
-                        (specifier, &export.src)
-                    {
-                        module.names.insert(
-                            named
-                                .exported
-                                .as_ref()
-                                .unwrap_or(&named.orig)
-                                .atom()
-                                .to_string(),
+    let entries: Vec<(String, Definition)> = parsed
+        .body
+        .iter()
+        .flat_map(|item| -> Vec<(String, Definition)> {
+            match item {
+                ModuleItem::ModuleDecl(ModuleDecl::ExportNamed(export)) => export
+                    .specifiers
+                    .iter()
+                    .filter_map(|specifier| {
+                        let (ExportSpecifier::Named(named), Some(from)) = (specifier, &export.src)
+                        else {
+                            return None;
+                        };
+                        Some((
+                            named.exported.as_ref().unwrap_or(&named.orig).atom().to_string(),
                             Definition::Import {
                                 from: from.value.to_string_lossy().into_owned(),
                                 name: named.orig.atom().to_string(),
                             },
-                        );
-                    }
-                }
-                None
-            }
-            ModuleItem::ModuleDecl(ModuleDecl::ExportAll(all)) => {
-                module
-                    .stars
-                    .push(all.src.value.to_string_lossy().into_owned());
-                None
-            }
-            ModuleItem::ModuleDecl(ModuleDecl::Import(import)) => {
-                for specifier in &import.specifiers {
-                    if let ImportSpecifier::Named(named) = specifier {
-                        module.names.insert(
+                        ))
+                    })
+                    .collect(),
+                ModuleItem::ModuleDecl(ModuleDecl::ExportAll(_)) => Vec::new(),
+                ModuleItem::ModuleDecl(ModuleDecl::Import(import)) => import
+                    .specifiers
+                    .iter()
+                    .filter_map(|specifier| {
+                        let ImportSpecifier::Named(named) = specifier else {
+                            return None;
+                        };
+                        Some((
                             named.local.sym.to_string(),
                             Definition::Import {
                                 from: import.src.value.to_string_lossy().into_owned(),
@@ -415,37 +352,45 @@ pub(crate) fn parse(
                                     |imported| imported.atom().to_string(),
                                 ),
                             },
-                        );
-                    }
-                }
-                None
+                        ))
+                    })
+                    .collect(),
+                other => item_decl(other)
+                    .and_then(|declaration| match declaration {
+                        Decl::TsTypeAlias(alias) => alias_definition(alias, source, base),
+                        Decl::TsEnum(declaration) => enum_definition(declaration),
+                        Decl::TsInterface(declaration) => {
+                            interface_definition(declaration, source, base)
+                        }
+                        _ => None,
+                    })
+                    .into_iter()
+                    .collect(),
             }
-            other => item_decl(other).and_then(|declaration| match declaration {
-                Decl::TsTypeAlias(alias) => alias_definition(alias, source, base),
-                Decl::TsEnum(declaration) => enum_definition(declaration),
-                Decl::TsInterface(declaration) => {
-                    interface_definition(declaration, source, base)
-                }
-                _ => None,
-            }),
-        };
-        if let Some((name, definition)) = found {
-            module.names.insert(name, definition);
-        }
-    }
-    module.resolved = module
-        .names
+        })
+        .collect();
+    let declared = parsed.body.iter().filter_map(|item| item_decl(item).and_then(declared_name));
+    let stars: Vec<String> = parsed
+        .body
+        .iter()
+        .filter_map(|item| match item {
+            ModuleItem::ModuleDecl(ModuleDecl::ExportAll(all)) => {
+                Some(all.src.value.to_string_lossy().into_owned())
+            }
+            ModuleItem::ModuleDecl(_) | ModuleItem::Stmt(_) => None,
+        })
+        .collect();
+    let names: BTreeMap<String, Definition> = entries.into_iter().collect();
+    let resolved = names
         .values()
         .filter_map(|definition| match definition {
             Definition::Import { from, .. } => Some(from),
             Definition::Alias { .. } | Definition::Enum(_) => None,
         })
-        .chain(&module.stars)
-        .filter_map(|specifier| {
-            resolve(specifier).map(|target| (specifier.clone(), target))
-        })
+        .chain(&stars)
+        .filter_map(|specifier| resolve(specifier).map(|target| (specifier.clone(), target)))
         .collect();
-    module
+    DeclarationFile { names, declared: declared.collect(), stars, resolved }
 }
 
 /// The declaration `item` is or exports; a default export declares no name.
@@ -505,10 +450,7 @@ fn alias_definition(
                 name: name.sym.to_string(),
             }
         }
-        other => Definition::Alias {
-            params,
-            text: text(source, base, other.span()),
-        },
+        other => Definition::Alias { params, text: text(source, base, other.span()) },
     };
     Some((alias.id.sym.to_string(), definition))
 }
@@ -531,20 +473,13 @@ fn interface_definition(
     })
 }
 
-fn params(
-    declaration: Option<&TsTypeParamDecl>,
-    source: &str,
-    base: BytePos,
-) -> Vec<Param> {
+fn params(declaration: Option<&TsTypeParamDecl>, source: &str, base: BytePos) -> Vec<Param> {
     declaration
         .iter()
         .flat_map(|declaration| &declaration.params)
         .map(|param| Param {
             name: param.name.sym.to_string(),
-            default: param
-                .default
-                .as_ref()
-                .map(|default| text(source, base, default.span())),
+            default: param.default.as_ref().map(|default| text(source, base, default.span())),
         })
         .collect()
 }
@@ -555,23 +490,17 @@ fn params(
 fn substitute(text: &str, params: &[String], arguments: &[String]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) =
-        rest.find(|c: char| c.is_alphabetic() || c == '_' || c == '$')
-    {
-        let (before, word) = rest.split_at(start);
+    while let Some(start) = rest.find(|c: char| c.is_alphabetic() || c == '_' || c == '$') {
+        let (before, word) = rest.split_at_checked(start).unwrap_or_default();
         out.push_str(before);
         let end = word
             .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
             .unwrap_or(word.len());
-        let (word, after) = word.split_at(end);
+        let (word, after) = word.split_at_checked(end).unwrap_or_default();
         let next = after.trim_start();
         let member = next.starts_with(':') || next.starts_with("?:");
         let qualified = out.trim_end().ends_with('.');
-        match params
-            .iter()
-            .position(|param| param == word)
-            .and_then(|index| arguments.get(index))
-        {
+        match params.iter().position(|param| param == word).and_then(|index| arguments.get(index)) {
             Some(argument) if !member && !qualified => {
                 out.push('(');
                 out.push_str(argument);
@@ -618,17 +547,12 @@ fn enum_definition(declaration: &TsEnumDecl) -> Option<(String, Definition)> {
                 });
             }
             Some(Expr::Lit(Lit::Num(value))) => {
-                members.push(UnionMember::NumberLiteral {
-                    text: format!("{}", value.value),
-                    label,
-                });
+                members
+                    .push(UnionMember::NumberLiteral { text: format!("{}", value.value), label });
                 next = value.value + 1.0;
             }
             None => {
-                members.push(UnionMember::NumberLiteral {
-                    text: format!("{next}"),
-                    label,
-                });
+                members.push(UnionMember::NumberLiteral { text: format!("{next}"), label });
                 next += 1.0;
             }
             Some(_) => return None,
@@ -664,15 +588,10 @@ mod tests {
         assert!(package.lookup(&tel, "RegionCode", &[], None).is_some());
         let files = package.read_files();
         let reaches = |suffix: &str| {
-            files
-                .iter()
-                .find(|file| file.ends_with(suffix))
-                .is_some_and(|dependency| {
-                    package.lookup(dependency, "Deeper", &[], None).is_some()
-                        || package
-                            .lookup(dependency, "RegionCode", &[], None)
-                            .is_some()
-                })
+            files.iter().find(|file| file.ends_with(suffix)).is_some_and(|dependency| {
+                package.lookup(dependency, "Deeper", &[], None).is_some()
+                    || package.lookup(dependency, "RegionCode", &[], None).is_some()
+            })
         };
         assert!(reaches("npm/awesome-phonenumber@6.0.0/index.d.ts"));
     }
@@ -699,12 +618,21 @@ mod tests {
         let package = load("tests/fixtures/named", &["components/a.js"]);
         let file = Path::new("tests/fixtures/named/components/a.d.ts");
         let found = package.lookup(file, "Defaulted", &[], None);
-        assert!(
-            found.as_ref().is_some_and(|(name, ty)| name == "Defaulted"
-                && matches!(&ty.kind, AttributeKind::Union(members) if members.len() == 2)),
-            "{found:?}"
+        assert_eq!(
+            found.map(|(name, ty)| (name, ty.kind)),
+            Some(("Defaulted".to_owned(), union_of(&["on", "auto"])))
         );
         assert!(package.lookup(file, "Choice", &[], None).is_none());
+    }
+
+    /// A union of string literals without labels.
+    fn union_of(values: &[&str]) -> AttributeKind {
+        AttributeKind::Union(
+            values
+                .iter()
+                .map(|value| UnionMember::StringLiteral { value: (*value).to_owned(), label: None })
+                .collect(),
+        )
     }
 
     /// A parenthesised union and a union default flatten into one union.
@@ -712,15 +640,12 @@ mod tests {
     fn nested_unions_flatten() {
         let package = load("tests/fixtures/named", &["components/a.js"]);
         let file = Path::new("tests/fixtures/named/components/a.d.ts");
-        for name in ["Nested", "UnionDefault"] {
-            let found = package.lookup(file, name, &[], None);
-            assert!(
-                found.as_ref().is_some_and(
-                    |(_, ty)| matches!(&ty.kind, AttributeKind::Union(members) if members.len() == 3)
-                ),
-                "{name}: {found:?}"
-            );
-        }
+        let kinds = ["Nested", "UnionDefault"]
+            .map(|name| package.lookup(file, name, &[], None).map(|(_, ty)| ty.kind));
+        assert_eq!(
+            kinds,
+            [Some(union_of(&["a", "b", "auto"])), Some(union_of(&["a", "b", "auto"]))]
+        );
     }
 
     /// Lookups read nothing: a file nobody loaded declares nothing.
@@ -735,17 +660,9 @@ mod tests {
 
     #[test]
     fn dependency_root_of_plain_and_scoped_packages() {
-        let package = Declarations::new(
-            PathBuf::new(),
-            HashMap::new(),
-            Some("/c/npm".into()),
-            None,
-        );
-        let root = |path: &str| {
-            package
-                .dependency_root(Path::new(path))
-                .map(Path::to_path_buf)
-        };
+        let package =
+            Declarations::new(PathBuf::new(), BTreeMap::new(), Some("/c/npm".into()), None);
+        let root = |path: &str| package.dependency_root(Path::new(path)).map(Path::to_path_buf);
         assert_eq!(root("/c/npm/b@1/c/d.d.ts"), Some("/c/npm/b@1".into()));
         assert_eq!(root("/c/npm/@s/b@1/d.d.ts"), Some("/c/npm/@s/b@1".into()));
         assert_eq!(root("/a/b.d.ts"), None);

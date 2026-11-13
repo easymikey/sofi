@@ -9,14 +9,9 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 
 /// The generated module of a library of `files` (name and text) whose
 /// manifest is `manifest`.
-fn generate(
-    manifest: &str,
-    files: &[(&str, &str)],
-) -> Result<String, Box<dyn std::error::Error>> {
+fn generate(manifest: &str, files: &[(&str, &str)]) -> Result<String, Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
-    files
-        .iter()
-        .try_for_each(|(name, text)| std::fs::write(dir.path().join(name), text))?;
+    files.iter().try_for_each(|(name, text)| std::fs::write(dir.path().join(name), text))?;
     let path = dir.path().join("custom-elements.json");
     std::fs::write(&path, manifest)?;
     Ok(Elements::new(&path)
@@ -63,10 +58,8 @@ fn a_detail_named_in_another_file_of_the_library_is_generated() -> Test {
 #[test]
 fn a_detail_name_no_file_declares_stays_text() -> Test {
     // given an event typed with a name nothing declares
-    let manifest = format!(
-        r#"{{"modules": [{}]}}"#,
-        module("a.js", "x-a", &event("CustomEvent<Nope>"))
-    );
+    let manifest =
+        format!(r#"{{"modules": [{}]}}"#, module("a.js", "x-a", &event("CustomEvent<Nope>")));
 
     // when the library is generated
     let text = generate(&manifest, &[("a.d.ts", "")])?;
@@ -90,11 +83,7 @@ fn a_detail_declared_by_two_files_is_not_guessed() -> Test {
     // when the library is generated
     let text = generate(
         &manifest,
-        &[
-            ("a.d.ts", ""),
-            ("b.d.ts", TYPES),
-            ("c.d.ts", "export interface Go { name: string }\n"),
-        ],
+        &[("a.d.ts", ""), ("b.d.ts", TYPES), ("c.d.ts", "export interface Go { name: string }\n")],
     )?;
 
     // then neither is picked

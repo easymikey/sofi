@@ -8,14 +8,17 @@ use std::{
 };
 
 mod add;
-mod assets;
 mod config;
 mod fetch;
+mod init;
 mod lint;
 mod npmrc;
 mod registry;
+mod remove;
 mod report;
 mod resolve;
+mod update;
+mod vendor;
 
 use clap::{Parser, Subcommand};
 use config::{BackendChoice, Entry, Job, Layout, Problem, RenameRule};
@@ -39,10 +42,15 @@ enum Command {
 
 Exit status: 0 clean, 1 drift under --check, 2 error.")]
     Gen(Box<Gen>),
-    /// Write a `sofi.toml` with an entry per package in `node_modules` that has
-    /// a custom-elements.json.
-    #[command(after_help = "Exit status: 0 written, 2 error.")]
-    Init(Init),
+    /// Ask what to add and how the project uses it, then run `sofi add`; flags
+    /// answer the questions, and without a terminal the rest takes defaults.
+    #[command(after_help = "Examples:
+  sofi init
+  sofi init @acme/ui-kit --backend maud --output src/ui.rs --build-rs
+  sofi init ../ui-kit --commit
+
+Exit status: 0 done, 2 error or cancelled.")]
+    Init(init::Init),
     /// Compare the elements of two custom-elements.json files as the
     /// generated Rust sees them; exit 1 when a change is breaking.
     #[command(after_help = "Example:
@@ -71,12 +79,12 @@ Exit status: 0 done, 2 error.")]
     /// built files and its dependencies from the cache, into a directory the
     /// web server serves (`sofi fetch` first).
     #[command(after_help = "Examples:
-  sofi assets static/vendor --manifest ui/custom-elements.json
-  sofi assets static/vendor        # the path libraries and pins of sofi.toml
+  sofi vendor static/vendor --manifest ui/custom-elements.json
+  sofi vendor static/vendor        # the path libraries and pins of sofi.toml
 
 Files that are already up to date are left alone.
 Exit status: 0 done, 2 error.")]
-    Assets(assets::Assets),
+    Vendor(vendor::Vendor),
     /// Add a library from an npm registry to `sofi.toml`: resolve its tree,
     /// write the entry and the `[pins]`, and fetch the packages; a library
     /// directory is added as a path dependency.
@@ -90,6 +98,25 @@ A pin line is printed for each package that is new (+) or changed (~).
 Registries and tokens come from .npmrc.
 Exit status: 0 done, 2 error.")]
     Add(add::Add),
+    /// Remove a library from `sofi.toml` and the `[pins]` nothing needs any
+    /// more; the generated file is left alone.
+    #[command(after_help = "Examples:
+  sofi remove @acme/ui-kit
+
+A line `- name version` is printed for each pin dropped.
+Exit status: 0 done, 2 error.")]
+    Remove(remove::Remove),
+    /// Move the `[pins]` to the newest versions the ranges of `[dependencies]`
+    /// allow, for the named packages (all without a name), and fetch them; a
+    /// range is never rewritten.
+    #[command(after_help = "Examples:
+  sofi update
+  sofi update @acme/ui-kit
+
+A line `~ name old -> new` is printed for each pin moved, then the element
+changes of the dependencies that moved, as `sofi diff` prints them.
+Exit status: 0 done, 2 error.")]
+    Update(update::Update),
 }
 
 #[derive(Debug, clap::Args)]
@@ -111,13 +138,6 @@ struct Diff {
     /// How changes are printed on stdout: `json` is one object per line.
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
-}
-
-#[derive(Debug, clap::Args)]
-struct Init {
-    /// The backend of every entry.
-    #[arg(long, value_enum)]
-    backend: Option<BackendChoice>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -192,31 +212,12 @@ struct Gen {
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Gen(args) => gen_command(&args),
-        Command::Init(args) => exit_code(init(&args).map_or_else(
-            |error| {
-                print(&report::errors([error.to_string()], Format::Text));
-                Outcome::Failed
-            },
-            |()| Outcome::Clean,
-        )),
-        Command::Diff(args) => exit_code(diff(&args, &mut std::io::stderr().lock())),
-        Command::Lint(args) => {
-            exit_code(lint::lint(&args, &mut std::io::stderr().lock()))
-        }
-        Command::Assets(args) => exit_code(
-            assets::assets(&args, &mut std::io::stdout().lock()).map_or_else(
-                |error| {
-                    print(&report::errors([error.to_string()], Format::Text));
-                    Outcome::Failed
-                },
-                |()| Outcome::Clean,
-            ),
-        ),
-        Command::Add(args) => {
-            exit_code(add::add(&args, &mut std::io::stdout().lock()).map_or_else(
+        Command::Init(args) => {
+            exit_code(init::run(&args, &mut std::io::stdout().lock()).map_or_else(
                 |error| {
                     print(&report::errors(
                         std::iter::once(error.to_string())
+                            .filter(|_| !matches!(error, init::InitError::Cancelled))
                             .chain(error.help().map(|help| format!("help: {help}"))),
                         Format::Text,
                     ));
@@ -225,16 +226,49 @@ fn main() -> ExitCode {
                 |()| Outcome::Clean,
             ))
         }
-        Command::Fetch(args) => exit_code(
-            fetch::fetch(&args, &mut std::io::stdout().lock()).map_or_else(
+        Command::Diff(args) => exit_code(diff(&args, &mut std::io::stderr().lock())),
+        Command::Lint(args) => exit_code(lint::lint(&args, &mut std::io::stderr().lock())),
+        Command::Vendor(args) => {
+            exit_code(vendor::run(&args, &mut std::io::stdout().lock()).map_or_else(
                 |error| {
                     print(&report::errors([error.to_string()], Format::Text));
                     Outcome::Failed
                 },
                 |()| Outcome::Clean,
-            ),
-        ),
+            ))
+        }
+        Command::Add(args) => exit_code(finish(add::add(&args, &mut std::io::stdout().lock()))),
+        Command::Remove(args) => {
+            exit_code(finish(remove::remove(&args, &mut std::io::stdout().lock())))
+        }
+        Command::Update(args) => {
+            exit_code(finish(update::update(&args, &mut std::io::stdout().lock())))
+        }
+        Command::Fetch(args) => {
+            exit_code(fetch::fetch(&args, &mut std::io::stdout().lock()).map_or_else(
+                |error| {
+                    print(&report::errors([error.to_string()], Format::Text));
+                    Outcome::Failed
+                },
+                |()| Outcome::Clean,
+            ))
+        }
     }
+}
+
+/// Prints the error of a registry command, with its `.npmrc` help.
+fn finish(result: Result<(), add::Error>) -> Outcome {
+    result.map_or_else(
+        |error| {
+            print(&report::errors(
+                std::iter::once(error.to_string())
+                    .chain(error.help().map(|help| format!("help: {help}"))),
+                Format::Text,
+            ));
+            Outcome::Failed
+        },
+        |()| Outcome::Clean,
+    )
 }
 
 /// How a command ended; a run of several parts ends as its worst part.
@@ -267,18 +301,8 @@ fn gen_command(args: &Gen) -> ExitCode {
 /// Prints the report's lines.
 fn print(report: &Report) {
     // A closed stream only loses the notes, not the run.
-    drop(
-        report
-            .stdout
-            .iter()
-            .try_for_each(|line| writeln!(std::io::stdout(), "{line}")),
-    );
-    drop(
-        report
-            .stderr
-            .iter()
-            .try_for_each(|line| writeln!(std::io::stderr(), "{line}")),
-    );
+    drop(report.stdout.iter().try_for_each(|line| writeln!(std::io::stdout(), "{line}")));
+    drop(report.stderr.iter().try_for_each(|line| writeln!(std::io::stderr(), "{line}")));
 }
 
 /// What a run of `sofi gen` produced.
@@ -299,21 +323,13 @@ fn run(args: &Gen) -> Run {
     };
     match jobs(args) {
         Err(problems) => Run {
-            report: report::errors(
-                problems.iter().map(ToString::to_string),
-                view.format,
-            ),
+            report: report::errors(problems.iter().map(ToString::to_string), view.format),
             outcome: Outcome::Failed,
         },
         Ok(jobs) => {
-            let runs: Vec<Run> =
-                jobs.iter().map(|job| run_job(job, args, view)).collect();
+            let runs: Vec<Run> = jobs.iter().map(|job| run_job(job, args, view)).collect();
             Run {
-                outcome: runs
-                    .iter()
-                    .map(|run| run.outcome)
-                    .max()
-                    .unwrap_or(Outcome::Clean),
+                outcome: runs.iter().map(|run| run.outcome).max().unwrap_or(Outcome::Clean),
                 report: runs.into_iter().map(|run| run.report).collect(),
             }
         }
@@ -339,18 +355,13 @@ fn jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
                             &args.config,
                             &text,
                             args.print_features,
-                            args.cache
-                                .clone()
-                                .or_else(sofi_core::cache_root)
-                                .as_deref(),
+                            args.cache.clone().or_else(sofi_core::cache_root).as_deref(),
                         )
                     })
             },
             |output| {
                 if args.print_features && args.layout != Layout::Features {
-                    return Err(vec![Problem::PrintFeatures {
-                        layout: args.layout.name(),
-                    }]);
+                    return Err(vec![Problem::PrintFeatures { layout: args.layout.name() }]);
                 }
                 Job::try_from(Entry {
                     manifests: args.manifests.clone(),
@@ -366,21 +377,15 @@ fn jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
                 .map(|job| vec![job])
             },
         )
-        .map(|jobs| {
-            jobs.into_iter()
-                .map(|job| job.cache(args.cache.clone()))
-                .collect()
-        })
+        .map(|jobs| jobs.into_iter().map(|job| job.cache(args.cache.clone())).collect())
 }
 
-/// Writes or checks the plan of `job`, then the editor data when asked for.
+/// Writes or checks the plan of `job`, then the custom data when asked for.
 fn run_job(job: &Job, flags: &Gen, view: View) -> Run {
     let plan = job.plan(|manifest| {
         module_name(
             manifest,
-            std::fs::read_to_string(sibling_package_json(manifest))
-                .ok()
-                .as_deref(),
+            std::fs::read_to_string(sibling_package_json(manifest)).ok().as_deref(),
         )
     });
     let root = job.target().root();
@@ -394,17 +399,14 @@ fn run_job(job: &Job, flags: &Gen, view: View) -> Run {
                 Mode::Write => write_editor_data(flags, job),
                 Mode::Check => Ok(()),
             };
-            let drift =
-                view.mode == Mode::Check && effects.iter().any(Effect::changes_disk);
+            let drift = view.mode == Mode::Check && effects.iter().any(Effect::changes_disk);
             let failure = editor
                 .as_ref()
                 .err()
                 .map(|error| report::errors([error.to_string()], view.format))
                 .unwrap_or_default();
             (
-                [report::effects(&effects, view), failure]
-                    .into_iter()
-                    .collect::<Report>(),
+                [report::effects(&effects, view), failure].into_iter().collect::<Report>(),
                 match (editor.is_ok(), drift) {
                     (false, _) => Outcome::Failed,
                     (true, true) => Outcome::Drift,
@@ -413,17 +415,11 @@ fn run_job(job: &Job, flags: &Gen, view: View) -> Run {
             )
         }
         Err(errors) => (
-            report::errors(
-                errors.into_iter().map(|error| error.to_string()),
-                view.format,
-            ),
+            report::errors(errors.into_iter().map(|error| error.to_string()), view.format),
             Outcome::Failed,
         ),
     };
-    Run {
-        report: said,
-        outcome,
-    }
+    Run { report: said, outcome }
 }
 
 /// Writes the `--vscode-data` and `--css-data` files that were asked for,
@@ -440,31 +436,13 @@ fn write_editor_data(flags: &Gen, job: &Job) -> Result<(), Errors> {
         .iter()
         .flat_map(|generated| CustomDataData::from(generated).0)
         .collect();
-    [
-        (&flags.vscode_data, html_data(&editor)),
-        (&flags.css_data, css_data(&editor)),
-    ]
-    .into_iter()
-    .filter_map(|(path, value)| path.as_ref().map(|path| (path, value)))
-    .try_for_each(|(path, value)| {
-        std::fs::write(path, format!("{value:#}\n")).map_err(|source| {
-            Errors::from(Error::Write {
-                path: path.clone(),
-                source,
-            })
+    [(&flags.vscode_data, html_data(&editor)), (&flags.css_data, css_data(&editor))]
+        .into_iter()
+        .filter_map(|(path, value)| path.as_ref().map(|path| (path, value)))
+        .try_for_each(|(path, value)| {
+            std::fs::write(path, format!("{value:#}\n"))
+                .map_err(|source| Errors::from(Error::Write { path: path.clone(), source }))
         })
-    })
-}
-
-/// An error of `sofi init`.
-#[derive(Debug, thiserror::Error)]
-enum CliError {
-    #[error(transparent)]
-    Core(#[from] Error),
-    #[error("{} exists, not overwriting it", path.display())]
-    ConfigExists { path: PathBuf },
-    #[error("no custom-elements.json in node_modules")]
-    NoManifests,
 }
 
 /// `generated`, or `None` when its only errors are [`Error::NothingSelected`]:
@@ -475,15 +453,28 @@ fn side(generated: Result<Generated, Errors>) -> Result<Option<Generated>, Strin
         let text = errors.to_string();
         errors
             .into_iter()
-            .all(|error| {
-                matches!(
-                    error,
-                    Error::NothingSelected { .. } | Error::NoElements { .. }
-                )
-            })
+            .all(|error| matches!(error, Error::NothingSelected { .. } | Error::NoElements { .. }))
             .then_some(None)
             .ok_or(text)
     })
+}
+
+fn impact_name(impact: Impact) -> &'static str {
+    match impact {
+        Impact::Breaking => "breaking",
+        Impact::Additive => "additive",
+    }
+}
+
+/// The line `sofi diff` prints for `change`.
+fn change_text(change: &sofi_core::Change) -> String {
+    format!("{} <{}> {}", impact_name(change.impact), change.tag, change.what)
+}
+
+/// The changes from the elements of manifest `old` to those of `new`.
+fn changed_elements(old: &Path, new: &Path) -> Result<Vec<sofi_core::Change>, String> {
+    let module = |manifest: &Path| sofi_core::html::Elements::new(manifest).generate();
+    side(module(old)).and_then(|old| Ok(sofi_core::diff(old.as_ref(), side(module(new))?.as_ref())))
 }
 
 /// Prints the changes from `args.old` to `args.new` on stdout; failure when
@@ -491,20 +482,12 @@ fn side(generated: Result<Generated, Errors>) -> Result<Option<Generated>, Strin
 fn diff(args: &Diff, stderr: &mut impl std::io::Write) -> Outcome {
     use std::io::Write as _;
     let module = |manifest: &Path| {
-        let elements = sofi_core::html::Elements::new(manifest)
-            .only(&args.only)
-            .except(&args.except);
-        args.types
-            .iter()
-            .fold(elements, sofi_core::Elements::types)
-            .generate()
+        let elements =
+            sofi_core::html::Elements::new(manifest).only(&args.only).except(&args.except);
+        args.types.iter().fold(elements, sofi_core::Elements::types).generate()
     };
-    let changes = side(module(&args.old)).and_then(|old| {
-        Ok(sofi_core::diff(
-            old.as_ref(),
-            side(module(&args.new))?.as_ref(),
-        ))
-    });
+    let changes = side(module(&args.old))
+        .and_then(|old| Ok(sofi_core::diff(old.as_ref(), side(module(&args.new))?.as_ref())));
     let changes = match changes {
         Ok(changes) => changes,
         Err(error) => {
@@ -513,28 +496,21 @@ fn diff(args: &Diff, stderr: &mut impl std::io::Write) -> Outcome {
     };
     let mut stdout = std::io::stdout().lock();
     for change in &changes {
-        let impact = match change.impact {
-            Impact::Breaking => "breaking",
-            Impact::Additive => "additive",
-        };
         let line = match args.format {
             Format::Json => serde_json::json!({
                 "kind": "change",
-                "impact": impact,
+                "impact": impact_name(change.impact),
                 "tag": change.tag,
                 "change": change.what,
             })
             .to_string(),
-            Format::Text => format!("{impact} <{}> {}", change.tag, change.what),
+            Format::Text => change_text(change),
         };
         if writeln!(stdout, "{line}").is_err() {
             break;
         }
     }
-    if changes
-        .iter()
-        .any(|change| change.impact == Impact::Breaking)
-    {
+    if changes.iter().any(|change| change.impact == Impact::Breaking) {
         Outcome::Drift
     } else {
         Outcome::Clean
@@ -593,97 +569,12 @@ fn css_data(elements: &[sofi_core::CustomDataElement]) -> serde_json::Value {
     serde_json::json!({ "version": 1.1, "properties": properties, "pseudoElements": parts })
 }
 
-/// Writes `sofi.toml` in the working directory for the packages in
-/// `node_modules`.
-fn init(args: &Init) -> Result<(), CliError> {
-    let config = PathBuf::from("sofi.toml");
-    if config.exists() {
-        return Err(CliError::ConfigExists { path: config });
-    }
-    let quote = |text: &str| toml::Value::from(text).to_string();
-    let backend = args
-        .backend
-        .map(|backend| format!("backend = \"{}\", ", backend.name()))
-        .unwrap_or_default();
-    // A path dependency needs the package name and `customElements`, so a
-    // package without either is skipped.
-    let entries: Vec<String> = packages(Path::new("node_modules"))
-        .iter()
-        .filter_map(|package| {
-            let package_json =
-                std::fs::read_to_string(package.join("package.json")).ok();
-            let name = package_field(package_json.as_deref(), &["name"])?;
-            let manifest = package
-                .join(package_field(package_json.as_deref(), &["customElements"])?);
-            let output = Path::new("src/elements")
-                .join(module_name(&manifest, package_json.as_deref()))
-                .with_extension("rs");
-            manifest.is_file().then(|| {
-                format!(
-                    "{} = {{ path = {}, {backend}output = {} }}\n",
-                    quote(&name),
-                    quote(&package.display().to_string()),
-                    quote(&output.display().to_string())
-                )
-            })
-        })
-        .collect();
-    if entries.is_empty() {
-        return Err(CliError::NoManifests);
-    }
-    std::fs::write(&config, format!("[dependencies]\n{}", entries.concat())).map_err(
-        |source| Error::Write {
-            path: config,
-            source,
-        },
-    )?;
-    Ok(())
-}
-
-/// The package directories in `node_modules`, scoped ones included, sorted.
-fn packages(node_modules: &Path) -> Vec<PathBuf> {
-    let dirs = |dir: &Path| -> Vec<PathBuf> {
-        let mut dirs: Vec<PathBuf> = std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.is_dir()
-                    && !path
-                        .file_name()
-                        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
-            })
-            .collect();
-        dirs.sort();
-        dirs
-    };
-    dirs(node_modules)
-        .into_iter()
-        .flat_map(|dir| {
-            if dir
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with('@'))
-            {
-                dirs(&dir)
-            } else {
-                vec![dir]
-            }
-        })
-        .collect()
-}
-
 fn read(path: &Path) -> Result<String, Error> {
-    std::fs::read_to_string(path).map_err(|source| Error::Read {
-        path: path.to_path_buf(),
-        source,
-    })
+    std::fs::read_to_string(path).map_err(|source| Error::Read { path: path.to_path_buf(), source })
 }
 
 fn manifest_dir(manifest: &Path) -> PathBuf {
-    manifest
-        .parent()
-        .map_or_else(PathBuf::new, Path::to_path_buf)
+    manifest.parent().map_or_else(PathBuf::new, Path::to_path_buf)
 }
 
 fn sibling_package_json(manifest: &Path) -> PathBuf {
@@ -693,8 +584,7 @@ fn sibling_package_json(manifest: &Path) -> PathBuf {
 /// A string field of package.json.
 fn package_field(package_json: Option<&str>, keys: &[&str]) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(package_json?).ok()?;
-    keys.iter()
-        .find_map(|key| value.get(key)?.as_str().map(str::to_owned))
+    keys.iter().find_map(|key| value.get(key)?.as_str().map(str::to_owned))
 }
 
 /// The output file stem: package.json `name` without its scope, else the
@@ -702,11 +592,7 @@ fn package_field(package_json: Option<&str>, keys: &[&str]) -> Option<String> {
 fn module_name(manifest: &Path, package_json: Option<&str>) -> String {
     let name = package_field(package_json, &["name"])
         .and_then(|name| name.rsplit('/').next().map(str::to_owned))
-        .or_else(|| {
-            manifest
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-        })
+        .or_else(|| manifest.file_stem().and_then(|stem| stem.to_str()).map(str::to_owned))
         .unwrap_or_default();
     rust_name(&name)
 }
@@ -714,21 +600,12 @@ fn module_name(manifest: &Path, package_json: Option<&str>) -> String {
 /// `name` as a Rust module name.
 fn rust_name(name: &str) -> String {
     name.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '_'
-            }
-        })
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
         .collect()
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::unwrap_used,
-    reason = "a failed setup step should fail the test"
-)]
+#[expect(clippy::unwrap_used, reason = "a failed setup step should fail the test")]
 mod tests {
     use sofi_core::{Error, Errors};
 
@@ -736,19 +613,14 @@ mod tests {
 
     #[test]
     fn a_side_with_only_nothing_selected_is_empty() {
-        let nothing = Errors::from(Error::NothingSelected {
-            manifest: "a.json".into(),
-            hint: None,
-        });
+        let nothing =
+            Errors::from(Error::NothingSelected { manifest: "a.json".into(), hint: None });
         assert!(side(Err(nothing)).unwrap().is_none());
     }
 
     #[test]
     fn a_side_with_another_error_fails_with_its_text() {
         let text = side(Err(Errors::from(Error::OutDir))).err();
-        assert_eq!(
-            text.as_deref(),
-            Some("OUT_DIR is not set, run from a build script")
-        );
+        assert_eq!(text.as_deref(), Some("OUT_DIR is not set, run from a build script"));
     }
 }

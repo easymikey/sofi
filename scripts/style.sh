@@ -20,8 +20,7 @@ hits=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e "$pattern" crates |
       print file ":" num ": " rule
     }')
 # Tests (STYLE 24, 25): no control flow, no panics; checked-in generated files excluded.
-# shortcut: crates/sofi/tests is excluded until its own rewrite lane lands; then drop the glob.
-flow=$(rg -n --no-heading --glob 'crates/*/tests/**/*.rs' --glob '!crates/*/tests/generated/**' --glob '!crates/*/tests/fixtures/**' --glob '!crates/sofi/tests/**' -e '.' crates |
+flow=$(rg -n --no-heading --glob 'crates/*/tests/**/*.rs' --glob '!crates/*/tests/generated/**' --glob '!crates/*/tests/fixtures/**' -e '.' crates |
   awk '
     {
       split($0, p, ":")
@@ -35,10 +34,26 @@ panics=$(rg -n --no-heading --glob 'crates/*/tests/**/*.rs' --glob '!crates/*/te
   -e 'panic!|\.unwrap\(\)|\.expect\(|unreachable!|clippy::(panic|unwrap_used|expect_used)\b' crates |
   sed 's/^\([^:]*:[0-9]*\):.*/\1: panic in a test/')
 tests=$(printf '%s\n%s\n' "$flow" "$panics")
+# Inline test modules (STYLE 24): from the column-0 `mod tests {` (under `#[cfg(test)]`) to the end of the file
+# (test modules sit at the end of each file).
+inline=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |
+  awk '
+    {
+      split($0, p, ":")
+      file = p[1]; num = p[2]
+      text = substr($0, length(file) + length(num) + 3)
+      if (file != cur) { cur = file; on = 0 }
+      if (text ~ /^mod tests \{/) on = 1
+      if (!on) next
+      gsub(/"([^"\\]|\\.)*"/, "\"\"", text)
+      sub(/\/\/.*/, "", text)
+      if (text ~ /^[ \t]*(unsafe )?impl[ <]/) next
+      if (text ~ /(^|[^A-Za-z0-9_-])(if|else|match|for|while|loop)([^A-Za-z0-9_-]|$)/) print file ":" num ": control flow in an inline test"
+    }')
 # Size: no hand-written source file above 1600 lines.
 long=$(find crates/*/src crates/*/tests -name '*.rs' -not -path '*/tests/generated/*' -exec wc -l {} + |
   awk '$2 != "total" && $1 > 1600 { print $2 ": " $1 " lines, over 1600" }')
-hits=$(printf '%s\n%s\n%s\n' "$hits" "$tests" "$long" | sed '/^$/d')
+hits=$(printf '%s\n%s\n%s\n%s\n' "$hits" "$tests" "$inline" "$long" | sed '/^$/d')
 if [ -n "$hits" ]; then
   printf '%s\n' "$hits"
   printf 'style: %s violation(s)\n' "$(printf '%s\n' "$hits" | wc -l | tr -d ' ')"

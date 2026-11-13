@@ -25,7 +25,7 @@ const BROWSER: &[&str] = &["browser", "import", "default"];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportBase {
     /// Self-hosted: each package at `{base}/{name}@{version}/`, where
-    /// `sofi assets` puts it.
+    /// `sofi vendor` puts it.
     Vendor(String),
 }
 
@@ -50,9 +50,7 @@ pub(crate) struct ImportMap(BTreeMap<String, String>);
 impl ImportMap {
     /// The map as the JSON an `importmap` script holds, safe inside HTML.
     pub(crate) fn json(&self) -> String {
-        serde_json::json!({ "imports": self.0 })
-            .to_string()
-            .replace('<', "\\u003c")
+        serde_json::json!({ "imports": self.0 }).to_string().replace('<', "\\u003c")
     }
 }
 
@@ -96,10 +94,7 @@ impl Imports {
                     .chain([(format!("{name}/"), format!("{package}/"))])
             })
             .collect();
-        Self {
-            base,
-            dependencies: ImportMap(dependencies),
-        }
+        Self { base, dependencies: ImportMap(dependencies) }
     }
 
     /// The dependencies and the library itself: its name at its entry and
@@ -125,9 +120,7 @@ impl Imports {
                     subpath => {
                         let subpath = format!(".{subpath}");
                         exports
-                            .and_then(|exports| {
-                                export_target(exports, &subpath, BROWSER)
-                            })
+                            .and_then(|exports| export_target(exports, &subpath, BROWSER))
                             .unwrap_or(subpath)
                     }
                 };
@@ -158,10 +151,7 @@ fn entry(package_json: &Value) -> String {
                 .filter(|file| !file.is_empty())
                 .map(str::to_owned)
         })
-        .map_or_else(
-            || "index.js".to_owned(),
-            |file| file.trim_start_matches("./").to_owned(),
-        )
+        .map_or_else(|| "index.js".to_owned(), |file| file.trim_start_matches("./").to_owned())
 }
 
 #[cfg(test)]
@@ -171,13 +161,16 @@ mod tests {
     use super::*;
 
     fn read(name: &str, _version: &str) -> Option<Value> {
-        match name {
-            "lit" => Some(
+        [
+            (
+                "lit",
                 json!({ "exports": { ".": { "types": "./i.d.ts", "default": "./index.js" } } }),
             ),
-            "@lit/shim" => Some(json!({ "main": "./shim.js" })),
-            _ => None,
-        }
+            ("@lit/shim", json!({ "main": "./shim.js" })),
+        ]
+        .into_iter()
+        .find(|(known, _)| *known == name)
+        .map(|(_, package)| package)
     }
 
     fn lock() -> Value {
@@ -203,9 +196,7 @@ mod tests {
     }
 
     fn map(imports: &Imports, specifiers: &[&str]) -> BTreeMap<String, String> {
-        imports
-            .with_library(&library(), specifiers.iter().copied())
-            .0
+        imports.with_library(&library(), specifiers.iter().copied()).0
     }
 
     fn pairs(map: &BTreeMap<String, String>) -> Vec<(&str, &str)> {
@@ -235,21 +226,15 @@ mod tests {
             pairs(&map(&imports, &["@ui/kit/button.js", "other/x.js"])),
             [
                 ("@ui/kit", "/vendor/@ui/kit@0.0.0/dist/index.js"),
-                (
-                    "@ui/kit/button.js",
-                    "/vendor/@ui/kit@0.0.0/dist/src/button.js"
-                ),
+                ("@ui/kit/button.js", "/vendor/@ui/kit@0.0.0/dist/src/button.js"),
             ]
         );
     }
 
     #[test]
     fn the_json_keeps_markup_out_of_the_script() {
-        let imports = Imports::of_lock(
-            &json!({}),
-            read,
-            ImportBase::Vendor("/</script>".to_owned()),
-        );
+        let imports =
+            Imports::of_lock(&json!({}), read, ImportBase::Vendor("/</script>".to_owned()));
         assert_eq!(
             imports.with_library(&library(), [].into_iter()).json(),
             r#"{"imports":{"@ui/kit":"/\u003c/script>/@ui/kit@0.0.0/dist/index.js"}}"#

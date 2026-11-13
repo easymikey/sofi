@@ -4,9 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    Diagnostic,
-    Error,
-    ImportBase,
+    Diagnostic, Error, ImportBase,
     declarations::{self, Declarations},
     importmap::Imports,
     manifest::Manifest,
@@ -54,29 +52,22 @@ pub(crate) fn read(
     pins: Option<&serde_json::Value>,
 ) -> Result<Inputs, Error> {
     let cache = cache.map(Path::to_path_buf).or_else(cache_root);
-    let text = std::fs::read_to_string(manifest).map_err(|source| Error::Read {
-        path: manifest.to_path_buf(),
-        source,
-    })?;
-    let shown = manifest
-        .parent()
-        .map_or_else(PathBuf::new, Path::to_path_buf);
+    let text = std::fs::read_to_string(manifest)
+        .map_err(|source| Error::Read { path: manifest.to_path_buf(), source })?;
+    let shown = manifest.parent().map_or_else(PathBuf::new, Path::to_path_buf);
     // A leading `..` of a relative path is not a place on its own, so the paths
     // that reach it are absolute.
     let absolute = |path: &Path| {
-        std::path::absolute(dir_or_here(path)).map_err(|source| Error::Read {
-            path: path.to_path_buf(),
-            source,
-        })
+        std::path::absolute(dir_or_here(path))
+            .map_err(|source| Error::Read { path: path.to_path_buf(), source })
     };
     let dir = absolute(&shown)?;
     let package_json = owning_package_json(manifest).map(|(path, raw)| {
         PackageJson::parse(path, &raw, lock_imports(&dir, base, cache.as_deref(), pins))
     });
     // The types sit relative to a package.json next to the manifest only.
-    let adjacent = package_json
-        .as_ref()
-        .filter(|found| found.path == manifest.with_file_name("package.json"));
+    let adjacent =
+        package_json.as_ref().filter(|found| found.path == manifest.with_file_name("package.json"));
     let package = types.map_or_else(|| Ok(types_dir(adjacent, &dir)), absolute)?;
     let (declarations, missing) = serde_json::from_str(&text)
         .ok()
@@ -90,32 +81,23 @@ pub(crate) fn read(
             )
         })
         .unzip();
-    Ok(Inputs {
-        declarations,
-        manifest: text,
-        package_json,
-        missing: missing.unwrap_or_default(),
-    })
+    Ok(Inputs { declarations, manifest: text, package_json, missing: missing.unwrap_or_default() })
 }
 
 /// The package.json of the library `manifest` belongs to: the one next to it,
 /// or the nearest above whose `customElements` names the manifest.
 fn owning_package_json(manifest: &Path) -> Option<(PathBuf, String)> {
     let next_to = manifest.with_file_name("package.json");
-    std::fs::read_to_string(&next_to)
-        .ok()
-        .map(|text| (next_to, text))
-        .or_else(|| {
-            let absolute = std::path::absolute(manifest).ok()?;
-            absolute.ancestors().skip(2).find_map(|dir| {
-                let path = dir.join("package.json");
-                let text = std::fs::read_to_string(&path).ok()?;
-                let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-                let declared = value.get("customElements")?.as_str()?;
-                (dir.join(declared.trim_start_matches("./")) == absolute)
-                    .then_some((path, text))
-            })
+    std::fs::read_to_string(&next_to).ok().map(|text| (next_to, text)).or_else(|| {
+        let absolute = std::path::absolute(manifest).ok()?;
+        absolute.ancestors().skip(2).find_map(|dir| {
+            let path = dir.join("package.json");
+            let text = std::fs::read_to_string(&path).ok()?;
+            let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+            let declared = value.get("customElements")?.as_str()?;
+            (dir.join(declared.trim_start_matches("./")) == absolute).then_some((path, text))
         })
+    })
 }
 
 /// The import map entries of the packages the nearest package-lock.json at or
@@ -129,24 +111,17 @@ fn lock_imports(
 ) -> Imports {
     let cached = |name: &str, version: &str| {
         let cached_dir = cache.and_then(|root| package_dir(root, name, version))?;
-        serde_json::from_str(
-            &std::fs::read_to_string(cached_dir.join("package.json")).ok()?,
-        )
-        .ok()
+        serde_json::from_str(&std::fs::read_to_string(cached_dir.join("package.json")).ok()?).ok()
     };
     pins.cloned()
         .or_else(|| {
             dir.ancestors().find_map(|dir| {
-                let text =
-                    std::fs::read_to_string(dir.join("package-lock.json")).ok()?;
+                let text = std::fs::read_to_string(dir.join("package-lock.json")).ok()?;
                 serde_json::from_str(&text).ok()
             })
         })
         .map_or_else(
-            || Imports {
-                base: base.clone(),
-                ..Imports::default()
-            },
+            || Imports { base: base.clone(), ..Imports::default() },
             |lock| Imports::of_lock(&lock, cached, base.clone()),
         )
 }

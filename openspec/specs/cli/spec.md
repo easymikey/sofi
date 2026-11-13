@@ -66,7 +66,7 @@ With no manifests, `gen` SHALL run every `[dependencies]` entry of the config fi
 - **WHEN** `sofi add @acme/ui-kit` runs in an empty project
 - **THEN** `sofi.toml` has the entry with `^<latest>` and the pins of the whole tree with integrity, the cache holds them, and `sofi gen` works (crates/sofi/tests/add.rs `adding_a_package_to_an_empty_project_pins_its_tree_and_generates`)
 
-`sofi add <dir>` (an argument starting with `.`, `/` or `~`, or naming an existing directory beside the config file) SHALL write the path dependency `"<name>" = { path = "<dir as given>", backend, output }` with `name` from the directory's package.json, SHALL re-resolve every root so `[pins]` stays right (the registry ranges, and the `dependencies` and `peerDependencies` of the package.json of every path library, each asked by `<name>@<version> (path <dir>)`), SHALL fetch the pinned packages into the cache, SHALL NOT read the library's package-lock.json, and SHALL fail naming both askers when two roots ask incompatible ranges of one package; a path library's dependency without a pin or a cached package SHALL be a problem of `gen` that names it and says to run `sofi add` or `sofi fetch`; `sofi fetch` and `sofi assets` without `--manifest` SHALL use the pins (assets also the path libraries), and SHALL print `+ <name> (path <dir>)`. A directory whose package.json is unreadable or has no `name` or no `customElements` SHALL be an error naming the file that writes nothing, and `--registry` with a directory SHALL be an error.
+`sofi add <dir>` (an argument starting with `.`, `/` or `~`, or naming an existing directory beside the config file) SHALL write the path dependency `"<name>" = { path = "<dir as given>", backend, output }` with `name` from the directory's package.json, SHALL re-resolve every root so `[pins]` stays right (the registry ranges, and the `dependencies` and `peerDependencies` of the package.json of every path library, each asked by `<name>@<version> (path <dir>)`), SHALL fetch the pinned packages into the cache, SHALL NOT read the library's package-lock.json, and SHALL fail naming both askers when two roots ask incompatible ranges of one package; a path library's dependency without a pin or a cached package SHALL be a problem of `gen` that names it and says to run `sofi add` or `sofi fetch`; `sofi fetch` and `sofi vendor` without `--manifest` SHALL use the pins (assets also the path libraries), and SHALL print `+ <name> (path <dir>)`. A directory whose package.json is unreadable or has no `name` or no `customElements` SHALL be an error naming the file that writes nothing, and `--registry` with a directory SHALL be an error.
 
 #### Scenario: Add a library directory
 - **WHEN** `sofi add ../ui-kit` runs next to a library directory
@@ -95,6 +95,34 @@ With no manifests, `gen` SHALL run every `[dependencies]` entry of the config fi
 #### Scenario: Add again
 - **WHEN** `sofi add` names an entry already in the file with another range
 - **THEN** the range and the pins change, the other keys stay, and the output lists the changed pins (`adding_a_name_again_changes_its_range_and_pins_and_says_so`)
+
+`sofi remove <name>` SHALL delete the `[dependencies]` entry, keeping the rest of the file, resolve the remaining roots with every current pin held, replace `[pins]` and print `- <name> <version>` for each pin dropped. It SHALL NOT delete the generated output file and SHALL print one line naming it. A name that is not an entry SHALL be an error listing the entries and SHALL write nothing.
+
+#### Scenario: Remove
+- **WHEN** `sofi remove @acme/ui-kit` runs in a project with the kit and the icons
+- **THEN** the entry and the pins nothing needs are gone, the icons and the comments stay, and each dropped pin is printed (crates/sofi/tests/remove.rs `removing_a_package_drops_its_entry_and_unused_pins_and_keeps_the_comments`)
+
+#### Scenario: Remove an unknown name
+- **WHEN** `sofi remove` names a package that is not an entry
+- **THEN** it fails listing the entries and writes nothing (`removing_an_unknown_name_lists_the_dependencies_and_writes_nothing`)
+
+`sofi update [<name>...]` SHALL resolve again ignoring the current pins of the named packages and of their trees (all pins when none is named), within the ranges of `[dependencies]`, SHALL NOT rewrite a range, SHALL fetch the new packages and replace `[pins]`, SHALL print `~ <name> <old> -> <new>` per pin moved, and for each dependency whose own version moved the element changes between its old and new manifest in the text `sofi diff` prints. With no pin moving it SHALL print that everything is current and write nothing. A name in neither `[dependencies]` nor `[pins]` SHALL be an error that writes nothing.
+
+#### Scenario: Update
+- **WHEN** `sofi update` runs with the kit pinned at 1.0.0 under `^1.0.0`
+- **THEN** the pin is 1.1.0, the range is unchanged, and the version line and the element changes are printed (crates/sofi/tests/update.rs `updating_moves_a_pin_within_its_range_and_says_what_changed`)
+
+#### Scenario: Update within a range that excludes the newer version
+- **WHEN** the range is `~1.0.0`
+- **THEN** nothing changes and it says everything is current (`updating_within_a_range_that_excludes_the_newer_version_changes_nothing`)
+
+#### Scenario: Update one name
+- **WHEN** `sofi update @acme/icons` runs
+- **THEN** only the icons and their tree move (`updating_one_name_leaves_the_other_pins_alone`)
+
+#### Scenario: Update an unknown name
+- **WHEN** `sofi update` names a package in neither table
+- **THEN** it is an error that writes nothing (`updating_an_unknown_name_is_an_error_that_writes_nothing`)
 
 #### Scenario: Keys mirror flags
 - **WHEN** a `[dependencies]` entry uses the keys above
@@ -159,8 +187,12 @@ Diagnostics and drift SHALL go to stderr (`diff` and `lint` results to stdout). 
 - **THEN** a finding is printed and exit is 1 (crates/sofi-cli/tests/cli.rs `lint_prints_findings_and_fails`, `lint_rejects_a_rename_without_to`)
 
 ### Requirement: init
-`sofi init [--backend B]` SHALL write `sofi.toml` with a `[dependencies]` path entry per package in `node_modules` (scoped ones included, sorted) that has a custom-elements.json (package.json `customElements` or the default name), `output = "src/elements/<module>.rs"`. It SHALL refuse to overwrite an existing `sofi.toml` and fail when no manifest is found.
+`sofi init [SPEC] [--backend B] [--output PATH] [--registry URL] [--build-rs|--commit] [--config PATH]` SHALL ask, through clacky, what to add (a registry package or a library folder), its name or path, the backend, the output path and whether `build.rs` regenerates the code or the generated file is committed, then run `sofi add` with the answers, print its lines and a hint naming `importmap()` (maud: `importmap_markup()`). A flag or `SPEC` answers its question. When the registry does not know a package of an unrouted scope it SHALL ask for the registry URL of the scope, which `sofi add` writes to `.npmrc`; a missing token SHALL print the `.npmrc` line with `${NPM_TOKEN}` and stop, and a token is never asked for or stored. A folder that is no library SHALL be refused under the prompt, which stays open. `--build-rs` SHALL write `build.rs` when there is none, else print the lines to add. An existing `sofi.toml` SHALL be added to. Esc or Ctrl-C SHALL end init with nothing written. When stdin is not a terminal no question SHALL be asked: unanswered questions take their defaults, and a missing `SPEC` is an error (exit 2).
 
-#### Scenario: Once per package
-- **WHEN** `init` runs twice
-- **THEN** the second fails because the file exists (crates/sofi-cli/tests/cli.rs `init_writes_an_entry_per_package_once`)
+#### Scenario: Questions
+- **WHEN** init asks for a package, a backend, an output and a use
+- **THEN** the answers are those of the person, the output defaulting to `src/<name>.rs` (crates/sofi/src/bin/sofi/init.rs `a_registry_package_is_asked_for_by_name_then_backend_output_and_use`, `a_folder_that_is_no_library_is_refused_and_asked_again`, `an_unknown_scope_asks_for_its_registry_and_writes_nothing_yet`, `ctrl_c_ends_the_questions_and_writes_nothing`)
+
+#### Scenario: No terminal
+- **WHEN** init runs with every flag and stdin is not a terminal
+- **THEN** it writes what `sofi add` writes (crates/sofi/tests/init.rs `init_with_every_flag_and_no_terminal_does_what_sofi_add_does`, `init_without_a_package_and_without_a_terminal_says_what_to_run`)

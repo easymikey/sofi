@@ -6,6 +6,7 @@
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/button.rs"]
 pub mod button;
 #[expect(
@@ -14,6 +15,7 @@ pub mod button;
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/button_acme.rs"]
 pub mod button_acme;
 #[expect(
@@ -22,6 +24,7 @@ pub mod button_acme;
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/clash.rs"]
 pub mod clash;
 #[expect(
@@ -31,6 +34,7 @@ pub mod clash;
     clippy::shadow_unrelated,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/details.rs"]
 pub mod details;
 #[expect(
@@ -39,6 +43,7 @@ pub mod details;
     clippy::same_name_method,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/raw.rs"]
 pub mod raw;
 #[expect(
@@ -52,6 +57,7 @@ pub mod raw;
     clippy::too_many_lines,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/shoelace.rs"]
 pub mod shoelace;
 #[expect(
@@ -65,6 +71,7 @@ pub mod shoelace;
     clippy::too_many_lines,
     reason = "generated code is not yet held to the workspace lints"
 )]
+#[rustfmt::skip]
 #[path = "generated/shoelace_split/mod.rs"]
 pub mod shoelace_split;
 

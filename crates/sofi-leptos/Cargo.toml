@@ -9,7 +9,7 @@ readme.workspace = true
 authors.workspace = true
 keywords = ["custom-elements", "web-components", "codegen", "leptos"]
 categories = ["development-tools"]
-description = "leptos port of sofi: a leptos component per generated element"
+description = "leptos backend of sofi: a leptos component per generated element"
 include = ["src/**/*.rs", "Cargo.toml"]
 
 [dependencies]

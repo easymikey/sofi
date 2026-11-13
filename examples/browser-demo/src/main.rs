@@ -9,7 +9,7 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 include!(concat!(env!("OUT_DIR"), "/elements.rs"));
 
-/// Where `sofi assets` puts the library and its dependencies.
+/// Where `sofi vendor` puts the library and its dependencies.
 fn vendor() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("static/vendor")
 }
@@ -52,7 +52,7 @@ fn page() -> Markup {
                     "Every element below was written by the maud code sofi generates from "
                     code { "fixtures/ui-kit/dist/custom-elements.json" }
                     ", then upgraded by the real Lit modules. No CDN: the import map is generated and every module comes from "
-                    code { "/vendor" } ", copied by " code { "sofi assets" } "."
+                    code { "/vendor" } ", copied by " code { "sofi vendor" } "."
                 }
                 p {
                     "Server render sets attributes only. It cannot set properties declared without an attribute: "

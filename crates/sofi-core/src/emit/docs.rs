@@ -8,13 +8,9 @@ use super::{Deprecated, Element, Named, TokenStream, quote};
 pub fn docs(description: Option<&str>) -> Option<TokenStream> {
     description.map(|text| {
         let lines = text.replace("\r\n", "\n").replace('\r', "\n");
-        let lines = lines.lines().map(|line| {
-            if line.is_empty() {
-                String::new()
-            } else {
-                format!(" {line}")
-            }
-        });
+        let lines = lines
+            .lines()
+            .map(|line| if line.is_empty() { String::new() } else { format!(" {line}") });
         quote! { #(#[doc = #lines])* }
     })
 }
@@ -42,10 +38,7 @@ pub(super) fn element_docs(element: &Element) -> Option<TokenStream> {
         .iter()
         .map(|event| {
             let description = event.description.as_deref().unwrap_or_default();
-            (
-                event.name.as_str(),
-                description.lines().next().unwrap_or_default().trim(),
-            )
+            (event.name.as_str(), description.lines().next().unwrap_or_default().trim())
         })
         .collect();
     let css_properties = style
@@ -65,16 +58,12 @@ pub(super) fn element_docs(element: &Element) -> Option<TokenStream> {
     .into_iter()
     .flatten()
     .collect();
-    (!blocks.is_empty())
-        .then(|| docs(Some(&blocks.join("\n\n"))))
-        .flatten()
+    (!blocks.is_empty()).then(|| docs(Some(&blocks.join("\n\n")))).flatten()
 }
 
 /// Name and description pairs of `list`.
 pub(super) fn pairs(list: &[Named]) -> Vec<(&str, &str)> {
-    list.iter()
-        .map(|item| (item.name.as_str(), item.description.as_str()))
-        .collect()
+    list.iter().map(|item| (item.name.as_str(), item.description.as_str())).collect()
 }
 
 /// `#[deprecated]` for a manifest `deprecated`, with its note when it has one.
@@ -93,7 +82,6 @@ pub(super) fn deprecation(deprecated: Option<&Deprecated>) -> Option<TokenStream
 /// `#[expect(deprecated)]` for impls of an item `deprecated` marks.
 #[must_use]
 pub fn expect_deprecated(deprecated: Option<&Deprecated>) -> Option<TokenStream> {
-    deprecation(deprecated).map(
-        |_| quote! { #[expect(deprecated, reason = "the manifest deprecates it")] },
-    )
+    deprecation(deprecated)
+        .map(|_| quote! { #[expect(deprecated, reason = "the manifest deprecates it")] })
 }

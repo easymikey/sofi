@@ -3,7 +3,8 @@
 //! filled the cache.
 #![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 
-#[expect(dead_code, reason = "shared with tests that read more of it")] mod support;
+#[expect(dead_code, reason = "shared with tests that read more of it")]
+mod support;
 
 use std::{
     io,
@@ -22,7 +23,7 @@ fn ui_kit() -> PathBuf {
 }
 
 fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
+    String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
 }
 
 /// `sofi <command>` in `dir` with the cache `dir/cache` and an empty home.
@@ -61,9 +62,7 @@ fn pins_of(registry: &MiniRegistry) -> TestResult<Vec<(String, String, String)>>
 fn pins_text(pins: &[(String, String, String)]) -> String {
     pins.iter()
         .map(|(name, version, integrity)| {
-            format!(
-                "{name:?} = {{ version = {version:?}, integrity = {integrity:?} }}\n"
-            )
+            format!("{name:?} = {{ version = {version:?}, integrity = {integrity:?} }}\n")
         })
         .collect::<Vec<_>>()
         .concat()
@@ -71,10 +70,7 @@ fn pins_text(pins: &[(String, String, String)]) -> String {
 
 /// A project whose `sofi.toml` depends on the kit `^1.1.0` and holds `pins`,
 /// and whose `.npmrc` routes every package to `registry`.
-fn project(
-    registry: Option<&MiniRegistry>,
-    pins: &str,
-) -> TestResult<tempfile::TempDir> {
+fn project(registry: Option<&MiniRegistry>, pins: &str) -> TestResult<tempfile::TempDir> {
     let tmp = tempfile::tempdir()?;
     std::fs::write(
         tmp.path().join("sofi.toml"),
@@ -83,10 +79,7 @@ fn project(
         ),
     )?;
     registry.iter().try_for_each(|registry| {
-        std::fs::write(
-            tmp.path().join(".npmrc"),
-            format!("registry={}\n", registry.url),
-        )
+        std::fs::write(tmp.path().join(".npmrc"), format!("registry={}\n", registry.url))
     })?;
     Ok(tmp)
 }
@@ -151,10 +144,7 @@ fn a_tarball_that_does_not_match_its_pin_is_refused_and_not_installed() -> TestR
     // then it fails naming the package and the cache holds nothing of it
     let text = stderr(&fetched);
     assert_eq!(fetched.status.code(), Some(2), "{text}");
-    assert!(
-        text.contains("@acme/ui-kit@1.1.0") && text.contains("integrity"),
-        "{text}"
-    );
+    assert!(text.contains("@acme/ui-kit@1.1.0") && text.contains("integrity"), "{text}");
     assert!(!project.path().join("cache/npm/@acme/ui-kit@1.1.0").exists());
     Ok(())
 }
@@ -166,10 +156,7 @@ fn a_cached_pin_generates_without_any_registry() -> TestResult {
     let pins = pins_text(&pins_of(&registry)?);
     let project = project(Some(&registry), &pins)?;
     let fetched = sofi(project.path(), "fetch", &[])?;
-    std::fs::write(
-        project.path().join(".npmrc"),
-        "registry=http://127.0.0.1:1\n",
-    )?;
+    std::fs::write(project.path().join(".npmrc"), "registry=http://127.0.0.1:1\n")?;
 
     // when sofi gen and sofi fetch run
     let generated = sofi(project.path(), "gen", &[])?;
@@ -201,10 +188,8 @@ fn a_registry_dependency_without_a_pin_says_to_add_it() -> TestResult {
 #[test]
 fn a_pin_outside_the_range_is_a_problem() -> TestResult {
     // given a pin of 2.0.0 for a dependency on ^1.1.0
-    let project = project(
-        None,
-        &format!("{KIT:?} = {{ version = \"2.0.0\", integrity = \"sha512-x\" }}\n"),
-    )?;
+    let project =
+        project(None, &format!("{KIT:?} = {{ version = \"2.0.0\", integrity = \"sha512-x\" }}\n"))?;
 
     // when sofi gen runs
     let output = sofi(project.path(), "gen", &[])?;
@@ -219,10 +204,8 @@ fn a_pin_outside_the_range_is_a_problem() -> TestResult {
 #[test]
 fn a_pin_missing_from_the_cache_says_to_fetch() -> TestResult {
     // given a pin whose package was never fetched
-    let project = project(
-        None,
-        &format!("{KIT:?} = {{ version = \"1.1.0\", integrity = \"sha512-x\" }}\n"),
-    )?;
+    let project =
+        project(None, &format!("{KIT:?} = {{ version = \"1.1.0\", integrity = \"sha512-x\" }}\n"))?;
 
     // when sofi gen runs
     let output = sofi(project.path(), "gen", &[])?;

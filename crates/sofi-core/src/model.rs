@@ -75,9 +75,7 @@ impl Module {
     #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
-            Self::Path(ModulePath(text)) | Self::Specifier(ModuleSpecifier(text)) => {
-                text
-            }
+            Self::Path(ModulePath(text)) | Self::Specifier(ModuleSpecifier(text)) => text,
         }
     }
 }
@@ -263,8 +261,5 @@ pub enum UnionMember {
 #[derive(Debug)]
 pub enum Slot {
     Default,
-    Named {
-        name: String,
-        description: Option<String>,
-    },
+    Named { name: String, description: Option<String> },
 }

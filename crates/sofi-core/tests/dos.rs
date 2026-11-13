@@ -26,10 +26,7 @@ fn manifest_in(declarations: &str) -> Result<TempDir, Box<dyn Error>> {
 fn generate(dir: &Path) -> String {
     sofi_core::html::Elements::new(dir.join("custom-elements.json"))
         .generate()
-        .map_or_else(
-            |errors| errors.to_string(),
-            |generated| generated.to_string(),
-        )
+        .map_or_else(|errors| errors.to_string(), |generated| generated.to_string())
 }
 
 /// Runs `f` on a thread with the default 2 MiB stack.
@@ -55,11 +52,7 @@ fn timed(count: usize) -> Result<Duration, Box<dyn Error>> {
     let start = Instant::now();
     let code = generate(dir.path());
     let elapsed = start.elapsed();
-    assert!(
-        code.contains("pub struct"),
-        "{}",
-        code.chars().take(300).collect::<String>()
-    );
+    assert!(code.contains("pub struct"), "{}", code.chars().take(300).collect::<String>());
     Ok(elapsed)
 }
 
@@ -67,10 +60,7 @@ fn timed(count: usize) -> Result<Duration, Box<dyn Error>> {
 fn fifty_thousand_attributes_named_a_are_linear() -> Test {
     let small = timed(1_000)?;
     let large = timed(50_000)?;
-    assert!(
-        large < small * 500 + Duration::from_secs(1),
-        "1k: {small:?}, 50k: {large:?}"
-    );
+    assert!(large < small * 500 + Duration::from_secs(1), "1k: {small:?}, 50k: {large:?}");
     Ok(())
 }
 
@@ -90,8 +80,7 @@ fn a_lone_carriage_return_in_a_description_compiles() -> Test {
 
 #[test]
 fn a_ten_thousand_deep_superclass_chain_does_not_overflow() -> Test {
-    let parent =
-        |n: u32| format!(r#","superclass":{{"name":"C{}","module":"x.js"}}"#, n + 1);
+    let parent = |n: u32| format!(r#","superclass":{{"name":"C{}","module":"x.js"}}"#, n + 1);
     let class = |n: u32, element: &str, superclass: &str| {
         format!(
             r#"{{"kind":"class","name":"C{n}",{element}"attributes":[{{"name":"a{n}"}}]{superclass}}}"#
@@ -99,22 +88,15 @@ fn a_ten_thousand_deep_superclass_chain_does_not_overflow() -> Test {
     };
     // Only the first class is an element: each element repeats the
     // attributes of every ancestor, which is quadratic by design.
-    let classes: Vec<String> = std::iter::once(class(
-        0,
-        r#""customElement":true,"tagName":"x-c0","#,
-        &parent(0),
-    ))
-    .chain((1..9_999).map(|n| class(n, "", &parent(n))))
-    .chain(std::iter::once(class(9_999, "", "")))
-    .collect();
+    let classes: Vec<String> =
+        std::iter::once(class(0, r#""customElement":true,"tagName":"x-c0","#, &parent(0)))
+            .chain((1..9_999).map(|n| class(n, "", &parent(n))))
+            .chain(std::iter::once(class(9_999, "", "")))
+            .collect();
     let dir = manifest_in(&classes.join(","))?;
     let probe = dir.path().to_path_buf();
     let code = small_stack(move || generate(&probe))?;
-    assert!(
-        code.contains("pub struct"),
-        "{}",
-        code.chars().take(300).collect::<String>()
-    );
+    assert!(code.contains("pub struct"), "{}", code.chars().take(300).collect::<String>());
     Ok(())
 }
 
@@ -126,19 +108,12 @@ fn a_ten_thousand_file_dts_chain_does_not_overflow() -> Test {
     (0..10_000).try_for_each(|n| {
         std::fs::write(
             dir.path().join(format!("m{n}.d.ts")),
-            format!(
-                "export * from \"./m{}\";\nexport type T{n} = string;\n",
-                n + 1
-            ),
+            format!("export * from \"./m{}\";\nexport type T{n} = string;\n", n + 1),
         )
     })?;
     std::fs::write(dir.path().join("x.d.ts"), "export * from \"./m0\";\n")?;
     let probe = dir.path().to_path_buf();
     let code = small_stack(move || generate(&probe))?;
-    assert!(
-        code.contains("pub struct"),
-        "{}",
-        code.chars().take(300).collect::<String>()
-    );
+    assert!(code.contains("pub struct"), "{}", code.chars().take(300).collect::<String>());
     Ok(())
 }

@@ -171,6 +171,9 @@ pub enum PlacementProblem {
     /// The path is absolute; placements are relative to the output root.
     #[error("is absolute, give a path relative to the output root")]
     Absolute,
+    /// A component of the path is not valid UTF-8, so no generated text can name it.
+    #[error("is not valid UTF-8")]
+    NotUtf8,
     /// The path has a `..` component, so it could leave the output root.
     #[error("has a `..` component")]
     Parent,
@@ -215,26 +218,17 @@ impl Errors {
 
     /// The errors of `self`, then those of `other`.
     pub(crate) fn combine(self, other: Self) -> Self {
-        Self(NonEmpty {
-            first: self.0.first,
-            rest: self.0.rest.into_iter().chain(other).collect(),
-        })
+        Self(NonEmpty { first: self.0.first, rest: self.0.rest.into_iter().chain(other).collect() })
     }
 
     /// Each error replaced by `f` of it.
     pub(crate) fn map(self, mut f: impl FnMut(Error) -> Error) -> Self {
-        Self(NonEmpty {
-            first: f(self.0.first),
-            rest: self.0.rest.into_iter().map(f).collect(),
-        })
+        Self(NonEmpty { first: f(self.0.first), rest: self.0.rest.into_iter().map(f).collect() })
     }
 }
 
 /// Both results when both succeed, else every error of both.
-pub(crate) fn both<A, B>(
-    a: Result<A, Errors>,
-    b: Result<B, Errors>,
-) -> Result<(A, B), Errors> {
+pub(crate) fn both<A, B>(a: Result<A, Errors>, b: Result<B, Errors>) -> Result<(A, B), Errors> {
     match (a, b) {
         (Ok(a), Ok(b)) => Ok((a, b)),
         (Err(errors), Ok(_)) | (Ok(_), Err(errors)) => Err(errors),
@@ -246,24 +240,17 @@ pub(crate) fn both<A, B>(
 pub(crate) fn all<T>(
     results: impl IntoIterator<Item = Result<T, Errors>>,
 ) -> Result<Vec<T>, Errors> {
-    let (values, errors): (Vec<_>, Vec<_>) =
-        results.into_iter().partition(Result::is_ok);
+    let (values, errors): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
     errors
         .into_iter()
         .filter_map(Result::err)
         .reduce(Errors::combine)
-        .map_or_else(
-            || Ok(values.into_iter().filter_map(Result::ok).collect()),
-            Err,
-        )
+        .map_or_else(|| Ok(values.into_iter().filter_map(Result::ok).collect()), Err)
 }
 
 impl From<Error> for Errors {
     fn from(error: Error) -> Self {
-        Self(NonEmpty {
-            first: error,
-            rest: Vec::new(),
-        })
+        Self(NonEmpty { first: error, rest: Vec::new() })
     }
 }
 
@@ -413,67 +400,46 @@ impl fmt::Display for Diagnostic {
             Self::InvalidPackageJson { path, problem } => {
                 write!(f, "{}: {problem}", path.display())
             }
-            Self::MissingDependency { name, version } => write!(
-                f,
-                "dependency {name}@{version} is not in the cache; run sofi fetch"
-            ),
+            Self::MissingDependency { name, version } => {
+                write!(f, "dependency {name}@{version} is not in the cache; run sofi fetch")
+            }
             Self::UnusedRename { from } => {
                 write!(f, "rename {from:?} renames no kept tag")
             }
             Self::UnusedGlob { glob, closest } => {
                 write!(f, "tag glob {glob:?} matches no tag")?;
-                closest.as_ref().map_or(Ok(()), |tag| {
-                    write!(f, "; did you mean {:?}?", tag.as_str())
-                })
+                closest
+                    .as_ref()
+                    .map_or(Ok(()), |tag| write!(f, "; did you mean {:?}?", tag.as_str()))
             }
             Self::DuplicateTag { tag, module } => {
                 write!(f, "duplicate tag <{tag}> in {module:?}, keeping the first")
             }
             Self::InvalidTag { tag, module } => {
-                write!(
-                    f,
-                    "tag {tag:?} in {module:?} is not a custom element name, skipping it"
-                )
+                write!(f, "tag {tag:?} in {module:?} is not a custom element name, skipping it")
             }
             Self::InvalidName { tag, name } => {
                 write!(f, "<{tag}> name {name:?} is not a markup name, skipping it")
             }
-            Self::Unsupported {
-                backend,
-                tag,
-                what: Unsupported::Name(name),
-            } => {
-                write!(
-                    f,
-                    "<{tag}> {name:?} is not a {backend} markup name, no prop"
-                )
+            Self::Unsupported { backend, tag, what: Unsupported::Name(name) } => {
+                write!(f, "<{tag}> {name:?} is not a {backend} markup name, no prop")
             }
-            Self::Unsupported {
-                backend,
-                tag,
-                what: Unsupported::Tag,
-            } => {
+            Self::Unsupported { backend, tag, what: Unsupported::Tag } => {
                 write!(
                     f,
                     "<{tag}> is not a valid {} tag, no component markup",
                     capitalised(backend)
                 )
             }
-            Self::InvalidDependency { tag, dependency } => write!(
-                f,
-                "<{tag}> depends on {dependency:?}, which is not a custom element name"
-            ),
+            Self::InvalidDependency { tag, dependency } => {
+                write!(f, "<{tag}> depends on {dependency:?}, which is not a custom element name")
+            }
             Self::UnknownDependency { tag, dependency } => {
-                write!(
-                    f,
-                    "<{tag}> depends on <{dependency}>, which the manifest does not declare"
-                )
+                write!(f, "<{tag}> depends on <{dependency}>, which the manifest does not declare")
             }
             Self::Unresolved { tag, names } => {
-                let names: Vec<String> = names
-                    .iter()
-                    .map(|name| name.escape_debug().to_string())
-                    .collect();
+                let names: Vec<String> =
+                    names.iter().map(|name| name.escape_debug().to_string()).collect();
                 write!(f, "<{tag}> {} typed Unknown", names.join(", "))
             }
         }
@@ -482,11 +448,7 @@ impl fmt::Display for Diagnostic {
 
 /// `name` with a capital first letter: how messages name a backend.
 fn capitalised(name: &str) -> String {
-    name.chars()
-        .take(1)
-        .flat_map(char::to_uppercase)
-        .chain(name.chars().skip(1))
-        .collect()
+    name.chars().take(1).flat_map(char::to_uppercase).chain(name.chars().skip(1)).collect()
 }
 
 #[cfg(test)]

@@ -10,14 +10,12 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 
 /// The diagnostics of the fixture `boundary/{dir}`.
 fn diagnostics(dir: &str) -> Result<Vec<Diagnostic>, Box<dyn std::error::Error>> {
-    Ok(Elements::new(format!(
-        "tests/fixtures/boundary/{dir}/custom-elements.json"
-    ))
-    .cache("tests/fixtures/cache")
-    .generate()?
-    .diagnostics()
-    .cloned()
-    .collect())
+    Ok(Elements::new(format!("tests/fixtures/boundary/{dir}/custom-elements.json"))
+        .cache("tests/fixtures/cache")
+        .generate()?
+        .diagnostics()
+        .cloned()
+        .collect())
 }
 
 /// `mode` is typed `Secret`, declared only in `boundary/outside/`.
@@ -28,10 +26,7 @@ fn diagnostics(dir: &str) -> Result<Vec<Diagnostic>, Box<dyn std::error::Error>>
 fn types_outside_the_package_are_not_read(#[case] dir: &str) -> Test {
     assert_eq!(
         diagnostics(dir)?,
-        [Diagnostic::Unresolved {
-            tag: "x-a".parse()?,
-            names: vec!["mode".to_owned()],
-        }]
+        [Diagnostic::Unresolved { tag: "x-a".parse()?, names: vec!["mode".to_owned()] }]
     );
     Ok(())
 }
@@ -64,10 +59,7 @@ fn a_locked_dependency_missing_from_the_cache_is_reported() -> Test {
         version: "1.0.0".to_owned(),
     }));
     assert_eq!(
-        found
-            .iter()
-            .map(ToString::to_string)
-            .find(|text| text.contains("dep@")),
+        found.iter().map(ToString::to_string).find(|text| text.contains("dep@")),
         Some("dependency dep@1.0.0 is not in the cache; run sofi fetch".to_owned())
     );
     Ok(())
@@ -79,10 +71,7 @@ fn a_locked_dependency_missing_from_the_cache_is_reported() -> Test {
 #[cfg(unix)]
 fn a_types_directory_that_links_outside_the_package_is_not_read() -> Test {
     let outside = tempfile::tempdir()?;
-    std::fs::write(
-        outside.path().join("secret.d.ts"),
-        "export type Secret = 'leak' | 'out';\n",
-    )?;
+    std::fs::write(outside.path().join("secret.d.ts"), "export type Secret = 'leak' | 'out';\n")?;
     let package = tempfile::tempdir()?;
     std::os::unix::fs::symlink(outside.path(), package.path().join("t"))?;
     std::fs::write(
@@ -93,18 +82,14 @@ fn a_types_directory_that_links_outside_the_package_is_not_read() -> Test {
         "tests/fixtures/boundary/by-package-json/custom-elements.json",
         package.path().join("custom-elements.json"),
     )?;
-    let found: Vec<Diagnostic> =
-        Elements::new(package.path().join("custom-elements.json"))
-            .generate()?
-            .diagnostics()
-            .cloned()
-            .collect();
+    let found: Vec<Diagnostic> = Elements::new(package.path().join("custom-elements.json"))
+        .generate()?
+        .diagnostics()
+        .cloned()
+        .collect();
     assert_eq!(
         found,
-        [Diagnostic::Unresolved {
-            tag: "x-a".parse()?,
-            names: vec!["mode".to_owned()],
-        }]
+        [Diagnostic::Unresolved { tag: "x-a".parse()?, names: vec!["mode".to_owned()] }]
     );
     Ok(())
 }

@@ -34,11 +34,10 @@ fn cache_lit(dir: &Path) -> TestResult {
     Ok(())
 }
 
-const LIT_PIN: &str =
-    "\n[pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-x\" }\n";
+const LIT_PIN: &str = "\n[pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-x\" }\n";
 
 fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
+    String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
 }
 
 /// A project in a temporary directory whose `sofi.toml` is `config`.
@@ -65,10 +64,7 @@ fn a_path_dependency_generates_what_its_manifest_generates() -> TestResult {
     let flagged = gen_in(
         by_flag.path(),
         &[
-            library
-                .join("dist/custom-elements.json")
-                .to_str()
-                .unwrap_or_default(),
+            library.join("dist/custom-elements.json").to_str().unwrap_or_default(),
             "-o",
             "src/ui.rs",
             "--backend",
@@ -124,10 +120,7 @@ fn a_dependency_key_must_be_the_package_name() -> TestResult {
     // then the problem names the key and the package.json name
     let text = stderr(&output);
     assert_eq!(output.status.code(), Some(2), "{text}");
-    assert!(
-        text.contains("@acme/ui") && text.contains("@sofi-fixtures/ui-kit"),
-        "{text}"
-    );
+    assert!(text.contains("@acme/ui") && text.contains("@sofi-fixtures/ui-kit"), "{text}");
     assert!(!project.path().join("src/ui.rs").exists());
     Ok(())
 }
@@ -135,14 +128,10 @@ fn a_dependency_key_must_be_the_package_name() -> TestResult {
 #[test]
 fn a_library_without_custom_elements_is_a_problem() -> TestResult {
     // given a library whose package.json has no customElements field
-    let project = project(
-        "[dependencies]\n\"@acme/ui\" = { path = \"ui\", output = \"src/ui.rs\" }\n",
-    )?;
+    let project =
+        project("[dependencies]\n\"@acme/ui\" = { path = \"ui\", output = \"src/ui.rs\" }\n")?;
     std::fs::create_dir(project.path().join("ui"))?;
-    std::fs::write(
-        project.path().join("ui/package.json"),
-        r#"{ "name": "@acme/ui" }"#,
-    )?;
+    std::fs::write(project.path().join("ui/package.json"), r#"{ "name": "@acme/ui" }"#)?;
 
     // when sofi gen runs
     let output = gen_in(project.path(), &[])?;
@@ -150,15 +139,12 @@ fn a_library_without_custom_elements_is_a_problem() -> TestResult {
     // then the problem names the package.json
     let text = stderr(&output);
     assert_eq!(output.status.code(), Some(2), "{text}");
-    assert!(
-        text.contains("customElements") && text.contains("package.json"),
-        "{text}"
-    );
+    assert!(text.contains("customElements") && text.contains("package.json"), "{text}");
     Ok(())
 }
 
 #[test]
-fn assets_copies_the_path_library_and_its_pinned_packages() -> TestResult {
+fn vendor_copies_the_path_library_and_its_pinned_packages() -> TestResult {
     // given a path library without a lock that depends on a cached, pinned lit
     let project = project(&format!(
         "[dependencies]\n\"@acme/ui\" = {{ path = \"ui\", output = \"src/ui.rs\" }}\n{LIT_PIN}"
@@ -170,14 +156,11 @@ fn assets_copies_the_path_library_and_its_pinned_packages() -> TestResult {
     )?;
     std::fs::write(project.path().join("ui/index.js"), "export {}")?;
     cache_lit(project.path())?;
-    std::fs::write(
-        project.path().join("cache/npm/lit@3.3.1/index.js"),
-        "export {}",
-    )?;
+    std::fs::write(project.path().join("cache/npm/lit@3.3.1/index.js"), "export {}")?;
 
-    // when sofi assets runs
+    // when sofi vendor runs
     let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
-        .args(["assets", "out", "--cache"])
+        .args(["vendor", "out", "--cache"])
         .arg(project.path().join("cache"))
         .current_dir(project.path())
         .output()?;

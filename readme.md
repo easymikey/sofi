@@ -14,7 +14,9 @@ sofi needs Rust 1.99 or newer (`rust-version` in `Cargo.toml`).
 
 ## Quick start
 
-Every example uses Shoelace 2.20.1 (`npm install @shoelace-style/shoelace`, which ships `dist/custom-elements.json`).
+Start with `sofi init`: it asks which library to add (a package from a registry, or a folder), the backend, where to put the code and whether `build.rs` regenerates it or you commit the generated file, then runs `sofi add`. Pass `sofi init @acme/ui-kit --backend maud` to skip questions; without a terminal every other question takes its default.
+
+The examples below call `sofi gen` on a manifest directly. Every example uses Shoelace 2.20.1 (`npm install @shoelace-style/shoelace`, which ships `dist/custom-elements.json`).
 
 ### core: HTML strings, no dependencies
 
@@ -42,7 +44,7 @@ fn page_scripts() -> String {
 }
 ```
 
-The generated `Tag` enum has a variant per element and per tag the elements render internally, and `script_tags(&[Tag::SlDialog])` writes one `<script type="module">import "…";</script>` per module those tags need (resolved by the page's import map: `importmap()` writes it, `sofi assets` vendors the files), dependencies included (`module_imports` returns the module paths). `Tag::name` gives the tag as the page writes it. With `--types`, the manifest's `package.json` turns module paths into import specifiers such as `@shoelace-style/shoelace/dist/components/dialog/dialog.js`.
+The generated `Tag` enum has a variant per element and per tag the elements render internally, and `script_tags(&[Tag::SlDialog])` writes one `<script type="module">import "…";</script>` per module those tags need (resolved by the page's import map: `importmap()` writes it, `sofi vendor` vendors the files), dependencies included (`module_imports` returns the module paths). `Tag::name` gives the tag as the page writes it. With `--types`, the manifest's `package.json` turns module paths into import specifiers such as `@shoelace-style/shoelace/dist/components/dialog/dialog.js`.
 
 ### maud
 

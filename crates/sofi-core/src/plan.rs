@@ -15,14 +15,7 @@ use proc_macro2::Ident;
 use serde::Serialize;
 
 use crate::{
-    Backend,
-    Diagnostic,
-    Elements,
-    Error,
-    Errors,
-    GENERATED_HEADER,
-    Generated,
-    PlacementProblem,
+    Backend, Diagnostic, Elements, Error, Errors, GENERATED_HEADER, Generated, PlacementProblem,
     disk,
     emit::{self, Link},
     error::both,
@@ -137,13 +130,7 @@ impl Plan {
         shape: Layout,
         elements: Elements<B>,
     ) -> Self {
-        Self {
-            placements: vec![Placement {
-                path,
-                shape,
-                elements: Arc::new(elements),
-            }],
-        }
+        Self { placements: vec![Placement { path, shape, elements: Arc::new(elements) }] }
     }
 
     /// Writes into `root` the files that differ from what is there, removes
@@ -188,20 +175,14 @@ impl Plan {
                 .map(|placement| placement.elements.manifest_path().to_path_buf())
                 .collect(),
             placement: placement_errors(&self.placements),
-            placed: self
-                .placements
-                .iter()
-                .map(|placement| placement.place_named(link))
-                .collect(),
+            placed: self.placements.iter().map(|placement| placement.place_named(link)).collect(),
         }
     }
 }
 
 impl FromIterator<Plan> for Plan {
     fn from_iter<I: IntoIterator<Item = Self>>(plans: I) -> Self {
-        Self {
-            placements: plans.into_iter().flat_map(|plan| plan.placements).collect(),
-        }
+        Self { placements: plans.into_iter().flat_map(|plan| plan.placements).collect() }
     }
 }
 
@@ -282,11 +263,7 @@ impl fmt::Display for FeatureTable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("[features]")?;
         self.0.iter().try_for_each(|(feature, needs)| {
-            let needs = needs
-                .iter()
-                .map(|need| format!("{need:?}"))
-                .collect::<Vec<_>>()
-                .join(", ");
+            let needs = needs.iter().map(|need| format!("{need:?}")).collect::<Vec<_>>().join(", ");
             write!(f, "\n{feature:?} = [{needs}]")
         })
     }
@@ -309,8 +286,7 @@ impl Staged {
         self,
         root: Result<impl AsRef<Path>, Error>,
     ) -> Result<Vec<Effect>, Errors> {
-        let (placed, failed): (Vec<_>, Vec<_>) =
-            self.placed.into_iter().partition(Result::is_ok);
+        let (placed, failed): (Vec<_>, Vec<_>) = self.placed.into_iter().partition(Result::is_ok);
         // A bad path is reported above; the target is not read under it.
         let placed: Vec<Placed> = placed
             .into_iter()
@@ -322,9 +298,8 @@ impl Staged {
             .chain(failed.into_iter().filter_map(Result::err))
             .reduce(Errors::combine)
             .map_or(Ok(()), Err);
-        let target = root
-            .map_err(Errors::from)
-            .and_then(|root| target_effects(root.as_ref(), &placed));
+        let target =
+            root.map_err(Errors::from).and_then(|root| target_effects(root.as_ref(), &placed));
         both(earlier, target).map(|((), effects)| effects)
     }
 }
@@ -364,10 +339,9 @@ impl Placement {
         let (files, features) = match self.shape {
             Layout::File => (vec![(self.path.clone(), generated.code.clone())], None),
             Layout::Modules => (generated.modules(&self.path, self.shape, link)?, None),
-            Layout::Features => (
-                generated.modules(&self.path, self.shape, link)?,
-                Some(generated.feature_table()?),
-            ),
+            Layout::Features => {
+                (generated.modules(&self.path, self.shape, link)?, Some(generated.feature_table()?))
+            }
         };
         Ok(Placed {
             manifest: self.elements.manifest_path().to_path_buf(),
@@ -390,10 +364,7 @@ impl Placed {
     }
 
     /// The files this placement writes, under `root`.
-    pub(crate) fn paths<'p>(
-        &'p self,
-        root: &'p Path,
-    ) -> impl Iterator<Item = PathBuf> + 'p {
+    pub(crate) fn paths<'p>(&'p self, root: &'p Path) -> impl Iterator<Item = PathBuf> + 'p {
         self.files.iter().map(|(path, _)| root.join(path))
     }
 
@@ -416,21 +387,13 @@ impl Placed {
         let writes = self.files.iter().filter_map(|(path, new)| {
             let path = root.join(path);
             let old = disk.0.get(&path);
-            (old != Some(new)).then(|| Effect::Write {
-                old: old.cloned(),
-                new: new.clone(),
-                path,
-            })
+            (old != Some(new)).then(|| Effect::Write { old: old.cloned(), new: new.clone(), path })
         });
-        let features = self.features.iter().map(|table| Effect::Features {
-            dir: root.join(&self.path),
-            table: table.clone(),
-        });
-        warnings
-            .chain(writes)
-            .chain(self.leftovers(root, disk))
-            .chain(features)
-            .collect()
+        let features = self
+            .features
+            .iter()
+            .map(|table| Effect::Features { dir: root.join(&self.path), table: table.clone() });
+        warnings.chain(writes).chain(self.leftovers(root, disk)).chain(features).collect()
     }
 
     /// The `.rs` files in the module directory that no file of the placement
@@ -447,10 +410,7 @@ impl Placed {
                 })
                 .map(|(path, old)| {
                     if old.starts_with(GENERATED_HEADER) {
-                        Effect::Remove {
-                            path: path.clone(),
-                            old: old.clone(),
-                        }
+                        Effect::Remove { path: path.clone(), old: old.clone() }
                     } else {
                         Effect::Keep { path: path.clone() }
                     }
@@ -482,9 +442,7 @@ pub(crate) fn effects(root: &Path, placed: &[Placed], disk: &OnDisk) -> Vec<Effe
         .collect();
     inputs
         .into_iter()
-        .map(|path| Effect::Input {
-            path: path.to_path_buf(),
-        })
+        .map(|path| Effect::Input { path: path.to_path_buf() })
         .chain(placed.iter().flat_map(|placed| placed.effects(root, disk)))
         .collect()
 }
@@ -500,13 +458,12 @@ fn target_effects(root: &Path, placed: &[Placed]) -> Result<Vec<Effect>, Errors>
         .flat_map(|placed| {
             placed.files.iter().filter_map(|(path, _)| {
                 let path = root.join(path);
-                disk.0
-                    .get(&path)
-                    .filter(|old| !old.starts_with(GENERATED_HEADER))
-                    .map(|_| Error::Placement {
+                disk.0.get(&path).filter(|old| !old.starts_with(GENERATED_HEADER)).map(|_| {
+                    Error::Placement {
                         path: placed.path.clone(),
                         problem: PlacementProblem::NotGenerated(path),
-                    })
+                    }
+                })
             })
         })
         .collect();
@@ -519,11 +476,7 @@ fn placement_errors(placements: &[Placement]) -> Vec<Error> {
     let checked: Vec<(&Path, PathBuf, Option<PlacementProblem>)> = placements
         .iter()
         .map(|placement| {
-            (
-                placement.path.as_path(),
-                normal(&placement.path),
-                path_problem(&placement.path),
-            )
+            (placement.path.as_path(), normal(&placement.path), path_problem(&placement.path))
         })
         .collect();
     checked
@@ -556,11 +509,10 @@ fn placement_errors(placements: &[Placement]) -> Vec<Error> {
 fn path_problem(path: &Path) -> Option<PlacementProblem> {
     path.components()
         .find_map(|component| match component {
-            Component::RootDir | Component::Prefix(_) => {
-                Some(PlacementProblem::Absolute)
-            }
+            Component::RootDir | Component::Prefix(_) => Some(PlacementProblem::Absolute),
             Component::ParentDir => Some(PlacementProblem::Parent),
-            Component::CurDir | Component::Normal(_) => None,
+            Component::Normal(name) => name.to_str().is_none().then_some(PlacementProblem::NotUtf8),
+            Component::CurDir => None,
         })
         .or_else(|| {
             path.components()
@@ -573,16 +525,15 @@ fn path_problem(path: &Path) -> Option<PlacementProblem> {
 fn slashed(path: &Path) -> String {
     normal(path)
         .components()
-        .map(|component| component.as_os_str().to_string_lossy())
+        // A non-UTF-8 component was already rejected by `path_problem`.
+        .filter_map(|component| component.as_os_str().to_str())
         .collect::<Vec<_>>()
         .join("/")
 }
 
 /// `path` without its `.` components.
 fn normal(path: &Path) -> PathBuf {
-    path.components()
-        .filter(|component| matches!(component, Component::Normal(_)))
-        .collect()
+    path.components().filter(|component| matches!(component, Component::Normal(_))).collect()
 }
 
 /// What [`Generated`] needs beyond the one-file text to be placed.
@@ -615,32 +566,20 @@ impl Parts {
     }
 
     fn idents(&self) -> Result<Vec<Ident>, Error> {
-        self.structs
-            .iter()
-            .map(|name| syn::parse_str(name).map_err(Error::Emit))
-            .collect()
+        self.structs.iter().map(|name| syn::parse_str(name).map_err(Error::Emit)).collect()
     }
 }
 
 impl Generated {
     /// This module with `diagnostics` after its own.
     pub(crate) fn also(self, diagnostics: Vec<Diagnostic>) -> Self {
-        Self {
-            diagnostics: self.diagnostics.into_iter().chain(diagnostics).collect(),
-            ..self
-        }
+        Self { diagnostics: self.diagnostics.into_iter().chain(diagnostics).collect(), ..self }
     }
 
     /// This module, generated from a manifest with the package.json at
     /// `path`, when there is one.
     pub(crate) fn watching(self, path: Option<PathBuf>) -> Self {
-        Self {
-            parts: Parts {
-                package_json: path,
-                ..self.parts
-            },
-            ..self
-        }
+        Self { parts: Parts { package_json: path, ..self.parts }, ..self }
     }
 
     /// `mod.rs` and a file per element in `dir`, with their texts; `mod.rs`
@@ -669,10 +608,6 @@ impl Generated {
     /// [`Plan::features`] directory.
     fn feature_table(&self) -> Result<FeatureTable, Errors> {
         let parts = &self.parts;
-        Ok(FeatureTable(emit::features(
-            &parts.printed,
-            &parts.elements,
-            &parts.idents()?,
-        )?))
+        Ok(FeatureTable(emit::features(&parts.printed, &parts.elements, &parts.idents()?)?))
     }
 }

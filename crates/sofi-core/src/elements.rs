@@ -10,19 +10,10 @@ use std::{
 use wildmatch::WildMatch;
 
 use crate::{
-    Backend,
-    Diagnostic,
-    Error,
-    Errors,
-    Generated,
-    GlobProblem,
-    ImportBase,
-    RenameProblem,
-    Scripts,
+    Backend, Diagnostic, Error, Errors, Generated, GlobProblem, ImportBase, RenameProblem, Scripts,
     TagName,
     error::{all, both},
-    inputs,
-    model,
+    inputs, model,
     tag::is_tag_char,
 };
 
@@ -59,7 +50,7 @@ pub struct Elements<B> {
     backend: B,
 }
 
-/// [`Elements`] for the dependency-free HTML port.
+/// [`Elements`] for the dependency-free HTML backend.
 pub mod html {
     /// Generates the dependency-free HTML port.
     pub type Elements = super::Elements<crate::Html>;
@@ -102,19 +93,13 @@ impl<B: Backend + Default> Elements<B> {
     /// for any run of characters), besides those already asked for. Without
     /// any such call every element is kept, and no globs change nothing.
     pub fn only(self, globs: impl IntoIterator<Item: Into<String>>) -> Self {
-        Self {
-            tags: self.tags.only(globs),
-            ..self
-        }
+        Self { tags: self.tags.only(globs), ..self }
     }
 
     /// Drops the elements whose tag matches one of `globs`, besides those
     /// already dropped.
     pub fn except(self, globs: impl IntoIterator<Item: Into<String>>) -> Self {
-        Self {
-            tags: self.tags.except(globs),
-            ..self
-        }
+        Self { tags: self.tags.except(globs), ..self }
     }
 
     /// Renames the tags that match the pattern `from` to `to`. Both hold the
@@ -128,38 +113,26 @@ impl<B: Backend + Default> Elements<B> {
     /// `script_tags` still register the element under the old tag, so register
     /// it under the new tag yourself.
     pub fn rename(self, from: impl Into<String>, to: impl Into<String>) -> Self {
-        Self {
-            rename: self.rename.rule(from.into(), to.into()),
-            ..self
-        }
+        Self { rename: self.rename.rule(from.into(), to.into()), ..self }
     }
 
     /// The directory searched for `.d.ts` files; default: the directory of
     /// package.json `types` next to the manifest, else the manifest's
     /// directory.
     pub fn types(self, dir: impl Into<PathBuf>) -> Self {
-        Self {
-            types: Some(dir.into()),
-            ..self
-        }
+        Self { types: Some(dir.into()), ..self }
     }
 
     /// Where the generated import map serves the library and its
     /// dependencies from; default: self-hosted at `/vendor`.
     pub fn import_base(self, base: ImportBase) -> Self {
-        Self {
-            imports: base,
-            ..self
-        }
+        Self { imports: base, ..self }
     }
 
     /// The cache `sofi fetch` filled, which dependency types are read from;
     /// default: `$XDG_CACHE_HOME/sofi`, else `~/.cache/sofi`.
     pub fn cache(self, dir: impl Into<PathBuf>) -> Self {
-        Self {
-            cache: Some(dir.into()),
-            ..self
-        }
+        Self { cache: Some(dir.into()), ..self }
     }
 
     /// The exact `(name, version)` of every package of the library's tree,
@@ -170,16 +143,10 @@ impl<B: Backend + Default> Elements<B> {
         let packages: serde_json::Map<String, serde_json::Value> = pins
             .into_iter()
             .map(|(name, version)| {
-                (
-                    format!("node_modules/{name}"),
-                    serde_json::json!({ "version": version }),
-                )
+                (format!("node_modules/{name}"), serde_json::json!({ "version": version }))
             })
             .collect();
-        Self {
-            pins: Some(serde_json::json!({ "packages": packages })),
-            ..self
-        }
+        Self { pins: Some(serde_json::json!({ "packages": packages })), ..self }
     }
 
     /// Reads the manifest, package.json and `.d.ts` files, then generates
@@ -193,9 +160,8 @@ impl<B: Backend + Default> Elements<B> {
     /// manifest, a selection that keeps no element
     /// ([`Error::NothingSelected`]).
     pub fn generate(&self) -> Result<Generated, Errors> {
-        self.generate_unchecked().and_then(|generated| {
-            generated.nonempty(&self.manifest.display().to_string())
-        })
+        self.generate_unchecked()
+            .and_then(|generated| generated.nonempty(&self.manifest.display().to_string()))
     }
 
     /// As [`generate`](Self::generate), without the check that an element is
@@ -242,11 +208,7 @@ impl Tags {
     /// `globs` added to the ones that select.
     fn only(self, globs: impl IntoIterator<Item: Into<String>>) -> Self {
         Self {
-            only: self
-                .only
-                .into_iter()
-                .chain(globs.into_iter().map(Into::into))
-                .collect(),
+            only: self.only.into_iter().chain(globs.into_iter().map(Into::into)).collect(),
             ..self
         }
     }
@@ -254,11 +216,7 @@ impl Tags {
     /// `globs` added to the ones that drop.
     fn except(self, globs: impl IntoIterator<Item: Into<String>>) -> Self {
         Self {
-            except: self
-                .except
-                .into_iter()
-                .chain(globs.into_iter().map(Into::into))
-                .collect(),
+            except: self.except.into_iter().chain(globs.into_iter().map(Into::into)).collect(),
             ..self
         }
     }
@@ -271,18 +229,13 @@ impl Tags {
     /// As [`parse`](Self::parse); a bad glob that is upper-case where the
     /// lower-case glob matches one of `tags` suggests that glob.
     pub(crate) fn parse_among(&self, tags: &[&str]) -> Result<Selection, Errors> {
-        both(
-            parse_globs(&self.only, tags),
-            parse_globs(&self.except, tags),
-        )
-        .map(|(only, except)| Selection { only, except })
+        both(parse_globs(&self.only, tags), parse_globs(&self.except, tags))
+            .map(|(only, except)| Selection { only, except })
     }
 }
 
 fn parse_globs(globs: &[String], tags: &[&str]) -> Result<Vec<Glob>, Errors> {
-    all(globs
-        .iter()
-        .map(|glob| Glob::parse(glob, tags).map_err(Errors::from)))
+    all(globs.iter().map(|glob| Glob::parse(glob, tags).map_err(Errors::from)))
 }
 
 /// [`Tags`] with every glob parsed.
@@ -355,12 +308,7 @@ impl Glob {
             .map(GlobProblem::Character)
             .or_else(|| text.is_empty().then_some(GlobProblem::Empty))
             .map_or_else(
-                || {
-                    Ok(Self {
-                        text: text.to_owned(),
-                        pattern: WildMatch::new(text),
-                    })
-                },
+                || Ok(Self { text: text.to_owned(), pattern: WildMatch::new(text) }),
                 |problem| {
                     Err(Error::Glob {
                         glob: text.to_owned(),
@@ -389,18 +337,13 @@ pub(crate) struct Rename {
 impl Rename {
     /// `from` and `to` added as the last rule.
     fn rule(self, from: String, to: String) -> Self {
-        Self {
-            rules: self.rules.into_iter().chain(once((from, to))).collect(),
-        }
+        Self { rules: self.rules.into_iter().chain(once((from, to))).collect() }
     }
 
     /// The rules parsed, or every bad one.
     pub(crate) fn parse(&self) -> Result<Rules, Errors> {
-        all(self
-            .rules
-            .iter()
-            .map(|(from, to)| Rule::parse(from, to).map_err(Errors::from)))
-        .map(Rules)
+        all(self.rules.iter().map(|(from, to)| Rule::parse(from, to).map_err(Errors::from)))
+            .map(Rules)
     }
 }
 
@@ -426,32 +369,19 @@ struct Affixes {
 impl Affixes {
     fn split(pattern: &str) -> Self {
         let (before, after) = pattern.split_once('*').unwrap_or((pattern, ""));
-        Self {
-            before: before.to_owned(),
-            after: after.to_owned(),
-        }
+        Self { before: before.to_owned(), after: after.to_owned() }
     }
 }
 
 impl Rule {
     fn parse(from: &str, to: &str) -> Result<Self, Error> {
-        let problem = |problem| Error::Rename {
-            from: from.to_owned(),
-            to: to.to_owned(),
-            problem,
-        };
+        let problem = |problem| Error::Rename { from: from.to_owned(), to: to.to_owned(), problem };
         if from.contains('?') || to.contains('?') {
             return Err(problem(RenameProblem::QuestionMark));
         }
         match (from.matches('*').count(), to.matches('*').count()) {
-            (0, 0) => Ok(Self::Exact {
-                from: from.to_owned(),
-                to: to.to_owned(),
-            }),
-            (1, 1) => Ok(Self::Star {
-                from: Affixes::split(from),
-                to: Affixes::split(to),
-            }),
+            (0, 0) => Ok(Self::Exact { from: from.to_owned(), to: to.to_owned() }),
+            (1, 1) => Ok(Self::Star { from: Affixes::split(from), to: Affixes::split(to) }),
             (most_from, most_to) if most_from > 1 || most_to > 1 => {
                 Err(problem(RenameProblem::MoreThanOneStar))
             }
@@ -464,9 +394,9 @@ impl Rule {
     fn captures<'tag>(&self, tag: &'tag str) -> Option<&'tag str> {
         match self {
             Self::Exact { from, .. } => (tag == from).then_some(""),
-            Self::Star { from, .. } => tag
-                .strip_prefix(from.before.as_str())?
-                .strip_suffix(from.after.as_str()),
+            Self::Star { from, .. } => {
+                tag.strip_prefix(from.before.as_str())?.strip_suffix(from.after.as_str())
+            }
         }
     }
 
@@ -498,10 +428,10 @@ impl Rule {
 impl Rules {
     /// The first rule that matches `tag`, its place, and the tag it makes.
     fn first(&self, tag: &str) -> Option<(usize, &Rule, String)> {
-        self.0.iter().enumerate().find_map(|(at, rule)| {
-            rule.captures(tag)
-                .map(|rest| (at, rule, rule.rewrite(rest)))
-        })
+        self.0
+            .iter()
+            .enumerate()
+            .find_map(|(at, rule)| rule.captures(tag).map(|rest| (at, rule, rule.rewrite(rest))))
     }
 
     /// `tag` renamed, `None` when no rule matches it.
@@ -540,20 +470,14 @@ impl Rules {
 
     /// A diagnostic for each rule that is not the first match of any of
     /// `tags`.
-    pub(crate) fn unused<'tag>(
-        &self,
-        tags: impl Iterator<Item = &'tag str>,
-    ) -> Vec<Diagnostic> {
-        let used: BTreeSet<usize> = tags
-            .filter_map(|tag| self.first(tag).map(|(at, ..)| at))
-            .collect();
+    pub(crate) fn unused<'tag>(&self, tags: impl Iterator<Item = &'tag str>) -> Vec<Diagnostic> {
+        let used: BTreeSet<usize> =
+            tags.filter_map(|tag| self.first(tag).map(|(at, ..)| at)).collect();
         self.0
             .iter()
             .enumerate()
             .filter(|(at, _)| !used.contains(at))
-            .map(|(_, rule)| Diagnostic::UnusedRename {
-                from: rule.pattern_text(),
-            })
+            .map(|(_, rule)| Diagnostic::UnusedRename { from: rule.pattern_text() })
             .collect()
     }
 }
@@ -567,8 +491,7 @@ pub(crate) fn invalid_tags<'a>(
 ) -> Result<(), Errors> {
     let invalid: BTreeMap<TagName, Error> = elements
         .flat_map(|element| {
-            once(element.tag.clone())
-                .chain(dependencies(element, scripts).iter().cloned())
+            once(element.tag.clone()).chain(dependencies(element, scripts).iter().cloned())
         })
         .filter_map(|tag| rules.rename(&tag).err().map(|error| (tag, error)))
         .collect();
@@ -589,27 +512,15 @@ pub(crate) fn rename_all(
     elements: impl IntoIterator<Item = model::Element>,
     rules: &Rules,
 ) -> Result<Vec<model::Element>, Errors> {
-    all(elements
-        .into_iter()
-        .map(|element| rename_element(element, rules).map_err(Errors::from)))
+    all(elements.into_iter().map(|element| rename_element(element, rules).map_err(Errors::from)))
 }
 
 /// `element` with its tag and dependencies renamed.
-fn rename_element(
-    element: model::Element,
-    rules: &Rules,
-) -> Result<model::Element, Error> {
+fn rename_element(element: model::Element, rules: &Rules) -> Result<model::Element, Error> {
     let tag = rules.rename(&element.tag)?;
-    let dependencies = element
-        .dependencies
-        .iter()
-        .map(|dependency| rules.rename_or_keep(dependency))
-        .collect();
-    Ok(model::Element {
-        tag,
-        dependencies,
-        ..element
-    })
+    let dependencies =
+        element.dependencies.iter().map(|dependency| rules.rename_or_keep(dependency)).collect();
+    Ok(model::Element { tag, dependencies, ..element })
 }
 
 #[cfg(test)]
@@ -638,22 +549,18 @@ mod tests {
         assert!(Glob::parse("X Y", &[]).is_err());
         assert!(Glob::parse("x-\"*", &[]).is_err());
         assert!(Glob::parse("", &[]).is_err());
-        assert!(Glob::parse("*", &[]).is_ok());
+        assert!(Glob::parse("*", &[]).err().is_none());
     }
 
     #[test]
     fn tags_only_then_except() {
-        let keeps = |tags: Tags, tag: &str| {
-            tags.parse().is_ok_and(|selection| selection.keeps(tag))
-        };
+        let keeps =
+            |tags: Tags, tag: &str| tags.parse().is_ok_and(|selection| selection.keeps(tag));
         let tags = Tags::default().only(["sl-*"]).except(["sl-icon*"]);
         assert!(keeps(tags.clone(), "sl-button"));
         assert!(!keeps(tags.clone(), "sl-icon-button"));
         assert!(!keeps(tags, "md-button"));
-        assert!(keeps(
-            Tags::default().only(Vec::<String>::new()),
-            "sl-button"
-        ));
+        assert!(keeps(Tags::default().only(Vec::<String>::new()), "sl-button"));
         assert!(keeps(Tags::default(), "sl-button"));
     }
 
@@ -661,12 +568,7 @@ mod tests {
     /// the error text.
     fn renamed(rules: &Rules, tag: &str) -> Option<Result<String, String>> {
         let tag = tag.parse::<TagName>().ok()?;
-        Some(
-            rules
-                .rename(&tag)
-                .map(String::from)
-                .map_err(|error| error.to_string()),
-        )
+        Some(rules.rename(&tag).map(String::from).map_err(|error| error.to_string()))
     }
 
     fn rules(pairs: &[(&str, &str)]) -> Rules {
@@ -685,10 +587,7 @@ mod tests {
         let rules = rules(&[("sl-*", "acme-*-v2")]);
         assert_eq!(rules.apply("sl-button"), "acme-button-v2");
         assert_eq!(rules.apply("md-button"), "md-button");
-        assert_eq!(
-            renamed(&rules, "sl-button"),
-            Some(Ok("acme-button-v2".to_owned()))
-        );
+        assert_eq!(renamed(&rules, "sl-button"), Some(Ok("acme-button-v2".to_owned())));
         assert_eq!(
             renamed(&self::rules(&[("sl-*", "*")]), "sl-button"),
             Some(Err(
@@ -710,10 +609,7 @@ mod tests {
     #[test]
     fn rename_rejects_unequal_and_repeated_stars() {
         let parsed = |from: &str, to: &str| {
-            Rename::default()
-                .rule(from.to_owned(), to.to_owned())
-                .parse()
-                .is_ok()
+            Rename::default().rule(from.to_owned(), to.to_owned()).parse().is_ok()
         };
         assert!(parsed("a-*", "b-*"));
         assert!(parsed("a", "b"));
@@ -728,9 +624,7 @@ mod tests {
         let unused = rules.unused(["sl-button", "sl-badge"].into_iter());
         assert_eq!(
             unused,
-            ["sl-button", "md-*"].map(|from| Diagnostic::UnusedRename {
-                from: from.to_owned()
-            })
+            ["sl-button", "md-*"].map(|from| Diagnostic::UnusedRename { from: from.to_owned() })
         );
     }
 }

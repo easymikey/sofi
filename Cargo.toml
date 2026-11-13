@@ -15,6 +15,7 @@ sofi-core = { path = "crates/sofi-core", version = "0.1.0" }
 sofi-maud = { path = "crates/sofi-maud", version = "0.1.0" }
 sofi-leptos = { path = "crates/sofi-leptos", version = "0.1.0" }
 sofi-dioxus = { path = "crates/sofi-dioxus", version = "0.1.0" }
+clacky = "0.2"
 clap = { version = "4", features = ["derive"] }
 deunicode = "1"
 heck = "0.5"
@@ -58,8 +59,13 @@ unstable_features = "deny"
 unused_lifetimes = "deny"
 unused_qualifications = "deny"
 unused_unsafe = "deny"
+unused = { level = "deny", priority = -1 }
+unused_must_use = "deny"
+unexpected_cfgs = "deny"
+future_incompatible = { level = "deny", priority = -1 }
+nonstandard_style = { level = "deny", priority = -1 }
 missing_debug_implementations = "deny"
-missing_docs = "warn"
+missing_docs = "deny"
 rust_2018_idioms = { level = "deny", priority = -1 }
 rust_2024_compatibility = { level = "deny", priority = -1 }
 
@@ -147,9 +153,36 @@ allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 multiple_crate_versions = "allow"
 
+iter_over_hash_type = "deny"
+useless_let_if_seq = "deny"
+try_err = "deny"
+needless_raw_strings = "deny"
+lossy_float_literal = "deny"
+string_add = "deny"
+assertions_on_result_states = "deny"
+if_then_some_else_none = "deny"
+format_push_string = "deny"
+infinite_loop = "deny"
+str_to_string = "deny"
+fn_params_excessive_bools = "deny"
+struct_excessive_bools = "deny"
+large_enum_variant = "deny"
+manual_let_else = "deny"
+must_use_candidate = "deny"
+needless_pass_by_value = "deny"
+redundant_closure_for_method_calls = "deny"
+semicolon_if_nothing_returned = "deny"
+single_match_else = "deny"
+too_many_lines = "deny"
+trivially_copy_pass_by_ref = "deny"
+unneeded_field_pattern = "deny"
+
 [workspace.metadata.bin]
-just = { version = "1.59.0", locked = true }
-cargo-nextest = { version = "0.9.150", locked = true }
+cargo-nextest = { version = "0.9.151", locked = true }
 cargo-deny = { version = "0.20.2", locked = true }
 typos-cli = { version = "1.52.0", locked = true, bins = ["typos"] }
+cargo-machete = { version = "0.9.2", locked = true }
+cargo-hack = { version = "0.6.46", locked = true }
+cargo-release = { version = "1.1.7", locked = true }
+committed = { version = "1.1.12", locked = true }
 cargo-public-api = { version = "0.52.0", locked = true }

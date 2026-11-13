@@ -1,9 +1,7 @@
-#![expect(
-    missing_docs,
-    reason = "the included generated module carries only upstream docs"
-)]
+#![expect(missing_docs, reason = "the included generated module carries only upstream docs")]
 //! Renamed tags: maud renders the new tag.
 
+#[rustfmt::skip]
 #[path = "generated/button_acme.rs"] pub mod button_acme;
 
 #[test]

@@ -15,8 +15,7 @@ use crate::npmrc::token_key;
 const MAX_PACKUMENT: u64 = 64 * 1024 * 1024;
 
 /// The abbreviated packument is enough, and far smaller; npm asks the same way.
-const ACCEPT: &str =
-    "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8";
+const ACCEPT: &str = "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8";
 
 /// A registry to ask for packuments.
 #[derive(Debug)]
@@ -29,19 +28,11 @@ pub(crate) struct Registry {
 pub(crate) enum Error {
     /// 401 or 403; `key` is the `//host/path/` an `.npmrc` token line names.
     #[error("{host} needs a token for {name}")]
-    Refused {
-        host: String,
-        name: String,
-        key: String,
-    },
+    Refused { host: String, name: String, key: String },
     /// `scope` is set when the package is scoped and no `.npmrc` line routes
     /// its scope, so a private registry may be the one to ask.
     #[error("package {name} was not found on {host}")]
-    NotFound {
-        host: String,
-        name: String,
-        scope: Option<String>,
-    },
+    NotFound { host: String, name: String, scope: Option<String> },
     #[error("{url}: {message}")]
     Request { url: String, message: String },
     #[error("{name}: the answer of the registry is not a packument: {message}")]
@@ -52,11 +43,7 @@ impl Error {
     /// The same error with the scope a private registry might serve.
     pub(crate) fn unrouted(self, scope: &str) -> Self {
         if let Self::NotFound { host, name, .. } = self {
-            Self::NotFound {
-                host,
-                name,
-                scope: Some(scope.to_owned()),
-            }
+            Self::NotFound { host, name, scope: Some(scope.to_owned()) }
         } else {
             self
         }
@@ -65,17 +52,15 @@ impl Error {
     /// The `.npmrc` line that would fix the error.
     pub(crate) fn help(&self) -> Option<String> {
         match self {
-            Self::Refused { key, .. } => Some(format!(
-                "add this line to .npmrc: {key}:_authToken=${{NPM_TOKEN}}"
-            )),
-            Self::NotFound {
-                scope: Some(scope), ..
-            } => Some(format!(
+            Self::Refused { key, .. } => {
+                Some(format!("add this line to .npmrc: {key}:_authToken=${{NPM_TOKEN}}"))
+            }
+            Self::NotFound { scope: Some(scope), .. } => Some(format!(
                 "if {scope} is a private scope, add this line to .npmrc: {scope}:registry=https://…"
             )),
-            Self::NotFound { scope: None, .. }
-            | Self::Request { .. }
-            | Self::Malformed { .. } => None,
+            Self::NotFound { scope: None, .. } | Self::Request { .. } | Self::Malformed { .. } => {
+                None
+            }
         }
     }
 }
@@ -187,10 +172,7 @@ impl Registry {
     /// A registry at `url` (`https://registry.npmjs.org`), asked with a bearer
     /// `token` when there is one.
     pub(crate) fn new(url: &str, token: Option<String>) -> Self {
-        Self {
-            url: url.trim_end_matches('/').to_owned(),
-            token,
-        }
+        Self { url: url.trim_end_matches('/').to_owned(), token }
     }
 
     /// The packument of `name`; a scoped name goes out as `@scope%2fname`.
@@ -200,10 +182,7 @@ impl Registry {
         let request = self.token.iter().fold(request, |request, token| {
             request.header("Authorization", format!("Bearer {token}"))
         });
-        let failed = |message: String| Error::Request {
-            url: url.clone(),
-            message,
-        };
+        let failed = |message: String| Error::Request { url: url.clone(), message };
         let response = request
             .config()
             .http_status_as_error(false)
@@ -220,12 +199,9 @@ impl Registry {
                     .limit(MAX_PACKUMENT)
                     .read_to_vec()
                     .map_err(|error| failed(error.to_string()))?;
-                serde_json::from_slice::<Raw>(&bytes)
-                    .map(Raw::into_packument)
-                    .map_err(|error| Error::Malformed {
-                        name: name.to_owned(),
-                        message: error.to_string(),
-                    })
+                serde_json::from_slice::<Raw>(&bytes).map(Raw::into_packument).map_err(|error| {
+                    Error::Malformed { name: name.to_owned(), message: error.to_string() }
+                })
             }
             401 | 403 => Err(Error::Refused {
                 host: host(&self.url).to_owned(),
@@ -250,8 +226,7 @@ mod tests {
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     #[test]
-    fn a_packument_keeps_runtime_and_peer_dependencies_but_not_optional_ones()
-    -> TestResult {
+    fn a_packument_keeps_runtime_and_peer_dependencies_but_not_optional_ones() -> TestResult {
         let raw: Raw = serde_json::from_str(
             r#"{"dist-tags": {"latest": "1.0.0"}, "versions": {
               "1.0.0": {
@@ -266,10 +241,8 @@ mod tests {
             }}"#,
         )?;
         let packument = raw.into_packument();
-        let release = packument
-            .releases
-            .get(&Version::parse("1.0.0")?)
-            .ok_or("1.0.0 is missing")?;
+        let release =
+            packument.releases.get(&Version::parse("1.0.0")?).ok_or("1.0.0 is missing")?;
         assert_eq!(release.dependencies.keys().collect::<Vec<_>>(), ["a", "b"]);
         assert_eq!(packument.releases.len(), 1);
         assert_eq!(packument.latest, Some(Version::parse("1.0.0")?));

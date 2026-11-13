@@ -29,8 +29,7 @@ pub(crate) fn specifiers(elements: &mut [Element], package_json: &Value) {
             continue;
         };
         let module = module.as_str().trim_start_matches("./");
-        let path =
-            dir.map_or_else(|| module.to_owned(), |dir| format!("{dir}/{module}"));
+        let path = dir.map_or_else(|| module.to_owned(), |dir| format!("{dir}/{module}"));
         let path = built(&path);
         let path = package_json
             .get("exports")
@@ -74,7 +73,6 @@ fn exported(exports: &Value, path: &str) -> Option<String> {
 /// per tag the file knows or depends on, and the `module_imports` and
 /// `script_tags` functions over it; nothing for the client backends (`tag`
 /// is `None`).
-#[expect(clippy::too_many_lines, reason = "one quote! of the generated items")]
 pub(crate) fn items(
     elements: &[Element],
     structs: &[Ident],
@@ -84,7 +82,7 @@ pub(crate) fn items(
 ) -> TokenStream {
     let map = quote! {
         /// The import map that loads the library's modules and the packages
-        /// they import, as JSON; `sofi assets` vendors the files it names.
+        /// they import, as JSON; `sofi vendor` vendors the files it names.
         pub const IMPORT_MAP: &str = #imports;
     };
     let Some(tag) = tag else {
@@ -109,10 +107,8 @@ pub(crate) fn items(
     let variants = variants(&rows);
     let names: Vec<&TagName> = rows.iter().map(|row| &row.tag).collect();
     let modules: Vec<&str> = rows.iter().map(|row| row.module.as_str()).collect();
-    let dependencies: Vec<TokenStream> = rows
-        .iter()
-        .map(|row| dependencies(row, &rows, &variants))
-        .collect();
+    let dependencies: Vec<TokenStream> =
+        rows.iter().map(|row| dependencies(row, &rows, &variants)).collect();
     quote! {
         #map
 
@@ -226,11 +222,7 @@ fn variants(rows: &[&Element]) -> Vec<Ident> {
 
 /// The variants of the rows `element` depends on, as a slice expression;
 /// a dependency that is no row (undeclared in the manifest) is left out.
-fn dependencies(
-    element: &Element,
-    rows: &[&Element],
-    variants: &[Ident],
-) -> TokenStream {
+fn dependencies(element: &Element, rows: &[&Element], variants: &[Ident]) -> TokenStream {
     let found = element
         .dependencies
         .iter()

@@ -1,29 +1,18 @@
-#![expect(
-    missing_docs,
-    reason = "the included generated modules carry only upstream docs"
-)]
+#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! Generated source for the button fixture: snapshot, freshness and rendering.
 
+#[rustfmt::skip]
 #[path = "generated/button.rs"] pub mod button;
 
 use button::{
-    Html,
-    SlButton,
-    SlButtonSize,
-    SlButtonStep,
-    SlButtonTarget,
-    SlButtonType,
-    SlButtonVariant,
+    Html, SlButton, SlButtonSize, SlButtonStep, SlButtonTarget, SlButtonType, SlButtonVariant,
 };
 
 /// The generated source, or the error text so a failure shows in the diff.
 fn generated() -> String {
     sofi_core::html::Elements::new("tests/fixtures/button.json")
         .generate()
-        .map_or_else(
-            |errors| errors.to_string(),
-            |generated| generated.to_string(),
-        )
+        .map_or_else(|errors| errors.to_string(), |generated| generated.to_string())
 }
 
 #[test]
@@ -71,10 +60,7 @@ fn renders_html() {
     assert_eq!(SlButtonStep::Number(0.1).to_string(), "0.1");
     assert_eq!(SlButtonStep::Number(f64::NAN).to_string(), "NaN");
     assert_eq!(SlButtonStep::Number(f64::INFINITY).to_string(), "Infinity");
-    assert_eq!(
-        SlButtonStep::Number(f64::NEG_INFINITY).to_string(),
-        "-Infinity"
-    );
+    assert_eq!(SlButtonStep::Number(f64::NEG_INFINITY).to_string(), "-Infinity");
 }
 
 #[test]
@@ -88,10 +74,7 @@ fn escapes_children_unless_raw() {
         text.to_string(),
         r#"<sl-button>&lt;script&gt;<span slot="prefix" style="display:contents">&#39;&amp;&#39;</span></sl-button>"#
     );
-    let raw = SlButton {
-        children: Html::Raw("<b>Go</b>".to_owned()),
-        ..Default::default()
-    };
+    let raw = SlButton { children: Html::Raw("<b>Go</b>".to_owned()), ..Default::default() };
     assert_eq!(raw.to_string(), "<sl-button><b>Go</b></sl-button>");
 }
 

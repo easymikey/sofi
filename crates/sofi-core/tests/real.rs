@@ -1,7 +1,4 @@
-#![expect(
-    missing_docs,
-    reason = "the included generated modules carry only upstream docs"
-)]
+#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! Real component library manifests: generation, compilation and unresolved
 //! types.
 
@@ -18,18 +15,21 @@ use sofi_core::{Diagnostic, html::Elements};
     reason = "docs come from upstream manifests; element shapes come from upstream APIs"
 )]
 pub mod generated {
+    #[rustfmt::skip]
     #[path = "../generated/lion.rs"] pub mod lion;
+    #[rustfmt::skip]
     #[path = "../generated/material_web.rs"] pub mod material_web;
+    #[rustfmt::skip]
     #[path = "../generated/shoelace.rs"] pub mod shoelace;
+    #[rustfmt::skip]
     #[path = "../generated/webawesome.rs"] pub mod webawesome;
 }
 
 /// The checked-in file for a fixture equals a fresh generation.
 fn assert_current(name: &str, source: &str, checked_in: &str, package: Option<&str>) {
-    let elements = package.into_iter().fold(
-        Elements::new(source).cache("tests/fixtures/cache"),
-        Elements::types,
-    );
+    let elements = package
+        .into_iter()
+        .fold(Elements::new(source).cache("tests/fixtures/cache"), Elements::types);
     let fresh = elements
         .generate()
         .map_or_else(|error| error.to_string(), |generated| generated.to_string());
@@ -45,10 +45,7 @@ fn assert_unresolved(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let generated = package
         .into_iter()
-        .fold(
-            Elements::new(source).cache("tests/fixtures/cache"),
-            Elements::types,
-        )
+        .fold(Elements::new(source).cache("tests/fixtures/cache"), Elements::types)
         .generate()?;
     let report = generated
         .diagnostics()
@@ -67,12 +64,7 @@ const WEBAWESOME_PACKAGE: Option<&str> = Some("tests/fixtures/webawesome");
 
 #[test]
 fn checked_in_lion_is_current() {
-    assert_current(
-        "lion",
-        LION,
-        include_str!("generated/lion.rs"),
-        LION_PACKAGE,
-    );
+    assert_current("lion", LION, include_str!("generated/lion.rs"), LION_PACKAGE);
 }
 
 #[test]
@@ -112,11 +104,7 @@ fn unresolved_lion() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn unresolved_material_web() -> Result<(), Box<dyn std::error::Error>> {
-    assert_unresolved(
-        "material_web",
-        "tests/fixtures/material-web-2.5.0.json",
-        None,
-    )
+    assert_unresolved("material_web", "tests/fixtures/material-web-2.5.0.json", None)
 }
 
 #[test]
@@ -137,10 +125,8 @@ fn default_button_writes_no_attributes() {
 
 #[test]
 fn href_leaves_rel_to_the_element() {
-    let button = generated::shoelace::SlButton {
-        href: Some("/a".to_owned()),
-        ..Default::default()
-    };
+    let button =
+        generated::shoelace::SlButton { href: Some("/a".to_owned()), ..Default::default() };
     assert_eq!(button.to_string(), r#"<sl-button href="/a"></sl-button>"#);
 }
 
@@ -184,10 +170,7 @@ fn style_builder_sets_custom_properties_in_call_order() {
     use generated::shoelace::{SlProgressBar, SlProgressBarStyle};
     let style = SlProgressBarStyle::new().track_color("red").height("8px");
     assert_eq!(style.to_string(), "--track-color: red; --height: 8px;");
-    let bar = SlProgressBar {
-        style: style.into(),
-        ..Default::default()
-    };
+    let bar = SlProgressBar { style: style.into(), ..Default::default() };
     assert_eq!(
         bar.to_string(),
         r#"<sl-progress-bar style="--track-color: red; --height: 8px;"></sl-progress-bar>"#
@@ -197,21 +180,13 @@ fn style_builder_sets_custom_properties_in_call_order() {
 #[test]
 fn part_selector() {
     use generated::shoelace::SlButtonPart;
-    assert_eq!(
-        SlButtonPart::Base.selector("sl-button"),
-        "sl-button::part(base)"
-    );
+    assert_eq!(SlButtonPart::Base.selector("sl-button"), "sl-button::part(base)");
 }
 
 #[test]
 fn style_builder_drops_values_that_would_break_out_of_the_declaration() {
     use generated::shoelace::SlProgressBarStyle;
-    let dropped = |bad: &str| {
-        SlProgressBarStyle::new()
-            .track_color(bad)
-            .height("8px")
-            .to_string()
-    };
+    let dropped = |bad: &str| SlProgressBarStyle::new().track_color(bad).height("8px").to_string();
     assert_eq!(dropped("red; background: url(x)"), "--height: 8px;");
     assert_eq!(dropped("red}"), "--height: 8px;");
     assert_eq!(dropped("{red"), "--height: 8px;");

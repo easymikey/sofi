@@ -34,10 +34,7 @@ impl Bodies {
         Self(
             self.0
                 .into_iter()
-                .chain(std::iter::once((
-                    Self::placeholder(name, role).to_string(),
-                    body,
-                )))
+                .chain(std::iter::once((Self::placeholder(name, role).to_string(), body)))
                 .collect(),
         )
     }
@@ -74,9 +71,7 @@ impl Bodies {
     /// `{ placeholder }` replaced by its body, indented one level deeper than
     /// the placeholder's line. A placeholder `code` lacks is skipped.
     pub(super) fn apply(&self, code: String) -> String {
-        self.0.iter().fold(code, |code, (placeholder, body)| {
-            splice_one(code, placeholder, body)
-        })
+        self.0.iter().fold(code, |code, (placeholder, body)| splice_one(code, placeholder, body))
     }
 
     /// The tokens of the body behind `placeholder`; none for any other name,
@@ -90,27 +85,13 @@ impl Bodies {
     }
 
     fn check(&self, scan: &Scan) -> Result<(), Error> {
-        let placeholders: BTreeSet<&str> = self
-            .0
-            .iter()
-            .map(|(placeholder, _)| placeholder.as_str())
-            .collect();
-        let count = |placeholder: &str| {
-            scan.idents
-                .iter()
-                .filter(|ident| *ident == placeholder)
-                .count()
-        };
-        let texts = || {
-            scan.literals
-                .iter()
-                .chain(self.0.iter().map(|(_, body)| body))
-        };
+        let placeholders: BTreeSet<&str> =
+            self.0.iter().map(|(placeholder, _)| placeholder.as_str()).collect();
+        let count =
+            |placeholder: &str| scan.idents.iter().filter(|ident| *ident == placeholder).count();
+        let texts = || scan.literals.iter().chain(self.0.iter().map(|(_, body)| body));
         let duplicate = self.0.iter().enumerate().find(|(at, (placeholder, _))| {
-            self.0
-                .iter()
-                .skip(at + 1)
-                .any(|(other, _)| other == placeholder)
+            self.0.iter().skip(at + 1).any(|(other, _)| other == placeholder)
         });
         let in_text = placeholders
             .iter()
@@ -120,15 +101,10 @@ impl Bodies {
             .copied()
             .find(|placeholder| count(placeholder) != 1)
             .or_else(|| {
-                scan.idents
-                    .iter()
-                    .map(String::as_str)
-                    .find(|ident| !placeholders.contains(ident))
+                scan.idents.iter().map(String::as_str).find(|ident| !placeholders.contains(ident))
             });
         match (duplicate, in_text, unmatched) {
-            (Some((_, (placeholder, _))), _, _) => {
-                Err(Error::DuplicateBody(placeholder.clone()))
-            }
+            (Some((_, (placeholder, _))), _, _) => Err(Error::DuplicateBody(placeholder.clone())),
             (None, Some(placeholder), _) => {
                 Err(Error::PlaceholderInText((*placeholder).to_owned()))
             }
@@ -151,42 +127,28 @@ struct Scan {
 
 impl Scan {
     fn of(tokens: &TokenStream) -> Self {
-        tokens
-            .clone()
-            .into_iter()
-            .fold(Self::default(), |scan, tree| match tree {
-                TokenTree::Literal(literal) => Self {
-                    literals: scan
-                        .literals
-                        .into_iter()
-                        .chain([literal.to_string()])
-                        .collect(),
-                    ..scan
-                },
-                TokenTree::Ident(ident) => {
-                    let text = ident.unraw().to_string();
-                    if text.starts_with(PREFIX) {
-                        Self {
-                            idents: scan.idents.into_iter().chain([text]).collect(),
-                            ..scan
-                        }
-                    } else {
-                        scan
-                    }
+        tokens.clone().into_iter().fold(Self::default(), |scan, tree| match tree {
+            TokenTree::Literal(literal) => Self {
+                literals: scan.literals.into_iter().chain([literal.to_string()]).collect(),
+                ..scan
+            },
+            TokenTree::Ident(ident) => {
+                let text = ident.unraw().to_string();
+                if text.starts_with(PREFIX) {
+                    Self { idents: scan.idents.into_iter().chain([text]).collect(), ..scan }
+                } else {
+                    scan
                 }
-                TokenTree::Group(group) => {
-                    let inner = Self::of(&group.stream());
-                    Self {
-                        literals: scan
-                            .literals
-                            .into_iter()
-                            .chain(inner.literals)
-                            .collect(),
-                        idents: scan.idents.into_iter().chain(inner.idents).collect(),
-                    }
+            }
+            TokenTree::Group(group) => {
+                let inner = Self::of(&group.stream());
+                Self {
+                    literals: scan.literals.into_iter().chain(inner.literals).collect(),
+                    idents: scan.idents.into_iter().chain(inner.idents).collect(),
                 }
-                TokenTree::Punct(_) => scan,
-            })
+            }
+            TokenTree::Punct(_) => scan,
+        })
     }
 }
 
@@ -200,23 +162,13 @@ fn splice_one(code: String, placeholder: &str, body: &str) -> String {
         return code;
     };
     let open = code.get(..at).and_then(|before| before.rfind('{'));
-    let close = code
-        .get(at..)
-        .and_then(|after| after.find('}'))
-        .map(|end| at + end);
+    let close = code.get(at..).and_then(|after| after.find('}')).map(|end| at + end);
     let (Some(open), Some(close)) = (open, close) else {
         return code;
     };
-    let line = code
-        .get(..open)
-        .and_then(|before| before.rfind('\n'))
-        .map_or(0, |start| start + 1);
-    let indent: String = code
-        .get(line..)
-        .unwrap_or_default()
-        .chars()
-        .take_while(|c| *c == ' ')
-        .collect();
+    let line = code.get(..open).and_then(|before| before.rfind('\n')).map_or(0, |start| start + 1);
+    let indent: String =
+        code.get(line..).unwrap_or_default().chars().take_while(|c| *c == ' ').collect();
     let lines: String = body
         .lines()
         .map(|body_line| {
@@ -241,9 +193,7 @@ fn whole_word(code: &str, word: &str) -> Option<usize> {
     let ident_char = |c: char| c.is_alphanumeric() || c == '_';
     code.match_indices(word).map(|(at, _)| at).find(|at| {
         let before = code.get(..*at).and_then(|text| text.chars().next_back());
-        let after = code
-            .get(at + word.len()..)
-            .and_then(|rest| rest.chars().next());
+        let after = code.get(at + word.len()..).and_then(|rest| rest.chars().next());
         !before.is_some_and(ident_char) && !after.is_some_and(ident_char)
     })
 }
@@ -251,11 +201,7 @@ fn whole_word(code: &str, word: &str) -> Option<usize> {
 /// `<tag` with one `key=value` per line, `>`, the children, `</tag>`: a
 /// `view!` body.
 #[must_use]
-pub fn leptos(
-    tag: &str,
-    attributes: &[(String, TokenStream)],
-    children: &[String],
-) -> String {
+pub fn leptos(tag: &str, attributes: &[(String, TokenStream)], children: &[String]) -> String {
     let mut text = format!("<{tag}");
     for (key, value) in attributes {
         text.push_str("\n    ");
@@ -277,11 +223,7 @@ pub fn leptos(
 /// `tag {` with one `key: value,` per line, the children, `}`: an `rsx!`
 /// body.
 #[must_use]
-pub fn dioxus(
-    tag: &str,
-    attributes: &[(String, TokenStream)],
-    children: &[String],
-) -> String {
+pub fn dioxus(tag: &str, attributes: &[(String, TokenStream)], children: &[String]) -> String {
     let mut text = format!("{tag} {{");
     for (key, value) in attributes {
         text.push_str("\n    ");
@@ -311,13 +253,8 @@ fn expr(tokens: &TokenStream) -> String {
     };
     let text = prettyplease::unparse(&file);
     let lines: Vec<&str> = text.lines().collect();
-    let body = lines
-        .get(1..lines.len().saturating_sub(1))
-        .unwrap_or_default();
-    body.iter()
-        .map(|line| line.strip_prefix("    ").unwrap_or(line))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let body = lines.get(1..lines.len().saturating_sub(1)).unwrap_or_default();
+    body.iter().map(|line| line.strip_prefix("    ").unwrap_or(line)).collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]
@@ -337,18 +274,19 @@ mod tests {
     /// `code` spliced, its tokens and `extra` the tokens checked.
     fn spliced(bodies: &Bodies, extra: &TokenStream, code: &str) -> String {
         let tokens: TokenStream = code.parse().unwrap_or_default();
-        bodies.verify(&quote! { #extra #tokens }).map_or_else(
-            |error| error.to_string(),
-            |()| bodies.apply(code.to_owned()),
-        )
+        bodies
+            .verify(&quote! { #extra #tokens })
+            .map_or_else(|error| error.to_string(), |()| bodies.apply(code.to_owned()))
     }
 
     #[test]
     fn a_name_that_prefixes_another_never_takes_its_body() {
         let (short, long) = (name("Sl"), name("SlButton"));
-        let bodies = Bodies::default()
-            .with(&short, "view", "short".to_owned())
-            .with(&long, "view", "long".to_owned());
+        let bodies = Bodies::default().with(&short, "view", "short".to_owned()).with(
+            &long,
+            "view",
+            "long".to_owned(),
+        );
         let code = format!("{}\n{}\n", view(&long), view(&short));
         assert_eq!(
             spliced(&bodies, &quote! {}, &code),
@@ -387,29 +325,20 @@ mod tests {
     fn a_raw_identifier_finds_its_body() {
         let raw = Ident::new_raw("type", Span::call_site());
         let bodies = Bodies::default().with(&raw, "view", "<x-type>".to_owned());
-        assert_eq!(
-            spliced(&bodies, &quote! {}, &view(&raw)),
-            "view! {\n    <x-type>\n}"
-        );
+        assert_eq!(spliced(&bodies, &quote! {}, &view(&raw)), "view! {\n    <x-type>\n}");
     }
 
     #[test]
     fn two_bodies_under_one_key_are_an_error_but_roles_are_separate() {
         let one = name("One");
-        let twice = Bodies::default().with(&one, "view", "a".to_owned()).with(
-            &one,
-            "view",
-            "b".to_owned(),
-        );
+        let twice =
+            Bodies::default().with(&one, "view", "a".to_owned()).with(&one, "view", "b".to_owned());
         assert_eq!(
             spliced(&twice, &quote! {}, &view(&one)),
             "two markup bodies for __sofi_body_One_view"
         );
-        let roles = Bodies::default().with(&one, "view", "a".to_owned()).with(
-            &one,
-            "rsx",
-            "b".to_owned(),
-        );
+        let roles =
+            Bodies::default().with(&one, "view", "a".to_owned()).with(&one, "rsx", "b".to_owned());
         let rsx = format!("rsx! {{ {} }}", Bodies::placeholder(&one, "rsx"));
         assert_eq!(
             spliced(&roles, &quote! {}, &format!("{}\n{rsx}", view(&one))),
@@ -424,15 +353,11 @@ mod tests {
         let text = Bodies::placeholder(&one, "view").to_string();
         let doc = quote! { #[doc = #text] struct One; };
         let nested = quote! { fn f() { let _ = (#text); } };
-        let expected =
-            format!("a doc, a string or a body contains the markup placeholder {text}");
+        let expected = format!("a doc, a string or a body contains the markup placeholder {text}");
         assert_eq!(spliced(&bodies, &doc, &view(&one)), expected);
         assert_eq!(spliced(&bodies, &nested, &view(&one)), expected);
-        let other = Bodies::default().with(&one, "view", "a".to_owned()).with(
-            &name("Two"),
-            "view",
-            text,
-        );
+        let other =
+            Bodies::default().with(&one, "view", "a".to_owned()).with(&name("Two"), "view", text);
         assert_eq!(spliced(&other, &quote! {}, &view(&one)), expected);
     }
 
@@ -441,9 +366,6 @@ mod tests {
         let one = name("One");
         let bodies = Bodies::default().with(&one, "view", String::new());
         let code = format!("fn f() {{\n    {}\n}}\n", view(&one));
-        assert_eq!(
-            spliced(&bodies, &quote! {}, &code),
-            "fn f() {\n    view! {\n    }\n}\n"
-        );
+        assert_eq!(spliced(&bodies, &quote! {}, &code), "fn f() {\n    view! {\n    }\n}\n");
     }
 }

@@ -5,31 +5,11 @@
 use swc_ecma_ast::{TsEntityName, TsType};
 
 use super::{
-    Access,
-    Attribute,
-    AttributeKind,
-    AttributeType,
-    CssProperty,
-    Detail,
-    Element,
-    Event,
-    JsonShape,
-    Module,
-    ModulePath,
-    Named,
-    Presence,
-    Property,
-    Slot,
-    Style,
+    Access, Attribute, AttributeKind, AttributeType, CssProperty, Detail, Element, Event,
+    JsonShape, Module, ModulePath, Named, Presence, Property, Slot, Style,
     attr_type::split_host,
     type_text::{
-        TypeLookup,
-        parse_in,
-        parse_typed,
-        text_of,
-        type_arguments,
-        union_members,
-        unparen,
+        TypeLookup, parse_in, parse_typed, text_of, type_arguments, union_members, unparen,
         with_type,
     },
 };
@@ -96,8 +76,8 @@ pub(crate) fn elements(
     diagnostics: &mut Vec<crate::Diagnostic>,
 ) -> Vec<Element> {
     let index = Index::new(manifest, package);
-    let mut tags = std::collections::HashSet::<TagName>::new();
-    let definitions: std::collections::HashMap<&str, &str> = manifest
+    let mut tags = std::collections::BTreeSet::<TagName>::new();
+    let definitions: std::collections::BTreeMap<&str, &str> = manifest
         .modules
         .iter()
         .flat_map(|module| {
@@ -111,12 +91,7 @@ pub(crate) fn elements(
     manifest
         .modules
         .iter()
-        .flat_map(|module| {
-            module
-                .declarations
-                .iter()
-                .map(move |d| (module.path.as_str(), d))
-        })
+        .flat_map(|module| module.declarations.iter().map(move |d| (module.path.as_str(), d)))
         .filter(|(_, declaration)| declaration.custom_element)
         .filter_map(|(path, declaration)| {
             let text = declaration.tag_name.as_deref()?;
@@ -128,19 +103,11 @@ pub(crate) fn elements(
                 return None;
             };
             if !tags.insert(tag.clone()) {
-                diagnostics.push(crate::Diagnostic::DuplicateTag {
-                    tag,
-                    module: path.to_owned(),
-                });
+                diagnostics.push(crate::Diagnostic::DuplicateTag { tag, module: path.to_owned() });
                 return None;
             }
             let mut members = Members::default();
-            index.collect(
-                path,
-                declaration,
-                &mut std::collections::HashSet::new(),
-                &mut members,
-            );
+            index.collect(path, declaration, &mut std::collections::BTreeSet::new(), &mut members);
             let attributes = members
                 .attributes
                 .into_iter()
@@ -160,11 +127,7 @@ pub(crate) fn elements(
                 // No declared slots: the default one, so `children` exists.
                 slots,
                 module: Module::Path(ModulePath(
-                    definitions
-                        .get(tag.as_str())
-                        .copied()
-                        .unwrap_or(path)
-                        .to_owned(),
+                    definitions.get(tag.as_str()).copied().unwrap_or(path).to_owned(),
                 )),
                 dependencies,
                 name: tag.to_string(),
@@ -179,9 +142,7 @@ pub(crate) fn elements(
 /// `is_name` applies the same rule to the names of `data`/`aria`/`extra` pairs.
 pub(crate) fn is_markup_name(name: &str) -> bool {
     !name.is_empty()
-        && !name
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c))
+        && !name.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c))
 }
 
 /// Whether `name` is a markup name; if not, pushes the diagnostic.
@@ -192,10 +153,8 @@ pub(super) fn reported_name(
 ) -> bool {
     let valid = is_markup_name(name);
     if !valid {
-        diagnostics.push(crate::Diagnostic::InvalidName {
-            tag: tag.clone(),
-            name: name.to_owned(),
-        });
+        diagnostics
+            .push(crate::Diagnostic::InvalidName { tag: tag.clone(), name: name.to_owned() });
     }
     valid
 }
@@ -204,50 +163,38 @@ pub(super) fn reported_name(
 /// of each name wins.
 #[derive(Default)]
 pub(super) struct Members<'m> {
-    attribute_names: std::collections::HashSet<&'m str>,
+    attribute_names: std::collections::BTreeSet<&'m str>,
     attributes: Vec<Attribute>,
     /// Names of all public fields seen, with or without an attribute.
-    field_names: std::collections::HashSet<&'m str>,
+    field_names: std::collections::BTreeSet<&'m str>,
     properties: Vec<Property>,
-    event_names: std::collections::HashSet<&'m str>,
+    event_names: std::collections::BTreeSet<&'m str>,
     events: Vec<Event>,
-    method_names: std::collections::HashSet<&'m str>,
+    method_names: std::collections::BTreeSet<&'m str>,
     methods: Vec<Named>,
-    style_names: [std::collections::HashSet<&'m str>; 4],
+    style_names: [std::collections::BTreeSet<&'m str>; 4],
     style: Style,
 }
 
 /// Declarations by `(module path, name)` and by name alone.
 pub(super) struct Index<'m> {
-    by_path: std::collections::HashMap<
-        (&'m str, &'m str),
-        (&'m str, &'m manifest::Declaration),
-    >,
-    by_name: std::collections::HashMap<&'m str, (&'m str, &'m manifest::Declaration)>,
+    by_path: std::collections::BTreeMap<(&'m str, &'m str), (&'m str, &'m manifest::Declaration)>,
+    by_name: std::collections::BTreeMap<&'m str, (&'m str, &'m manifest::Declaration)>,
     package: Option<&'m declarations::Declarations>,
 }
 
 impl<'m> Index<'m> {
-    fn new(
-        manifest: &'m Manifest,
-        package: Option<&'m declarations::Declarations>,
-    ) -> Self {
-        let mut by_path = std::collections::HashMap::new();
-        let mut by_name = std::collections::HashMap::new();
+    fn new(manifest: &'m Manifest, package: Option<&'m declarations::Declarations>) -> Self {
+        let mut by_path = std::collections::BTreeMap::new();
+        let mut by_name = std::collections::BTreeMap::new();
         for module in &manifest.modules {
             for declaration in &module.declarations {
                 let entry = (module.path.as_str(), declaration);
-                by_path
-                    .entry((module.path.as_str(), declaration.name.as_str()))
-                    .or_insert(entry);
+                by_path.entry((module.path.as_str(), declaration.name.as_str())).or_insert(entry);
                 by_name.entry(declaration.name.as_str()).or_insert(entry);
             }
         }
-        Self {
-            by_path,
-            by_name,
-            package,
-        }
+        Self { by_path, by_name, package }
     }
 
     fn resolve(
@@ -259,10 +206,7 @@ impl<'m> Index<'m> {
             .as_ref()
             .map_or_else(
                 || self.by_name.get(reference.name.as_str()),
-                |module| {
-                    self.by_path
-                        .get(&(module.as_str(), reference.name.as_str()))
-                },
+                |module| self.by_path.get(&(module.as_str(), reference.name.as_str())),
             )
             .copied()
     }
@@ -273,7 +217,7 @@ impl<'m> Index<'m> {
         &self,
         path: &'m str,
         declaration: &'m manifest::Declaration,
-        visited: &mut std::collections::HashSet<(&'m str, &'m str)>,
+        visited: &mut std::collections::BTreeSet<(&'m str, &'m str)>,
         out: &mut Members<'m>,
     ) {
         let mut stack = vec![(path, declaration)];
@@ -354,7 +298,7 @@ impl<'m> Index<'m> {
             }
         }
         let [slots, parts, properties, states] = &mut out.style_names;
-        let named = |seen: &mut std::collections::HashSet<&'m str>,
+        let named = |seen: &mut std::collections::BTreeSet<&'m str>,
                      list: &'m [manifest::Slot],
                      into: &mut Vec<Named>| {
             for item in list {
@@ -390,8 +334,8 @@ impl<'m> Index<'m> {
             // Shoelace and Web Awesome write the detail type alone.
             Some(ty) => custom_event_detail(text)
                 .or_else(|| {
-                    let dom = text.ends_with("Event")
-                        && text.chars().all(|c| c.is_ascii_alphanumeric());
+                    let dom =
+                        text.ends_with("Event") && text.chars().all(|c| c.is_ascii_alphanumeric());
                     (!dom).then(|| text.to_owned())
                 })
                 .and_then(|inner| {
@@ -407,15 +351,11 @@ impl<'m> Index<'m> {
                         AttributeKind::String => Some(JsonShape::String),
                         AttributeKind::Number => Some(JsonShape::Number),
                         AttributeKind::Boolean => Some(JsonShape::Boolean),
-                        AttributeKind::Union(members) => Some(JsonShape::Union {
-                            name: None,
-                            members,
-                        }),
+                        AttributeKind::Union(members) => {
+                            Some(JsonShape::Union { name: None, members })
+                        }
                         AttributeKind::Alias { name, members } => {
-                            Some(JsonShape::Union {
-                                name: Some(name),
-                                members,
-                            })
+                            Some(JsonShape::Union { name: Some(name), members })
                         }
                         AttributeKind::Json(shape) => Some(shape),
                         AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => None,
@@ -457,11 +397,7 @@ impl<'m> Index<'m> {
             name: member.name.clone(),
             text: text.trim().to_owned(),
             kind,
-            access: if member.readonly {
-                Access::ReadOnly
-            } else {
-                Access::ReadWrite
-            },
+            access: if member.readonly { Access::ReadOnly } else { Access::ReadWrite },
         }
     }
 
@@ -484,21 +420,14 @@ impl<'m> Index<'m> {
             return Attribute {
                 name: name.to_owned(),
                 description: description.cloned(),
-                ty: AttributeType {
-                    kind: AttributeKind::String,
-                    presence: Presence::Required,
-                },
+                ty: AttributeType { kind: AttributeKind::String, presence: Presence::Required },
                 dropped: None,
                 default,
                 deprecated: deprecated.cloned(),
             };
         };
         let scope = self.package.map(|package| {
-            TypeLookup::new(
-                package,
-                &declarations::entry(&package.root, path),
-                &ty.references,
-            )
+            TypeLookup::new(package, &declarations::entry(&package.root, path), &ty.references)
         });
         let mut parsed = parse_typed(ty, scope.as_ref());
         let mut dropped = None;
@@ -526,10 +455,7 @@ impl<'m> Index<'m> {
     }
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "any other type is not a `CustomEvent`"
-)]
+#[expect(clippy::wildcard_enum_match_arm, reason = "any other type is not a `CustomEvent`")]
 /// The detail type text of `CustomEvent<A>`, or `A | B` of
 /// `CustomEvent<A> | CustomEvent<B>`; `None` for anything else.
 pub(super) fn custom_event_detail(text: &str) -> Option<String> {
@@ -539,9 +465,7 @@ pub(super) fn custom_event_detail(text: &str) -> Option<String> {
             .map(|member| match unparen(member) {
                 TsType::TsTypeRef(reference) => {
                     match (&reference.type_name, type_arguments(reference).as_slice()) {
-                        (TsEntityName::Ident(name), [detail])
-                            if name.sym == "CustomEvent" =>
-                        {
+                        (TsEntityName::Ident(name), [detail]) if name.sym == "CustomEvent" => {
                             Some(text_of(*detail, source))
                         }
                         _ => None,
@@ -556,11 +480,7 @@ pub(super) fn custom_event_detail(text: &str) -> Option<String> {
 }
 
 pub(super) fn first_line(description: Option<&str>) -> String {
-    description
-        .and_then(|text| text.split(['\r', '\n']).next())
-        .unwrap_or("")
-        .trim()
-        .to_owned()
+    description.and_then(|text| text.split(['\r', '\n']).next()).unwrap_or("").trim().to_owned()
 }
 
 pub(super) fn slot(slot: &manifest::Slot) -> Slot {
@@ -638,9 +558,6 @@ mod tests {
         let first = element.and_then(|attributes| attributes.first());
         assert_eq!(first.map(|a| &a.ty.kind), Some(&AttributeKind::Boolean));
         let second = element.and_then(|attributes| attributes.get(1));
-        assert_eq!(
-            second.and_then(|a| a.description.as_deref()),
-            Some("Label.")
-        );
+        assert_eq!(second.and_then(|a| a.description.as_deref()), Some("Label."));
     }
 }

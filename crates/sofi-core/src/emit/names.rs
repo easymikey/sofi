@@ -1,34 +1,23 @@
 // style: legacy
 //! Name allocation and Rust identifier helpers.
 
-use super::{
-    Ident,
-    Span,
-    ToSnakeCase,
-    ToUpperCamelCase,
-    deunicode_with_tofu,
-    format_ident,
-};
+use super::{Ident, Span, ToSnakeCase, ToUpperCamelCase, deunicode_with_tofu, format_ident};
 
 /// The field name base for a slot: `<name>_slot` when an attribute or
 /// `children` already took `<name>`.
 #[must_use]
 pub fn slot_base(taken: &Names, slot: &str) -> String {
     let base = field_base(slot);
-    if taken.taken.contains(&base) {
-        format!("{base}_slot")
-    } else {
-        base
-    }
+    if taken.taken.contains(&base) { format!("{base}_slot") } else { base }
 }
 
 /// Names taken in one scope; repeats get `2`, `3` (`_2` after a digit or in
 /// `snake_case`).
 #[derive(Debug, Default, Clone)]
 pub struct Names {
-    pub(super) taken: std::collections::HashSet<String>,
+    pub(super) taken: std::collections::BTreeSet<String>,
     /// The last count handed out per base, so repeats do not recount.
-    pub(super) counts: std::collections::HashMap<String, usize>,
+    pub(super) counts: std::collections::BTreeMap<String, usize>,
 }
 
 impl Names {
@@ -48,17 +37,13 @@ impl Names {
         // name, which `non_camel_case_types` rejects.
         let camel = base.starts_with(|c: char| c.is_ascii_uppercase())
             && base.ends_with(|c: char| c.is_ascii_alphabetic());
-        let separator = if camel || base.ends_with('_') {
-            ""
-        } else {
-            "_"
-        };
+        let separator = if camel || base.ends_with('_') { "" } else { "_" };
         let mut count = self.counts.get(base).copied().unwrap_or(1);
         while !self.taken.insert(name.clone()) {
             count += 1;
             name = format!("{base}{separator}{count}");
         }
-        self.counts.insert(base.to_owned(), count);
+        *self.counts.entry(base.to_owned()).or_insert(count) = count;
         name
     }
 }
@@ -74,11 +59,11 @@ impl TypeNames {
 
 /// Words `r#` makes usable as field names.
 pub(super) const KEYWORDS: [&str; 48] = [
-    "abstract", "as", "async", "await", "become", "box", "break", "const", "continue",
-    "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if",
-    "impl", "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override",
-    "priv", "pub", "ref", "return", "static", "struct", "trait", "true", "try", "type",
-    "typeof", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
+    "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "do", "dyn",
+    "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in", "let",
+    "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref", "return",
+    "static", "struct", "trait", "true", "try", "type", "typeof", "unsafe", "unsized", "use",
+    "virtual", "where", "while", "yield",
 ];
 
 /// `raw` as a `snake_case` field name of ASCII letters, digits and `_`:
@@ -87,11 +72,8 @@ pub(super) const KEYWORDS: [&str; 48] = [
 #[must_use]
 pub fn field_base(raw: &str) -> String {
     let ascii = deunicode_with_tofu(raw, " ");
-    let snake: String = ascii
-        .to_snake_case()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
-        .collect();
+    let snake: String =
+        ascii.to_snake_case().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
     let snake = snake.trim_start_matches('_');
     match snake {
         "" => "empty".to_owned(),
@@ -115,11 +97,8 @@ pub fn field_ident(name: &str) -> Ident {
 /// leading digit, `Empty` for nothing, `SelfValue` for `Self`.
 pub(super) fn pascal(raw: &str) -> String {
     let ascii = deunicode_with_tofu(raw, " ");
-    let camel: String = ascii
-        .to_upper_camel_case()
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect();
+    let camel: String =
+        ascii.to_upper_camel_case().chars().filter(char::is_ascii_alphanumeric).collect();
     match camel.chars().next() {
         None => "Empty".to_owned(),
         Some(c) if c.is_ascii_digit() => format!("V{camel}"),

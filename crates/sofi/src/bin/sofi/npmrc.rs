@@ -40,10 +40,8 @@ pub(crate) fn token_key(url: &str) -> String {
 }
 
 /// The scope (`@acme`) of a package name, if it has one.
-fn scope(name: &str) -> Option<&str> {
-    name.split_once('/')
-        .map(|(scope, _)| scope)
-        .filter(|scope| scope.starts_with('@'))
+pub(crate) fn scope(name: &str) -> Option<&str> {
+    name.split_once('/').map(|(scope, _)| scope).filter(|scope| scope.starts_with('@'))
 }
 
 /// `key=value` lines, without blanks, comments (`;`, `#`) and sections.
@@ -52,28 +50,18 @@ fn entries(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with([';', '#']))
         .filter_map(|line| line.split_once('='))
-        .map(|(key, value)| {
-            (
-                key.trim().to_owned(),
-                value.trim().trim_matches('"').to_owned(),
-            )
-        })
+        .map(|(key, value)| (key.trim().to_owned(), value.trim().trim_matches('"').to_owned()))
 }
 
 /// `value` with each `${VAR}` replaced by the variable `env` knows.
-fn interpolate(
-    value: &str,
-    env: &impl Fn(&str) -> Option<String>,
-) -> Result<String, Error> {
-    match value.split_once("${").and_then(|(before, rest)| {
-        rest.split_once('}')
-            .map(|(name, after)| (before, name, after))
-    }) {
+fn interpolate(value: &str, env: &impl Fn(&str) -> Option<String>) -> Result<String, Error> {
+    match value
+        .split_once("${")
+        .and_then(|(before, rest)| rest.split_once('}').map(|(name, after)| (before, name, after)))
+    {
         None => Ok(value.to_owned()),
         Some((before, name, after)) => {
-            let var = env(name).ok_or_else(|| Error::MissingVariable {
-                name: name.to_owned(),
-            })?;
+            let var = env(name).ok_or_else(|| Error::MissingVariable { name: name.to_owned() })?;
             Ok(format!("{before}{var}{}", interpolate(after, env)?))
         }
     }
@@ -88,9 +76,7 @@ fn picked(
 ) -> Result<BTreeMap<String, String>, Error> {
     all.iter()
         .filter_map(|(key, value)| {
-            key_of(key).map(|name| {
-                interpolate(value, env).map(|value| (name.to_owned(), value))
-            })
+            key_of(key).map(|name| interpolate(value, env).map(|value| (name.to_owned(), value)))
         })
         .collect()
 }
@@ -100,10 +86,7 @@ pub(crate) fn read(path: &Path) -> Result<String, Error> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(Error::Unreadable {
-            path: path.to_owned(),
-            message: error.to_string(),
-        }),
+        Err(error) => Err(Error::Unreadable { path: path.to_owned(), message: error.to_string() }),
     }
 }
 
@@ -115,10 +98,8 @@ impl Npmrc {
         home: Option<&Path>,
         env: &impl Fn(&str) -> Option<String>,
     ) -> Result<Self, Error> {
-        let home_text = home
-            .map(|home| read(&home.join(".npmrc")))
-            .transpose()?
-            .unwrap_or_default();
+        let home_text =
+            home.map(|home| read(&home.join(".npmrc"))).transpose()?.unwrap_or_default();
         Self::parse(&home_text, &read(&project.join(".npmrc"))?, env)
     }
 
@@ -128,30 +109,28 @@ impl Npmrc {
         project: &str,
         env: &impl Fn(&str) -> Option<String>,
     ) -> Result<Self, Error> {
-        let all: BTreeMap<String, String> =
-            entries(home).chain(entries(project)).collect();
+        let all: BTreeMap<String, String> = entries(home).chain(entries(project)).collect();
         Ok(Self {
-            registry: all
-                .get("registry")
-                .map(|url| interpolate(url, env))
-                .transpose()?,
+            registry: all.get("registry").map(|url| interpolate(url, env)).transpose()?,
             scopes: picked(
                 &all,
-                |key| {
-                    key.strip_suffix(":registry")
-                        .filter(|scope| scope.starts_with('@'))
-                },
+                |key| key.strip_suffix(":registry").filter(|scope| scope.starts_with('@')),
                 env,
             )?,
             tokens: picked(
                 &all,
-                |key| {
-                    key.strip_suffix(":_authToken")
-                        .filter(|key| key.starts_with("//"))
-                },
+                |key| key.strip_suffix(":_authToken").filter(|key| key.starts_with("//")),
                 env,
             )?,
         })
+    }
+
+    /// The same routes with `scope` going to `url`.
+    pub(crate) fn routed(self, scope: &str, url: &str) -> Self {
+        Self {
+            scopes: self.scopes.into_iter().chain([(scope.to_owned(), url.to_owned())]).collect(),
+            ..self
+        }
     }
 
     /// The registry of a package: its scope's, else the default, else npmjs.
@@ -178,14 +157,12 @@ impl Npmrc {
     pub(crate) fn packument(&self, name: &str) -> Result<Packument, registry::Error> {
         let url = self.registry_for(name);
         let token = self.token_for(&format!("{}/{name}", url.trim_end_matches('/')));
-        Registry::new(url, token.map(str::to_owned))
-            .packument(name)
-            .map_err(|error| {
-                match scope(name).filter(|scope| !self.scopes.contains_key(*scope)) {
-                    Some(scope) => error.unrouted(scope),
-                    None => error,
-                }
-            })
+        Registry::new(url, token.map(str::to_owned)).packument(name).map_err(|error| {
+            match scope(name).filter(|scope| !self.scopes.contains_key(*scope)) {
+                Some(scope) => error.unrouted(scope),
+                None => error,
+            }
+        })
     }
 }
 
@@ -214,10 +191,7 @@ mod tests {
             npmrc.scopes.get("@acme").map(String::as_str),
             Some("https://npm.acme.dev/private")
         );
-        assert_eq!(
-            npmrc.tokens.get("//npm.acme.dev/").map(String::as_str),
-            Some("s3cret")
-        );
+        assert_eq!(npmrc.tokens.get("//npm.acme.dev/").map(String::as_str), Some("s3cret"));
         Ok(())
     }
 
@@ -244,11 +218,8 @@ mod tests {
 
     #[test]
     fn a_package_goes_to_its_scope_then_the_default_then_npmjs() -> TestResult {
-        let both = Npmrc::parse(
-            "",
-            "registry=https://public/\n@acme:registry=https://private/\n",
-            &env,
-        )?;
+        let both =
+            Npmrc::parse("", "registry=https://public/\n@acme:registry=https://private/\n", &env)?;
         assert_eq!(both.registry_for("@acme/ui"), "https://private/");
         assert_eq!(both.registry_for("@other/ui"), "https://public/");
         assert_eq!(both.registry_for("lit"), "https://public/");
@@ -258,11 +229,8 @@ mod tests {
 
     #[test]
     fn the_longest_key_gives_the_token_and_another_host_gets_none() -> TestResult {
-        let npmrc = Npmrc::parse(
-            "",
-            "//h/:_authToken=short\n//h/private/:_authToken=long\n",
-            &env,
-        )?;
+        let npmrc =
+            Npmrc::parse("", "//h/:_authToken=short\n//h/private/:_authToken=long\n", &env)?;
         assert_eq!(npmrc.token_for("https://h/private/@a%2fb"), Some("long"));
         assert_eq!(npmrc.token_for("https://h/lit"), Some("short"));
         assert_eq!(npmrc.token_for("https://h.evil.dev/lit"), None);

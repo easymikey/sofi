@@ -26,18 +26,14 @@ fn checked_in_file_is_current(#[case] name: &str, #[case] checked_in: &str) {
 #[case::shoelace("shoelace-2.20.1")]
 fn generating_twice_gives_equal_text(#[case] name: &str) {
     let elements = common::core_fixture(name);
-    assert!(
-        common::code(&elements) == common::code(&elements),
-        "nondeterministic: {name}"
-    );
+    assert!(common::code(&elements) == common::code(&elements), "nondeterministic: {name}");
 }
 
 #[test]
 fn checked_in_renamed_file_is_current() {
     let elements = common::core_fixture("button").rename("sl-*", "acme-*");
     assert!(
-        common::code(&elements)
-            == common::from_here(include_str!("generated/button_acme.rs")),
+        common::code(&elements) == common::from_here(include_str!("generated/button_acme.rs")),
         "stale generated file: button_acme.rs"
     );
 }
@@ -63,12 +59,8 @@ fn code(name: &str) -> String {
 /// The message of an unsupported tag, else why the tag did not parse.
 fn unsupported_tag_message() -> Result<String, String> {
     let tag = "x-0b2".parse().map_err(|error| format!("{error:?}"))?;
-    Ok(Diagnostic::Unsupported {
-        backend: <Dioxus as Backend>::NAME,
-        tag,
-        what: Unsupported::Tag,
-    }
-    .to_string())
+    Ok(Diagnostic::Unsupported { backend: <Dioxus as Backend>::NAME, tag, what: Unsupported::Tag }
+        .to_string())
 }
 
 #[test]
@@ -89,17 +81,11 @@ fn components(text: &str) -> Option<&str> {
 
 /// The `components` of the one-file module and of the modules layout
 /// `mod.rs` of shoelace, else why not.
-fn one_file_and_modules_components() -> Result<(Option<String>, Option<String>), String>
-{
-    let manifest = format!(
-        "{}/../sofi-core/tests/fixtures/shoelace-2.20.1.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
+fn one_file_and_modules_components() -> Result<(Option<String>, Option<String>), String> {
+    let manifest =
+        format!("{}/../sofi-core/tests/fixtures/shoelace-2.20.1.json", env!("CARGO_MANIFEST_DIR"));
     let root = std::env::temp_dir().join(format!("sofi-dioxus-{}", std::process::id()));
-    let one = Elements::new(&manifest)
-        .generate()
-        .map_err(|errors| errors.to_string())?
-        .to_string();
+    let one = Elements::new(&manifest).generate().map_err(|errors| errors.to_string())?.to_string();
     let effects = Plan::modules("elements", Elements::new(&manifest))
         .check(&root)
         .map_err(|errors| errors.to_string())?;
@@ -114,29 +100,19 @@ fn one_file_and_modules_components() -> Result<(Option<String>, Option<String>),
                     .is_some_and(|path| path.ends_with("elements/mod.rs"))
         })
         .and_then(|effect| {
-            effect
-                .pointer("/new")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
+            effect.pointer("/new").and_then(serde_json::Value::as_str).map(str::to_owned)
         })
         .ok_or_else(|| "no write of elements/mod.rs".to_owned())?;
-    Ok((
-        components(&one).map(str::to_owned),
-        components(&new).map(str::to_owned),
-    ))
+    Ok((components(&one).map(str::to_owned), components(&new).map(str::to_owned)))
 }
 
 /// Both layouts have the components of the checked-in `shoelace_split`, with
 /// their `rsx!` bodies on many lines.
 #[test]
 fn modules_layout_keeps_formatted_rsx_bodies() {
-    let checked_in =
-        components(include_str!("generated/shoelace_split/mod.rs")).map(str::to_owned);
+    let checked_in = components(include_str!("generated/shoelace_split/mod.rs")).map(str::to_owned);
     assert!(checked_in.is_some());
-    assert_eq!(
-        one_file_and_modules_components(),
-        Ok((checked_in.clone(), checked_in))
-    );
+    assert_eq!(one_file_and_modules_components(), Ok((checked_in.clone(), checked_in)));
 }
 
 /// `x-a` with an attribute that is no markup name, and an invalid tag.
@@ -144,19 +120,11 @@ fn modules_layout_keeps_formatted_rsx_bodies() {
 fn reports_invalid_tags_only() {
     let messages = Elements::new("tests/fixtures/bad-names.json")
         .generate()
-        .map(|generated| {
-            generated
-                .diagnostics
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-        })
+        .map(|generated| generated.diagnostics.iter().map(ToString::to_string).collect::<Vec<_>>())
         .map_err(|errors| errors.to_string());
     assert_eq!(
         messages,
-        Ok(vec![
-            "<x-0b2> is not a valid Dioxus tag, no component markup".to_owned()
-        ])
+        Ok(vec!["<x-0b2> is not a valid Dioxus tag, no component markup".to_owned()])
     );
 }
 
@@ -165,23 +133,15 @@ fn tags_that_splice_code_are_invalid_and_get_no_component() {
     let generated = Elements::new("tests/fixtures/injected-tag.json")
         .generate()
         .map_err(|errors| errors.to_string());
-    let invalid = |tag: &str| Diagnostic::InvalidTag {
-        tag: tag.to_owned(),
-        module: "x.js".to_owned(),
-    };
+    let invalid =
+        |tag: &str| Diagnostic::InvalidTag { tag: tag.to_owned(), module: "x.js".to_owned() };
     assert_eq!(
-        generated
-            .as_ref()
-            .map(|generated| generated.diagnostics.clone()),
-        Ok(vec![
-            invalid("x-{include_str!(\"/etc/passwd\")}"),
-            invalid("x-a!env!(\"home\")"),
-        ])
+        generated.as_ref().map(|generated| generated.diagnostics.clone()),
+        Ok(vec![invalid("x-{include_str!(\"/etc/passwd\")}"), invalid("x-a!env!(\"home\")"),])
     );
     let code = generated.map(|generated| generated.to_string());
     assert!(
-        code.as_ref()
-            .is_ok_and(|code| !code.contains("include_str") && !code.contains("env!")),
+        code.as_ref().is_ok_and(|code| !code.contains("include_str") && !code.contains("env!")),
         "{code:?}"
     );
 }

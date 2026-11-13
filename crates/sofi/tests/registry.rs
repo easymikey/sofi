@@ -11,11 +11,11 @@ use support::{MiniRegistry, add};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
 }
 
 fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
+    String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
 }
 
 /// The `name@version` of each pin `sofi add` says is new.
@@ -29,8 +29,7 @@ fn pinned(output: &Output) -> Vec<String> {
 }
 
 #[test]
-fn a_range_pins_the_highest_matching_version_and_its_transitive_packages() -> TestResult
-{
+fn a_range_pins_the_highest_matching_version_and_its_transitive_packages() -> TestResult {
     // given a registry with several versions of the kit and of lit
     let registry = MiniRegistry::start(None)?;
 
@@ -39,10 +38,7 @@ fn a_range_pins_the_highest_matching_version_and_its_transitive_packages() -> Te
 
     // then the kit stays on 1.0.0 and its packages are pinned at their highest
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        pinned(&output),
-        ["@acme/icons@1.2.0", "@acme/ui-kit@1.0.0", "lit@3.3.1"]
-    );
+    assert_eq!(pinned(&output), ["@acme/icons@1.2.0", "@acme/ui-kit@1.0.0", "lit@3.3.1"]);
     Ok(())
 }
 
@@ -57,14 +53,8 @@ fn every_pinned_package_comes_with_its_integrity_and_is_downloaded() -> TestResu
     // then lit is pinned with a sha512 integrity and its tarball is in the
     // cache
     let config = std::fs::read_to_string(added.project.path().join("sofi.toml"))?;
-    assert!(
-        config.contains("lit = { version = \"3.3.1\", integrity = \"sha512-"),
-        "{config}"
-    );
-    assert_eq!(
-        pinned(&added).get(1).map(String::as_str),
-        Some("@acme/ui-kit@1.1.0")
-    );
+    assert!(config.contains("lit = { version = \"3.3.1\", integrity = \"sha512-"), "{config}");
+    assert_eq!(pinned(&added).get(1).map(String::as_str), Some("@acme/ui-kit@1.1.0"));
     assert!(added.project.path().join("cache/npm/lit@3.3.1").is_dir());
     Ok(())
 }
@@ -86,8 +76,7 @@ fn two_libraries_that_need_different_lit_majors_conflict_naming_both() -> TestRe
 }
 
 #[test]
-fn a_registry_that_wants_a_token_is_named_when_there_is_none_or_it_is_wrong()
--> TestResult {
+fn a_registry_that_wants_a_token_is_named_when_there_is_none_or_it_is_wrong() -> TestResult {
     // given a registry that requires a token
     let registry = MiniRegistry::start(Some("s3cret"))?;
 
@@ -115,16 +104,14 @@ fn an_unknown_package_is_reported_by_name() -> TestResult {
 
     // then the error names the package and the registry
     assert_eq!(output.status.code(), Some(2));
-    assert!(stderr(&output).contains(&format!(
-        "package nope was not found on {}",
-        registry.host()
-    )));
+    assert!(
+        stderr(&output).contains(&format!("package nope was not found on {}", registry.host()))
+    );
     Ok(())
 }
 
 #[test]
-fn a_scope_goes_to_its_registry_with_the_token_and_the_rest_to_the_public_one()
--> TestResult {
+fn a_scope_goes_to_its_registry_with_the_token_and_the_rest_to_the_public_one() -> TestResult {
     // given a private registry for @acme that wants a token, a public one for
     // the rest, and the token in the environment
     let public = MiniRegistry::start(None)?;
@@ -137,26 +124,15 @@ fn a_scope_goes_to_its_registry_with_the_token_and_the_rest_to_the_public_one()
     );
 
     // when the kit and, through it, its icons and lit are added
-    let output = add(
-        &npmrc,
-        "",
-        &[("ACME_TOKEN", "s3cret")],
-        &["@acme/ui-kit@^1"],
-    )?;
+    let output = add(&npmrc, "", &[("ACME_TOKEN", "s3cret")], &["@acme/ui-kit@^1"])?;
 
     // then the three packages are pinned, the private registry was asked with
     // the token, and the public one, asked for lit only, never saw the token
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert_eq!(
-        pinned(&output),
-        ["@acme/icons@1.2.0", "@acme/ui-kit@1.1.0", "lit@3.3.1"]
-    );
+    assert_eq!(pinned(&output), ["@acme/icons@1.2.0", "@acme/ui-kit@1.1.0", "lit@3.3.1"]);
     let bearer = Some("Bearer s3cret".to_owned());
-    let (asked_private, asked_public) =
-        (private.authorizations(), public.authorizations());
-    assert!(
-        !asked_private.is_empty() && asked_private.iter().all(|seen| *seen == bearer)
-    );
+    let (asked_private, asked_public) = (private.authorizations(), public.authorizations());
+    assert!(!asked_private.is_empty() && asked_private.iter().all(|seen| *seen == bearer));
     assert!(!asked_public.is_empty() && asked_public.iter().all(Option::is_none));
     Ok(())
 }
@@ -186,11 +162,8 @@ fn a_scope_without_a_token_line_says_which_line_to_add() -> TestResult {
 fn a_token_variable_that_is_not_set_is_named() -> TestResult {
     // given a token line that reads ACME_TOKEN, which the environment lacks
     let public = MiniRegistry::start(None)?;
-    let npmrc = format!(
-        "registry={}\n//{}/:_authToken=${{ACME_TOKEN}}\n",
-        public.url,
-        public.host()
-    );
+    let npmrc =
+        format!("registry={}\n//{}/:_authToken=${{ACME_TOKEN}}\n", public.url, public.host());
 
     // when anything is resolved
     let output = add(&npmrc, "", &[], &["lit"])?;
@@ -208,10 +181,7 @@ fn the_project_npmrc_wins_over_home_and_home_fills_in_what_it_lacks() -> TestRes
     // registry and the token
     let private = MiniRegistry::start(Some("s3cret"))?;
     let project = format!("registry={}\n", private.url);
-    let home = format!(
-        "registry=http://127.0.0.1:1\n//{}/:_authToken=s3cret\n",
-        private.host()
-    );
+    let home = format!("registry=http://127.0.0.1:1\n//{}/:_authToken=s3cret\n", private.host());
 
     // when lit is resolved
     let output = add(&project, &home, &[], &["lit"])?;
@@ -222,8 +192,7 @@ fn the_project_npmrc_wins_over_home_and_home_fills_in_what_it_lacks() -> TestRes
 }
 
 #[test]
-fn an_unknown_scoped_package_on_the_default_registry_hints_at_a_scope_line()
--> TestResult {
+fn an_unknown_scoped_package_on_the_default_registry_hints_at_a_scope_line() -> TestResult {
     // given a default registry that does not know @nope/pkg and has no line
     // for the @nope scope
     let public = MiniRegistry::start(None)?;

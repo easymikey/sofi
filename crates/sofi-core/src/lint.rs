@@ -2,7 +2,7 @@
 //! `sofi lint`: checks custom elements in HTML and maud `html!` markup
 //! against a manifest without a browser.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{Generated, model};
 
@@ -53,10 +53,7 @@ pub enum FindingKind {
 impl std::fmt::Display for Finding {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mean = |suggestion: &Option<String>| {
-            suggestion
-                .as_ref()
-                .map(|s| format!(" (did you mean \"{s}\"?)"))
-                .unwrap_or_default()
+            suggestion.as_ref().map(|s| format!(" (did you mean \"{s}\"?)")).unwrap_or_default()
         };
         match &self.kind {
             FindingKind::UnknownElement { suggestion } => {
@@ -66,32 +63,16 @@ impl std::fmt::Display for Finding {
                     .unwrap_or_default();
                 write!(f, "unknown element <{}>{suggestion}", self.tag)
             }
-            FindingKind::UnknownAttribute { name, suggestion } => write!(
-                f,
-                "<{}> unknown attribute \"{name}\"{}",
-                self.tag,
-                mean(suggestion)
-            ),
-            FindingKind::BadValue {
-                name,
-                value,
-                allowed,
-            } => {
-                let allowed: Vec<String> =
-                    allowed.iter().map(|v| format!("\"{v}\"")).collect();
-                write!(
-                    f,
-                    "<{}> {name}: value \"{value}\" not in {}",
-                    self.tag,
-                    allowed.join(" | ")
-                )
+            FindingKind::UnknownAttribute { name, suggestion } => {
+                write!(f, "<{}> unknown attribute \"{name}\"{}", self.tag, mean(suggestion))
             }
-            FindingKind::UnknownSlot { slot, suggestion } => write!(
-                f,
-                "<{}> unknown slot \"{slot}\"{}",
-                self.tag,
-                mean(suggestion)
-            ),
+            FindingKind::BadValue { name, value, allowed } => {
+                let allowed: Vec<String> = allowed.iter().map(|v| format!("\"{v}\"")).collect();
+                write!(f, "<{}> {name}: value \"{value}\" not in {}", self.tag, allowed.join(" | "))
+            }
+            FindingKind::UnknownSlot { slot, suggestion } => {
+                write!(f, "<{}> unknown slot \"{slot}\"{}", self.tag, mean(suggestion))
+            }
         }
     }
 }
@@ -128,9 +109,7 @@ impl Linter {
     /// A linter for the elements of `generated`.
     #[must_use]
     pub fn new(generated: &Generated) -> Self {
-        Self {
-            checker: Checker::new(generated.elements()),
-        }
+        Self { checker: Checker::new(generated.elements()) }
     }
 
     /// Every mistake in `source`: unknown elements with the library's tag
@@ -145,29 +124,27 @@ impl Linter {
 #[derive(Debug)]
 struct Known {
     /// Attribute name to its allowed literals; `None` when any value goes.
-    attributes: HashMap<String, Option<Vec<String>>>,
-    slots: HashSet<String>,
+    attributes: BTreeMap<String, Option<Vec<String>>>,
+    slots: BTreeSet<String>,
 }
 
 /// The elements of a manifest, ready to check markup.
 #[derive(Debug)]
 pub(crate) struct Checker {
-    elements: HashMap<String, Known>,
+    elements: BTreeMap<String, Known>,
     /// `sl-` for `sl-button`: tags with one of these are the library's.
-    prefixes: HashSet<String>,
+    prefixes: BTreeSet<String>,
 }
 
 impl Checker {
     pub(crate) fn new(elements: &[model::Element]) -> Self {
-        let elements: HashMap<String, Known> = elements
+        let elements: BTreeMap<String, Known> = elements
             .iter()
             .map(|element| {
                 let attributes = element
                     .attributes
                     .iter()
-                    .map(|attribute| {
-                        (attribute.name.clone(), literals(&attribute.ty.kind))
-                    })
+                    .map(|attribute| (attribute.name.clone(), literals(&attribute.ty.kind)))
                     .collect();
                 let slots = element
                     .style
@@ -206,15 +183,9 @@ impl Checker {
     }
 
     fn tag(&self, tag: &Tag, findings: &mut Vec<Finding>) {
-        let finding = |kind| Finding {
-            line: tag.line,
-            tag: tag.name.clone(),
-            kind,
-        };
+        let finding = |kind| Finding { line: tag.line, tag: tag.name.clone(), kind };
         if let (Some(parent), Some((_, Some(slot)))) = (
-            tag.parent
-                .as_ref()
-                .and_then(|p| self.elements.get(p).map(|k| (p, k))),
+            tag.parent.as_ref().and_then(|p| self.elements.get(p).map(|k| (p, k))),
             tag.attributes.iter().find(|(name, _)| name == "slot"),
         ) && !parent.1.slots.contains(slot)
         {
@@ -228,11 +199,7 @@ impl Checker {
             });
         }
         let Some(known) = self.elements.get(&tag.name) else {
-            if self
-                .prefixes
-                .iter()
-                .any(|prefix| tag.name.starts_with(prefix.as_str()))
-            {
+            if self.prefixes.iter().any(|prefix| tag.name.starts_with(prefix.as_str())) {
                 findings.push(finding(FindingKind::UnknownElement {
                     suggestion: closest(&tag.name, self.elements.keys()),
                 }));
@@ -266,8 +233,7 @@ impl Checker {
 
 /// The literals a closed union allows; `None` for any other type.
 fn literals(kind: &model::AttributeKind) -> Option<Vec<String>> {
-    let (model::AttributeKind::Union(members)
-    | model::AttributeKind::Alias { members, .. }) = kind
+    let (model::AttributeKind::Union(members) | model::AttributeKind::Alias { members, .. }) = kind
     else {
         return None;
     };
@@ -319,10 +285,7 @@ fn global(name: &str) -> bool {
 }
 
 /// The candidate within edit distance 2 of `name`, the nearest first.
-fn closest<'a>(
-    name: &str,
-    candidates: impl Iterator<Item = &'a String>,
-) -> Option<String> {
+fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a String>) -> Option<String> {
     candidates
         .map(|candidate| (strsim::levenshtein(name, candidate), candidate))
         .filter(|(d, _)| *d <= 2)
@@ -343,8 +306,8 @@ struct Tag {
 
 /// HTML elements that have no end tag.
 const VOID: &[&str] = &[
-    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
-    "source", "track", "wbr",
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
+    "wbr",
 ];
 
 fn is_name(c: char) -> bool {
@@ -359,10 +322,7 @@ struct Cursor<'s> {
 
 impl<'s> Cursor<'s> {
     fn new(source: &'s str) -> Self {
-        Self {
-            rest: source,
-            line: 1,
-        }
+        Self { rest: source, line: 1 }
     }
 
     fn peek(&self) -> Option<char> {
@@ -376,23 +336,21 @@ impl<'s> Cursor<'s> {
     }
 
     fn advance(&mut self, len: usize) {
-        let (skipped, rest) = self.rest.split_at(len.min(self.rest.len()));
+        let (skipped, rest) =
+            self.rest.split_at_checked(len.min(self.rest.len())).unwrap_or(("", self.rest));
         self.line += skipped.matches('\n').count();
         self.rest = rest;
     }
 
     /// Skips past `end`, or to the end.
     fn skip_past(&mut self, end: &str) {
-        let len = self
-            .rest
-            .find(end)
-            .map_or(self.rest.len(), |at| at + end.len());
+        let len = self.rest.find(end).map_or(self.rest.len(), |at| at + end.len());
         self.advance(len);
     }
 
     fn take_while(&mut self, keep: impl Fn(char) -> bool) -> &'s str {
         let len = self.rest.find(|c| !keep(c)).unwrap_or(self.rest.len());
-        let (taken, _) = self.rest.split_at(len);
+        let taken = self.rest.get(..len).unwrap_or_default();
         self.advance(len);
         taken
     }
@@ -464,27 +422,18 @@ fn html_tags(source: &str) -> Vec<Tag> {
                 continue;
             }
             cursor.skip_space();
-            let value = if cursor.peek() == Some('=') {
+            let value = (cursor.peek() == Some('=')).then(|| {
                 cursor.bump();
                 cursor.skip_space();
-                Some(match cursor.peek() {
+                match cursor.peek() {
                     Some('"' | '\'') => cursor.quoted(false),
-                    _ => cursor
-                        .take_while(|c| !c.is_whitespace() && c != '>')
-                        .to_owned(),
-                })
-            } else {
-                None
-            };
+                    _ => cursor.take_while(|c| !c.is_whitespace() && c != '>').to_owned(),
+                }
+            });
             attributes.push((attribute, value));
         }
         cursor.bump();
-        tags.push(Tag {
-            parent: open.last().cloned(),
-            name: name.clone(),
-            line,
-            attributes,
-        });
+        tags.push(Tag { parent: open.last().cloned(), name: name.clone(), line, attributes });
         if matches!(name.as_str(), "script" | "style") {
             cursor.skip_past(&format!("</{name}"));
         } else if !self_closing && !VOID.contains(&name.as_str()) {
@@ -645,10 +594,5 @@ fn maud_element(cursor: &mut Cursor<'_>, parent: Option<&str>, tags: &mut Vec<Ta
             }
         }
     }
-    tags.push(Tag {
-        name,
-        line,
-        parent: parent.map(str::to_owned),
-        attributes,
-    });
+    tags.push(Tag { name, line, parent: parent.map(str::to_owned), attributes });
 }

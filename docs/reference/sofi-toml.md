@@ -14,7 +14,7 @@ An entry is keyed by the npm package name and generates the library's `customEle
 - `rename`: list of `"FROM=TO"` strings, default empty. Rename tags; the first rule that matches a tag wins.
 
 ## `[pins]`
-Written by `sofi add`, not by hand: the exact `version` of every package of the resolved tree (the registry dependencies, the `dependencies` and `peerDependencies` of the path libraries, and everything they need), and the `integrity` (`sha512-...`) its tarball must have. `sofi add` replaces the whole table, with the integrity of each tarball the registry served. `sofi fetch` downloads each pin missing from the cache from the registry `.npmrc` routes its name to, and refuses a tarball that does not match the pin. `sofi gen` reads the pinned versions to find the `.d.ts` files of the library's dependencies in the cache. `sofi assets` copies them too.
+Written by `sofi add`, not by hand: the exact `version` of every package of the resolved tree (the registry dependencies, the `dependencies` and `peerDependencies` of the path libraries, and everything they need), and the `integrity` (`sha512-...`) its tarball must have. `sofi add` replaces the whole table, with the integrity of each tarball the registry served. `sofi fetch` downloads each pin missing from the cache from the registry `.npmrc` routes its name to, and refuses a tarball that does not match the pin. `sofi gen` reads the pinned versions to find the `.d.ts` files of the library's dependencies in the cache. `sofi vendor` copies them too.
 
 ```toml
 [dependencies]

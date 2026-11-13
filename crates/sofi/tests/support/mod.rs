@@ -98,10 +98,7 @@ pub(crate) fn add(
                 .map(Some)
         })?
         .ok_or(io::ErrorKind::InvalidInput)?;
-    Ok(Added {
-        output,
-        project: project_dir,
-    })
+    Ok(Added { output, project: project_dir })
 }
 
 fn serve(
@@ -115,10 +112,7 @@ fn serve(
         .map_while(Result::ok)
         .take_while(|line| !line.is_empty())
         .collect();
-    let path = head
-        .first()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .unwrap_or("/");
+    let path = head.first().and_then(|line| line.split_whitespace().nth(1)).unwrap_or("/");
     let authorization = head
         .iter()
         .filter_map(|line| line.split_once(':'))
@@ -126,8 +120,7 @@ fn serve(
         .map(|(_, value)| value.trim().to_owned());
     // Told before the answer, so a client that has it has been counted.
     drop(seen.send(authorization.clone()));
-    let authorized =
-        token.is_none_or(|token| authorization == Some(format!("Bearer {token}")));
+    let authorized = token.is_none_or(|token| authorization == Some(format!("Bearer {token}")));
     let (status, body) = answer(path, authorized, base);
     write!(
         stream,
@@ -142,16 +135,18 @@ fn serve(
 fn answer(path: &str, authorized: bool, base: &str) -> (&'static str, Vec<u8>) {
     let file = path.trim_start_matches('/').replace("%2f", "/");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/registry");
-    if !authorized {
-        return ("401 Unauthorized", Vec::new());
-    }
-    let found = if file.contains("..") {
-        Err(io::ErrorKind::NotFound.into())
-    } else if file.starts_with("tarballs/") {
-        std::fs::read(root.join(&file))
-    } else {
+    let packument = || {
         std::fs::read_to_string(root.join("packuments").join(format!("{file}.json")))
             .map(|text| text.replace("{registry}", base).into_bytes())
     };
-    found.map_or(("404 Not Found", Vec::new()), |body| ("200 OK", body))
+    let found = (!file.contains(".."))
+        .then_some(())
+        .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+        .and_then(|()| {
+            file.strip_prefix("tarballs/")
+                .map_or_else(packument, |_| std::fs::read(root.join(&file)))
+        });
+    authorized.then_some(found).map_or(("401 Unauthorized", Vec::new()), |found| {
+        found.map_or(("404 Not Found", Vec::new()), |body| ("200 OK", body))
+    })
 }

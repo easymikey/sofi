@@ -1,14 +1,11 @@
-//! The paths sofi-core owns for every port: reporting invalid markup tags.
+//! The paths sofi-core owns for every backend: reporting invalid markup tags.
 //! `OneFile` doubles as the smallest out-of-tree port: it implements
 //! `Backend` with the required methods only.
 
 #![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 
 use sofi_core::{
-    Backend,
-    Diagnostic,
-    Elements,
-    Scripts,
+    Backend, Diagnostic, Elements, Scripts,
     backend::{self, Element, Unsupported},
 };
 
@@ -26,10 +23,9 @@ impl Backend for OneFile {
 }
 
 #[test]
-fn invalid_tag_is_reported_and_invalid_name_is_not()
--> Result<(), Box<dyn std::error::Error>> {
-    let generated = Elements::<OneFile>::new("tests/fixtures/invalid-markup-tag.json")
-        .generate()?;
+fn invalid_tag_is_reported_and_invalid_name_is_not() -> Result<(), Box<dyn std::error::Error>> {
+    let generated =
+        Elements::<OneFile>::new("tests/fixtures/invalid-markup-tag.json").generate()?;
     let found: Vec<&Diagnostic> = generated.diagnostics().collect();
     assert_eq!(
         found,

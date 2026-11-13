@@ -28,8 +28,7 @@ pub(super) enum Global {
 
 /// Names an inherent setter would shadow as a trait method (`new` is the
 /// constructor); no field takes them, so no setter does.
-pub(super) const RESERVED_METHODS: [&str; 5] =
-    ["new", "default", "clone", "into", "to_string"];
+pub(super) const RESERVED_METHODS: [&str; 5] = ["new", "default", "clone", "into", "to_string"];
 
 /// What [`globals`] gives an element struct.
 pub(super) struct Globals {
@@ -53,9 +52,8 @@ pub(super) fn globals(
     let mut idents: Vec<(Ident, Global)> = Vec::new();
     let mut fields = Vec::new();
     let (mut texts, mut flags, mut pairs) = (Vec::new(), Vec::new(), Vec::new());
-    for &(name, kind) in GLOBALS
-        .iter()
-        .filter(|(name, _)| element.attributes.iter().all(|own| own.name != *name))
+    for &(name, kind) in
+        GLOBALS.iter().filter(|(name, _)| element.attributes.iter().all(|own| own.name != *name))
     {
         let field = field_ident(&taken.fresh(name));
         idents.push((field.clone(), kind));
@@ -86,14 +84,9 @@ pub(super) fn globals(
         };
         fields.push(quote! { #[doc = #doc] pub #field: #ty, });
     }
-    let texts =
-        (!texts.is_empty()).then(|| quote! { write_texts(f, &[#(#texts),*])?; });
+    let texts = (!texts.is_empty()).then(|| quote! { write_texts(f, &[#(#texts),*])?; });
     let of = |wanted: fn(Global) -> bool| -> Vec<&Ident> {
-        idents
-            .iter()
-            .filter(|&&(_, kind)| wanted(kind))
-            .map(|(field, _)| field)
-            .collect()
+        idents.iter().filter(|&&(_, kind)| wanted(kind)).map(|(field, _)| field).collect()
     };
     let text = of(|kind| matches!(kind, Global::Text));
     let flag = of(|kind| matches!(kind, Global::Flag));

@@ -1,6 +1,6 @@
 // style: legacy
 //! One file per element plus `mod.rs` for what several elements share.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use heck::ToSnakeCase;
 use proc_macro2::{Ident, TokenStream, TokenTree};
@@ -66,39 +66,37 @@ pub(crate) fn split_with(
 ) -> Result<Split, Error> {
     let header = printed.text.lines().next().unwrap_or_default();
     let file = syn::parse_file(&printed.text)?;
-    let roots: HashMap<String, usize> = structs
-        .iter()
-        .enumerate()
-        .map(|(index, name)| (name.to_string(), index))
-        .collect();
-    let mut items: Vec<(Option<String>, HashSet<String>, syn::Item)> = file
+    let roots: BTreeMap<String, usize> =
+        structs.iter().enumerate().map(|(index, name)| (name.to_string(), index)).collect();
+    let mut items: Vec<(Option<String>, BTreeSet<String>, syn::Item)> = file
         .items
         .into_iter()
         .map(|item| (key(&item), refs(&item, &printed.bodies), item))
         .collect();
     // An impl for a foreign type (`From<SlButtonStyle> for Option<String>`)
     // goes with the type of the file it names.
-    let defined: HashSet<String> = items
+    let defined: BTreeSet<String> = items
         .iter()
         .filter(|(.., item)| !attached(item))
         .filter_map(|(key, ..)| key.clone())
         .collect();
     for (key, names, item) in &mut items {
         if attached(item) && key.as_ref().is_none_or(|key| !defined.contains(key)) {
-            *key = names
-                .iter()
-                .filter(|name| defined.contains(*name))
-                .min()
-                .cloned();
+            *key = names.iter().filter(|name| defined.contains(*name)).min().cloned();
         }
     }
     let homes = homes(&items, structs, &roots);
     // Explicit imports both ways: glob imports between 100+ modules make
     // `cargo check` several times slower.
-    let mut home_of: HashMap<String, Option<usize>> = HashMap::new();
+    let home_of: BTreeMap<String, Option<usize>> = items
+        .iter()
+        .zip(&homes)
+        .filter_map(|((key, _, item), &home)| {
+            key.as_ref().filter(|_| !attached(item)).map(|key| (key.clone(), home))
+        })
+        .collect();
     let mut exports: Vec<Vec<Ident>> = structs.iter().map(|_| Vec::new()).collect();
-    let mut needs: Vec<HashSet<String>> =
-        structs.iter().map(|_| HashSet::new()).collect();
+    let mut needs: Vec<BTreeSet<String>> = structs.iter().map(|_| BTreeSet::new()).collect();
     for ((key, names, item), &home) in items.iter().zip(&homes) {
         if let Some(need) = home.and_then(|index| needs.get_mut(index)) {
             need.extend(names.iter().cloned());
@@ -106,7 +104,6 @@ pub(crate) fn split_with(
         let Some(key) = key.as_ref().filter(|_| !attached(item)) else {
             continue;
         };
-        home_of.insert(key.clone(), home);
         if let Some(export) = home.and_then(|index| exports.get_mut(index))
             && public(item)
         {
@@ -127,12 +124,8 @@ pub(crate) fn split_with(
     }
     let mut files = Vec::new();
     let mut decls: Vec<syn::Item> = Vec::new();
-    for (index, (((name, element), part), (exported, needed))) in structs
-        .iter()
-        .zip(elements)
-        .zip(parts)
-        .zip(exports.iter().zip(&needs))
-        .enumerate()
+    for (index, (((name, element), part), (exported, needed))) in
+        structs.iter().zip(elements).zip(parts).zip(exports.iter().zip(&needs)).enumerate()
     {
         let module = format_ident!("{}", name.to_string().to_snake_case());
         let tag = &element.tag;
@@ -148,10 +141,7 @@ pub(crate) fn split_with(
         let imports = imports.into_iter().map(|need| format_ident!("{need}"));
         let mut body: Vec<syn::Item> = vec![parse_quote!(use super::{#(#imports),*};)];
         body.extend(part);
-        files.push((
-            format!("{module}.rs"),
-            text(header, Vec::new(), body, &printed.bodies),
-        ));
+        files.push((format!("{module}.rs"), text(header, Vec::new(), body, &printed.bodies)));
     }
     // A `macro_rules!` is in scope only for the modules declared after it.
     // With no feature enabled no element calls it.
@@ -159,17 +149,12 @@ pub(crate) fn split_with(
         shared.into_iter().partition(defines_macro);
     let macros = macros.into_iter().map(|mut item| {
         if let syn::Item::Macro(rules) = &mut item {
-            rules
-                .attrs
-                .push(parse_quote!(#[allow(unused_macros, clippy::allow_attributes)]));
+            rules.attrs.push(parse_quote!(#[allow(unused_macros, clippy::allow_attributes)]));
         }
         item
     });
     let decls: Vec<syn::Item> = macros.into_iter().chain(decls).chain(shared).collect();
-    Ok(Split {
-        shared: text(header, link.inner(file.attrs), decls, &printed.bodies),
-        files,
-    })
+    Ok(Split { shared: text(header, link.inner(file.attrs), decls, &printed.bodies), files })
 }
 
 /// The cargo features of `elements` behind `--features`: each tag with the
@@ -181,16 +166,12 @@ pub(crate) fn features(
     structs: &[Ident],
 ) -> Result<Vec<(String, Vec<String>)>, Error> {
     let file = syn::parse_file(&printed.text)?;
-    let mut names: Vec<HashSet<String>> = vec![HashSet::new(); structs.len()];
-    let index: HashMap<String, usize> = structs
-        .iter()
-        .enumerate()
-        .map(|(index, name)| (name.to_string(), index))
-        .collect();
+    let mut names: Vec<BTreeSet<String>> = vec![BTreeSet::new(); structs.len()];
+    let index: BTreeMap<String, usize> =
+        structs.iter().enumerate().map(|(index, name)| (name.to_string(), index)).collect();
     for item in &file.items {
-        if let Some(own) = key(item)
-            .and_then(|key| index.get(&key))
-            .and_then(|&at| names.get_mut(at))
+        if let Some(own) =
+            key(item).and_then(|key| index.get(&key)).and_then(|&at| names.get_mut(at))
         {
             own.extend(refs(item, &printed.bodies));
         }
@@ -205,10 +186,7 @@ pub(crate) fn features(
                 .zip(structs)
                 .filter(|(other, name)| {
                     *name != own
-                        && (element
-                            .dependencies
-                            .iter()
-                            .any(|d| d.as_str() == other.tag.as_str())
+                        && (element.dependencies.iter().any(|d| d.as_str() == other.tag.as_str())
                             || names.contains(&name.to_string()))
                 })
                 .map(|(other, _)| other.tag.to_string())
@@ -224,31 +202,25 @@ pub(crate) fn features(
 /// or when none does with the element its name starts with (`SlButtonPart`),
 /// unless a shared item names it too.
 fn homes(
-    items: &[(Option<String>, HashSet<String>, syn::Item)],
+    items: &[(Option<String>, BTreeSet<String>, syn::Item)],
     structs: &[Ident],
-    roots: &HashMap<String, usize>,
+    roots: &BTreeMap<String, usize>,
 ) -> Vec<Option<usize>> {
-    let keys: HashSet<&str> = items
-        .iter()
-        .filter_map(|(key, ..)| key.as_deref())
-        .collect();
-    let mut deps: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let keys: BTreeSet<&str> = items.iter().filter_map(|(key, ..)| key.as_deref()).collect();
+    let mut deps: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for (key, names, _) in items {
         if let Some(key) = key.as_deref() {
             deps.entry(key).or_default().extend(
-                names
-                    .iter()
-                    .map(String::as_str)
-                    .filter(|name| *name != key && keys.contains(name)),
+                names.iter().map(String::as_str).filter(|name| *name != key && keys.contains(name)),
             );
         }
     }
-    let mut reached: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut reached: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (index, name) in structs.iter().enumerate() {
         let Some(&start) = keys.get(name.to_string().as_str()) else {
             continue;
         };
-        let mut seen = HashSet::from([start]);
+        let mut seen = BTreeSet::from([start]);
         let mut stack = vec![start];
         while let Some(key) = stack.pop() {
             for &dep in deps.get(key).into_iter().flatten() {
@@ -259,7 +231,7 @@ fn homes(
             }
         }
     }
-    let mut owner: HashMap<&str, Option<usize>> = keys
+    let mut owner: BTreeMap<&str, Option<usize>> = keys
         .iter()
         .map(|&key| {
             let only = match reached.get(key).map(Vec::as_slice) {
@@ -277,8 +249,7 @@ fn homes(
     let mut stack: Vec<&str> = items
         .iter()
         .filter(|(key, ..)| {
-            key.as_deref()
-                .is_none_or(|key| owner.get(key).copied().flatten().is_none())
+            key.as_deref().is_none_or(|key| owner.get(key).copied().flatten().is_none())
         })
         .flat_map(|(_, names, _)| names.iter().map(String::as_str))
         .collect();
@@ -294,10 +265,7 @@ fn homes(
     }
     items
         .iter()
-        .map(|(key, ..)| {
-            key.as_deref()
-                .and_then(|key| owner.get(key).copied().flatten())
-        })
+        .map(|(key, ..)| key.as_deref().and_then(|key| owner.get(key).copied().flatten()))
         .collect()
 }
 
@@ -305,7 +273,7 @@ fn homes(
 /// that element's feature; any other shared item naming one is an error.
 fn gate(
     item: &mut syn::Item,
-    roots: &HashMap<String, usize>,
+    roots: &BTreeMap<String, usize>,
     elements: &[Element],
 ) -> Result<(), Error> {
     if let syn::Item::Const(constant) = item
@@ -313,7 +281,7 @@ fn gate(
         && let syn::Expr::Array(array) = &mut *reference.expr
     {
         for entry in &mut array.elems {
-            let mut names = HashSet::new();
+            let mut names = BTreeSet::new();
             idents(entry.to_token_stream(), &mut names);
             let Some(&index) = names.iter().find_map(|name| roots.get(name)) else {
                 continue;
@@ -326,9 +294,7 @@ fn gate(
         }
         return Ok(());
     }
-    Err(Error::SharedNamesElement(
-        key(item).unwrap_or_else(|| "an item".to_owned()),
-    ))
+    Err(Error::SharedNamesElement(key(item).unwrap_or_else(|| "an item".to_owned())))
 }
 
 /// Whether `item` adds to a type defined elsewhere: an `impl`, or a macro call
@@ -378,9 +344,7 @@ fn key(item: &syn::Item) -> Option<String> {
             .into_iter()
             .find_map(|tree| match tree {
                 TokenTree::Ident(ident) => Some(ident.to_string()),
-                TokenTree::Group(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => {
-                    None
-                }
+                TokenTree::Group(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => None,
             })
             .filter(|_| item.ident.is_none());
     }
@@ -405,8 +369,8 @@ fn key(item: &syn::Item) -> Option<String> {
 /// only those of its variants' fields, so a variant named like an element
 /// struct does not tie the two. A macro body behind a placeholder in `item`
 /// counts as part of it.
-fn refs(item: &syn::Item, bodies: &Bodies) -> HashSet<String> {
-    let mut names = HashSet::new();
+fn refs(item: &syn::Item, bodies: &Bodies) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
     if let syn::Item::Enum(item) = item {
         for variant in &item.variants {
             idents(variant.fields.to_token_stream(), &mut names);
@@ -414,8 +378,7 @@ fn refs(item: &syn::Item, bodies: &Bodies) -> HashSet<String> {
     } else {
         idents(item.to_token_stream(), &mut names);
     }
-    let in_bodies: Vec<TokenStream> =
-        names.iter().map(|name| bodies.tokens(name)).collect();
+    let in_bodies: Vec<TokenStream> = names.iter().map(|name| bodies.tokens(name)).collect();
     in_bodies.into_iter().fold(names, |mut names, tokens| {
         idents(tokens, &mut names);
         names
@@ -423,7 +386,7 @@ fn refs(item: &syn::Item, bodies: &Bodies) -> HashSet<String> {
 }
 
 /// Every identifier in `tokens` not right after `::` into `names`.
-fn idents(tokens: TokenStream, names: &mut HashSet<String>) {
+fn idents(tokens: TokenStream, names: &mut BTreeSet<String>) {
     let mut colons = 0;
     for tree in tokens {
         match tree {
@@ -450,10 +413,6 @@ fn text(
     items: Vec<syn::Item>,
     bodies: &Bodies,
 ) -> String {
-    let file = syn::File {
-        shebang: None,
-        attrs,
-        items,
-    };
+    let file = syn::File { shebang: None, attrs, items };
     bodies.apply(format!("{header}\n\n{}", prettyplease::unparse(&file)))
 }

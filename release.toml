@@ -1,9 +1,14 @@
-# cargo-release config. Dry run by default: `cargo release <level>`; add `--execute` to apply.
-# Tag per crate: sofi-core-v0.1.0, sofi-cli-v0.1.0.
-tag-name = "{{crate_name}}-v{{version}}"
+# run through `just release <level>`
+# one tag for the workspace, like v0.2.0
+tag-name = "v{{version}}"
 allow-branch = ["main"]
 sign-commit = false
 sign-tag = false
 pre-release-commit-message = "chore: release"
+# push and publish after an explicit yes
 push = false
 publish = false
+# one commit and one tag for every crate
+consolidate-commits = true
+# every crate gets the same version
+shared-version = true

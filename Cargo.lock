@@ -444,6 +444,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "clacky"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87a02a2591e8ed927813ff746d5ee66ba1c82d54b3468efdefa984405bf07fb5"
+dependencies = [
+ "libc",
+ "unicode-segmentation",
+ "unicode-width",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
 name = "clap"
 version = "4.6.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3554,6 +3567,7 @@ name = "sofi"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "clacky",
  "clap",
  "flate2",
  "nodejs-semver",
@@ -3632,7 +3646,6 @@ version = "0.1.0"
 dependencies = [
  "insta",
  "maud",
- "proc-macro2",
  "quote",
  "rstest",
  "serde_json",

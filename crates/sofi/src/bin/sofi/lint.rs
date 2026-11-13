@@ -31,15 +31,13 @@ pub(crate) struct Lint {
 /// Prints every finding on stdout; failure when there is one or a file
 /// cannot be read.
 pub(crate) fn lint(args: &Lint, stderr: &mut impl std::io::Write) -> Outcome {
-    let elements = args.rename.iter().fold(
-        sofi_core::html::Elements::new(&args.manifest),
-        |elements, rule| elements.rename(&rule.from, &rule.to),
-    );
-    let described = args
-        .types
+    let elements = args
+        .rename
         .iter()
-        .fold(elements, sofi_core::Elements::types)
-        .generate();
+        .fold(sofi_core::html::Elements::new(&args.manifest), |elements, rule| {
+            elements.rename(&rule.from, &rule.to)
+        });
+    let described = args.types.iter().fold(elements, sofi_core::Elements::types).generate();
     let generated = match described {
         Ok(generated) => generated,
         Err(errors) => {
