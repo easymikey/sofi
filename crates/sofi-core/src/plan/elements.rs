@@ -496,7 +496,7 @@ pub(crate) fn invalid_tags<'a>(
         })
         .filter_map(|tag| rules.rename(&tag).err().map(|error| (tag, error)))
         .collect();
-    Errors::from_vec(invalid.into_values().collect()).map_or(Ok(()), Err)
+    Errors::check(invalid.into_values().collect())
 }
 
 /// The dependencies of `element` that the module names: with `scripts`
@@ -574,19 +574,21 @@ fn generate_core(inputs: &read::Inputs, generation: &Generation<'_>) -> Result<G
     if all.is_empty() {
         return Err(Error::NoElements { manifest: PathBuf::from(source) }.into());
     }
-    let (mut elements, mut dependencies, rename_diagnostics) =
+    let (elements, dependencies, rename_diagnostics) =
         emitted(all, &selection, &rules, backend.scripts())?;
     let unresolved: Vec<Diagnostic> = elements.iter().filter_map(unresolved).collect();
-    let invalid_package_json = match package_json {
-        Some(read::PackageJson { value: Ok(value), .. }) => {
-            codegen::specifiers(&mut elements, value);
-            codegen::specifiers(&mut dependencies, value);
-            None
-        }
-        Some(read::PackageJson { path, value: Err(problem), .. }) => {
-            Some(Diagnostic::InvalidPackageJson { path: path.clone(), problem: problem.clone() })
-        }
-        None => None,
+    let (elements, dependencies, invalid_package_json) = match package_json {
+        Some(read::PackageJson { value: Ok(value), .. }) => (
+            model::with_specifiers(elements, value),
+            model::with_specifiers(dependencies, value),
+            None,
+        ),
+        Some(read::PackageJson { path, value: Err(problem), .. }) => (
+            elements,
+            dependencies,
+            Some(Diagnostic::InvalidPackageJson { path: path.clone(), problem: problem.clone() }),
+        ),
+        None => (elements, dependencies, None),
     };
     let diagnostics: Vec<Diagnostic> = lowering
         .into_iter()
@@ -599,14 +601,13 @@ fn generate_core(inputs: &read::Inputs, generation: &Generation<'_>) -> Result<G
     let origin = codegen::Origin { source, imports: &imports };
     let (printed, structs) =
         codegen::file(&elements, &dependencies.iter().collect::<Vec<_>>(), backend, origin)?;
-    let code = printed.code();
     let read_files = package
         .map(Declarations::read_files)
         .unwrap_or_default()
         .into_iter()
         .chain(package_json.into_iter().flat_map(|found| found.imports.read_files.clone()))
         .collect();
-    Ok(Generated { code, diagnostics, read_files, parts: Parts::new(printed, elements, &structs) })
+    Ok(Generated { diagnostics, read_files, parts: Parts::new(printed, elements, &structs) })
 }
 
 /// [`Diagnostic::Unresolved`] for the attributes and properties of `element`

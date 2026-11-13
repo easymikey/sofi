@@ -22,30 +22,27 @@ pub struct Names {
 impl Names {
     /// The names with `bases` taken in order (repeats get `2`, `3`).
     pub(crate) fn taking<'a>(bases: impl IntoIterator<Item = &'a str>) -> Self {
-        bases.into_iter().fold(Self::default(), |names, base| names.take(base).0)
+        Self::default().thread(bases, Self::fresh).0
     }
 
-    /// Takes a name for each of `items` in order, the base of each given by
-    /// `base`; returns the updated names and the names given.
-    pub(super) fn take_each<T>(
-        self,
+    /// Runs `each` over `items` in order with these names carried through;
+    /// returns the names and the results.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_core::backend::Names;
+    ///
+    /// let (_, given) = Names::default().thread(["a", "a"], |names, base| names.fresh(base));
+    /// assert_eq!(given, ["a", "a_2"]);
+    /// ```
+    pub fn thread<T, R>(
+        mut self,
         items: impl IntoIterator<Item = T>,
-        base: impl Fn(&Self, &T) -> String,
-    ) -> (Self, Vec<String>) {
-        items
-            .into_iter()
-            .fold((self, Vec::new()), |taken, item| Self::take_one(&base(&taken.0, &item), taken))
-    }
-
-    /// Takes a name for `base` and appends it to the names given so far.
-    fn take_one(base: &str, (names, given): (Self, Vec<String>)) -> (Self, Vec<String>) {
-        let (names, name) = names.take(base);
-        (names, [given, vec![name]].concat())
-    }
-
-    fn take(mut self, base: &str) -> (Self, String) {
-        let name = self.fresh(base);
-        (self, name)
+        mut each: impl FnMut(&mut Self, T) -> R,
+    ) -> (Self, Vec<R>) {
+        let made = items.into_iter().map(|item| each(&mut self, item)).collect();
+        (self, made)
     }
 
     /// `base`, or `base2`/`base_2`, … when taken; returns the name and takes

@@ -8,7 +8,7 @@ use crate::{
     manifest::declarations::{self, Declarations},
     packages::{
         cache_root,
-        exports::{self, Packages, dir_or_here},
+        exports::{self, Library, Packages, Scope, dir_or_here},
         is_verified, package_dir,
     },
     plan::import_map::Imports,
@@ -35,16 +35,6 @@ pub(crate) struct PackageJson {
     pub(crate) imports: Imports,
 }
 
-impl PackageJson {
-    pub(crate) fn parse(path: PathBuf, text: &str, imports: Imports) -> Self {
-        Self {
-            path,
-            imports,
-            value: serde_json::from_str(text).map_err(|problem| problem.to_string()),
-        }
-    }
-}
-
 /// The manifest, the package.json next to it (when readable) and the
 /// directory of `.d.ts` files.
 pub(crate) fn read(
@@ -54,7 +44,6 @@ pub(crate) fn read(
     packages: Packages<'_>,
 ) -> Result<Inputs, Error> {
     let cache = packages.cache.map(Path::to_path_buf).or_else(cache_root);
-    let packages = Packages { cache: cache.as_deref(), ..packages };
     let text = std::fs::read_to_string(manifest)
         .map_err(|source| Error::Read { path: manifest.to_path_buf(), source })?;
     let shown = manifest.parent().map_or_else(PathBuf::new, Path::to_path_buf);
@@ -65,24 +54,47 @@ pub(crate) fn read(
             .map_err(|source| Error::Read { path: path.to_path_buf(), source })
     };
     let dir = absolute(&shown)?;
-    let package_json = owning_package_json(manifest)
-        .map(|(path, raw)| PackageJson::parse(path, &raw, lock_imports(&dir, base, packages)));
+    // One package.json and one lock serve both the import map and the types.
+    let owning: Option<(PathBuf, Result<serde_json::Value, String>)> =
+        owning_package_json(manifest).map(|(path, raw)| {
+            (path, serde_json::from_str(&raw).map_err(|problem| problem.to_string()))
+        });
     // The types sit relative to a package.json next to the manifest only.
-    let adjacent =
-        package_json.as_ref().filter(|found| found.path == manifest.with_file_name("package.json"));
+    let adjacent = owning
+        .as_ref()
+        .filter(|(path, _)| *path == manifest.with_file_name("package.json"))
+        .and_then(|(_, value)| value.as_ref().ok());
     let package = types.map_or_else(|| Ok(types_dir(adjacent, &dir)), absolute)?;
+    // The lock is the nearest package-lock.json above the types, else above
+    // the manifest.
+    let lock = packages.pins.map(|pins| Lock { path: None, value: pins.clone() }).or_else(|| {
+        nearest_lock([package.as_path(), dir.as_path()].into_iter().flat_map(Path::ancestors))
+    });
+    let package_json = owning.map(|(path, value)| PackageJson {
+        path,
+        value,
+        imports: lock_imports(lock.as_ref(), base, cache.as_deref()),
+    });
+    let library_root = package_json.as_ref().and_then(|found| absolute(found.path.parent()?).ok());
+    let library = package_json
+        .as_ref()
+        .zip(library_root.as_deref())
+        .and_then(|(found, root)| Some(Library { root, package_json: found.value.as_ref().ok()? }));
+    let scope =
+        Scope { library, lock: lock.as_ref().map(|lock| &lock.value), cache: cache.as_deref() };
     let (declarations, missing) = serde_json::from_str(&text)
         .ok()
         .map(|parsed: Manifest| {
-            exports::declarations(
-                &package,
-                &dir,
-                declarations::entries(&package, &parsed),
-                packages,
-            )
+            exports::declarations(&package, &dir, declarations::entries(&package, &parsed), &scope)
         })
         .unzip();
     Ok(Inputs { declarations, manifest: text, package_json, missing: missing.unwrap_or_default() })
+}
+
+/// A package-lock.json, or the pins that stand in for one, which have no path.
+struct Lock {
+    path: Option<PathBuf>,
+    value: serde_json::Value,
 }
 
 /// The package.json of the library `manifest` belongs to: the one next to it,
@@ -108,34 +120,30 @@ fn declaring_package_json(manifest: &Path) -> Option<(PathBuf, String)> {
     })
 }
 
-/// The import map entries of the packages the nearest package-lock.json at or
-/// above `dir` names (or `pins`, when given), with the package.json files of
-/// the cache that hold the integrity the lock names.
-fn lock_imports(dir: &Path, base: &ImportBase, packages: Packages<'_>) -> Imports {
-    let found = packages
-        .pins
-        .cloned()
-        .map(|pins| (None, pins))
-        .or_else(|| nearest_lock(dir).map(|(path, lock)| (Some(path), lock)));
-    found.map_or_else(
+/// The import map entries of the packages `lock` names, with the package.json
+/// files of the `cache` that hold the integrity the lock names.
+fn lock_imports(lock: Option<&Lock>, base: &ImportBase, cache: Option<&Path>) -> Imports {
+    lock.map_or_else(
         || Imports { base: base.clone(), ..Imports::default() },
-        |(path, lock)| {
+        |Lock { path, value }| {
             let imports = Imports::of_lock(
-                &lock,
-                |name, version| cached(&lock, packages.cache?, (name, version)),
+                value,
+                |name, version| cached(value, cache?, (name, version)),
                 base.clone(),
             );
-            Imports { read_files: path.into_iter().chain(imports.read_files).collect(), ..imports }
+            Imports {
+                read_files: path.iter().cloned().chain(imports.read_files).collect(),
+                ..imports
+            }
         },
     )
 }
 
-/// The path and the document of the nearest package-lock.json at or above
-/// `dir`.
-fn nearest_lock(dir: &Path) -> Option<(PathBuf, serde_json::Value)> {
-    dir.ancestors().map(|at| at.join("package-lock.json")).find_map(|path| {
-        let lock = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
-        Some((path, lock))
+/// The package-lock.json in the first of `dirs` where it reads and parses.
+fn nearest_lock<'a>(dirs: impl IntoIterator<Item = &'a Path>) -> Option<Lock> {
+    dirs.into_iter().map(|at| at.join("package-lock.json")).find_map(|path| {
+        let value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+        Some(Lock { path: Some(path), value })
     })
 }
 
@@ -155,12 +163,12 @@ fn cached(
     let value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
     Some((path, value))
 }
+
 /// The directory of the `.d.ts` entry point that package.json names, else
 /// `dir`; also `dir` when the directory, with symlinks followed, is outside
 /// `dir`.
-fn types_dir(package_json: Option<&PackageJson>, dir: &Path) -> PathBuf {
+fn types_dir(package_json: Option<&serde_json::Value>, dir: &Path) -> PathBuf {
     package_json
-        .and_then(|package_json| package_json.value.as_ref().ok())
         .and_then(|value| {
             let types = ["types", "typings"]
                 .iter()
@@ -201,8 +209,7 @@ mod tests {
 
     fn imports(dir: &Path) -> Imports {
         let cache = dir.join("cache");
-        let packages = Packages { cache: Some(&cache), pins: None };
-        lock_imports(dir, &ImportBase::default(), packages)
+        lock_imports(nearest_lock(dir.ancestors()).as_ref(), &ImportBase::default(), Some(&cache))
     }
 
     #[test]

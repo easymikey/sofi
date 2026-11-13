@@ -117,9 +117,15 @@ fn read_package_json(library: &Path) -> Result<(PathBuf, String), Problem> {
 /// and a `customElements` field.
 pub(crate) fn library_name(library: &Path) -> Result<String, Problem> {
     let (path, text) = read_package_json(library)?;
-    super::package_field(Some(&text), &["customElements"])
+    name_in(path, &text)
+}
+
+/// The `name` in the `text` of a library's package.json at `path`, which must
+/// have one and a `customElements` field.
+pub(crate) fn name_in(path: PathBuf, text: &str) -> Result<String, Problem> {
+    super::package_field(Some(text), &["customElements"])
         .ok_or_else(|| Problem::NoCustomElements { path: path.clone() })?;
-    super::package_field(Some(&text), &["name"]).ok_or(Problem::NoName { path })
+    super::package_field(Some(text), &["name"]).ok_or(Problem::NoName { path })
 }
 
 /// The (name, range) of the packages the package.json `text` needs at run
@@ -455,20 +461,28 @@ pub(crate) type FetchInputs = (Vec<PathBuf>, BTreeMap<String, Pin>);
 /// directories of the path dependencies, each named as its key says, and the
 /// `[pins]`.
 pub(crate) fn fetch_inputs(path: &Path, text: &str) -> Result<FetchInputs, Vec<Problem>> {
-    let (dir, file) = read_file(path, text)?;
-    together(
-        file.dependencies
-            .into_iter()
-            .filter_map(|(name, dependency)| {
-                dependency.path.map(|library| (name, dir.join(library)))
-            })
-            .map(|(name, library)| {
-                named_library(&name, library)
-                    .map_err(|problem| of_entry(path, &name, vec![problem]))
-            }),
-    )
-    .map(|libraries| (libraries, file.pins))
+    let (libraries, pins) = fetch_entries(path, text)?;
+    together(libraries.into_iter().map(|(name, library)| {
+        named_library(&name, library).map_err(|problem| of_entry(path, &name, vec![problem]))
+    }))
+    .map(|libraries| (libraries, pins))
 }
+
+/// The path dependencies of the config file `path` with `text`, as their key
+/// and library directory, and the `[pins]`; nothing is read.
+pub(crate) fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Problem>> {
+    let (dir, file) = read_file(path, text)?;
+    let libraries = file
+        .dependencies
+        .into_iter()
+        .filter_map(|(name, dependency)| dependency.path.map(|library| (name, dir.join(library))))
+        .collect();
+    Ok((libraries, file.pins))
+}
+
+/// The path dependencies, by key and library directory, and the pins of a
+/// config file.
+pub(crate) type FetchEntries = (Vec<(String, PathBuf)>, BTreeMap<String, Pin>);
 
 #[cfg(test)]
 mod tests {

@@ -29,14 +29,13 @@ use element::{
     struct_names,
 };
 use enums::{other_variant, union_enum, variants};
-pub(crate) use files::{Link, Wiring, features, split_with};
+pub(crate) use files::{Gating, Link, Wiring, features, split_with};
 use global_attributes::{Globals, RESERVED_METHODS, globals, globals_macro, write_globals};
 pub use idents::{Names, field_base, field_ident, slot_base};
 use idents::{TypeNames, pascal};
 pub(crate) use json::json_written;
-use json::{Alias, Json, alias, js_number, some, typed, write, write_json_str};
-pub use pretty::{Bodies, dioxus as dioxus_markup, leptos as leptos_markup};
-pub(crate) use scripts::specifiers;
+use json::{Alias, Emit, Json, Types, alias, js_number, some, typed, write, write_json_str};
+pub use pretty::{Bodies, indent_lines, markup_expr};
 
 /// A module printed with its `view!` and `rsx!` bodies still placeholders:
 /// printing flattens a macro body onto one line, so each file of the module
@@ -125,8 +124,7 @@ pub(crate) fn file(
     backend: &dyn Erased,
     Origin { source, imports }: Origin<'_>,
 ) -> Result<(Printed, Vec<Ident>), Error> {
-    let json = &mut Json::new();
-    json.client = backend.interop() == Interop::ClientReaders;
+    let json = &mut Json::new(backend.interop());
     let property = elements
         .iter()
         .any(|element| !element.properties.is_empty())
@@ -173,16 +171,19 @@ pub(crate) fn file(
                 .collect()
         })
         .collect();
-    let taken: Vec<Names> = built.iter().map(|built| built.taken.clone()).collect();
-    let codes = element_codes(elements, &structs, &fields, &taken);
+    let codes = element_codes(elements, &structs, &fields, &built);
     let renders: Vec<TokenStream> =
         codes.iter().map(|code| json.absorb(backend.element_items(code))).collect();
     let module = json.absorb(backend.module_items(&ModuleCode { elements: &codes }));
     let import_map = scripts::import_map(imports);
     let scripts = tag.as_ref().map(|tag| scripts::items(elements, &structs, dependencies, tag));
+    json.helpers.extend(html.as_ref().map(|_| Helper::WriteEscaped));
     let types: Vec<_> = json.items.iter().collect();
-    let write_json_str = json.writes_str.then(write_json_str);
+    let helpers = json.helpers.iter().map(|helper| helper.item());
+    let globals =
+        (!elements.is_empty() && backend.setters() == Setters::Included).then(globals_macro);
     let tokens = quote! {
+        #globals
         #property
         #html
         #event
@@ -195,17 +196,8 @@ pub(crate) fn file(
         #import_map
         #scripts
         #module
-        #write_json_str
+        #(#helpers)*
     };
-    let write_globals =
-        (uses(&tokens, "write_texts") || uses(&tokens, "write_pairs")).then(write_globals);
-    let tokens = quote! { #tokens #write_globals };
-    let write_escaped = uses(&tokens, "write_escaped").then(write_escaped);
-    let js_number =
-        (uses(&tokens, "js_number") || json.bodies.mention("js_number")).then(js_number);
-    let globals =
-        (!elements.is_empty() && backend.setters() == Setters::Included).then(globals_macro);
-    let tokens = quote! { #globals #tokens #write_escaped #js_number };
     json.bodies.verify(&tokens)?;
     let file: syn::File = syn::parse2(tokens)?;
     let code = prettyplease::unparse(&file);
@@ -265,7 +257,7 @@ fn alias_enum(
     let (id, new) = alias(json, declared, &Alias::Members(members.to_vec()));
     let item = new.then(|| {
         json.emitted.insert(id.to_string());
-        union_enum(&id, None, members)
+        union_enum(&id, None, members, json)
     });
     (Some(id), item)
 }
@@ -278,7 +270,6 @@ fn all_events(
     event: Option<&Ident>,
     json: &mut Json,
 ) -> Vec<TokenStream> {
-    json.plain = true;
     event.map_or_else(Vec::new, |event| {
         elements.iter().zip(structs).map(|(item, name)| events(item, name, event, json)).collect()
     })
@@ -323,13 +314,16 @@ fn from_event(ty: &TokenStream, read: &TokenStream, shape: &JsonShape, base: &st
     }
 }
 
-/// Whether `tokens` mention the identifier `name` anywhere.
-fn uses(tokens: &TokenStream, name: &str) -> bool {
-    tokens.clone().into_iter().any(|tree| match tree {
-        proc_macro2::TokenTree::Ident(ident) => ident == name,
-        proc_macro2::TokenTree::Group(group) => uses(&group.stream(), name),
-        proc_macro2::TokenTree::Punct(_) | proc_macro2::TokenTree::Literal(_) => false,
-    })
+impl Helper {
+    /// The function definition of the helper.
+    fn item(self) -> TokenStream {
+        match self {
+            Self::WriteJsonStr => write_json_str(),
+            Self::WriteGlobals => write_globals(),
+            Self::WriteEscaped => write_escaped(),
+            Self::JsNumber => js_number(),
+        }
+    }
 }
 
 #[cfg(test)]

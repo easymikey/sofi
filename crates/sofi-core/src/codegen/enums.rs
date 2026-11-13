@@ -1,12 +1,23 @@
 //! Enums for literal unions and their variant names.
 
-use super::{Ident, Names, TokenStream, UnionMember, docs, format_ident, pascal, quote};
+use super::{
+    Helper, Ident, Json, Names, TokenStream, UnionMember, docs, format_ident, pascal, quote,
+};
 
+/// The enum `name` of `members`; `Display` of a number member calls
+/// `js_number`, which goes to `json`.
 pub(super) fn union_enum(
     name: &Ident,
     description: Option<&str>,
     members: &[UnionMember],
+    json: &mut Json,
 ) -> TokenStream {
+    json.helpers.extend(
+        members
+            .iter()
+            .any(|member| matches!(member, UnionMember::Number))
+            .then_some(Helper::JsNumber),
+    );
     let doc = docs(description);
     let variants = variants(members);
     let literals: Option<Vec<String>> = members

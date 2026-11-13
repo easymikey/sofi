@@ -69,9 +69,9 @@ use sofi_core::{
     Backend, Interop, Scripts, Setters,
     backend::{
         Access, Attribute, AttributeKind, BackendOutput, Bodies, Children, Element, ElementCode,
-        Helper, ModuleCode, Names, Slot, UnionMember, Unsupported, dioxus_markup,
-        doc_attributes as docs, field_base, field_ident, invalid_markup_tag, json_value_expression,
-        property_type, slot_base,
+        Helper, ModuleCode, Names, Slot, UnionMember, Unsupported, doc_attributes as docs,
+        field_base, field_ident, indent_lines, invalid_markup_tag, json_value_expression,
+        markup_expr, property_type, slot_base,
     },
 };
 pub use sofi_core::{Errors, Plan};
@@ -273,14 +273,13 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     // Props are named in a copy of the struct's names, so they never rename a
     // slot or a global.
     let doc = docs(element.description.as_deref());
-    let (taken, properties) = thread(
-        code.field_names.clone(),
+    let (taken, properties) = code.field_names.clone().thread(
         element.properties.iter().filter(|property| property.access == Access::ReadWrite),
         |taken, property| (field_ident(&taken.fresh(&field_base(&property.name))), property),
     );
     let (taken, slots) = slots(element, taken);
     let (slot_props, slot_renders): (Vec<_>, Vec<_>) = slots.into_iter().unzip();
-    let (_, events) = thread(taken, element.events.iter(), |taken, event| {
+    let (_, events) = taken.thread(element.events.iter(), |taken, event| {
         let prop = format!("on_{}", field_base(&event.name));
         (field_ident(&taken.fresh(&prop)), event)
     });
@@ -339,7 +338,7 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         bodies: Bodies::default().with(
             name,
             "rsx",
-            dioxus_markup(element.tag.as_ref(), &attributes, &children_render),
+            rsx_body(element.tag.as_ref(), &attributes, &children_render),
         ),
         ..BackendOutput::default()
     }
@@ -348,8 +347,7 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
 /// The prop and the `rsx!` child of each named slot of `element`; a prop named
 /// like another one gets `_slot`.
 fn slots(element: &Element, taken: Names) -> (Names, Vec<(TokenStream, String)>) {
-    thread(
-        taken,
+    taken.thread(
         element.slots.iter().filter_map(|slot| match slot {
             Slot::Named { name, description } => Some((name, description)),
             Slot::Default => None,
@@ -374,17 +372,20 @@ fn slots(element: &Element, taken: Names) -> (Names, Vec<(TokenStream, String)>)
     )
 }
 
-/// Runs `each` over `items` with one set of names carried through; returns
-/// the set and the results.
-fn thread<T, R>(
-    taken: Names,
-    items: impl IntoIterator<Item = T>,
-    mut each: impl FnMut(&mut Names, T) -> R,
-) -> (Names, Vec<R>) {
-    items.into_iter().fold((taken, Vec::new()), |(mut taken, done), item| {
-        let made = each(&mut taken, item);
-        (taken, done.into_iter().chain([made]).collect())
-    })
+/// `tag {` with one `key: value,` per line, the children, `}`: an `rsx!`
+/// body.
+fn rsx_body(tag: &str, attributes: &[(String, TokenStream)], children: &[String]) -> String {
+    let attrs = attributes
+        .iter()
+        .map(|(key, value)| format!("\n    {key}: {},", indent_lines(&markup_expr(value))))
+        .collect::<Vec<_>>()
+        .concat();
+    let kids = children
+        .iter()
+        .map(|child| format!("\n    {}", indent_lines(child)))
+        .collect::<Vec<_>>()
+        .concat();
+    format!("{tag} {{{attrs}{kids}\n}}")
 }
 
 /// The statements that create the sent-property store and set the values (in
@@ -452,7 +453,9 @@ fn value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<Helper>
         AttributeKind::String | AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => {
             (quote! { #field }, BTreeSet::new())
         }
-        AttributeKind::Number => (quote! { #field.map(js_number) }, BTreeSet::new()),
+        AttributeKind::Number => {
+            (quote! { #field.map(js_number) }, BTreeSet::from([Helper::JsNumber]))
+        }
         AttributeKind::Json(shape) => {
             let BackendOutput { tokens: write, helpers, .. } =
                 json_value_expression(shape, &format_ident!("value"));

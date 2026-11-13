@@ -26,7 +26,7 @@ A custom element the manifest defines, under its tag; sofi generates one struct 
 _Avoid_: component (in the manifest sense), web component
 
 **Tag**:
-The name of an element as a page writes it, such as `sl-button`: lower case, starting with a letter, with a `-`. Rust names derive from the manifest's tag even when the tag is renamed.
+The name of an element as a page writes it, such as `sl-button`: lower case, starting with a letter, with a `-`. Rust names derive from the manifest's tag even when the tag is renamed. The tag before renaming is the manifest tag.
 _Avoid_: tag name, element name
 
 **Attribute**:
@@ -184,6 +184,9 @@ An npm registry a package comes from; `.npmrc` routes each package by scope.
 
 **Scope**:
 The `@scope` prefix of a package name; `@scope:registry=URL` in `.npmrc` routes a scope to a registry.
+
+**Route**:
+An `.npmrc` line that names the registry of packages: `registry=URL` for all, `@scope:registry=URL` for one scope. Routes are kept apart from tokens, which only the request to a registry sees.
 
 **Token**:
 The `_authToken` a registry needs, from `.npmrc` with `${VAR}` interpolation. sofi never writes or asks for a token.

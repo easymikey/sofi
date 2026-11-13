@@ -142,10 +142,7 @@ fn typed(
 
 /// The literal values of an all-literal union, quoted as in TS.
 fn literals(kind: &AttributeKind) -> Option<Vec<String>> {
-    let (AttributeKind::Union(members) | AttributeKind::Alias { members, .. }) = kind else {
-        return None;
-    };
-    members
+    kind.union_members()?
         .iter()
         .map(|member| match member {
             UnionMember::StringLiteral { value, .. } => Some(format!("{value:?}")),

@@ -191,3 +191,8 @@ fn element_structs_have_no_setters() {
     );
     assert_eq!(button.matches("__sofi_").count(), 0);
 }
+
+#[test]
+fn the_backend_name_obeys_the_law() {
+    assert!(sofi_core::obeys_name_law::<Leptos>());
+}

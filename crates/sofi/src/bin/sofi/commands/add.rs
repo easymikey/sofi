@@ -3,18 +3,25 @@
 
 use std::{
     collections::BTreeMap,
-    ffi::{OsStr, OsString},
     io::Write,
     path::{Path, PathBuf},
 };
 
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
-use super::{fetch, generate::job::BackendChoice, update};
-use crate::dependencies::{
-    config_file::{self, Pin},
-    npmrc::{self, Npmrc},
-    resolve::{self, Ask, Requester, Resolution},
+use super::{fetch, generate::job::BackendChoice};
+// Kept until the shim removal, so update, remove, init and fetch still compile.
+pub(crate) use crate::shell::{load_npmrc, write_file};
+use crate::{
+    dependencies::{
+        config_file::{self, Pin},
+        npmrc,
+        program::Failure,
+        registry,
+        resolve::{self, Ask, Pins, Requester, Resolution, Roots},
+        types::{PackageName, Range, Version},
+    },
+    shell,
 };
 
 /// Resolves a package with its tree, then writes its entry and the pins of the
@@ -83,7 +90,11 @@ pub(crate) enum Error {
     #[error(transparent)]
     Resolve(#[from] resolve::Error),
     #[error(transparent)]
+    Registry(#[from] registry::Error),
+    #[error(transparent)]
     Npmrc(#[from] npmrc::Error),
+    #[error("{0}")]
+    NotAName(String),
     #[error(transparent)]
     Fetch(#[from] fetch::Error),
     #[error("{path}: {message}")]
@@ -114,8 +125,10 @@ impl Error {
     /// The line to add to `.npmrc` that fixes the error, if one would.
     pub(crate) fn help(&self) -> Option<String> {
         match self {
-            Self::Resolve(error) => error.help(),
-            Self::Npmrc(_)
+            Self::Registry(error) => error.help(),
+            Self::Resolve(_)
+            | Self::Npmrc(_)
+            | Self::NotAName(_)
             | Self::Fetch(_)
             | Self::Config { .. }
             | Self::Library(_)
@@ -152,6 +165,12 @@ pub(crate) fn config_error(path: &Path, message: &impl ToString) -> Error {
     Error::Config { path: path.display().to_string(), message: message.to_string() }
 }
 
+impl From<Failure> for Error {
+    fn from(Failure { path, message }: Failure) -> Self {
+        config_error(&path, &message)
+    }
+}
+
 /// Appends `@scope:registry=url` to the `.npmrc` in `dir`, unless it has the
 /// line; `name` must be scoped.
 fn route_scope(dir: &Path, name: &str, url: &str) -> Result<(), Error> {
@@ -167,40 +186,25 @@ fn route_scope(dir: &Path, name: &str, url: &str) -> Result<(), Error> {
         return Ok(());
     }
     let separator = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
-    write_file(&path, &format!("{text}{separator}{line}\n"))
+    Ok(write_file(&path, &format!("{text}{separator}{line}\n"))?)
 }
 
-/// Writes `text` to `path` through a temporary file beside it and a rename,
-/// so an interrupted write leaves the old file whole; its permissions stay.
-pub(crate) fn write_file(path: &Path, text: &str) -> Result<(), Error> {
-    // A symlinked file keeps its link: the file it points at is replaced.
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let temporary =
-        PathBuf::from([target.as_os_str(), OsStr::new(".tmp")].into_iter().collect::<OsString>());
-    let permissions = std::fs::metadata(&target).ok().map(|old| old.permissions());
-    std::fs::File::create(&temporary)
-        .and_then(|file| {
-            // Set before the text goes in, so a token in `.npmrc` is never readable by others.
-            permissions.map_or(Ok(()), |permissions| file.set_permissions(permissions))?;
-            (&file).write_all(text.as_bytes())?;
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&temporary, &target))
-        .map_err(|error| {
-            drop(std::fs::remove_file(&temporary));
-            config_error(path, &error)
-        })
-}
-
-/// A root ask of `range` for the package `name`.
-pub(crate) fn root(name: &str, range: &str, by: Requester) -> (String, Ask) {
-    (name.to_owned(), Ask { range: range.to_owned(), by })
+/// A root ask of `range` for the package `name`, both as written.
+fn root(name: &str, range: &str, by: Requester) -> Result<(PackageName, Ask), Error> {
+    let package = PackageName::parse(name).map_err(Error::NotAName)?;
+    let parsed = Range::parse(range).map_err(|message| resolve::Error::Range {
+        name: name.to_owned(),
+        range: range.to_owned(),
+        by: Box::new(by.clone()),
+        message,
+    })?;
+    Ok((package, Ask { range: parsed, by }))
 }
 
 /// The roots of the resolution: the range of every `[dependencies]` entry
 /// that has a `version`, and for every entry with a `path` (the library
 /// directories are relative to `dir`) what its package.json depends on.
-pub(crate) fn roots(doc: &DocumentMut, dir: &Path) -> Result<Vec<(String, Ask)>, Error> {
+pub(crate) fn roots(doc: &DocumentMut, dir: &Path) -> Result<Roots, Error> {
     doc.get("dependencies")
         .and_then(Item::as_table_like)
         .into_iter()
@@ -209,7 +213,7 @@ pub(crate) fn roots(doc: &DocumentMut, dir: &Path) -> Result<Vec<(String, Ask)>,
             let entry = item.as_table_like()?;
             let text = |key: &str| entry.get(key)?.as_str();
             Some(match (text("version"), text("path")) {
-                (Some(range), _) => Ok(vec![root(name, range, Requester::Root)]),
+                (Some(range), _) => root(name, range, Requester::Root).map(|ask| vec![ask]),
                 (None, Some(path)) => library_roots(&dir.join(path), path),
                 (None, None) => Ok(Vec::new()),
             })
@@ -220,7 +224,7 @@ pub(crate) fn roots(doc: &DocumentMut, dir: &Path) -> Result<Vec<(String, Ask)>,
 
 /// What the library in `library` depends on, asked by the library; `path` is
 /// the directory as the config file writes it.
-fn library_roots(library: &Path, path: &str) -> Result<Vec<(String, Ask)>, Error> {
+fn library_roots(library: &Path, path: &str) -> Result<Roots, Error> {
     let file = library.join("package.json");
     let text = std::fs::read_to_string(&file).map_err(|error| config_error(&file, &error))?;
     let name = crate::dependencies::package_field(Some(&text), &["name"]).unwrap_or_default();
@@ -229,10 +233,10 @@ fn library_roots(library: &Path, path: &str) -> Result<Vec<(String, Ask)>, Error
         "{name}{} (path {path})",
         version.map(|version| format!("@{version}")).unwrap_or_default()
     );
-    Ok(config_file::library_dependencies(&text)
+    config_file::library_dependencies(&text)
         .iter()
         .map(|(package, range)| root(package, range, Requester::Library(label.clone())))
-        .collect())
+        .collect()
 }
 
 /// The `[pins]` entries that have a version and an integrity.
@@ -267,18 +271,17 @@ pub(crate) fn dependency_names(doc: &DocumentMut) -> Vec<String> {
         .collect()
 }
 
+/// The pins of `resolution`, keyed by text as the config helpers still are.
 pub(crate) fn pins_of(resolution: &Resolution) -> BTreeMap<String, Pin> {
-    resolution
-        .pins
-        .iter()
+    resolution.pins().into_iter().map(|(name, pin)| (name.to_string(), pin)).collect()
+}
+
+/// The `[pins]` versions `old` as the resolver's preferred ones; a pin whose
+/// name or version does not parse is not preferred.
+pub(crate) fn preferred(old: &BTreeMap<String, String>) -> Pins {
+    old.iter()
         .filter_map(|(name, version)| {
-            Some((
-                name.clone(),
-                Pin {
-                    version: version.to_string(),
-                    integrity: resolution.sources.get(name)?.integrity.clone(),
-                },
-            ))
+            PackageName::parse(name).ok().zip(Version::parse(version).ok())
         })
         .collect()
 }
@@ -401,23 +404,17 @@ pub(crate) fn read_doc(config: &Path) -> Result<DocumentMut, Error> {
     npmrc::read(config)?.parse().map_err(|error: toml_edit::TomlError| config_error(config, &error))
 }
 
-/// The `.npmrc` of the project in `dir` over the one in the home directory.
-pub(crate) fn load_npmrc(dir: &Path) -> Result<Npmrc, npmrc::Error> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    Npmrc::load(dir, home.as_deref(), &|variable| std::env::var(variable).ok())
-}
-
 /// `src/<package name>.rs`, the output of a new entry.
 pub(crate) fn default_output(name: &str) -> String {
     format!("src/{}.rs", super::generate::rust_name(name.rsplit('/').next().unwrap_or(name)))
 }
 
-/// Resolves `asked` with the `stored` pins held, but for a package asked
+/// Resolves `asked` preferring the `stored` pins, but for a package asked
 /// with a range; stops on a pin whose tarball changed unless accepted; fetches
 /// the tree, and returns it with its pins.
 fn resolve_and_fetch(
     args: &Add,
-    asked: &[(String, Ask)],
+    asked: &[(PackageName, Ask)],
     stored: &BTreeMap<String, Pin>,
     out: &mut impl Write,
 ) -> Result<(Resolution, BTreeMap<String, Pin>), Error> {
@@ -427,14 +424,12 @@ fn resolve_and_fetch(
         .filter(|(name, _)| !matches!(&args.spec, Spec::Registry(spec, Some(_)) if spec == *name))
         .map(|(name, pin)| (name.clone(), pin.version.clone()))
         .collect();
-    // A package that cannot agree with the held pins may move them, as in `cargo add`.
-    let resolution = update::resolve_held(asked, &held, &npmrc).or_else(|_| {
-        resolve::resolve(asked, &|package| npmrc.packument(package)).map_err(Error::from)
-    })?;
+    let prefer = preferred(&held);
+    let resolution = shell::settle(&npmrc, &|known| resolve::resolve(asked, &prefer, known))?;
     let pins = pins_of(&resolution);
     let accepted = tarball_changes(stored, &pins, args.accept_tarball_change)?;
     let root = fetch::cache_dir(args.cache.as_ref())?;
-    fetch::fetch_pins(&pins, &root, &npmrc, out)?;
+    fetch::fetch_pins(&pins, config_dir(&args.config), &root, out)?;
     // A closed stream only loses the notes, not the run.
     drop(accepted.iter().try_for_each(|line| writeln!(out, "{line}")));
     Ok((resolution, pins))
@@ -485,20 +480,17 @@ fn add_registry(
         .transpose()?;
     let doc = read_doc(&args.config)?;
     let all = roots(&doc, config_dir(&args.config))?;
-    let is_entry = |(root, ask): &(String, Ask)| root == name && ask.by == Requester::Root;
-    let existing = all.iter().find(|ask| is_entry(ask)).map(|(_, ask)| ask.range.clone());
-    let asked: Vec<(String, Ask)> = all
-        .into_iter()
-        .filter(|ask| !is_entry(ask))
-        .chain([root(
-            name,
-            range.or(existing.as_ref()).map_or("*", String::as_str),
-            Requester::Root,
-        )])
-        .collect();
+    let is_entry =
+        |(root, ask): &(PackageName, Ask)| root.as_str() == name && ask.by == Requester::Root;
+    let existing = all.iter().find(|ask| is_entry(ask)).map(|(_, ask)| ask.range.to_string());
+    let wanted =
+        root(name, range.or(existing.as_ref()).map_or("*", String::as_str), Requester::Root)?;
+    let package = wanted.0.clone();
+    let asked: Roots = all.into_iter().filter(|ask| !is_entry(ask)).chain([wanted]).collect();
     let (resolution, pins) = resolve_and_fetch(args, &asked, &pins_in(&doc), out)?;
-    let picked = resolution.pins.get(name).ok_or_else(|| Error::Unresolved(name.clone()))?;
-    let version = range.cloned().or_else(|| existing.is_none().then(|| format!("^{picked}")));
+    let picked = resolution.get(&package).ok_or_else(|| Error::Unresolved(name.clone()))?;
+    let version =
+        range.cloned().or_else(|| existing.is_none().then(|| format!("^{}", picked.version)));
     let source = Source::Version(version.as_deref());
     write_config(args, doc, Addition { name, source, pins: &pins, note: None }, out)
 }
@@ -514,9 +506,9 @@ fn add_path(args: &Add, path: &Path, out: &mut impl Write) -> Result<(), Error> 
     let name = config_file::library_name(&library)?;
     let doc = read_doc(&args.config)?;
     let path_text = path.to_str().ok_or_else(|| Error::NotUtf8(path.to_path_buf()))?;
-    let asked: Vec<(String, Ask)> = roots(&doc, config_dir(&args.config))?
+    let asked: Roots = roots(&doc, config_dir(&args.config))?
         .into_iter()
-        .filter(|(root, ask)| *root != name || ask.by != Requester::Root)
+        .filter(|(root, ask)| root.as_str() != name || ask.by != Requester::Root)
         .chain(library_roots(&library, path_text)?)
         .collect();
     let (_, pins) = resolve_and_fetch(args, &asked, &pins_in(&doc), out)?;
@@ -573,20 +565,5 @@ mod tests {
         assert_eq!(parse_spec("lit"), Ok(registry("lit", None)));
         assert_eq!(parse_spec("../ui"), Ok(Spec::Path("../ui".into())));
         assert_eq!(parse_spec("").ok(), None);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_rewrite_replaces_the_file_whole_and_keeps_its_permissions() -> TestResult {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join(".npmrc");
-        std::fs::write(&path, "//h/:_authToken=secret\n")?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        write_file(&path, "registry=https://h/\n")?;
-        assert_eq!(std::fs::read_to_string(&path)?, "registry=https://h/\n");
-        assert_eq!(std::fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
-        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
-        Ok(())
     }
 }

@@ -11,10 +11,14 @@ use super::{
     add::{self, Error},
     diff, fetch,
 };
-use crate::dependencies::{
-    config_file::Pin,
-    npmrc::Npmrc,
-    resolve::{self, Ask, Requester, Resolution},
+use crate::{
+    dependencies::{
+        config_file::Pin,
+        npmrc::Npmrc,
+        resolve::{self, Pins},
+        types::PackageName,
+    },
+    shell,
 };
 
 /// Moves the pins of the named packages and their dependencies (all pins when
@@ -35,23 +39,6 @@ pub(crate) struct Update {
     pub(crate) cache: Option<PathBuf>,
 }
 
-/// Resolves `asked` with each package of `held` kept at its pinned version,
-/// unless the tree no longer needs the package.
-pub(crate) fn resolve_held(
-    asked: &[(String, Ask)],
-    held: &BTreeMap<String, String>,
-    npmrc: &Npmrc,
-) -> Result<Resolution, Error> {
-    let source = |package: &str| npmrc.packument(package);
-    let needed = resolve::resolve(asked, &source)?;
-    let exact: Vec<(String, Ask)> = held
-        .iter()
-        .filter(|(name, _)| needed.pins.contains_key(*name))
-        .map(|(name, version)| add::root(name, &format!("={version}"), Requester::Root))
-        .collect();
-    Ok(resolve::resolve(&[asked, &exact].concat(), &source)?)
-}
-
 /// One line per pin of `new` that `old` lacks (`+`) or holds at another version
 /// (`~`), and per pin of `old` that `new` lacks (`-`).
 pub(crate) fn pin_lines(
@@ -68,19 +55,16 @@ pub(crate) fn pin_lines(
         .collect()
 }
 
-/// The names in `names` and every package of the trees their roots ask for.
-fn unlocked(
-    asked: &[(String, Ask)],
-    names: &[String],
-    npmrc: &Npmrc,
-) -> Result<BTreeSet<String>, Error> {
-    let wanted: Vec<(String, Ask)> =
-        asked.iter().filter(|(root, _)| names.contains(root)).cloned().collect();
-    Ok(resolve::resolve(&wanted, &|package| npmrc.packument(package))?
-        .pins
-        .into_keys()
-        .chain(names.iter().cloned())
-        .collect())
+/// The pins to prefer: every pin of `pins` when `names` is empty, else
+/// those outside the trees `names` reach through `pins`.
+fn held(names: &[String], pins: Pins, npmrc: &Npmrc) -> Result<Pins, Error> {
+    if names.is_empty() {
+        return Ok(Pins::new());
+    }
+    let names: BTreeSet<PackageName> =
+        names.iter().filter_map(|name| PackageName::parse(name).ok()).collect();
+    let free = shell::settle(npmrc, &|known| resolve::tree_of(&names, &pins, known))?;
+    Ok(pins.into_iter().filter(|(name, _)| !free.contains(name)).collect())
 }
 
 /// The custom-elements.json of the cached package `name` at `version`.
@@ -133,21 +117,14 @@ pub(crate) fn update(args: &Update, out: &mut impl Write) -> Result<(), Error> {
         .map_or(Ok(()), |name| Err(Error::UnknownPackage(name.clone())))?;
     let asked = add::roots(&doc, dir)?;
     let npmrc = add::load_npmrc(dir)?;
-    let held: BTreeMap<String, String> = if args.names.is_empty() {
-        BTreeMap::new()
-    } else {
-        let free = unlocked(&asked, &args.names, &npmrc)?;
-        old.iter()
-            .filter(|(name, _)| !free.contains(*name))
-            .map(|(name, version)| (name.clone(), version.clone()))
-            .collect()
-    };
+    let prefer = held(&args.names, add::preferred(&old), &npmrc)?;
     // The old pins' integrity, so the element diff reads only verified packages.
     let old_pins = fetch::inputs(&args.config).map(|(_, pins)| pins).unwrap_or_default();
-    let pins = add::pins_of(&resolve_held(&asked, &held, &npmrc)?);
+    let resolution = shell::settle(&npmrc, &|known| resolve::resolve(&asked, &prefer, known))?;
+    let pins = add::pins_of(&resolution);
     let accepted = add::tarball_changes(&add::pins_in(&doc), &pins, args.accept_tarball_change)?;
     let cache = fetch::cache_dir(args.cache.as_ref())?;
-    fetch::fetch_pins(&pins, &cache, &npmrc, out)?;
+    fetch::fetch_pins(&pins, dir, &cache, out)?;
     let lines: Vec<String> = pin_lines(&old, &pins).into_iter().chain(accepted).collect();
     let said = if lines.is_empty() {
         vec!["everything is current".to_owned()]

@@ -6,14 +6,26 @@
 //! `sofi = { version = "0.1", default-features = false, features = ["maud"] }`
 //! under `[build-dependencies]`.
 //!
-//! ```ignore
+//! ```no_run
 //! // build.rs
 //! fn main() -> Result<(), sofi::Errors> {
-//!     sofi::maud::build(
-//!         "node_modules/@shoelace-style/shoelace/dist/custom-elements.json",
-//!     )
+//!     sofi::maud::build("../ui-kit/custom-elements.json")
 //! }
 //! ```
+//!
+//! [`Plan`] places the module and [`html::Elements`] selects the elements,
+//! with or without a backend feature:
+//!
+//! ```no_run
+//! use sofi::{Plan, html};
+//!
+//! Plan::file("elements.rs", html::Elements::new("../ui-kit/custom-elements.json").only(["ui-*"]))
+//!     .run()?;
+//! # Ok::<(), sofi::Errors>(())
+//! ```
+//!
+//! The generated module is included with
+//! `include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 pub use sofi_core::{Effect, Error, Errors, Plan, html};

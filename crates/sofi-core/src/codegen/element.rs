@@ -1,36 +1,32 @@
 //! Element codes, the element struct, its properties, events and setters.
 
 use super::{
-    Access, Attribute, AttributeKind, Children, Detail, Element, ElementCode, ElementContent,
-    Erased, Event, FieldCode, Globals, Ident, Json, Names, RESERVED_METHODS, Setters, Slot,
-    TokenStream, TypeNames, UnionMember, deprecation, docs, element_docs, field_base, field_ident,
-    format_ident, from_event, globals, pascal, quote, slot_base, typed, union_enum, write,
+    Access, Attribute, AttributeKind, Children, Detail, Element, ElementCode, ElementContent, Emit,
+    Erased, Event, FieldCode, Globals, Helper, Ident, Interop, Json, Names, RESERVED_METHODS,
+    Setters, Slot, TokenStream, TypeNames, Types, UnionMember, deprecation, docs, element_docs,
+    field_base, field_ident, format_ident, from_event, globals, pascal, quote, slot_base, typed,
+    union_enum, write,
 };
 
 /// The element views ports build on: `fields` holds the field names and Rust
-/// types of each element's attributes, `taken` the names the struct took
-/// before its slots.
+/// types of each element's attributes, `built` what [`element`] left of it.
 pub(super) fn element_codes<'a>(
     elements: &'a [Element],
     structs: &'a [Ident],
     fields: &'a [Vec<FieldCode<'a>>],
-    taken: &'a [Names],
+    built: &'a [Built],
 ) -> Vec<ElementCode<'a>> {
     elements
         .iter()
         .zip(structs)
         .zip(fields)
-        .zip(taken)
-        .map(|(((element, struct_name), fields), field_names)| ElementCode {
+        .zip(built)
+        .map(|(((element, struct_name), fields), built)| ElementCode {
             element,
             struct_name,
             fields,
-            field_names,
-            children: if element.slots.iter().any(|slot| matches!(slot, Slot::Default)) {
-                Children::Default
-            } else {
-                Children::Absent
-            },
+            field_names: &built.taken,
+            children: built.children,
         })
         .collect()
 }
@@ -143,8 +139,8 @@ fn detail_doc(item: &Event, name: &Ident, json: &mut Json) -> TokenStream {
         return TokenStream::new();
     };
     let base = format!("{name}{}Detail", pascal(&item.name));
-    let (ty, read) = typed(json, shape, &base);
-    if json.client && json.written.insert(format!("{ty} from_event")) {
+    let (ty, read) = typed(&mut Types { json, emit: Emit::PlainType }, shape, &base);
+    if json.interop == Interop::ClientReaders && json.written.insert(format!("{ty} from_event")) {
         json.add(from_event(&ty, &read, shape, &base));
     }
     let doc = format!(" Detail: [`{}`].", ty.to_string().replace(' ', ""));
@@ -167,17 +163,21 @@ pub(super) fn element(
 ) -> (TokenStream, Built) {
     let doc = element_docs(element);
     let deprecated = deprecation(element.deprecated.as_ref());
-    let has_children = element.slots.iter().any(|slot| matches!(slot, Slot::Default));
+    let children = if element.slots.iter().any(|slot| matches!(slot, Slot::Default)) {
+        Children::Default
+    } else {
+        Children::Absent
+    };
     let (attribute_names, attribute_idents) = Names::taking(
-        has_children
+        (children == Children::Default)
             .then_some("children")
             .into_iter()
             .chain(RESERVED_METHODS)
             .chain(backend.reserved_field_names().iter().copied()),
     )
-    .take_each(&element.attributes, |_, attribute| field_base(&attribute.name));
+    .thread(&element.attributes, |taken, attribute| taken.fresh(&field_base(&attribute.name)));
     let field_names: Vec<Ident> = attribute_idents.iter().map(|ident| field_ident(ident)).collect();
-    let enum_items = enum_items(element, enums);
+    let enum_items = enum_items(element, enums, json);
     let (fields, types): (Vec<TokenStream>, Vec<TokenStream>) = element
         .attributes
         .iter()
@@ -193,11 +193,12 @@ pub(super) fn element(
         .zip(&field_names)
         .map(|(attribute, field_name)| render_attribute(attribute, field_name, json))
         .collect();
-    let children_field = has_children.then(|| quote! { pub children: #content, });
-    let children_render = has_children.then(|| quote! { { let value = &self.children; #write } });
+    let [children_field, children_render, children_setter] =
+        children_parts(children, content, write);
     let named_slots = named_slots(element);
-    let (taken, slot_idents) =
-        attribute_names.clone().take_each(&named_slots, |taken, (slot, _)| slot_base(taken, slot));
+    let (taken, slot_idents) = attribute_names
+        .clone()
+        .thread(&named_slots, |taken, (slot, _)| taken.fresh(&slot_base(taken, slot)));
     let (slot_fields, slot_renders, slot_setters) =
         slot_parts(&named_slots, &slot_idents, content, write);
     let attribute_setters = element
@@ -206,16 +207,13 @@ pub(super) fn element(
         .zip(&field_names)
         .zip(&types)
         .map(|((attribute, field_name), base)| setter(attribute, field_name, base));
-    let children_setter = has_children.then(|| {
-        quote! {
-            /// Sets the default slot.
-            pub fn children(self, children: impl Into<#content>) -> Self {
-                Self { children: children.into(), ..self }
-            }
-        }
-    });
-    let Globals { fields: global_fields, renders: global_renders, setters: global_setters } =
-        globals(element, name, taken);
+    let Globals {
+        fields: global_fields,
+        renders: global_renders,
+        setters: global_setters,
+        helpers: global_helpers,
+    } = globals(element, name, taken);
+    json.helpers.extend(global_helpers);
     let members = quote! { #(#fields)* #children_field #(#slot_fields)* #(#global_fields)* };
     let body = if members.is_empty() {
         quote! { ; }
@@ -265,18 +263,40 @@ pub(super) fn element(
             }
         }
     };
-    (item, Built { idents: field_names, types, taken: attribute_names })
+    (item, Built { idents: field_names, types, taken: attribute_names, children })
+}
+
+/// The `children` field, its `Display` write and its setter when the element
+/// has `children` of type `content`, which `write` writes.
+fn children_parts(
+    children: Children,
+    content: &TokenStream,
+    write: &TokenStream,
+) -> [Option<TokenStream>; 3] {
+    match children {
+        Children::Absent => [None, None, None],
+        Children::Default => [
+            Some(quote! { pub children: #content, }),
+            Some(quote! { { let value = &self.children; #write } }),
+            Some(quote! {
+                /// Sets the default slot.
+                pub fn children(self, children: impl Into<#content>) -> Self {
+                    Self { children: children.into(), ..self }
+                }
+            }),
+        ],
+    }
 }
 
 /// The enums of the union attributes of `element`; `enums` names them.
-fn enum_items(element: &Element, enums: &[Option<Ident>]) -> Vec<TokenStream> {
+fn enum_items(element: &Element, enums: &[Option<Ident>], json: &mut Json) -> Vec<TokenStream> {
     element
         .attributes
         .iter()
         .zip(enums)
         .filter_map(|(attribute, id)| match (&attribute.ty.kind, id) {
             (AttributeKind::Union(members), Some(id)) => {
-                Some(union_enum(id, attribute.description.as_deref(), members))
+                Some(union_enum(id, attribute.description.as_deref(), members, json))
             }
             _ => None,
         })
@@ -323,19 +343,20 @@ fn slot_parts(
                 Self { #field: Some(#field.into()), ..self }
             }
         };
-        (slot_field, render, setter)
+        (slot_field, (render, setter))
     });
-    parts.fold((vec![], vec![], vec![]), |(fields, renders, setters), (a, b, c)| {
-        ([fields, vec![a]].concat(), [renders, vec![b]].concat(), [setters, vec![c]].concat())
-    })
+    let (fields, rest): (Vec<TokenStream>, Vec<_>) = parts.unzip();
+    let (renders, setters) = rest.into_iter().unzip();
+    (fields, renders, setters)
 }
 
 /// What [`element`] leaves for ports: the field names and Rust types of the
-/// attributes and the names taken before the slots.
+/// attributes, the names taken before the slots and whether it has children.
 pub(super) struct Built {
     pub(super) idents: Vec<Ident>,
     pub(super) types: Vec<TokenStream>,
     pub(super) taken: Names,
+    pub(super) children: Children,
 }
 
 /// The setter of `attribute`, whose field is `field` and whose type without
@@ -438,29 +459,33 @@ pub(super) fn render_attribute(
 ) -> TokenStream {
     let bare = format!(" {}", attribute.name);
     let open = format!(" {}=\"", attribute.name);
-    let write = match &attribute.ty.kind {
+    let (write, helper) = match &attribute.ty.kind {
         AttributeKind::Boolean => {
             return quote! { if self.#field { f.write_str(#bare)?; } };
         }
         AttributeKind::String | AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => {
-            quote! { write_escaped(f, value)?; }
+            (quote! { write_escaped(f, value)?; }, Helper::WriteEscaped)
         }
-        AttributeKind::Number => quote! { f.write_str(&js_number(*value))?; },
+        AttributeKind::Number => (quote! { f.write_str(&js_number(*value))?; }, Helper::JsNumber),
         AttributeKind::Json(shape) => {
             let write = write(json, shape, &format_ident!("value"));
-            quote! { let out = &mut String::new(); #write write_escaped(f, out)?; }
+            (
+                quote! { let out = &mut String::new(); #write write_escaped(f, out)?; },
+                Helper::WriteEscaped,
+            )
         }
         AttributeKind::Union(members) | AttributeKind::Alias { members, .. }
             if members.iter().any(|member| {
                 matches!(member, UnionMember::String | UnionMember::Number | UnionMember::Boolean)
             }) =>
         {
-            quote! { write_escaped(f, &value.to_string())?; }
+            (quote! { write_escaped(f, &value.to_string())?; }, Helper::WriteEscaped)
         }
         AttributeKind::Union(_) | AttributeKind::Alias { .. } => {
-            quote! { write_escaped(f, value.as_str())?; }
+            (quote! { write_escaped(f, value.as_str())?; }, Helper::WriteEscaped)
         }
     };
+    json.helpers.insert(helper);
     let body = quote! { f.write_str(#open)?; #write f.write_str("\"")?; };
     quote! { if let Some(value) = &self.#field { #body } }
 }
@@ -475,9 +500,9 @@ pub(super) fn struct_names(
 ) -> Vec<Ident> {
     elements
         .iter()
-        .flat_map(|element| backend.reserved_type_names(&pascal(&element.name)))
+        .flat_map(|element| backend.reserved_type_names(&pascal(element.manifest_tag.as_str())))
         .for_each(|reserved| {
             taken.fresh(&reserved);
         });
-    elements.iter().map(|element| taken.fresh(&pascal(&element.name))).collect()
+    elements.iter().map(|element| taken.fresh(&pascal(element.manifest_tag.as_str()))).collect()
 }

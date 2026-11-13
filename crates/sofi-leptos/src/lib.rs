@@ -70,8 +70,8 @@ use sofi_core::{
     backend::{
         Access, AttributeKind, BackendOutput, Bodies, Children, Element, ElementCode, Helper,
         ModuleCode, Names, PropertyStorage, Slot, UnionMember, Unsupported, doc_attributes as docs,
-        field_base, field_ident, invalid_markup_tag, json_value_expression, leptos_markup,
-        property_type, slot_base,
+        field_base, field_ident, indent_lines, invalid_markup_tag, json_value_expression,
+        markup_expr, property_type, slot_base,
     },
 };
 pub use sofi_core::{Errors, Plan};
@@ -179,27 +179,28 @@ fn markup_name(name: &str, extra: char) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == extra)
 }
 
-/// Runs `each` over `items` with one set of names carried through; returns
-/// the set and the results.
-fn thread<T, R>(
-    taken: Names,
-    items: impl IntoIterator<Item = T>,
-    mut each: impl FnMut(&mut Names, T) -> R,
-) -> (Names, Vec<R>) {
-    items.into_iter().fold((taken, Vec::new()), |(mut taken, done), item| {
-        let made = each(&mut taken, item);
-        (taken, done.into_iter().chain([made]).collect())
-    })
+/// `<tag` with one `key=value` per line, `>`, the children, `</tag>`: a
+/// `view!` body.
+fn view_body(tag: &str, attributes: &[(String, TokenStream)], children: &[String]) -> String {
+    let attrs = attributes
+        .iter()
+        .map(|(key, value)| format!("\n    {key}={}", indent_lines(&markup_expr(value))))
+        .collect::<Vec<_>>()
+        .concat();
+    let kids = children
+        .iter()
+        .map(|child| format!("\n    {}", indent_lines(child)))
+        .collect::<Vec<_>>()
+        .concat();
+    let close = if attributes.is_empty() { ">" } else { "\n>" };
+    format!("<{tag}{attrs}{close}{kids}\n</{tag}>")
 }
 
 fn component(code: &ElementCode<'_>) -> BackendOutput {
     let (element, name) = (code.element, code.struct_name);
     let has_children = code.children == Children::Default;
-    let (taken, _) = thread(Names::default(), has_children.then_some("children"), |taken, base| {
-        taken.fresh(base)
-    });
-    let (taken, parts) = thread(
-        taken,
+    let (taken, _) = Names::default().thread(has_children.then_some("children"), Names::fresh);
+    let (taken, parts) = taken.thread(
         code.fields.iter().filter(|field| markup_name(&field.attribute.name, '-')),
         |taken, field| {
             let (attribute, ty) = (field.attribute, field.ty);
@@ -266,7 +267,7 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         bodies: Bodies::default().with(
             name,
             "view",
-            leptos_markup(element.tag.as_ref(), &markup, &slots),
+            view_body(element.tag.as_ref(), &markup, &slots),
         ),
         ..BackendOutput::default()
     }
@@ -274,8 +275,7 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
 
 /// Props and `slot` markup texts for the named slots of `element`.
 fn named_slots(element: &Element, taken: Names) -> (Names, (Vec<TokenStream>, Vec<String>)) {
-    let (taken, slots) = thread(
-        taken,
+    let (taken, slots) = taken.thread(
         element.slots.iter().filter_map(|slot| match slot {
             Slot::Named { name, description } => Some((name, description)),
             Slot::Default => None,
@@ -303,8 +303,7 @@ fn named_slots(element: &Element, taken: Names) -> (Names, (Vec<TokenStream>, Ve
 
 /// Props and markup for the read-write JS properties of `element`.
 fn properties(element: &Element, taken: Names) -> (Names, Vec<Entry>) {
-    thread(
-        taken,
+    taken.thread(
         element.properties.iter().filter(|property| {
             property.access == Access::ReadWrite && markup_name(&property.name, '_')
         }),
@@ -344,8 +343,7 @@ type Entry = (TokenStream, (String, TokenStream));
 
 /// Callback props and listeners for the events of `element`.
 fn events(element: &Element, taken: Names) -> (Names, Vec<Entry>) {
-    thread(
-        taken,
+    taken.thread(
         element.events.iter().filter(|event| markup_name(&event.name, '-')),
         |taken, event| {
             let prop = field_ident(&taken.fresh(&format!("on_{}", field_base(&event.name))));
@@ -380,7 +378,9 @@ fn attribute_value(kind: &AttributeKind) -> (TokenStream, BTreeSet<Helper>) {
         AttributeKind::String | AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => {
             (quote! { Some(value) }, BTreeSet::new())
         }
-        AttributeKind::Number => (quote! { Some(js_number(value)) }, BTreeSet::new()),
+        AttributeKind::Number => {
+            (quote! { Some(js_number(value)) }, BTreeSet::from([Helper::JsNumber]))
+        }
         AttributeKind::Json(shape) => {
             let BackendOutput { tokens: write, helpers, .. } =
                 json_value_expression(shape, &format_ident!("value"));

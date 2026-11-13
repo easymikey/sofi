@@ -75,9 +75,7 @@ fn warnings(text: &str) -> String {
 
 /// Writes `text` to `stdout`.
 fn print_all(stdout: &mut impl Write, text: &str) -> Result<(), Error> {
-    stdout
-        .write_all(text.as_bytes())
-        .map_err(|source| Error::Write { path: PathBuf::from("<stdout>"), source })
+    stdout.write_all(text.as_bytes()).map_err(Error::Stdout)
 }
 
 /// An output that fails on any write, so a test sees that something was
@@ -100,6 +98,11 @@ impl Write for Closed {
 mod tests {
     use super::*;
     use crate::plan::placement::FeatureTable;
+
+    #[test]
+    fn a_failed_print_is_a_stdout_error() {
+        assert!(matches!(print_all(&mut Closed, "text"), Err(Error::Stdout(_))));
+    }
 
     #[test]
     fn manifest_text_cannot_inject_cargo_instructions() {

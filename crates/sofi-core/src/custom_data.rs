@@ -79,29 +79,14 @@ fn editor_elements(elements: &[model::Element]) -> Vec<CustomDataElement> {
                 .map(|attribute| EditorAttribute {
                     name: attribute.name.clone(),
                     description: attribute.description.clone(),
-                    values: match &attribute.ty.kind {
-                        model::AttributeKind::Union(members)
-                        | model::AttributeKind::Alias { members, .. } => members
-                            .iter()
-                            .filter_map(|member| match member {
-                                model::UnionMember::StringLiteral { value, .. } => {
-                                    Some(value.clone())
-                                }
-                                model::UnionMember::NumberLiteral { text, .. } => {
-                                    Some(text.clone())
-                                }
-                                model::UnionMember::String
-                                | model::UnionMember::Number
-                                | model::UnionMember::Boolean => None,
-                            })
-                            .collect(),
-                        model::AttributeKind::String
-                        | model::AttributeKind::Number
-                        | model::AttributeKind::Boolean
-                        | model::AttributeKind::Json(_)
-                        | model::AttributeKind::JsOnly(_)
-                        | model::AttributeKind::Unknown(_) => Vec::new(),
-                    },
+                    values: attribute
+                        .ty
+                        .kind
+                        .union_members()
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|member| member.literal_text().map(str::to_owned))
+                        .collect(),
                 })
                 .collect(),
             css_properties: element

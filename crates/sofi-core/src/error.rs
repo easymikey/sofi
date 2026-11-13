@@ -29,6 +29,9 @@ pub enum Error {
         /// Why writing failed.
         source: std::io::Error,
     },
+    /// The build script output could not be printed.
+    #[error("cannot write to stdout: {0}")]
+    Stdout(std::io::Error),
     /// The manifest is not valid JSON of the expected shape.
     #[error("invalid manifest {}: {source}", path.display())]
     Json {
@@ -211,9 +214,9 @@ impl<T> NonEmpty<T> {
 }
 
 impl Errors {
-    /// All of `errors`, or `None` when there are none.
-    pub(crate) fn from_vec(errors: Vec<Error>) -> Option<Self> {
-        errors.into_iter().map(Self::from).reduce(Self::combine)
+    /// `Ok` when `errors` is empty, else all of them.
+    pub(crate) fn check(errors: Vec<Error>) -> Result<(), Self> {
+        errors.into_iter().map(Self::from).reduce(Self::combine).map_or(Ok(()), Err)
     }
 
     /// The errors of `self`, then those of `other`.

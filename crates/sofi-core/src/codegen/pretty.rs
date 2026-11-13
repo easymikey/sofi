@@ -1,7 +1,6 @@
 //! Readable `view!` and `rsx!` bodies. prettyplease prints macro bodies on
 //! one long line, so components put a placeholder in the macro and the body
-//! sofi built is printed here as text: one attribute per line, children
-//! indented, the closing tag aligned with the opening one.
+//! the backend printed as text is spliced in here, indented to the macro.
 
 use std::collections::BTreeSet;
 
@@ -42,11 +41,6 @@ impl Bodies {
     #[must_use]
     pub fn merge(self, other: Self) -> Self {
         Self(self.0.into_iter().chain(other.0).collect())
-    }
-
-    /// Whether a body mentions `name`.
-    pub(super) fn mention(&self, name: &str) -> bool {
-        self.0.iter().any(|(_, body)| body.contains(name))
     }
 
     /// Checks the printed `tokens` against the bodies.
@@ -203,48 +197,36 @@ fn whole_word(code: &str, word: &str) -> Option<usize> {
     })
 }
 
-/// `<tag` with one `key=value` per line, `>`, the children, `</tag>`: a
-/// `view!` body.
+/// `text` with every line after the first indented one level, for a
+/// multi-line value or child nested in a markup body.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_core::backend::indent_lines;
+///
+/// assert_eq!(indent_lines("a\nb"), "a\n    b");
+/// ```
 #[must_use]
-pub fn leptos(tag: &str, attributes: &[(String, TokenStream)], children: &[String]) -> String {
-    let attrs = attributes
-        .iter()
-        .map(|(key, value)| format!("\n    {key}={}", indent(&expr(value))))
-        .collect::<Vec<_>>()
-        .concat();
-    let kids = children
-        .iter()
-        .map(|child| format!("\n    {}", indent(child)))
-        .collect::<Vec<_>>()
-        .concat();
-    let close = if attributes.is_empty() { ">" } else { "\n>" };
-    format!("<{tag}{attrs}{close}{kids}\n</{tag}>")
-}
-
-/// `tag {` with one `key: value,` per line, the children, `}`: an `rsx!`
-/// body.
-#[must_use]
-pub fn dioxus(tag: &str, attributes: &[(String, TokenStream)], children: &[String]) -> String {
-    let attrs = attributes
-        .iter()
-        .map(|(key, value)| format!("\n    {key}: {},", indent(&expr(value))))
-        .collect::<Vec<_>>()
-        .concat();
-    let kids = children
-        .iter()
-        .map(|child| format!("\n    {}", indent(child)))
-        .collect::<Vec<_>>()
-        .concat();
-    format!("{tag} {{{attrs}{kids}\n}}")
-}
-
-/// `text` with every line after the first indented one level.
-fn indent(text: &str) -> String {
+pub fn indent_lines(text: &str) -> String {
     text.replace('\n', "\n    ")
 }
 
-/// The expression `tokens` as prettyplease prints it, without indentation.
-fn expr(tokens: &TokenStream) -> String {
+/// The expression `tokens` as prettyplease prints it, without indentation:
+/// an attribute value in a markup body.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_core::backend::markup_expr;
+///
+/// # fn main() -> Result<(), proc_macro2::LexError> {
+/// assert_eq!(markup_expr(&"a+b".parse()?), "a + b");
+/// # Ok(())
+/// # }
+/// ```
+#[must_use]
+pub fn markup_expr(tokens: &TokenStream) -> String {
     let file = syn::parse2::<syn::File>(quote! { fn f() { #tokens } });
     let Ok(file) = file else {
         return tokens.to_string();

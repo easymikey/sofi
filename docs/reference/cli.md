@@ -2,19 +2,24 @@
 
 The `sofi` binary has nine subcommands. The `[dependencies]` keys of `sofi.toml` are in [sofi-toml.md](sofi-toml.md).
 
+An error prints `sofi: <message>` on stderr, and `sofi: help: <line>` when a line of `.npmrc` would fix it; [errors.md](errors.md) lists them.
+
 ```text
-Command line for sofi: Rust types from a Custom Elements Manifest
+Rust types from a Custom Elements Manifest: the sofi command and its library
 
 Usage: sofi <COMMAND>
 
 Commands:
-  gen   Write a Rust module for each custom-elements.json
-  init  Write a `sofi.toml` with an entry per package in `node_modules` that has a custom-elements.json
-  diff  Compare the elements of two custom-elements.json files as the generated Rust sees them; exit 1 when a change is breaking
-  lint  Check custom elements in HTML files and maud `html!` blocks of `.rs` files against a manifest; exit 1 when anything is found
-  fetch  Download the packages of `[pins]` into the cache `sofi gen` reads dependency types from (with `--manifest`, those the library's package-lock.json names); `sofi gen` itself never uses the network
-  add   Add a library from an npm registry to `sofi.toml`: resolve its tree, write the entry and the `[pins]`, and fetch the packages; a library directory is added as a path dependency
-  help  Print this message or the help of the given subcommand(s)
+  gen     Write a Rust module for each custom-elements.json
+  init    Ask what to add and how the project uses it, then run `sofi add`; flags answer the questions, and without a terminal the rest takes defaults
+  diff    Compare the elements of two custom-elements.json files as the generated Rust sees them; exit 1 when a change is breaking
+  lint    Check custom elements in HTML files and maud `html!` blocks of `.rs` files against a manifest; exit 1 when anything is found
+  fetch   Download the packages of `[pins]` into the cache `sofi gen` reads dependency types from (with `--manifest`, those the library's package-lock.json names); `sofi gen` itself never uses the network
+  vendor  Copy the JavaScript the generated import map points at, the library's built files and its dependencies from the cache, into a directory the web server serves (`sofi fetch` first)
+  add     Add a library from an npm registry to `sofi.toml`: resolve its tree, write the entry and the `[pins]`, and fetch the packages; a library directory is added as a path dependency
+  remove  Remove a library from `sofi.toml` and the `[pins]` nothing needs any more; the generated file is left alone
+  update  Move the `[pins]` to the newest versions the ranges of `[dependencies]` allow, for the named packages (all without a name), and fetch them; a range is never rewritten
+  help    Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help     Print help
@@ -105,9 +110,11 @@ Examples:
 Exit status: 0 clean, 1 drift under --check, 2 error.
 ```
 
+The `--config` text above omits the key `version` of a registry dependency; [sofi-toml.md](sofi-toml.md) lists every key. A tag glob of `--only` and `--except` takes `*` for any run of characters and `?` for one character. A `--rename` pattern takes `*` only: `?` in it is an error.
+
 ## sofi init
 
-Asks what to add and how the project uses it, then runs the same code as `sofi add`. The questions, each skipped when a flag or the argument answers it: what to add (a package from a registry, or a library in a folder), the package name or the folder (a folder is checked like `sofi add` checks it, and asked again when it is no library), the backend, whether `build.rs` regenerates the code (only for a library folder: a registry package with `--build-rs` is an error) or the generated file is committed, and for a committed file the output path (default as in `sofi add`). When the registry does not know a package of a scope no `.npmrc` line routes, init asks for the registry URL of the scope and `sofi add` appends the line to `.npmrc`; when a token is missing it prints the `.npmrc` line with `${NPM_TOKEN}` and stops, and it never asks for a token. With `--build-rs` it writes `build.rs` when the project has none, else it prints the lines to add; both print the `[build-dependencies]` line for Cargo.toml and the `include!(concat!(env!("OUT_DIR"), "/elements.rs"))` line. Last it prints what `sofi add` printed, `sofi gen` to run for a committed file, a hint to put `importmap()` (maud: `importmap_markup()`) in the page head, and `sofi vendor <dir>` to run. init does not run `sofi gen` itself, so gen keeps its own flags and errors. An existing `sofi.toml` is added to. Esc or Ctrl-C ends init before anything is written. Without a terminal on stdin no question is asked: every answer that no flag gives takes its default (backend `html`, committed file), and a missing package or folder is an error.
+Asks what to add and how the project uses it, then runs the same code as `sofi add`. The questions, each skipped when a flag or the argument answers it: what to add (a package from a registry, or a library in a folder), the package name or the folder (a folder is checked like `sofi add` checks it, and asked again when it is no library), the backend, whether `build.rs` regenerates the code (only for a library folder: a registry package with `--build-rs` is an error that says to run `sofi init <name> --commit`) or the generated file is committed, and for a committed file the output path (default as in `sofi add`). `--output` and `--build-rs` exclude each other, as do `--build-rs` and `--commit`. When the registry does not know a package of a scope no `.npmrc` line routes, init asks for the registry URL of the scope and `sofi add` appends the line to `.npmrc`; when a token is missing it prints the `.npmrc` line with `${NPM_TOKEN}` and stops, and it never asks for a token. With `--build-rs` it writes `build.rs` when the project has none, else it prints the lines to add; both print the `[build-dependencies]` line for Cargo.toml and the `include!(concat!(env!("OUT_DIR"), "/elements.rs"))` line. Last it prints what `sofi add` printed, then the next steps: `sofi gen` to run for a committed file, a hint to put `importmap()` (maud: `importmap_markup()`) in the page head, and `sofi vendor <dir>` to run. init does not run `sofi gen` itself, so gen keeps its own flags and errors. An existing `sofi.toml` is added to. Esc or Ctrl-C ends init before anything is written. Without a terminal on stdin no question is asked: every answer that no flag gives takes its default (backend `html`, committed file), and a missing package or folder is an error.
 
 ```text
 Ask what to add and how the project uses it, then run `sofi add`; flags answer the questions, and without a terminal the rest takes defaults
@@ -241,7 +248,7 @@ Exit status: 0 no finding, 1 finding, 2 error.
 
 `sofi add <name>[@range]` resolves the library and everything it needs from the registries `.npmrc` routes each package to, with the ranges of the other registry dependencies of `sofi.toml` and what its path libraries depend on kept satisfied, then fetches the packages into the cache. It writes the entry `"<name>" = { version, backend, output }` and replaces `[pins]` with the exact version and integrity of every package of the tree. A name with no range gets `^<version picked>`; a given range is written as given. The rest of the file, comments and formatting included, is kept, and a missing `sofi.toml` is created. The default `output` is `src/<package name without its scope>.rs`.
 
-Adding a name that is already in `[dependencies]` changes only the keys given as flags (and the range, when one is given) and resolves again. `--registry URL` appends `@scope:registry=URL` to the `.npmrc` next to the config file, creating it, unless the line is there; it needs a scoped name, and it never writes a token. For each package whose pin is new or changed it prints `+ lit 3.2.1` or `~ lit 3.1.0 -> 3.2.1`. A missing `.npmrc` scope or token is an error that prints the line to add.
+Adding a name that is already in `[dependencies]` changes only the keys given as flags (and the range, when one is given) and resolves again. `--registry URL` appends `@scope:registry=URL` to the `.npmrc` next to the config file, creating it, unless the line is there; it needs a scoped name, and it never writes a token. For each package whose pin is new or changed it prints `+ lit 3.2.1` or `~ lit 3.1.0 -> 3.2.1`. A missing `.npmrc` scope or token is an error that prints the line to add. When the registry serves a pinned version with another integrity than its pin, `sofi add` stops with `registry changed the tarball of <name>@<version>` and writes nothing; `--accept-tarball-change` pins the new integrity.
 
 `sofi add <dir>`, where the argument starts with `.`, `/` or `~` or names an existing directory beside the config file, adds a path dependency: the key is the `name` of the directory's package.json, which must have a `customElements` field (an error naming the file otherwise, and nothing is written), and the entry is `"<name>" = { path = "<dir as given, relative to the config file>", backend, output }` with the same defaults and flags. Every root is resolved again so `[pins]` stays right: the ranges of the registry entries, and the `dependencies` and `peerDependencies` of the package.json of every path library, the new one included (`optionalDependencies` and `devDependencies` are skipped), as Deno resolves a path dependency through the project's pins. The pins of the whole tree are fetched into the cache. The library needs no `package-lock.json`, and none is read. Two roots that ask incompatible ranges of one package are an error naming both askers, such as `@acme/legacy@1.0.0` and `@sofi-fixtures/ui-kit@1.0.0 (path ../ui-kit)`. It prints `+ <name> (path <dir>)`. `--registry` with a directory is an error.
 
@@ -251,14 +258,35 @@ Add a library from an npm registry to `sofi.toml`: resolve its tree, write the e
 Usage: sofi add [OPTIONS] <SPEC>
 
 Arguments:
-  <SPEC>  `name` or `name@range` (`@scope/name@range` for a scoped package); no range keeps the entry's range, else writes `^` and the version picked. A library directory (starting with `.`, `/` or `~`, or an existing one beside the config file), adds a path dependency
+  <SPEC>
+          `name` or `name@range` (`@scope/name@range` for a scoped package); no range keeps the entry's range, else writes `^` and the version picked. A library directory (starting with `.`, `/` or `~`, or an existing one beside the config file), adds a path dependency
 
 Options:
-      --backend <BACKEND>  What the generated code plugs into; default: the entry's, else `html` [possible values: html, maud, dioxus, leptos]
-      --output <PATH>      A `.rs` file, or a directory; default: the entry's, else `src/<package name>.rs`
-      --registry <URL>     Appends `@scope:registry=URL` to the `.npmrc` next to the config file, for a scoped package; a token is never written
-      --config <PATH>      The config file to write; created when missing [default: sofi.toml]
-  -h, --help               Print help
+      --backend <BACKEND>
+          What the generated code plugs into; default: the entry's, else `html`
+
+          Possible values:
+          - html:   Plain markup strings
+          - maud:   `maud::Render` impls
+          - dioxus: A component per element
+          - leptos: A module of leptos components
+
+      --output <PATH>
+          A `.rs` file, or a directory; default: the entry's, else `src/<package name>.rs`
+
+      --registry <URL>
+          Appends `@scope:registry=URL` to the `.npmrc` next to the config file, for a scoped package; a token is never written
+
+      --config <PATH>
+          The config file to write; created when missing
+
+          [default: sofi.toml]
+
+      --accept-tarball-change
+          Pins the new integrity of a pinned version whose tarball the registry changed, instead of stopping
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 Examples:
   sofi add @acme/ui-kit
@@ -273,9 +301,11 @@ Exit status: 0 done, 2 error.
 
 ## sofi remove
 
-`sofi remove <name>` deletes the `[dependencies]` entry `<name>`, resolves the roots that remain with every current pin held at its version, and replaces `[pins]`: packages nothing needs any more are dropped, and `- <name> <version>` is printed for each. The rest of the file, comments included, is kept. The generated output file is not deleted: it is named (`src/ui.rs is no longer generated; delete it if unused`). Files vendored by `sofi vendor` are not touched either, because sofi does not record the directory. A name that is not in `[dependencies]` is an error listing the names the file has, and nothing is written. `--config PATH` names the file (default `sofi.toml`).
+`sofi remove <name>` deletes the `[dependencies]` entry `<name>`, resolves the roots that remain with every current pin held at its version, and replaces `[pins]`: packages nothing needs any more are dropped, and `- <name> <version>` is printed for each. The rest of the file, comments included, is kept. The generated output file is not deleted: it is named (`src/ui.rs is no longer generated; delete it if unused`). Files vendored by `sofi vendor` are not touched either, because sofi does not record the directory. A name that is not in `[dependencies]` is an error listing the names the file has, and nothing is written. When the registry cannot be reached, `sofi remove` still deletes the entry, keeps every pin with its stored integrity and prints `pins not pruned: <error>; run sofi update`.
 
 ```text
+Remove a library from `sofi.toml` and the `[pins]` nothing needs any more; the generated file is left alone
+
 Usage: sofi remove [OPTIONS] <NAME>
 
 Arguments:
@@ -294,17 +324,20 @@ Exit status: 0 done, 2 error.
 
 ## sofi update
 
-`sofi update [<name>...]` resolves again within the ranges of `[dependencies]` and never rewrites a range, as `cargo update` does. The pins of the named packages and of everything their trees need are ignored, so those move to the newest versions the ranges allow; every other pin is held. With no name every pin is free. The packages that are new are fetched into the cache and `[pins]` is replaced. It prints `~ <name> <old> -> <new>` for each pin that moved (`+` for a new pin, `-` for a dropped one), then, for each dependency whose own version moved, the element changes between its old and new manifest in the cache, as `sofi diff` prints them (`breaking <ui-button> attribute ...`, `additive <ui-card> element added`). When no pin moves it prints `everything is current` and writes nothing. A name that is in neither `[dependencies]` nor `[pins]` is an error. Resolution errors keep their `.npmrc` help line.
+`sofi update [<name>...]` resolves again within the ranges of `[dependencies]` and never rewrites a range, as `cargo update` does. The pins of the named packages and of everything their trees need are ignored, so those move to the newest versions the ranges allow; every other pin is held. With no name every pin is free. The packages that are new are fetched into the cache and `[pins]` is replaced. It prints `~ <name> <old> -> <new>` for each pin that moved (`+` for a new pin, `-` for a dropped one), then, for each dependency whose own version moved, the element changes between its old and new manifest in the cache, as `sofi diff` prints them (`breaking <ui-button> attribute ...`, `additive <ui-card> element added`). When no pin moves it prints `everything is current` and writes nothing. A name that is in neither `[dependencies]` nor `[pins]` is an error. Resolution errors keep their `.npmrc` help line. A pinned version whose tarball the registry changed stops the update, as in `sofi add`, unless `--accept-tarball-change` is given.
 
 ```text
+Move the `[pins]` to the newest versions the ranges of `[dependencies]` allow, for the named packages (all without a name), and fetch them; a range is never rewritten
+
 Usage: sofi update [OPTIONS] [NAMES]...
 
 Arguments:
   [NAMES]...  The packages to update; none updates every pin
 
 Options:
-      --config <PATH>  The config file to write [default: sofi.toml]
-  -h, --help           Print help
+      --config <PATH>          The config file to write [default: sofi.toml]
+      --accept-tarball-change  Pins the new integrity of a pinned version whose tarball the registry changed, instead of stopping
+  -h, --help                   Print help
 
 Examples:
   sofi update
@@ -320,7 +353,7 @@ Exit status: 0 done, 2 error.
 A library's dependencies are not in a `node_modules`: `sofi gen` reads their types from a cache, at the versions `[pins]` holds, for registry and path dependencies alike. `sofi fetch` fills that cache from the registry `.npmrc` routes each package to, checks each tarball against the pin's `integrity` hash, and skips packages that are already there. `sofi add`, `update` and `init` fetch the same way; `sofi gen` and `build.rs` read the cache offline. A path library's dependency that is not pinned or not cached is a problem naming it: run `sofi add` or `sofi fetch`. With `--manifest` (no config file) the packages come from the library's `package-lock.json`, the nearest one above the manifest; without a lock that is an error: run `npm install` in it once.
 
 ```text
-Download the packages the library's package-lock.json names into the cache `sofi gen` reads dependency types from
+Download the packages of `[pins]` into the cache `sofi gen` reads dependency types from (with `--manifest`, those the library's package-lock.json names); `sofi gen` itself never uses the network
 
 Usage: sofi fetch [OPTIONS]
 
@@ -337,13 +370,15 @@ The cache is $XDG_CACHE_HOME/sofi, else ~/.cache/sofi.
 Exit status: 0 done, 2 error.
 ```
 
-A package is at `<cache>/npm/<name>@<version>/`.
+A package is at `<cache>/npm/<name>@<version>/`. `sofi fetch` writes the verified integrity into the file `.sofi-integrity` of that directory. `sofi gen`, `sofi vendor` and a later `sofi fetch` count a cached package only when that file holds the integrity of the pin or lock entry; any other package is fetched again or reported as not cached.
 
 ## sofi vendor
 
-`sofi vendor <dir>` copies the JavaScript the generated import map points at, the library's built files and its dependencies from the cache, into `<dir>/<name>@<version>/`, so the web server can serve it under the import base (`/vendor` by default). Run `sofi fetch` first. Files that are already up to date are left alone.
+`sofi vendor <dir>` copies the JavaScript the generated import map points at, the library's built files and its dependencies from the cache, into `<dir>/<name>@<version>/`, so the web server can serve it under the import base (`/vendor` by default). Run `sofi fetch` first: a package the cache lacks, or holds with another integrity, is an error: `` <name>@<version>: not in the cache; run `sofi fetch` ``. Files that are already up to date are left alone.
 
 ```text
+Copy the JavaScript the generated import map points at, the library's built files and its dependencies from the cache, into a directory the web server serves (`sofi fetch` first)
+
 Usage: sofi vendor [OPTIONS] <DIR>
 
 Arguments:

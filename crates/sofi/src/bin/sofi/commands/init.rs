@@ -14,7 +14,12 @@ use super::{
     add::{self, Add, Spec},
     generate::job::BackendChoice,
 };
-use crate::dependencies::{config_file, npmrc, registry, resolve};
+use crate::dependencies::{
+    config_file,
+    npmrc::{self, Npmrc},
+    registry,
+    types::RegistryUrl,
+};
 
 /// Asks what to add and how to use it, then runs `sofi add`; flags answer
 /// their questions, and without a terminal every other question takes its
@@ -246,10 +251,9 @@ fn settle(
         Spec::Path(_) => Ok((spec, url)),
         Spec::Registry(name, _) => match probe(name, url.as_deref()) {
             Ok(()) => Ok((spec, url)),
-            Err(add::Error::Resolve(resolve::Error::Registry(registry::Error::NotFound {
-                scope: Some(scope),
-                ..
-            }))) if url.is_none() => {
+            Err(add::Error::Registry(registry::Error::NotFound { scope: Some(scope), .. }))
+                if url.is_none() =>
+            {
                 let routed = ui.ask(text(format!("Registry URL for {scope}")).validate(is_url))?;
                 settle(ui, probe, spec, Some(routed))
             }
@@ -269,13 +273,16 @@ fn is_url(text: &str) -> Result<(), &'static str> {
 fn probe(args: &Init, name: &str, url: Option<&str>) -> Result<(), add::Error> {
     let npmrc = add::load_npmrc(add::config_dir(&args.config))?;
     let npmrc = match url.zip(npmrc::scope(name)) {
-        Some((url, scope)) => npmrc.routed(scope, url),
+        Some((url, scope)) => {
+            let url = RegistryUrl::parse(url).map_err(|message| npmrc::Error::Url {
+                key: format!("{scope}:registry"),
+                message,
+            })?;
+            Npmrc { routes: npmrc.routes.routed(scope, url), ..npmrc }
+        }
         None => npmrc,
     };
-    npmrc
-        .packument(name)
-        .map(drop)
-        .map_err(|error| add::Error::Resolve(resolve::Error::Registry(error)))
+    npmrc.packument(name).map(drop).map_err(add::Error::Registry)
 }
 
 /// Runs `sofi init`: the questions, then `sofi add` and what the use needs.
@@ -410,13 +417,11 @@ mod tests {
 
     /// A registry that serves `@acme` only once the scope is routed.
     fn private(name: &str, url: Option<&str>) -> Result<(), add::Error> {
-        url.map(drop).ok_or(add::Error::Resolve(resolve::Error::Registry(
-            registry::Error::NotFound {
-                host: "registry.npmjs.org".into(),
-                name: name.into(),
-                scope: Some("@acme".into()),
-            },
-        )))
+        url.map(drop).ok_or(add::Error::Registry(registry::Error::NotFound {
+            host: "registry.npmjs.org".into(),
+            name: name.into(),
+            scope: Some("@acme".into()),
+        }))
     }
 
     #[test]

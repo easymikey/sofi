@@ -62,6 +62,7 @@ nodejs-semver = { workspace = true, optional = true }
 
 [dev-dependencies]
 clacky = { workspace = true, features = ["fake"] }
+rstest.workspace = true
 tempfile.workspace = true
 [lints]
 workspace = true

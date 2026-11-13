@@ -3,9 +3,11 @@
 use crate::manifest::{Deprecated, tag::TagName};
 mod attribute_type;
 mod from_manifest;
+mod specifier;
 mod typescript;
 
 pub(crate) use from_manifest::elements;
+pub(crate) use specifier::with_specifiers;
 pub(crate) use typescript::{TypeLookup, parse_in};
 
 /// One custom element, with the names it exposes to markup and CSS.
@@ -16,7 +18,7 @@ pub struct Element {
     pub tag: TagName,
     /// The manifest's tag, which Rust names derive from; `tag` may be
     /// renamed.
-    pub name: String,
+    pub manifest_tag: TagName,
     /// The first line of the description.
     pub summary: Option<String>,
     /// The full description.
@@ -79,8 +81,7 @@ impl ModuleSpecifier {
 
 impl Module {
     /// The path or the specifier, as written.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         match self {
             Self::Path(ModulePath(text)) | Self::Specifier(ModuleSpecifier(text)) => text,
         }
@@ -242,6 +243,21 @@ pub enum AttributeKind {
     Unknown(String),
 }
 
+impl AttributeKind {
+    /// The members of a union, declared or not; `None` for any other type.
+    pub(crate) fn union_members(&self) -> Option<&[UnionMember]> {
+        match self {
+            Self::Union(members) | Self::Alias { members, .. } => Some(members),
+            Self::String
+            | Self::Number
+            | Self::Boolean
+            | Self::Json(_)
+            | Self::JsOnly(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+}
+
 /// The type of a JSON-rendered value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JsonShape {
@@ -320,6 +336,18 @@ pub enum UnionMember {
     Number,
     /// `boolean`.
     Boolean,
+}
+
+impl UnionMember {
+    /// The text of a string or number literal, unquoted; `None` for a
+    /// keyword.
+    pub(crate) fn literal_text(&self) -> Option<&str> {
+        match self {
+            Self::StringLiteral { value, .. } => Some(value),
+            Self::NumberLiteral { text, .. } => Some(text),
+            Self::String | Self::Number | Self::Boolean => None,
+        }
+    }
 }
 
 /// A slot of an element.

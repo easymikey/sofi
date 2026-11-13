@@ -7,8 +7,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::fetch::{Error, cache_dir, inputs, lock_of, locked};
-use crate::dependencies::config_file::Pin;
+use super::fetch::{Error, cache_dir, inputs};
+use crate::{
+    dependencies::{config_file::Pin, fetch::locked},
+    shell::lock_of,
+};
 
 /// Extensions a browser loads from a package; sources, declarations, source
 /// maps, docs and tests stay behind.
@@ -109,18 +112,18 @@ fn library(root: &Path) -> Option<(PathBuf, String)> {
 
 /// Vendors the packages of one lock and its library into `dir`.
 fn copy_package_files(lock: &Path, cache: &Path, dir: &Path) -> Result<usize, Error> {
-    let failed = |message: String| Error::Unreadable { path: lock.display().to_string(), message };
+    let failed = |message: String| Error::config(lock, &message);
     let value = std::fs::read_to_string(lock)
         .map_err(|error| failed(error.to_string()))
         .and_then(|text| serde_json::from_str(&text).map_err(|error| failed(error.to_string())))?;
     let packages = locked(&value)
         .into_iter()
-        .map(|package| {
-            package
-                .dir(cache)
-                .filter(|from| sofi_core::is_verified(from, &package.integrity))
-                .map(|from| (from, format!("{}@{}", package.name, package.version)))
-                .ok_or_else(|| not_cached(&package.name, &package.version))
+        .map(|(package, _)| {
+            let (name, pin) = (package.name.as_str(), &package.pin);
+            sofi_core::package_dir(cache, name, &pin.version)
+                .filter(|from| sofi_core::is_verified(from, &pin.integrity))
+                .map(|from| (from, format!("{name}@{}", pin.version)))
+                .ok_or_else(|| not_cached(name, &pin.version))
         })
         .collect::<Result<Vec<_>, _>>()?;
     packages
@@ -135,9 +138,9 @@ fn copy_package_files(lock: &Path, cache: &Path, dir: &Path) -> Result<usize, Er
 /// Copies the library in `root` to `<name>@<version>` in `dir`; the count of
 /// files written.
 fn vendor_library(root: &Path, dir: &Path) -> Result<usize, Error> {
-    library(root).map_or(Ok(0), |(from, name)| copy_tree(&from, dir, &name)).map_err(|error| {
-        Error::Unreadable { path: root.display().to_string(), message: error.to_string() }
-    })
+    library(root)
+        .map_or(Ok(0), |(from, name)| copy_tree(&from, dir, &name))
+        .map_err(|error| Error::config(root, &error))
 }
 
 /// Copies the pinned packages into `dir`, one line each.
@@ -153,7 +156,7 @@ fn vendor_pins(
             .filter(|from| sofi_core::is_verified(from, &pin.integrity))
             .ok_or_else(|| not_cached(name, &pin.version))?;
         copy_tree(&from, dir, &label)
-            .map_err(|error| Error::Unreadable { path: label.clone(), message: error.to_string() })
+            .map_err(|error| Error::config(&label, &error))
             .map(|copied| note_written(out, &label, copied, dir))
     })
 }
@@ -171,7 +174,9 @@ fn vendor_lock(
     dir: &Path,
     out: &mut impl Write,
 ) -> Result<(), Error> {
-    let lock = lock_of(manifest)?;
+    let lock = lock_of(manifest)?.ok_or_else(|| Error::NoLock {
+        dir: manifest.parent().unwrap_or_else(|| Path::new("")).to_owned(),
+    })?;
     copy_package_files(&lock, cache, dir)
         .map(|copied| note_written(out, lock.display(), copied, dir))
 }

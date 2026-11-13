@@ -240,20 +240,7 @@ fn attribute_finding(
 
 /// The literals a closed union allows; `None` for any other type.
 fn literals(kind: &model::AttributeKind) -> Option<Vec<String>> {
-    let (model::AttributeKind::Union(members) | model::AttributeKind::Alias { members, .. }) = kind
-    else {
-        return None;
-    };
-    members
-        .iter()
-        .map(|member| match member {
-            model::UnionMember::StringLiteral { value, .. } => Some(value.clone()),
-            model::UnionMember::NumberLiteral { text, .. } => Some(text.clone()),
-            model::UnionMember::String
-            | model::UnionMember::Number
-            | model::UnionMember::Boolean => None,
-        })
-        .collect()
+    kind.union_members()?.iter().map(|member| member.literal_text().map(str::to_owned)).collect()
 }
 
 /// Attributes every HTML element accepts.

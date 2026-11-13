@@ -1,5 +1,7 @@
 //! Version resolution: from root requests (`name`, npm range) to one exact
 //! version per package of the whole dependency tree, as the pins to write.
+//! Pure: a packument the search has not been given stops it with
+//! [`Search::Need`], and the caller adds it and asks again.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -8,18 +10,20 @@ use std::{
     rc::Rc,
 };
 
-use nodejs_semver::{Range, Version};
-
 use super::{
-    npmrc,
-    registry::{self, Packument, Release},
+    config_file::Pin,
+    registry::{Packument, Release},
+    types::{PackageName, Range, Version},
 };
 
 /// How many versions the search tries before it gives up.
 const MAX_STEPS: u32 = 10_000;
 
-/// The exact version of every package of the resolved tree.
-pub(crate) type Pins = BTreeMap<String, Version>;
+/// An exact version per package, as `[pins]` holds them.
+pub(crate) type Pins = BTreeMap<PackageName, Version>;
+
+/// The asks the resolution starts from.
+pub(crate) type Roots = Vec<(PackageName, Ask)>;
 
 /// Who asked for a range.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +31,7 @@ pub(crate) enum Requester {
     /// The project's own dependencies.
     Root,
     Package {
-        name: String,
+        name: PackageName,
         version: Version,
     },
     /// A library directory of the project, as `name@version (path dir)`.
@@ -47,7 +51,7 @@ impl fmt::Display for Requester {
 /// A range of one package and who asked for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ask {
-    pub(crate) range: String,
+    pub(crate) range: Range,
     pub(crate) by: Requester,
 }
 
@@ -57,66 +61,79 @@ impl fmt::Display for Ask {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, PartialEq, thiserror::Error)]
 pub(crate) enum Error {
-    #[error(transparent)]
-    Registry(#[from] registry::Error),
-    #[error(transparent)]
-    Npmrc(#[from] npmrc::Error),
     /// No version satisfies every range asked for the package (one range
     /// when no version satisfies it alone).
     #[error(
         "no version of {name} satisfies {}",
         .asks.iter().map(ToString::to_string).collect::<Vec<_>>().join(" and ")
     )]
-    Conflict { name: String, asks: Vec<Ask> },
-    #[error("{name}: cannot read the range {ask}: {message}")]
-    Range { name: String, ask: Box<Ask>, message: String },
+    Conflict { name: PackageName, asks: Vec<Ask> },
+    /// A range that cannot be read, of `name` as written.
+    #[error("{name}: cannot read the range {range} (asked by {by}): {message}")]
+    Range { name: String, range: String, by: Box<Requester>, message: String },
     #[error("no set of versions that agree was found within the search limit")]
     Unsettled,
 }
 
-impl Error {
-    /// The line to add to `.npmrc` that fixes the error, if one would.
-    pub(crate) fn help(&self) -> Option<String> {
-        match self {
-            Self::Registry(error) => error.help(),
-            Self::Npmrc(_) | Self::Conflict { .. } | Self::Range { .. } | Self::Unsettled => None,
-        }
+/// Where a search stands: it needs the packument of a package it has not
+/// been given, or it is done.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Search<T> {
+    Need(PackageName),
+    Done(Result<T, Error>),
+}
+
+/// The packuments read so far: the memo the caller keeps between searches.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Packuments(BTreeMap<PackageName, Rc<Packument>>);
+
+impl Packuments {
+    pub(crate) fn with(self, name: PackageName, packument: Packument) -> Self {
+        Self(self.0.into_iter().chain([(name, Rc::new(packument))]).collect())
     }
 }
 
-/// Where to download one pinned package and how to verify it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Source {
-    pub(crate) tarball: String,
-    pub(crate) integrity: String,
-}
-
-/// The resolved tree: `pins` and, under the same names, where to get each.
-#[derive(Debug)]
-pub(crate) struct Resolution {
-    pub(crate) pins: Pins,
-    pub(crate) sources: BTreeMap<String, Source>,
-}
-
 /// A package of the tree: the version picked and that release.
-#[derive(Debug, Clone)]
-struct Entry {
-    version: Version,
-    release: Rc<Release>,
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Picked {
+    pub(crate) version: Version,
+    pub(crate) release: Rc<Release>,
 }
 
-type Entries = BTreeMap<String, Entry>;
+impl Picked {
+    fn pin(&self) -> Pin {
+        let integrity = self.release.integrity.as_str().to_owned();
+        Pin { version: self.version.to_string(), integrity }
+    }
+}
+
+/// The resolved tree: the version picked for each package.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Resolution(BTreeMap<PackageName, Picked>);
+
+impl Resolution {
+    /// The pin of every package of the tree.
+    pub(crate) fn pins(&self) -> BTreeMap<PackageName, Pin> {
+        self.0.iter().map(|(name, picked)| (name.clone(), picked.pin())).collect()
+    }
+
+    pub(crate) fn get(&self, name: &PackageName) -> Option<&Picked> {
+        self.0.get(name)
+    }
+}
+
+type Entries = BTreeMap<PackageName, Picked>;
 
 /// The ranges asked of each package so far, in the order they were made.
-type Asks = BTreeMap<String, Vec<Ask>>;
+type Asks = BTreeMap<PackageName, Vec<Ask>>;
 
 /// A package no version of which satisfies its asks, and how many packages
 /// were chosen when that showed.
 struct Conflict {
     depth: usize,
-    name: String,
+    name: PackageName,
     asks: Vec<Ask>,
 }
 
@@ -125,222 +142,235 @@ enum Outcome {
     DeadEnd(Conflict),
 }
 
-/// What the search keeps across the choices it undoes: the packuments read
-/// and the versions it may still try.
-struct Memo {
-    packuments: BTreeMap<String, Rc<Packument>>,
-    steps: u32,
+/// Why a search ends before its outcome: a packument it lacks, or an error.
+enum Stop {
+    Need(PackageName),
+    Failed(Error),
 }
 
-type Searched = Result<(Memo, Outcome), Error>;
+/// The steps left and the outcome, or why the search stopped.
+type Searched = Result<(u32, Outcome), Stop>;
 
-/// Resolves `roots` (package name, range asked and by whom) through `source`,
-/// which answers with the packument of a package.
+/// What every step of one search reads: the packuments and the pins to keep.
+struct Given<'a> {
+    known: &'a Packuments,
+    prefer: &'a Pins,
+}
+
+/// Resolves `roots` (package name, range asked and by whom) with the
+/// packuments in `known`, or names the first packument it lacks.
 ///
 /// One version per package, found by depth-first search: the packages in name
 /// order, the versions of each that satisfy every range asked for it so far,
-/// `latest` first and then the highest. A choice that leaves a package with no
-/// version is undone and the next version is tried. A conflict names the asks
-/// of the package that failed at the deepest point reached.
+/// the version in `prefer` first, then `latest`, then the highest. A choice
+/// that leaves a package with no version is undone and the next version is
+/// tried, so a preferred version moves only when nothing fits with it. A
+/// conflict names the asks of the package that failed at the deepest point
+/// reached.
 pub(crate) fn resolve(
-    roots: &[(String, Ask)],
-    source: &impl Fn(&str) -> Result<Packument, registry::Error>,
-) -> Result<Resolution, Error> {
-    resolve_within(MAX_STEPS, roots, source)
+    roots: &[(PackageName, Ask)],
+    prefer: &Pins,
+    known: &Packuments,
+) -> Search<Resolution> {
+    resolve_within(MAX_STEPS, roots, &Given { known, prefer })
 }
 
 fn resolve_within(
     steps: u32,
-    roots: &[(String, Ask)],
-    source: &impl Fn(&str) -> Result<Packument, registry::Error>,
-) -> Result<Resolution, Error> {
-    let memo = Memo { packuments: BTreeMap::new(), steps };
-    search(source, memo, &BTreeMap::new(), &with_asks(&BTreeMap::new(), roots)).and_then(
-        |(_, outcome)| match outcome {
-            Outcome::Solved(entries) => Ok(resolution(entries)),
-            Outcome::DeadEnd(Conflict { name, asks, .. }) => Err(Error::Conflict { name, asks }),
-        },
-    )
+    roots: &[(PackageName, Ask)],
+    given: &Given<'_>,
+) -> Search<Resolution> {
+    match search(given, steps, &BTreeMap::new(), &with_asks(&BTreeMap::new(), roots)) {
+        Ok((_, Outcome::Solved(entries))) => Search::Done(Ok(Resolution(entries))),
+        Ok((_, Outcome::DeadEnd(Conflict { name, asks, .. }))) => {
+            Search::Done(Err(Error::Conflict { name, asks }))
+        }
+        Err(Stop::Need(name)) => Search::Need(name),
+        Err(Stop::Failed(error)) => Search::Done(Err(error)),
+    }
 }
 
-fn resolution(entries: Entries) -> Resolution {
-    Resolution {
-        pins: entries.iter().map(|(name, entry)| (name.clone(), entry.version.clone())).collect(),
-        sources: entries
-            .into_iter()
-            .map(|(name, entry)| {
-                (
-                    name,
-                    Source {
-                        tarball: entry.release.tarball.clone(),
-                        integrity: entry.release.integrity.clone(),
-                    },
-                )
-            })
-            .collect(),
+/// `names` and every package reachable from them through the releases
+/// `pins` names; a package without a pin is in the tree but leads nowhere.
+pub(crate) fn tree_of(
+    names: &BTreeSet<PackageName>,
+    pins: &Pins,
+    known: &Packuments,
+) -> Search<BTreeSet<PackageName>> {
+    walk(&names.iter().cloned().collect::<Vec<_>>(), BTreeSet::new(), pins, known)
+}
+
+/// `seen` and every package reachable from `todo` through `pins`.
+fn walk(
+    todo: &[PackageName],
+    seen: BTreeSet<PackageName>,
+    pins: &Pins,
+    known: &Packuments,
+) -> Search<BTreeSet<PackageName>> {
+    match todo.split_first() {
+        None => Search::Done(Ok(seen)),
+        Some((name, rest)) if seen.contains(name) => walk(rest, seen, pins, known),
+        Some((name, rest)) => match dependencies_of(name, pins, known) {
+            Err(needed) => Search::Need(needed),
+            Ok(more) => {
+                let seen = seen.into_iter().chain([name.clone()]).collect();
+                walk(&[rest, &more].concat(), seen, pins, known)
+            }
+        },
     }
+}
+
+/// What the pinned release of `name` depends on, or the packument it needs.
+fn dependencies_of(
+    name: &PackageName,
+    pins: &Pins,
+    known: &Packuments,
+) -> Result<Vec<PackageName>, PackageName> {
+    pins.get(name).map_or(Ok(Vec::new()), |version| {
+        let packument = known.0.get(name).ok_or_else(|| name.clone())?;
+        Ok(packument
+            .releases
+            .get(version)
+            .and_then(|release| release.dependencies.as_ref().ok())
+            .into_iter()
+            .flat_map(BTreeMap::keys)
+            .cloned()
+            .collect())
+    })
 }
 
 /// Chooses a version for the first package asked for and not chosen yet, then
 /// for the rest; a dead end comes back as the deepest conflict met.
-fn search(
-    source: &impl Fn(&str) -> Result<Packument, registry::Error>,
-    memo: Memo,
-    chosen: &Entries,
-    asks: &Asks,
-) -> Searched {
+fn search(given: &Given<'_>, steps: u32, chosen: &Entries, asks: &Asks) -> Searched {
     match asks.iter().find(|(name, _)| !chosen.contains_key(*name)) {
-        None => Ok((memo, Outcome::Solved(chosen.clone()))),
-        Some((name, wanted)) => choose(&Step { source, chosen, asks, name }, memo, wanted),
+        None => Ok((steps, Outcome::Solved(chosen.clone()))),
+        Some((name, wanted)) => choose(&Step { given, chosen, asks, name }, steps, wanted),
     }
 }
 
-/// Where the search stands when it picks a version for `name`: the packument
-/// `source`, the versions `chosen` so far and every ask made so far.
-struct Step<'a, S> {
-    source: &'a S,
+/// Where the search stands when it picks a version for `name`: what it was
+/// `given`, the versions `chosen` so far and every ask made so far.
+struct Step<'a> {
+    given: &'a Given<'a>,
     chosen: &'a Entries,
     asks: &'a Asks,
-    name: &'a str,
+    name: &'a PackageName,
 }
 
 /// Tries the versions of `step.name` that satisfy `wanted` in turn; a dead
 /// end comes back as the deepest conflict met.
-fn choose<S: Fn(&str) -> Result<Packument, registry::Error>>(
-    step: &Step<'_, S>,
-    memo: Memo,
-    wanted: &[Ask],
-) -> Searched {
-    let (memo, packument) = load(step.source, memo, step.name)?;
-    let options = candidates(step.name, wanted, &packument)?;
+fn choose(step: &Step<'_>, steps: u32, wanted: &[Ask]) -> Searched {
+    let packument =
+        step.given.known.0.get(step.name).ok_or_else(|| Stop::Need(step.name.clone()))?;
+    let options = candidates(wanted, packument, step.given.prefer.get(step.name));
     let stuck =
-        Conflict { depth: step.chosen.len(), name: step.name.to_owned(), asks: wanted.to_vec() };
+        Conflict { depth: step.chosen.len(), name: step.name.clone(), asks: wanted.to_vec() };
     let tried = options
         .into_iter()
-        .try_fold((memo, stuck), |(kept, best), option| attempt(step, kept, best, option));
+        .try_fold((steps, stuck), |(left, best), option| attempt(step, left, best, option));
     match tried {
         ControlFlow::Break(done) => done,
-        ControlFlow::Continue((kept, best)) => Ok((kept, Outcome::DeadEnd(best))),
+        ControlFlow::Continue((left, best)) => Ok((left, Outcome::DeadEnd(best))),
     }
 }
 
-/// The packument of `name`, from the memo or else from `source` (once).
-fn load(
-    source: &impl Fn(&str) -> Result<Packument, registry::Error>,
-    memo: Memo,
-    name: &str,
-) -> Result<(Memo, Rc<Packument>), Error> {
-    if let Some(packument) = memo.packuments.get(name).cloned() {
-        Ok((memo, packument))
-    } else {
-        let packument = Rc::new(source(name)?);
-        let steps = memo.steps;
-        let packuments =
-            memo.packuments.into_iter().chain([(name.to_owned(), Rc::clone(&packument))]).collect();
-        Ok((Memo { packuments, steps }, packument))
-    }
-}
-
-/// The versions of `packument` that satisfy every ask: `latest`, then the rest
-/// from the highest down. An ask of `*` takes `latest` even when it is a
-/// prerelease, which `*` leaves out, as npm does.
+/// The versions of `packument` that satisfy every ask: `preferred`, then
+/// `latest`, then the rest from the highest down. An ask of `*` takes
+/// `latest` even when it is a prerelease, which `*` leaves out, as npm does.
 fn candidates<'a>(
-    name: &str,
     asks: &[Ask],
     packument: &'a Packument,
-) -> Result<Vec<(&'a Version, &'a Release)>, Error> {
-    let ranges = asks.iter().map(|ask| parse_range(name, ask)).collect::<Result<Vec<_>, _>>()?;
-    let fits = |version: &&Version| ranges.iter().all(|range| version.satisfies(range));
+    preferred: Option<&Version>,
+) -> Vec<(&'a Version, &'a Rc<Release>)> {
+    let fits = |version: &&Version| asks.iter().all(|ask| ask.range.allows(version));
     let latest_fits = |version: &&Version| {
-        ranges.iter().zip(asks).all(|(range, ask)| ask.range == "*" || version.satisfies(range))
+        asks.iter().all(|ask| ask.range.as_str() == "*" || ask.range.allows(version))
     };
-    Ok(packument
-        .latest
-        .iter()
-        .filter(latest_fits)
-        .chain(
-            packument
-                .releases
-                .keys()
-                .rev()
-                .filter(|version| Some(*version) != packument.latest.as_ref())
-                .filter(fits),
-        )
+    let preferred = preferred.filter(fits);
+    let latest =
+        packument.latest.as_ref().filter(latest_fits).filter(|latest| Some(*latest) != preferred);
+    let rest = packument
+        .releases
+        .keys()
+        .rev()
+        .filter(|version| {
+            Some(*version) != packument.latest.as_ref() && Some(*version) != preferred
+        })
+        .filter(fits);
+    preferred
+        .into_iter()
+        .chain(latest)
+        .chain(rest)
         .filter_map(|version| packument.releases.get_key_value(version))
-        .collect())
-}
-
-fn parse_range(name: &str, ask: &Ask) -> Result<Range, Error> {
-    Range::parse(&ask.range).map_err(|error| Error::Range {
-        name: name.to_owned(),
-        ask: Box::new(ask.clone()),
-        message: error.to_string(),
-    })
+        .collect()
 }
 
 /// Chooses `option` for `name` and searches on. `Continue` is a dead end (the
 /// deeper conflict of it and `best`), `Break` the end of the whole search.
-fn attempt<S: Fn(&str) -> Result<Packument, registry::Error>>(
-    step: &Step<'_, S>,
-    memo: Memo,
+fn attempt(
+    step: &Step<'_>,
+    steps: u32,
     best: Conflict,
-    option: (&Version, &Release),
-) -> ControlFlow<Searched, (Memo, Conflict)> {
-    memo.steps.checked_sub(1).map_or(ControlFlow::Break(Err(Error::Unsettled)), |steps| {
-        descend(step, Memo { steps, ..memo }, best, option)
+    option: (&Version, &Rc<Release>),
+) -> ControlFlow<Searched, (u32, Conflict)> {
+    steps.checked_sub(1).map_or(ControlFlow::Break(Err(Stop::Failed(Error::Unsettled))), |left| {
+        descend(step, left, best, option)
     })
 }
 
-fn descend<S: Fn(&str) -> Result<Packument, registry::Error>>(
-    step: &Step<'_, S>,
-    memo: Memo,
+fn descend(
+    step: &Step<'_>,
+    steps: u32,
     best: Conflict,
-    (version, release): (&Version, &Release),
-) -> ControlFlow<Searched, (Memo, Conflict)> {
-    let entry = Entry { version: version.clone(), release: Rc::new(release.clone()) };
-    let requests = requests(step.name, &entry);
+    (version, release): (&Version, &Rc<Release>),
+) -> ControlFlow<Searched, (u32, Conflict)> {
+    let picked = Picked { version: version.clone(), release: Rc::clone(release) };
+    let requests = requests(step.name, &picked);
     let chosen: Entries = step
         .chosen
         .iter()
         .map(|(other, kept)| (other.clone(), kept.clone()))
-        .chain([(step.name.to_owned(), entry)])
+        .chain([(step.name.clone(), picked)])
         .collect();
-    let asks = with_asks(step.asks, &requests);
-    match violation(&chosen, &requests, &asks) {
-        Err(error) => ControlFlow::Break(Err(error)),
-        Ok(Some(conflict)) => ControlFlow::Continue((memo, deeper(best, conflict))),
-        Ok(None) => match search(step.source, memo, &chosen, &asks) {
-            Ok((memo, Outcome::DeadEnd(conflict))) => {
-                ControlFlow::Continue((memo, deeper(best, conflict)))
+    let checked = requests.map(|requests| {
+        let asks = with_asks(step.asks, &requests);
+        let conflict = violation(&chosen, &requests, &asks);
+        (asks, conflict)
+    });
+    match checked {
+        Err(error) => ControlFlow::Break(Err(Stop::Failed(error))),
+        Ok((_, Some(conflict))) => ControlFlow::Continue((steps, deeper(best, conflict))),
+        Ok((asks, None)) => match search(step.given, steps, &chosen, &asks) {
+            Ok((left, Outcome::DeadEnd(conflict))) => {
+                ControlFlow::Continue((left, deeper(best, conflict)))
             }
             done => ControlFlow::Break(done),
         },
     }
 }
 
-/// What `entry`, the choice for `name`, asks of its dependencies.
-fn requests(name: &str, entry: &Entry) -> Vec<(String, Ask)> {
-    entry
-        .release
-        .dependencies
-        .iter()
-        .map(|(dependency, range)| {
-            (
-                dependency.clone(),
-                Ask {
-                    range: range.clone(),
-                    by: Requester::Package {
-                        name: name.to_owned(),
-                        version: entry.version.clone(),
-                    },
-                },
-            )
-        })
-        .collect()
+/// What `picked`, the choice for `name`, asks of its dependencies; a range of
+/// the release that cannot be read fails now that the release is tried.
+fn requests(name: &PackageName, picked: &Picked) -> Result<Vec<(PackageName, Ask)>, Error> {
+    let by = Requester::Package { name: name.clone(), version: picked.version.clone() };
+    match &picked.release.dependencies {
+        Ok(dependencies) => Ok(dependencies
+            .iter()
+            .map(|(dependency, range)| {
+                (dependency.clone(), Ask { range: range.clone(), by: by.clone() })
+            })
+            .collect()),
+        Err(bad) => Err(Error::Range {
+            name: bad.dependency.clone(),
+            range: bad.range.clone(),
+            by: Box::new(by),
+            message: bad.message.clone(),
+        }),
+    }
 }
 
 /// `asks` with `more` added, each package's asks in the order they were made.
-fn with_asks(asks: &Asks, more: &[(String, Ask)]) -> Asks {
+fn with_asks(asks: &Asks, more: &[(PackageName, Ask)]) -> Asks {
     asks.keys()
         .chain(more.iter().map(|(name, _)| name))
         .collect::<BTreeSet<_>>()
@@ -363,25 +393,16 @@ fn with_asks(asks: &Asks, more: &[(String, Ask)]) -> Asks {
 
 /// The conflict of a package already chosen whose version fails one of the
 /// new `requests`, if any.
-fn violation(
-    chosen: &Entries,
-    requests: &[(String, Ask)],
-    asks: &Asks,
-) -> Result<Option<Conflict>, Error> {
+fn violation(chosen: &Entries, requests: &[(PackageName, Ask)], asks: &Asks) -> Option<Conflict> {
     requests
         .iter()
-        .filter_map(|(name, ask)| chosen.get(name).map(|entry| (name, ask, entry)))
-        .map(|(name, ask, entry)| {
-            parse_range(name, ask).map(|range| (!entry.version.satisfies(&range)).then_some(name))
+        .find(|(name, ask)| {
+            chosen.get(name).is_some_and(|picked| !ask.range.allows(&picked.version))
         })
-        .find_map(Result::transpose)
-        .transpose()
-        .map(|failed| {
-            failed.map(|name| Conflict {
-                depth: chosen.len(),
-                name: name.clone(),
-                asks: asks.get(name).cloned().unwrap_or_default(),
-            })
+        .map(|(name, _)| Conflict {
+            depth: chosen.len(),
+            name: name.clone(),
+            asks: asks.get(name).cloned().unwrap_or_default(),
         })
 }
 
@@ -392,47 +413,49 @@ fn deeper(first: Conflict, second: Conflict) -> Conflict {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        super::{
+            registry,
+            types::{Integrity, TarballUrl},
+        },
+        *,
+    };
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+    type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
     /// A packument of `releases` (version, dependencies) whose `latest` tag is
     /// `latest`.
-    fn packument(
-        releases: &[(&str, &[(&str, &str)])],
-        latest: &str,
-    ) -> Result<Packument, Box<dyn std::error::Error>> {
+    fn packument(releases: &[(&str, &[(&str, &str)])], latest: &str) -> Fallible<Packument> {
         Ok(Packument {
             releases: releases
                 .iter()
                 .map(|(version, dependencies)| release(version, dependencies))
-                .collect::<Result<_, Box<dyn std::error::Error>>>()?,
+                .collect::<Fallible<_>>()?,
             latest: Some(Version::parse(latest)?),
         })
     }
 
     /// The release `version` of a test package with `dependencies`.
-    fn release(
-        version: &str,
-        dependencies: &[(&str, &str)],
-    ) -> Result<(Version, Release), Box<dyn std::error::Error>> {
+    fn release(version: &str, dependencies: &[(&str, &str)]) -> Fallible<(Version, Rc<Release>)> {
         Ok((
             Version::parse(version)?,
-            Release {
+            Rc::new(Release {
                 dependencies: dependencies
                     .iter()
-                    .map(|(name, range)| ((*name).to_owned(), (*range).to_owned()))
+                    .map(|&(name, range)| (name.to_owned(), range.to_owned()))
+                    .map(registry::dependency)
                     .collect(),
-                tarball: format!("https://r/{version}.tgz"),
-                integrity: format!("sha512-{version}"),
-            },
+                tarball: TarballUrl::parse(&format!("https://r/{version}.tgz"))?,
+                integrity: Integrity::parse(&format!("sha512-{version}"))?,
+            }),
         ))
     }
 
     /// The releases of a test package: version, dependencies.
     type Releases = &'static [(&'static str, &'static [(&'static str, &'static str)])];
 
-    /// The registry of the tests: three packages (name, releases, latest).
+    /// The registry of the tests: name, releases, latest.
     const REGISTRY: &[(&str, Releases, &str)] = &[
         (
             "app",
@@ -445,154 +468,283 @@ mod tests {
         ("b", &[("1.0.0", &[("c", "^1")])], "1.0.0"),
         ("c", &[("1.0.0", &[]), ("2.0.0", &[])], "2.0.0"),
         ("next", &[("0.9.0", &[]), ("1.0.0-rc.3", &[])], "1.0.0-rc.3"),
+        ("odd", &[("1.0.0", &[("lib", "banana")])], "1.0.0"),
     ];
 
-    fn source(name: &str) -> Result<Packument, registry::Error> {
-        let (_, releases, latest) =
-            REGISTRY.iter().find(|(known, ..)| *known == name).ok_or_else(|| not_found(name))?;
-        packument(releases, latest).map_err(|error| registry::Error::Malformed {
-            name: name.to_owned(),
-            message: error.to_string(),
-        })
+    fn name(text: &str) -> Fallible<PackageName> {
+        Ok(PackageName::parse(text)?)
     }
 
-    fn not_found(name: &str) -> registry::Error {
-        registry::Error::NotFound { host: "test".to_owned(), name: name.to_owned(), scope: None }
+    fn packument_of(package: &str) -> Fallible<Packument> {
+        let (_, releases, latest) = REGISTRY
+            .iter()
+            .find(|(known, ..)| *known == package)
+            .ok_or_else(|| format!("{package} is not in the test registry"))?;
+        packument(releases, latest)
     }
 
-    fn roots(requests: &[(&str, &str)]) -> Vec<(String, Ask)> {
-        requests.iter().map(root_ask).collect()
+    /// `known` with the packument of `package` added.
+    fn with_packument(known: Packuments, package: &&str) -> Fallible<Packuments> {
+        Ok(known.with(name(package)?, packument_of(package)?))
     }
 
-    /// The project's ask for `range` of `name`.
-    fn root_ask((name, range): &(&str, &str)) -> (String, Ask) {
-        ((*name).to_owned(), Ask { range: (*range).to_owned(), by: Requester::Root })
+    /// Every packument of the test registry.
+    fn everything() -> Fallible<Packuments> {
+        REGISTRY.iter().map(|(package, ..)| package).try_fold(Packuments::default(), with_packument)
     }
 
-    fn pins_of(requests: &[(&str, &str)]) -> Result<Vec<String>, Error> {
-        let resolution = resolve(&roots(requests), &source)?;
-        Ok(resolution.pins.iter().map(|(name, version)| format!("{name}@{version}")).collect())
+    /// The project's ask of `range` for `package`.
+    fn root(&(package, range): &(&str, &str)) -> Fallible<(PackageName, Ask)> {
+        Ok((name(package)?, ask(range, Requester::Root)?))
+    }
+
+    fn roots(requests: &[(&str, &str)]) -> Fallible<Roots> {
+        requests.iter().map(root).collect()
+    }
+
+    fn pins(versions: &[(&str, &str)]) -> Fallible<Pins> {
+        versions
+            .iter()
+            .map(|&(package, version)| Ok((name(package)?, Version::parse(version)?)))
+            .collect()
+    }
+
+    /// The finished search that picks each `(package, version)` of the registry.
+    fn done(picks: &[(&str, &str)]) -> Fallible<Search<Resolution>> {
+        Ok(Search::Done(Ok(Resolution(picks.iter().map(pick).collect::<Fallible<_>>()?))))
+    }
+
+    /// The release `version` of `package` in the registry, picked.
+    fn pick(&(package, version): &(&str, &str)) -> Fallible<(PackageName, Picked)> {
+        let version = Version::parse(version)?;
+        let release = packument_of(package)?.releases.get(&version).cloned();
+        let release =
+            release.ok_or_else(|| format!("{package}@{version} is not in the registry"))?;
+        Ok((name(package)?, Picked { version, release }))
+    }
+
+    fn need(package: &str) -> Fallible<Search<Resolution>> {
+        Ok(Search::Need(name(package)?))
+    }
+
+    /// `resolve` of the project's `requests` with the `preferred` versions and
+    /// every packument of the registry known.
+    fn settle(
+        requests: &[(&str, &str)],
+        preferred: &[(&str, &str)],
+    ) -> Fallible<Search<Resolution>> {
+        Ok(resolve(&roots(requests)?, &pins(preferred)?, &everything()?))
+    }
+
+    /// What `resolve` of `requests` answers with no packument, then after
+    /// each packument of `names` is added in turn.
+    fn answers(requests: &[(&str, &str)], names: &[&str]) -> Fallible<Vec<Search<Resolution>>> {
+        let roots = roots(requests)?;
+        let first =
+            |count| names.iter().take(count).try_fold(Packuments::default(), with_packument);
+        (0..=names.len())
+            .map(first)
+            .map(|known| Ok(resolve(&roots, &Pins::new(), &known?)))
+            .collect()
+    }
+
+    fn ask(range: &str, by: Requester) -> Fallible<Ask> {
+        Ok(Ask { range: Range::parse(range)?, by })
+    }
+
+    fn by(package: &str, version: &str) -> Fallible<Requester> {
+        Ok(Requester::Package { name: name(package)?, version: Version::parse(version)? })
+    }
+
+    #[test]
+    fn a_search_with_no_packument_needs_the_first_root() -> TestResult {
+        assert_eq!(
+            resolve(&roots(&[("app", "*")])?, &Pins::new(), &Packuments::default()),
+            need("app")?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn packuments_fed_in_the_order_asked_finish_the_search() -> TestResult {
+        assert_eq!(
+            answers(&[("app", "^1.0.0")], &["app", "lib", "util"])?,
+            [
+                need("app")?,
+                need("lib")?,
+                need("util")?,
+                done(&[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0")])?
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn each_packument_is_needed_once_however_often_the_search_backtracks() -> TestResult {
+        assert_eq!(
+            answers(&[("a", "*"), ("b", "*")], &["a", "b", "c"])?,
+            [
+                need("a")?,
+                need("b")?,
+                need("c")?,
+                done(&[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")])?
+            ]
+        );
+        Ok(())
     }
 
     #[test]
     fn the_highest_version_that_satisfies_the_range_is_pinned_with_its_tree() -> TestResult {
-        assert_eq!(pins_of(&[("app", "~1.0.0")])?, ["app@1.0.0", "lib@1.2.0"]);
-        assert_eq!(pins_of(&[("app", "^1.0.0")])?, ["app@1.1.0", "lib@1.2.0", "util@2.0.0"]);
+        assert_eq!(
+            settle(&[("app", "~1.0.0")], &[])?,
+            done(&[("app", "1.0.0"), ("lib", "1.2.0")])?
+        );
+        assert_eq!(
+            settle(&[("app", "^1.0.0")], &[])?,
+            done(&[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0")])?
+        );
         Ok(())
     }
 
     #[test]
     fn the_latest_tag_wins_over_a_higher_version_when_it_satisfies() -> TestResult {
-        assert_eq!(pins_of(&[("lib", ">=1")])?, ["lib@1.2.0"]);
-        assert_eq!(pins_of(&[("lib", "^2")])?, ["lib@2.0.0"]);
+        assert_eq!(settle(&[("lib", ">=1")], &[])?, done(&[("lib", "1.2.0")])?);
+        assert_eq!(settle(&[("lib", "^2")], &[])?, done(&[("lib", "2.0.0")])?);
         Ok(())
     }
 
     #[test]
     fn any_version_takes_a_prerelease_latest_tag_as_npm_does() -> TestResult {
-        assert_eq!(pins_of(&[("next", "*")])?, ["next@1.0.0-rc.3"]);
-        assert_eq!(pins_of(&[("next", "^0.9")])?, ["next@0.9.0"]);
+        assert_eq!(settle(&[("next", "*")], &[])?, done(&[("next", "1.0.0-rc.3")])?);
+        assert_eq!(settle(&[("next", "^0.9")], &[])?, done(&[("next", "0.9.0")])?);
         Ok(())
     }
 
     #[test]
     fn a_package_asked_twice_gets_one_version_that_satisfies_both() -> TestResult {
-        assert_eq!(pins_of(&[("lib", "^1"), ("lib", "<1.2.0")])?, ["lib@1.0.0"]);
-        Ok(())
-    }
-
-    fn failure(requests: &[(&str, &str)]) -> Option<String> {
-        pins_of(requests).err().map(|error| error.to_string())
-    }
-
-    fn settled(requests: &[(&str, &str)]) -> Result<Vec<String>, String> {
-        pins_of(requests).map_err(|error| error.to_string())
-    }
-
-    #[test]
-    fn an_older_version_is_tried_when_the_latest_one_cannot_agree_with_a_sibling() {
-        assert_eq!(
-            settled(&[("a", "*"), ("b", "*")]),
-            Ok(vec!["a@1.0.0".to_owned(), "b@1.0.0".to_owned(), "c@1.0.0".to_owned()])
-        );
-    }
-
-    #[test]
-    fn a_diamond_that_needs_no_backtracking_keeps_the_latest_first_answer() {
-        assert_eq!(
-            settled(&[("a", "^2"), ("c", "*")]),
-            Ok(vec!["a@2.0.0".to_owned(), "c@2.0.0".to_owned()])
-        );
-        assert_eq!(
-            settled(&[("b", "*"), ("c", "*")]),
-            Ok(vec!["b@1.0.0".to_owned(), "c@1.0.0".to_owned()])
-        );
-    }
-
-    #[test]
-    fn a_conflict_that_no_choice_avoids_names_every_ask_of_the_package() {
-        assert_eq!(
-            failure(&[("a", "^2"), ("b", "*")]).as_deref(),
-            Some("no version of c satisfies ^2 (asked by a@2.0.0) and ^1 (asked by b@1.0.0)")
-        );
-    }
-
-    #[test]
-    fn the_search_gives_up_when_its_step_budget_is_spent() {
-        assert_eq!(
-            resolve_within(1, &roots(&[("a", "*"), ("b", "*")]), &source)
-                .err()
-                .map(|error| error.to_string())
-                .as_deref(),
-            Some("no set of versions that agree was found within the search limit")
-        );
-    }
-
-    #[test]
-    fn the_same_input_gives_the_same_pins() {
-        assert_eq!(settled(&[("a", "*"), ("b", "*")]), settled(&[("a", "*"), ("b", "*")]));
-    }
-
-    /// `source`, counting each call in `calls`.
-    fn counted_source(
-        calls: &std::sync::atomic::AtomicUsize,
-        name: &str,
-    ) -> Result<Packument, registry::Error> {
-        calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        source(name)
-    }
-
-    #[test]
-    fn a_packument_is_fetched_once_however_often_the_search_backtracks() -> TestResult {
-        let calls = std::sync::atomic::AtomicUsize::new(0);
-        resolve(&roots(&[("a", "*"), ("b", "*")]), &|name| counted_source(&calls, name))?;
-        assert_eq!(calls.into_inner(), 3);
+        assert_eq!(settle(&[("lib", "^1"), ("lib", "<1.2.0")], &[])?, done(&[("lib", "1.0.0")])?);
         Ok(())
     }
 
     #[test]
-    fn a_conflict_names_the_package_and_who_asked_for_each_range() {
-        assert_eq!(
-            failure(&[("lib", "^1.1.0"), ("util", "^1")]).as_deref(),
-            Some(
-                "no version of lib satisfies ^1.1.0 (asked by the project) and ^2 (asked by util@1.0.0)"
-            )
-        );
+    fn a_preferred_version_that_fits_wins_over_latest() -> TestResult {
+        assert_eq!(settle(&[("lib", "^1")], &[("lib", "1.0.0")])?, done(&[("lib", "1.0.0")])?);
+        Ok(())
     }
 
     #[test]
-    fn a_range_nothing_satisfies_and_an_unknown_package_are_errors() {
+    fn a_preferred_version_that_conflicts_moves() -> TestResult {
         assert_eq!(
-            failure(&[("lib", "^9")]).as_deref(),
-            Some("no version of lib satisfies ^9 (asked by the project)")
+            settle(&[("a", "*"), ("b", "*")], &[("a", "2.0.0")])?,
+            done(&[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")])?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_older_version_is_tried_when_the_latest_one_cannot_agree_with_a_sibling() -> TestResult {
+        assert_eq!(
+            settle(&[("a", "*"), ("b", "*")], &[])?,
+            done(&[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")])?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_diamond_that_needs_no_backtracking_keeps_the_latest_first_answer() -> TestResult {
+        assert_eq!(
+            settle(&[("a", "^2"), ("c", "*")], &[])?,
+            done(&[("a", "2.0.0"), ("c", "2.0.0")])?
         );
         assert_eq!(
-            failure(&[("nope", "*")]).as_deref(),
-            Some("package nope was not found on test")
+            settle(&[("b", "*"), ("c", "*")], &[])?,
+            done(&[("b", "1.0.0"), ("c", "1.0.0")])?
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_conflict_that_no_choice_avoids_names_every_ask_of_the_package() -> TestResult {
+        let error = Error::Conflict {
+            name: name("c")?,
+            asks: vec![ask("^2", by("a", "2.0.0")?)?, ask("^1", by("b", "1.0.0")?)?],
+        };
+        assert_eq!(
+            error.to_string(),
+            "no version of c satisfies ^2 (asked by a@2.0.0) and ^1 (asked by b@1.0.0)"
+        );
+        assert_eq!(settle(&[("a", "^2"), ("b", "*")], &[])?, Search::Done(Err(error)));
+        Ok(())
+    }
+
+    #[test]
+    fn the_search_gives_up_when_its_step_budget_is_spent() -> TestResult {
+        let given = Given { known: &everything()?, prefer: &Pins::new() };
+        assert_eq!(
+            resolve_within(1, &roots(&[("a", "*"), ("b", "*")])?, &given),
+            Search::Done(Err(Error::Unsettled))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_same_input_gives_the_same_pins() -> TestResult {
+        assert_eq!(
+            settle(&[("a", "*"), ("b", "*")], &[])?,
+            settle(&[("a", "*"), ("b", "*")], &[])?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_conflict_names_the_package_and_who_asked_for_each_range() -> TestResult {
+        let error = Error::Conflict {
+            name: name("lib")?,
+            asks: vec![ask("^1.1.0", Requester::Root)?, ask("^2", by("util", "1.0.0")?)?],
+        };
+        assert_eq!(
+            error.to_string(),
+            "no version of lib satisfies ^1.1.0 (asked by the project) and ^2 (asked by util@1.0.0)"
+        );
+        assert_eq!(settle(&[("lib", "^1.1.0"), ("util", "^1")], &[])?, Search::Done(Err(error)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_range_nothing_satisfies_is_a_conflict_and_an_unknown_package_a_need() -> TestResult {
+        let error = Error::Conflict { name: name("lib")?, asks: vec![ask("^9", Requester::Root)?] };
+        assert_eq!(settle(&[("lib", "^9")], &[])?, Search::Done(Err(error)));
+        assert_eq!(settle(&[("nope", "*")], &[])?, need("nope")?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_with_a_range_it_cannot_read_fails_when_it_is_tried() -> TestResult {
+        let error = Error::Range {
+            name: "lib".to_owned(),
+            range: "banana".to_owned(),
+            by: Box::new(by("odd", "1.0.0")?),
+            message: Range::parse("banana").err().ok_or("banana is a range")?,
+        };
         assert!(
-            failure(&[("lib", "banana")])
-                .is_some_and(|error| error.starts_with("lib: cannot read the range banana"))
+            error
+                .to_string()
+                .starts_with("lib: cannot read the range banana (asked by odd@1.0.0): ")
         );
+        assert_eq!(settle(&[("odd", "*")], &[])?, Search::Done(Err(error)));
+        Ok(())
+    }
+
+    #[test]
+    fn the_tree_of_a_name_follows_its_pins() -> TestResult {
+        let names = BTreeSet::from([name("app")?]);
+        let pinned =
+            pins(&[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0"), ("c", "2.0.0")])?;
+        assert_eq!(tree_of(&names, &pinned, &Packuments::default()), Search::Need(name("app")?));
+        assert_eq!(
+            tree_of(&names, &pinned, &everything()?),
+            Search::Done(Ok(BTreeSet::from([name("app")?, name("lib")?, name("util")?])))
+        );
+        Ok(())
     }
 }

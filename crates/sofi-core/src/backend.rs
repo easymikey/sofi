@@ -1,6 +1,6 @@
 //! The [`Backend`] trait: everything a backend adds to the module core generates,
 //! and what a backend builds on: element views, identifiers, [`BackendOutput`],
-//! JSON value writers, markup printers and docs helpers.
+//! JSON value writers, markup text helpers and docs helpers.
 
 use std::{collections::BTreeSet, fmt};
 
@@ -9,8 +9,8 @@ use proc_macro2::{Ident, TokenStream};
 pub use crate::{
     Diagnostic,
     codegen::{
-        Bodies, Names, PropertyStorage, dioxus_markup, docs as doc_attributes, field_base,
-        field_ident, leptos_markup, property_type, slot_base,
+        Bodies, Names, PropertyStorage, docs as doc_attributes, field_base, field_ident,
+        indent_lines, markup_expr, property_type, slot_base,
     },
     error::Unsupported,
     model::{Access, Attribute, AttributeKind, Element, JsonShape, Slot, UnionMember},
@@ -22,12 +22,28 @@ pub use crate::{
 /// compiled once, not per backend.
 ///
 /// Laws:
-/// 1. [`Backend::NAME`] is non-empty `[a-z]+`.
+/// 1. [`Backend::NAME`] is non-empty `[a-z]+`; a test of the backend checks
+///    it with [`obeys_name_law`].
 /// 2. Purity: every method is a deterministic function of its arguments, so
 ///    generating twice gives equal text.
 /// 3. Namespace: items define only names derived from
 ///    [`Backend::RESERVED_SUFFIXES`], from a clone of the element's field
 ///    names, or inside a module the backend owns.
+///
+/// # Examples
+///
+/// ```
+/// #[derive(Debug, Default)]
+/// struct Plain;
+///
+/// impl sofi_core::Backend for Plain {
+///     const NAME: &'static str = "plain";
+/// }
+///
+/// assert!(sofi_core::obeys_name_law::<Plain>());
+/// let generated = sofi_core::Elements::<Plain>::new("missing.json").generate();
+/// assert!(generated.is_err());
+/// ```
 pub trait Backend: Send + Sync + fmt::Debug {
     /// Lower-case name for `--backend`, `sofi.toml`, diagnostics and the
     /// header.
@@ -105,6 +121,27 @@ pub(crate) trait Erased: Sync {
     fn element_items(&self, element: &ElementCode<'_>) -> BackendOutput;
     /// [`Backend::module_items`].
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput;
+}
+
+/// Whether `B` keeps law 1 of [`Backend`]: its `NAME` is non-empty
+/// `[a-z]+`. A backend crate calls it from a test.
+///
+/// # Examples
+///
+/// ```
+/// #[derive(Debug)]
+/// struct Shouting;
+///
+/// impl sofi_core::Backend for Shouting {
+///     const NAME: &'static str = "Shouting";
+/// }
+///
+/// assert!(sofi_core::obeys_name_law::<sofi_core::Html>());
+/// assert!(!sofi_core::obeys_name_law::<Shouting>());
+/// ```
+#[must_use]
+pub fn obeys_name_law<B: Backend>() -> bool {
+    !B::NAME.is_empty() && B::NAME.bytes().all(|byte| byte.is_ascii_lowercase())
 }
 
 impl<B: Backend> Erased for B {
@@ -241,10 +278,19 @@ impl Backend for Html {
 }
 
 /// A runtime function core generates once, when some emitted code calls it.
+/// A port that calls one reports it in [`BackendOutput::helpers`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Helper {
     /// `write_json_str`, which JSON writers of strings and maps call.
     WriteJsonStr,
+    /// `write_texts` and `write_pairs`, which `Display` calls for global
+    /// attributes. They call [`Helper::WriteEscaped`], so report both.
+    WriteGlobals,
+    /// `write_escaped(f, &str)`, which writes text with `&`, `<`, `>` and `"`
+    /// escaped.
+    WriteEscaped,
+    /// `js_number(f64) -> String`, which formats a number like JS `String(n)`.
+    JsNumber,
 }
 
 /// What a port emits: code, items for the file, the helpers the code calls
@@ -333,12 +379,8 @@ pub fn invalid_markup_tag(element: &Element) -> Option<Unsupported> {
 /// `out: &mut String` in scope. The helpers they call are in the result.
 #[must_use]
 pub fn json_value_expression(shape: &JsonShape, value: &Ident) -> BackendOutput {
-    let (tokens, writes_str) = crate::codegen::json_written(shape, value);
-    BackendOutput {
-        tokens,
-        helpers: writes_str.then_some(Helper::WriteJsonStr).into_iter().collect(),
-        ..BackendOutput::default()
-    }
+    let (tokens, helpers) = crate::codegen::json_written(shape, value);
+    BackendOutput { tokens, helpers, ..BackendOutput::default() }
 }
 
 #[cfg(test)]
@@ -355,13 +397,17 @@ mod tests {
     fn strings_and_maps_call_write_json_str() {
         let calls = BTreeSet::from([Helper::WriteJsonStr]);
         assert_eq!(helpers(&JsonShape::String), calls);
-        assert_eq!(helpers(&JsonShape::Map(Box::new(JsonShape::Number))), calls);
+        assert_eq!(helpers(&JsonShape::Map(Box::new(JsonShape::Boolean))), calls);
         assert_eq!(helpers(&JsonShape::Array(Box::new(JsonShape::String))), calls);
     }
 
     #[test]
-    fn numbers_and_booleans_call_no_helper() {
-        assert!(helpers(&JsonShape::Number).is_empty());
+    fn numbers_call_js_number() {
+        assert_eq!(helpers(&JsonShape::Number), BTreeSet::from([Helper::JsNumber]));
+    }
+
+    #[test]
+    fn booleans_call_no_helper() {
         assert!(helpers(&JsonShape::Boolean).is_empty());
     }
 }

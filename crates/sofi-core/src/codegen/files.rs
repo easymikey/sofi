@@ -17,14 +17,23 @@ pub(crate) struct Split {
     pub(crate) files: Vec<(String, String)>,
 }
 
-/// How `mod.rs` reaches the element modules: through `link`, each behind the
-/// feature named after its tag when `features`.
+/// How `mod.rs` reaches the element modules: through `link`, gated as
+/// `gating` says.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Wiring<'a> {
     /// How `mod.rs` closures each element file.
     pub(crate) link: Link<'a>,
     /// Whether each element module is behind its feature.
-    pub(crate) features: bool,
+    pub(crate) gating: Gating,
+}
+
+/// Whether `mod.rs` puts each element module behind a cargo feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Gating {
+    /// Every module is always compiled.
+    Ungated,
+    /// Each module is behind the feature named after its tag.
+    PerFeature,
 }
 
 /// How `mod.rs` closures the file of an element module.
@@ -102,13 +111,17 @@ fn gated(
 pub(crate) fn split_with(
     printed: &Printed,
     elements: &[Element],
-    structs: &[Ident],
-    Wiring { link, features }: Wiring<'_>,
+    structs: &[String],
+    Wiring { link, gating }: Wiring<'_>,
 ) -> Result<Split, Error> {
     let header = printed.text.lines().next().unwrap_or_default();
     let file = syn::parse_file(&printed.text)?;
     let roots: BTreeMap<String, usize> =
-        structs.iter().enumerate().map(|(index, name)| (name.to_string(), index)).collect();
+        structs.iter().enumerate().map(|(index, name)| (name.clone(), index)).collect();
+    let gate_by = match gating {
+        Gating::PerFeature => Some(&roots),
+        Gating::Ungated => None,
+    };
     let parsed: Vec<(Option<String>, BTreeSet<String>, syn::Item)> = file
         .items
         .into_iter()
@@ -149,7 +162,7 @@ pub(crate) fn split_with(
     );
     let shared = rest
         .into_iter()
-        .map(|((_, names, item), _)| gated(item, &names, features.then_some(&roots), elements))
+        .map(|((_, names, item), _)| gated(item, &names, gate_by, elements))
         .collect::<Result<Vec<syn::Item>, Error>>()?;
     let (files, decls): (Vec<(String, String)>, Vec<[syn::Item; 2]>) = structs
         .iter()
@@ -158,9 +171,9 @@ pub(crate) fn split_with(
         .zip(exports.iter().zip(&needs))
         .enumerate()
         .map(|(index, (((name, element), part), (exported, needed)))| {
-            let module = format_ident!("{}", name.to_string().to_snake_case());
+            let module = format_ident!("{}", name.to_snake_case());
             let tag = &element.tag;
-            let cfg = features.then(|| quote::quote!(#[cfg(feature = #tag)]));
+            let cfg = gate_by.map(|_| quote::quote!(#[cfg(feature = #tag)]));
             let declaration = link.module(&module);
             let decl = parse_quote!(#cfg #declaration);
             let export = parse_quote!(#cfg pub use #module::{#(#exported),*};);
@@ -192,16 +205,15 @@ pub(crate) fn split_with(
 pub(crate) fn features(
     printed: &Printed,
     elements: &[Element],
-    structs: &[Ident],
+    structs: &[String],
 ) -> Result<Vec<(String, Vec<String>)>, Error> {
     let file = syn::parse_file(&printed.text)?;
     let names: Vec<BTreeSet<String>> = structs
         .iter()
         .map(|name| {
-            let name = name.to_string();
             file.items
                 .iter()
-                .filter(|item| key(item).is_some_and(|key| key == name))
+                .filter(|item| key(item).is_some_and(|key| key == *name))
                 .flat_map(|item| refs(item, &printed.bodies))
                 .collect()
         })
@@ -224,14 +236,8 @@ pub(crate) fn features(
 
 /// Whether `element`, whose items name `names`, needs `other` with the
 /// struct `name`: a manifest dependency or a named struct.
-fn needs_element(
-    element: &Element,
-    names: &BTreeSet<String>,
-    other: &Element,
-    name: &Ident,
-) -> bool {
-    element.dependencies.iter().any(|d| d.as_str() == other.tag.as_str())
-        || names.contains(&name.to_string())
+fn needs_element(element: &Element, names: &BTreeSet<String>, other: &Element, name: &str) -> bool {
+    element.dependencies.iter().any(|d| d.as_str() == other.tag.as_str()) || names.contains(name)
 }
 
 /// The public items each element file exports.
@@ -282,7 +288,7 @@ fn needs(
 /// unless a shared item names it too.
 fn homes(
     items: &[(Option<String>, BTreeSet<String>, syn::Item)],
-    structs: &[Ident],
+    structs: &[String],
     roots: &BTreeMap<String, usize>,
 ) -> Vec<Option<usize>> {
     let keys: BTreeSet<&str> = items.iter().filter_map(|(key, ..)| key.as_deref()).collect();
@@ -302,7 +308,7 @@ fn homes(
         .iter()
         .enumerate()
         .filter_map(|(index, name)| {
-            let &start = keys.get(name.to_string().as_str())?;
+            let &start = keys.get(name.as_str())?;
             let first = deps.get(start).into_iter().flatten().copied().collect();
             let seen = grow(&deps, &|dep| !roots.contains_key(dep), BTreeSet::from([start]), first);
             Some((index, seen))

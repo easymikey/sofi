@@ -167,7 +167,7 @@ fn candidate_element(
             definitions.get(tag.as_str()).copied().unwrap_or(path).to_owned(),
         )),
         dependencies,
-        name: tag.to_string(),
+        manifest_tag: tag.clone(),
         tag: tag.clone(),
     };
     (Some(element), [invalid, bad_slots, bad_dependencies].concat())

@@ -3,14 +3,15 @@
 
 use std::{
     collections::BTreeMap,
+    fmt,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
 
-use super::registry::{self, Packument, Registry};
-
-/// Where packages come from when no `.npmrc` line says otherwise.
-const NPMJS: &str = "https://registry.npmjs.org/";
+use super::{
+    registry::{self, Packument, Registry},
+    types::{PackageName, RegistryUrl},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
@@ -18,18 +19,81 @@ pub(crate) enum Error {
     Unreadable { path: PathBuf, message: String },
     #[error("the environment variable {name}, used by an .npmrc line, is not set")]
     MissingVariable { name: String },
+    /// `key` is the `.npmrc` key whose value is not a registry URL.
+    #[error("{key}: {message}")]
+    Url { key: String, message: String },
 }
 
-/// The registry lines of the project `.npmrc` over those of `~/.npmrc`; other
-/// keys are ignored.
+/// A registry token; never printed.
+pub(crate) struct Token(String);
+
+impl fmt::Debug for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Token(***)")
+    }
+}
+
+impl Token {
+    /// The `Authorization` header value.
+    pub(crate) fn bearer(&self) -> String {
+        format!("Bearer {}", self.0)
+    }
+}
+
+/// Which registry serves which package.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Routes {
+    /// `registry=URL`.
+    default: Option<RegistryUrl>,
+    /// `@scope:registry=URL`, by `@scope`.
+    scopes: BTreeMap<String, RegistryUrl>,
+}
+
+impl Routes {
+    /// The registry of a package: its scope's, else the default, else npmjs.
+    pub(crate) fn registry_for(&self, name: &PackageName) -> RegistryUrl {
+        name.scope()
+            .and_then(|scope| self.scopes.get(scope))
+            .or(self.default.as_ref())
+            .cloned()
+            .unwrap_or_else(RegistryUrl::npmjs)
+    }
+
+    /// The same routes with `scope` going to `url`.
+    pub(crate) fn routed(self, scope: &str, url: RegistryUrl) -> Self {
+        Self { scopes: self.scopes.into_iter().chain([(scope.to_owned(), url)]).collect(), ..self }
+    }
+
+    /// Whether a line routes the scope of `name`.
+    pub(crate) fn is_routed(&self, name: &PackageName) -> bool {
+        name.scope().is_some_and(|scope| self.scopes.contains_key(scope))
+    }
+}
+
+/// `//host/path/:_authToken=TOKEN` tokens, by `//host/path/`.
+#[derive(Debug, Default)]
+pub(crate) struct Tokens(BTreeMap<String, Token>);
+
+impl Tokens {
+    /// The token of the longest `//host/path/` key that is a prefix of `url`
+    /// ending at a `/` or `:`; a key names its host, so no other host gets it,
+    /// even when the key lacks its trailing `/`.
+    pub(crate) fn for_url(&self, url: &str) -> Option<&Token> {
+        let request = token_key(url);
+        self.0
+            .iter()
+            .filter(|(key, _)| covers(key, &request))
+            .max_by_key(|(key, _)| key.len())
+            .map(|(_, token)| token)
+    }
+}
+
+/// The routes and tokens of `.npmrc`, over those of `~/.npmrc`.
+// shortcut: the shell takes these apart once the commands run as programs.
 #[derive(Debug, Default)]
 pub(crate) struct Npmrc {
-    /// `registry=URL`.
-    registry: Option<String>,
-    /// `@scope:registry=URL`, by `@scope`.
-    scopes: BTreeMap<String, String>,
-    /// `//host/path/:_authToken=TOKEN`, by `//host/path/`.
-    tokens: BTreeMap<String, String>,
+    pub(crate) routes: Routes,
+    pub(crate) tokens: Tokens,
 }
 
 /// The `//host/path/` key under which `.npmrc` keeps the token of the registry
@@ -81,6 +145,11 @@ fn picked(
         .collect()
 }
 
+/// The registry URL of the `.npmrc` line `key=url`.
+fn registry_url(key: &str, url: &str) -> Result<RegistryUrl, Error> {
+    RegistryUrl::parse(url).map_err(|message| Error::Url { key: key.to_owned(), message })
+}
+
 /// Whether the token `key` applies to the `request` key: a prefix that ends
 /// at a `/` or `:`, so `//h` does not cover `//h.evil.dev/`.
 fn covers(key: &str, request: &str) -> bool {
@@ -96,6 +165,37 @@ pub(crate) fn read(path: &Path) -> Result<String, Error> {
     }
 }
 
+/// The routes and tokens of the `project` text over those of the `home` text,
+/// key by key; `env` answers `${VAR}`.
+pub(crate) fn parse(
+    home: &str,
+    project: &str,
+    env: &impl Fn(&str) -> Option<String>,
+) -> Result<(Routes, Tokens), Error> {
+    let all: BTreeMap<String, String> = entries(home).chain(entries(project)).collect();
+    let default = all
+        .get("registry")
+        .map(|url| interpolate(url, env).and_then(|url| registry_url("registry", &url)))
+        .transpose()?;
+    let scopes = picked(
+        &all,
+        |key| key.strip_suffix(":registry").filter(|scope| scope.starts_with('@')),
+        env,
+    )?
+    .into_iter()
+    .map(|(scope, url)| registry_url(&format!("{scope}:registry"), &url).map(|url| (scope, url)))
+    .collect::<Result<_, _>>()?;
+    let tokens = picked(
+        &all,
+        |key| key.strip_suffix(":_authToken").filter(|key| key.starts_with("//")),
+        env,
+    )?
+    .into_iter()
+    .map(|(key, token)| (key, Token(token)))
+    .collect();
+    Ok((Routes { default, scopes }, Tokens(tokens)))
+}
+
 impl Npmrc {
     /// The `.npmrc` of `project` over the one of `home`; a missing file is an
     /// empty one. `env` answers `${VAR}`.
@@ -106,67 +206,21 @@ impl Npmrc {
     ) -> Result<Self, Error> {
         let home_text =
             home.map(|home| read(&home.join(".npmrc"))).transpose()?.unwrap_or_default();
-        Self::parse(&home_text, &read(&project.join(".npmrc"))?, env)
-    }
-
-    /// The lines of `project` win over those of `home`, key by key.
-    fn parse(
-        home: &str,
-        project: &str,
-        env: &impl Fn(&str) -> Option<String>,
-    ) -> Result<Self, Error> {
-        let all: BTreeMap<String, String> = entries(home).chain(entries(project)).collect();
-        Ok(Self {
-            registry: all.get("registry").map(|url| interpolate(url, env)).transpose()?,
-            scopes: picked(
-                &all,
-                |key| key.strip_suffix(":registry").filter(|scope| scope.starts_with('@')),
-                env,
-            )?,
-            tokens: picked(
-                &all,
-                |key| key.strip_suffix(":_authToken").filter(|key| key.starts_with("//")),
-                env,
-            )?,
-        })
-    }
-
-    /// The same routes with `scope` going to `url`.
-    pub(crate) fn routed(self, scope: &str, url: &str) -> Self {
-        Self {
-            scopes: self.scopes.into_iter().chain([(scope.to_owned(), url.to_owned())]).collect(),
-            ..self
-        }
-    }
-
-    /// The registry of a package: its scope's, else the default, else npmjs.
-    fn registry_for(&self, name: &str) -> &str {
-        scope(name)
-            .and_then(|scope| self.scopes.get(scope))
-            .or(self.registry.as_ref())
-            .map_or(NPMJS, String::as_str)
-    }
-
-    /// The token of the longest `//host/path/` key that is a prefix of
-    /// `request_url` ending at a `/` or `:`; a key names its host, so no other
-    /// host gets it, even when the key lacks its trailing `/`.
-    pub(crate) fn token_for(&self, request_url: &str) -> Option<&str> {
-        let request = token_key(request_url);
-        self.tokens
-            .iter()
-            .filter(|(key, _)| covers(key, &request))
-            .max_by_key(|(key, _)| key.len())
-            .map(|(_, token)| token.as_str())
+        parse(&home_text, &read(&project.join(".npmrc"))?, env)
+            .map(|(routes, tokens)| Self { routes, tokens })
     }
 
     /// The packument of `name` from the registry `.npmrc` routes it to, with
     /// that registry's token.
     pub(crate) fn packument(&self, name: &str) -> Result<Packument, registry::Error> {
-        let url = self.registry_for(name);
-        let token = self.token_for(&format!("{}/{name}", url.trim_end_matches('/')));
-        let unrouted = scope(name).filter(|scope| !self.scopes.contains_key(*scope));
-        Registry::new(url, token.map(str::to_owned)).packument(name).map_err(|error| match unrouted
-        {
+        // shortcut: a name that is no package name fails as a request; it goes
+        // once names are parsed where they are read.
+        let name = PackageName::parse(name)
+            .map_err(|message| registry::Error::Request { url: name.to_owned(), message })?;
+        let url = self.routes.registry_for(&name);
+        let token = self.tokens.for_url(&url.packument(&name));
+        let unrouted = name.scope().filter(|_| !self.routes.is_routed(&name));
+        Registry::new(&url, token).packument(&name).map_err(|error| match unrouted {
             Some(scope) => error.unrouted(scope),
             None => error,
         })
@@ -183,39 +237,48 @@ mod tests {
         (name == "TOKEN").then(|| "s3cret".to_owned())
     }
 
+    /// The `Authorization` value `tokens` give a request at `url`.
+    fn bearer(tokens: &Tokens, url: &str) -> Option<String> {
+        tokens.for_url(url).map(Token::bearer)
+    }
+
+    fn registry_of(routes: &Routes, name: &str) -> Result<RegistryUrl, String> {
+        PackageName::parse(name).map(|name| routes.registry_for(&name))
+    }
+
     #[test]
     fn registry_lines_are_read_and_the_rest_is_ignored() -> TestResult {
-        let npmrc = Npmrc::parse(
+        let (routes, tokens) = parse(
             "",
             "; a comment\n# another\nregistry = https://npm.acme.dev/\n\
              @acme:registry=https://npm.acme.dev/private\n\
              //npm.acme.dev/:_authToken=${TOKEN}\nsave-exact=true\n[section]\n",
             &env,
         )?;
-        assert_eq!(npmrc.registry.as_deref(), Some("https://npm.acme.dev/"));
         assert_eq!(
-            npmrc.scopes.get("@acme").map(String::as_str),
-            Some("https://npm.acme.dev/private")
+            registry_of(&routes, "@acme/ui")?,
+            RegistryUrl::parse("https://npm.acme.dev/private")?
         );
-        assert_eq!(npmrc.tokens.get("//npm.acme.dev/").map(String::as_str), Some("s3cret"));
+        assert_eq!(registry_of(&routes, "lit")?, RegistryUrl::parse("https://npm.acme.dev")?);
+        assert_eq!(bearer(&tokens, "https://npm.acme.dev/lit"), Some("Bearer s3cret".to_owned()));
         Ok(())
     }
 
     #[test]
     fn the_project_wins_over_home_key_by_key() -> TestResult {
-        let npmrc = Npmrc::parse(
+        let (routes, tokens) = parse(
             "registry=https://home/\n//home/:_authToken=h\n",
             "registry=https://project/\n",
             &env,
         )?;
-        assert_eq!(npmrc.registry_for("lit"), "https://project/");
-        assert_eq!(npmrc.token_for("https://home/lit"), Some("h"));
+        assert_eq!(registry_of(&routes, "lit")?, RegistryUrl::parse("https://project")?);
+        assert_eq!(bearer(&tokens, "https://home/lit"), Some("Bearer h".to_owned()));
         Ok(())
     }
 
     #[test]
     fn a_missing_variable_is_named() {
-        let error = Npmrc::parse("", "//h/:_authToken=${NOPE}", &env).err();
+        let error = parse("", "//h/:_authToken=${NOPE}", &env).err();
         assert_eq!(
             error.map(|error| error.to_string()).as_deref(),
             Some("the environment variable NOPE, used by an .npmrc line, is not set")
@@ -223,32 +286,50 @@ mod tests {
     }
 
     #[test]
+    fn a_registry_with_a_user_in_its_url_is_refused() {
+        let error = parse("", "@acme:registry=https://me:pw@npm.acme.dev/\n", &env).err();
+        assert_eq!(
+            error.map(|error| error.to_string()).as_deref(),
+            Some("@acme:registry: https://me:pw@npm.acme.dev/ carries a user name or password")
+        );
+    }
+
+    #[test]
     fn a_package_goes_to_its_scope_then_the_default_then_npmjs() -> TestResult {
-        let both =
-            Npmrc::parse("", "registry=https://public/\n@acme:registry=https://private/\n", &env)?;
-        assert_eq!(both.registry_for("@acme/ui"), "https://private/");
-        assert_eq!(both.registry_for("@other/ui"), "https://public/");
-        assert_eq!(both.registry_for("lit"), "https://public/");
-        assert_eq!(Npmrc::default().registry_for("lit"), NPMJS);
+        let (both, _) =
+            parse("", "registry=https://public/\n@acme:registry=https://private/\n", &env)?;
+        assert_eq!(registry_of(&both, "@acme/ui")?, RegistryUrl::parse("https://private")?);
+        assert_eq!(registry_of(&both, "@other/ui")?, RegistryUrl::parse("https://public")?);
+        assert_eq!(registry_of(&both, "lit")?, RegistryUrl::parse("https://public")?);
+        assert_eq!(registry_of(&Routes::default(), "lit")?, RegistryUrl::npmjs());
+        assert!(both.is_routed(&PackageName::parse("@acme/ui")?));
+        assert!(!both.is_routed(&PackageName::parse("@other/ui")?));
         Ok(())
     }
 
     #[test]
     fn the_longest_key_gives_the_token_and_another_host_gets_none() -> TestResult {
-        let npmrc =
-            Npmrc::parse("", "//h/:_authToken=short\n//h/private/:_authToken=long\n", &env)?;
-        assert_eq!(npmrc.token_for("https://h/private/@a%2fb"), Some("long"));
-        assert_eq!(npmrc.token_for("https://h/lit"), Some("short"));
-        assert_eq!(npmrc.token_for("https://h.evil.dev/lit"), None);
-        assert_eq!(npmrc.token_for("https://other/lit"), None);
+        let (_, tokens) = parse("", "//h/:_authToken=short\n//h/private/:_authToken=long\n", &env)?;
+        assert_eq!(bearer(&tokens, "https://h/private/@a%2fb"), Some("Bearer long".to_owned()));
+        assert_eq!(bearer(&tokens, "https://h/lit"), Some("Bearer short".to_owned()));
+        assert_eq!(bearer(&tokens, "https://h.evil.dev/lit"), None);
+        assert_eq!(bearer(&tokens, "https://other/lit"), None);
         Ok(())
     }
 
     #[test]
     fn a_key_without_a_trailing_slash_still_names_only_its_host() -> TestResult {
-        let npmrc = Npmrc::parse("", "//npm.acme.dev:_authToken=SECRET\n", &env)?;
-        assert_eq!(npmrc.token_for("https://npm.acme.dev/x.tgz"), Some("SECRET"));
-        assert_eq!(npmrc.token_for("https://npm.acme.dev.evil.com/x.tgz"), None);
+        let (_, tokens) = parse("", "//npm.acme.dev:_authToken=SECRET\n", &env)?;
+        assert_eq!(bearer(&tokens, "https://npm.acme.dev/x.tgz"), Some("Bearer SECRET".to_owned()));
+        assert_eq!(bearer(&tokens, "https://npm.acme.dev.evil.com/x.tgz"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_token_never_shows_in_debug_output() -> TestResult {
+        let (_, tokens) = parse("", "//h/:_authToken=s3cret\n", &env)?;
+        assert_eq!(format!("{:?}", tokens.for_url("https://h/x")), "Some(Token(***))");
+        assert_eq!(format!("{:?}", Token("s3cret".to_owned())), "Token(***)");
         Ok(())
     }
 }

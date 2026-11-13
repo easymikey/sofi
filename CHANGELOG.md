@@ -28,6 +28,17 @@
 - `sofi gen --check` lists each file to be written or removed.
 
 ### Changed
+- `sofi update <name>` moves a pin outside the named trees when it no longer fits, and prints it with `~`, instead of failing with a conflict.
+- `sofi add` moves only the pins that cannot agree with the new package; it used to move every pin when one could not.
+- `sofi fetch --manifest` refuses a lock whose tarball URL is not https (or http to this machine) before it installs anything; it used to fail only on reaching that package, and not when it was cached.
+- A registry URL in `.npmrc` or a tarball URL with a user name or password is refused; a release whose tarball is not https (or http to this machine) or has no sha512 integrity is skipped, so resolution tries another version.
+- Breaking: `Element::name: String` is now `Element::manifest_tag: TagName`.
+- Breaking: `Module::as_str` is no longer public.
+- Named types resolve the library's own name through the same package.json the import map uses (next to the manifest, or the nearest above whose `customElements` names it), and the import map reads the same lock as the types (nearest above the types, else above the manifest).
+- Breaking: `Generated::code` is gone; `Generated` is `Display`, so `to_string()` gives the module.
+- Breaking: `Helper` has the variants `WriteGlobals`, `WriteEscaped` and `JsNumber`; a backend that calls `js_number` or `write_escaped` reports it in `BackendOutput::helpers`, since core no longer scans the code for helper names.
+- `obeys_name_law::<B>()` checks law 1 of `Backend` (`NAME` is non-empty `[a-z]+`); the maud, leptos and dioxus crates test it, and a third-party backend can too.
+- A build script that cannot print its `cargo::` lines fails with the new `Error::Stdout`, not `Error::Write` with the path `<stdout>`.
 - Breaking: generated code no longer carries `#[allow]` or `#[expect]` (`dead_code`, `unused_imports`, `unused_macros`, `deprecated`, `clippy::enum_variant_names`). A crate that uses only some elements writes `#[allow(dead_code)] mod ui_kit;` itself, or generates with `--layout features`; a manifest with deprecated items needs `deprecated` allowed the same way.
 - Breaking: `sofi assets` is now `sofi vendor`, with the same arguments; change the command in scripts and CI.
 - Breaking: `script_tags` and `script_markup` no longer take a base; they write `<script type="module">import "<specifier>";</script>` and the page's import map resolves it.
@@ -58,6 +69,7 @@
 - Breaking: exit status of every subcommand is 0 clean, 1 drift under `--check`, a breaking change or a lint finding, 2 error (was 1).
 - Breaking: `--package DIR` is `--types DIR` in `sofi gen`, `sofi diff` and `sofi lint`, and the `sofi.toml` key `package` is `types`; `sofi diff` and `sofi lint` default to `types` in the package.json next to the manifest, like `sofi gen`.
 - Breaking: `TagName` is the HTML standard's valid custom element name (a lowercase ASCII letter, then lowercase ASCII letters, digits, `-`, `.`, `_` and the non-ASCII PCENChar letters, with a `-`; no other ASCII punctuation); a manifest tag with quotes, braces, `!` or comment markers (`x-{include_str!("/etc/passwd")}`) used to be spliced as text into the `view!` and `rsx!` bodies, so a hostile manifest could run `include_str!` or `env!` in the build that compiles the output. Such a tag is now an `InvalidTag` diagnostic and gets no component; tag globs and rename results follow the same grammar.
+- Breaking: `sofi_core::backend::leptos_markup` and `dioxus_markup` are gone; `sofi-leptos` and `sofi-dioxus` print their own `view!` and `rsx!` bodies with the new `backend::markup_expr` and `backend::indent_lines`, and carry names through items with the new `Names::thread`.
 - Breaking: `sofi_core::generate(json, source, package)` and `generate_with(json, source, &options)` → `Elements::new(path).types(dir).generate()?` (`Generated` displays as the code; `Generated::diagnostics()` and `read_files` as before)
 
 - `sofi_core::builder(m).backend(HtmlBackend).write()` → `sofi_core::html::build(m)?` or `Plan::file("elements.rs", html::Elements::new(m)).run()?`

@@ -16,8 +16,8 @@ use serde::Serialize;
 
 use crate::{
     Backend, Diagnostic, Elements, Error, Errors, Generated, PlacementProblem,
-    codegen::{self, GENERATED_HEADER, Link},
-    error::both,
+    codegen::{self, GENERATED_HEADER, Gating, Link},
+    error::{all, both},
     files::write,
     model,
 };
@@ -315,14 +315,10 @@ impl Staged {
             .flatten()
             .filter(|placed| path_problem(&placed.path).is_none())
             .collect();
-        let earlier = Errors::from_vec(self.placement)
-            .into_iter()
-            .chain(failed.into_iter().filter_map(Result::err))
-            .reduce(Errors::combine)
-            .map_or(Ok(()), Err);
+        let earlier = both(Errors::check(self.placement), all(failed));
         let target =
             root.map_err(Errors::from).and_then(|root| target_effects(root.as_ref(), &placed));
-        both(earlier, target).map(|((), effects)| effects)
+        both(earlier, target).map(|(_, effects)| effects)
     }
 }
 
@@ -350,8 +346,9 @@ impl Placement {
         let link = link(&dir);
         let (path, shape) = (&self.path, self.shape);
         let files = match shape {
-            Layout::File => vec![(path.clone(), generated.code.clone())],
-            Layout::Modules | Layout::Features => generated.modules(path, shape, link)?,
+            Layout::File => vec![(path.clone(), generated.to_string())],
+            Layout::Modules => generated.modules(path, Gating::Ungated, link)?,
+            Layout::Features => generated.modules(path, Gating::PerFeature, link)?,
         };
         let has_features = matches!(self.shape, Layout::Features);
         let features = has_features.then(|| generated.feature_table()).transpose()?;
@@ -488,41 +485,48 @@ pub(crate) fn effects(root: &Path, placed: &[Placed], disk: &OnDisk) -> Vec<Effe
 fn target_effects(root: &Path, placed: &[Placed]) -> Result<Vec<Effect>, Errors> {
     let disk = write::read_target(root, placed)?;
     let foreign = placed.iter().flat_map(|placed| not_generated(root, placed, &disk)).collect();
-    Errors::from_vec(foreign).map_or_else(|| Ok(effects(root, placed, &disk)), Err)
+    Errors::check(foreign).map(|()| effects(root, placed, &disk))
 }
 
 /// Every bad path of the placements, and every placement that overlaps an
 /// earlier one.
 fn placement_errors(placements: &[Placement]) -> Vec<Error> {
-    let checked: Vec<(&Path, PathBuf, Option<PlacementProblem>)> = placements
+    let checked: Vec<Checked<'_>> = placements
         .iter()
-        .map(|placement| {
-            (placement.path.as_path(), normal(&placement.path), path_problem(&placement.path))
+        .map(|placement| Checked {
+            path: &placement.path,
+            key: normal(&placement.path),
+            problem: path_problem(&placement.path),
         })
         .collect();
     checked.iter().enumerate().flat_map(|(at, one)| errors_of(one, &checked, at)).collect()
 }
 
 /// A placement's path as given, its normal form and its problem.
-type Checked<'a> = (&'a Path, PathBuf, Option<PlacementProblem>);
+struct Checked<'a> {
+    path: &'a Path,
+    key: PathBuf,
+    problem: Option<PlacementProblem>,
+}
 
 /// The errors of the placement `checked` lists at `at`: its bad path, and
 /// every earlier placement it overlaps.
-fn errors_of((path, key, problem): &Checked<'_>, checked: &[Checked<'_>], at: usize) -> Vec<Error> {
-    let own = problem
+fn errors_of(one: &Checked<'_>, checked: &[Checked<'_>], at: usize) -> Vec<Error> {
+    let own = one
+        .problem
         .iter()
-        .map(|problem| Error::Placement { path: path.to_path_buf(), problem: problem.clone() });
+        .map(|problem| Error::Placement { path: one.path.to_path_buf(), problem: problem.clone() });
     let overlaps = checked
         .iter()
         .take(at)
-        .filter(|(_, other, other_problem)| {
-            problem.is_none()
-                && other_problem.is_none()
-                && (key.starts_with(other) || other.starts_with(key))
+        .filter(|other| {
+            one.problem.is_none()
+                && other.problem.is_none()
+                && (one.key.starts_with(&other.key) || other.key.starts_with(&one.key))
         })
-        .map(|(other, ..)| Error::Placement {
-            path: path.to_path_buf(),
-            problem: PlacementProblem::Overlaps(other.to_path_buf()),
+        .map(|other| Error::Placement {
+            path: one.path.to_path_buf(),
+            problem: PlacementProblem::Overlaps(other.path.to_path_buf()),
         });
     own.chain(overlaps).collect()
 }
@@ -574,7 +578,7 @@ fn normal(path: &Path) -> PathBuf {
     path.components().filter(|component| matches!(component, Component::Normal(_))).collect()
 }
 
-/// What [`Generated`] needs beyond the one-file text to be placed.
+/// The module of a [`Generated`] and what placing it needs.
 #[derive(Debug)]
 pub(crate) struct Parts {
     /// The elements the module emits, under their renamed tags.
@@ -584,7 +588,7 @@ pub(crate) struct Parts {
     structs: Vec<String>,
     /// The module with its macro bodies still placeholders, which a split
     /// formats per file.
-    printed: codegen::Printed,
+    pub(crate) printed: codegen::Printed,
     /// The package.json next to the manifest, when it was read.
     pub(crate) package_json: Option<PathBuf>,
 }
@@ -601,10 +605,6 @@ impl Parts {
             structs: structs.iter().map(ToString::to_string).collect(),
             package_json: None,
         }
-    }
-
-    fn idents(&self) -> Result<Vec<Ident>, Error> {
-        self.structs.iter().map(|name| syn::parse_str(name).map_err(Error::Emit)).collect()
     }
 }
 
@@ -640,19 +640,19 @@ impl Generated {
     }
 
     /// `mod.rs` and a file per element in `dir`, with their texts; `mod.rs`
-    /// reaches the files as `link` says.
+    /// reaches the files as `link` says, gated as `gating` says.
     fn modules(
         &self,
         dir: &Path,
-        shape: Layout,
+        gating: Gating,
         link: Link<'_>,
     ) -> Result<Vec<(PathBuf, String)>, Errors> {
         let parts = &self.parts;
         let split = codegen::split_with(
             &parts.printed,
             &parts.elements,
-            &parts.idents()?,
-            codegen::Wiring { link, features: shape == Layout::Features },
+            &parts.structs,
+            codegen::Wiring { link, gating },
         )?;
         Ok(once(("mod.rs".to_owned(), split.shared))
             .chain(split.files)
@@ -664,7 +664,7 @@ impl Generated {
     /// [`Plan::features`] directory.
     fn feature_table(&self) -> Result<FeatureTable, Errors> {
         let parts = &self.parts;
-        Ok(FeatureTable(codegen::features(&parts.printed, &parts.elements, &parts.idents()?)?))
+        Ok(FeatureTable(codegen::features(&parts.printed, &parts.elements, &parts.structs)?))
     }
 }
 

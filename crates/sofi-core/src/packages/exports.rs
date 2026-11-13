@@ -1,7 +1,6 @@
 //! Resolving specifiers to declaration files: package.json `exports`, the
 //! lock, the package cache and the boundary files may be read from.
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     ops::ControlFlow,
     path::{Path, PathBuf},
@@ -10,40 +9,24 @@ use std::{
 use super::{is_verified, package_dir};
 use crate::{
     Diagnostic,
-    manifest::declarations::{self, DeclarationFile, Declarations},
+    manifest::declarations::{self, DeclarationFile, Declarations, Resolution, Uncached},
 };
 
-/// `entries` and every file they import, transitively, resolved through the
-/// package.json at or above `manifest_dir`. A file that cannot be read, or is
-/// outside the [`Boundary`] of `root` and `manifest_dir`, declares nothing.
-/// Packages come from the `cache`; the diagnostics name the locked packages a
-/// specifier led to that the cache lacks. `pins`, when given, stand in for the
-/// package-lock.json.
+/// `entries` and every file they import, transitively, resolved in `scope`. A
+/// file that cannot be read, or is outside the [`Boundary`] of `root` and
+/// `manifest_dir`, declares nothing. The diagnostics name the locked packages
+/// a specifier led to that the cache lacks.
 pub(crate) fn declarations(
     root: &Path,
     manifest_dir: &Path,
     entries: impl IntoIterator<Item = PathBuf>,
-    packages: Packages<'_>,
+    scope: &Scope<'_>,
 ) -> (Declarations, Vec<Diagnostic>) {
-    let Packages { cache, pins } = packages;
-    // The library's package.json is the nearest one above the manifest, as
-    // Node finds a package's own name.
-    let found = manifest_dir.ancestors().find_map(|dir| {
-        let text = std::fs::read_to_string(dir.join("package.json")).ok()?;
-        Some((dir, serde_json::from_str(&text).ok()?))
-    });
-    // The lock is the nearest package-lock.json above the types, else above
-    // the manifest.
-    let above = [root, manifest_dir].into_iter().flat_map(Path::ancestors);
-    let lock = pins.cloned().or_else(|| nearest_json(above, "package-lock.json"));
-    let scope = Scope {
-        library: found.as_ref().map(|(dir, package_json)| Library { root: dir, package_json }),
-        lock,
-        cache,
-        missing: RefCell::default(),
-    };
+    let cache = scope.cache;
     let boundary = Boundary::new(root, manifest_dir, cache);
-    let known = closure(&scope, &boundary, BTreeMap::new(), entries.into_iter().collect());
+    let known = closure(scope, &boundary, BTreeMap::new(), entries.into_iter().collect());
+    let missing: BTreeSet<Uncached> =
+        known.values().flatten().flat_map(DeclarationFile::missing).cloned().collect();
     let declarations = Declarations::new(
         root.to_path_buf(),
         known
@@ -53,11 +36,9 @@ pub(crate) fn declarations(
         cache.and_then(|at| std::fs::canonicalize(at.join("npm")).ok()),
         std::fs::canonicalize(root).ok(),
     );
-    let missing = scope
-        .missing
-        .into_inner()
+    let missing = missing
         .into_iter()
-        .map(|(name, version)| Diagnostic::MissingDependency { name, version })
+        .map(|Uncached { name, version }| Diagnostic::MissingDependency { name, version })
         .collect();
     (declarations, missing)
 }
@@ -114,56 +95,66 @@ fn round(
 /// `.d.ts` is read: a file outside the `boundary` is not.
 fn read_module(scope: &Scope<'_>, boundary: &Boundary, file: &Path) -> Option<DeclarationFile> {
     let source = std::fs::read_to_string(boundary.real(file)?).ok()?;
-    Some(declarations::parse(&source, |specifier| {
-        resolved_candidates(file.parent()?, specifier, scope)
-            .into_iter()
-            .find_map(|path| std::fs::canonicalize(path).ok().filter(|real| real.is_file()))
-    }))
+    let from = file.parent()?;
+    Some(declarations::parse(&source, |specifier| resolve(from, specifier, scope)))
 }
 
-/// [`candidates`], else those of the package `specifier` names in the cache,
-/// at the version the lock names: the only other place a bare specifier leads.
-fn resolved_candidates(from: &Path, specifier: &str, scope: &Scope<'_>) -> Vec<PathBuf> {
+/// The first of [`candidates`] that is a file, else the first of those of the
+/// package `specifier` names in the cache, at the version the lock names: the
+/// only other place a bare specifier leads.
+fn resolve(from: &Path, specifier: &str, scope: &Scope<'_>) -> Resolution {
     let own = candidates(from, specifier, scope.library.as_ref());
     if !own.is_empty() {
-        return own;
+        return first_file(own);
     }
     let (name, _) = split_bare(specifier);
-    scope
-        .locked(name)
-        .and_then(|root| {
-            let text = std::fs::read_to_string(root.join("package.json")).ok()?;
-            Some((root, serde_json::from_str(&text).ok()?))
+    match scope.locked(name) {
+        Some(Ok(root)) => first_file(cached_candidates(from, specifier, &root)),
+        Some(Err(uncached)) => Resolution::NotCached(uncached),
+        None => Resolution::Nowhere,
+    }
+}
+
+/// [`candidates`] of `specifier` against the cached package at `root`.
+fn cached_candidates(from: &Path, specifier: &str, root: &Path) -> Vec<PathBuf> {
+    std::fs::read_to_string(root.join("package.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .map_or_else(Vec::new, |package_json| {
+            candidates(from, specifier, Some(&Library { root, package_json: &package_json }))
         })
-        .map_or_else(Vec::new, |(root, package_json)| {
-            candidates(from, specifier, Some(&Library { root: &root, package_json: &package_json }))
-        })
+}
+
+/// The first of `candidates` that is a file, with symlinks followed.
+fn first_file(candidates: Vec<PathBuf>) -> Resolution {
+    candidates
+        .into_iter()
+        .find_map(|path| std::fs::canonicalize(path).ok().filter(|real| real.is_file()))
+        .map_or(Resolution::Nowhere, Resolution::Found)
 }
 
 /// The library being read: its directory and its package.json.
-struct Library<'a> {
-    root: &'a Path,
-    package_json: &'a serde_json::Value,
+pub(crate) struct Library<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) package_json: &'a serde_json::Value,
 }
 
 /// What a bare specifier resolves against: the library and its lock file.
-struct Scope<'a> {
-    library: Option<Library<'a>>,
-    /// The package-lock.json, parsed.
-    lock: Option<serde_json::Value>,
+pub(crate) struct Scope<'a> {
+    pub(crate) library: Option<Library<'a>>,
+    /// The package-lock.json, parsed, or the pins that stand in for it.
+    pub(crate) lock: Option<&'a serde_json::Value>,
     /// The cache root; none when there is no home to put one in.
-    cache: Option<&'a Path>,
-    /// The `(name, version)` of locked packages the cache lacks.
-    missing: RefCell<BTreeSet<(String, String)>>,
+    pub(crate) cache: Option<&'a Path>,
 }
 
 impl Scope<'_> {
-    /// The cache directory of the version the lock names for `name`.
+    /// The cache directory of the version the lock names for `name`, or that
+    /// version when the cache lacks it; `None` when the lock names none.
     // shortcut: only the top-level `node_modules/<name>` entry counts, never a
     // nested one; upgrade when a library needs two versions of one package.
-    fn locked(&self, name: &str) -> Option<PathBuf> {
-        let entry =
-            self.lock.as_ref()?.get("packages")?.get(format!("node_modules/{name}").as_str())?;
+    fn locked(&self, name: &str) -> Option<Result<PathBuf, Uncached>> {
+        let entry = self.lock?.get("packages")?.get(format!("node_modules/{name}").as_str())?;
         let version = entry.get("version")?.as_str()?;
         // An entry without integrity (a link) has nothing to check the cache against.
         let integrity = entry.get("integrity").and_then(serde_json::Value::as_str);
@@ -172,9 +163,7 @@ impl Scope<'_> {
             .and_then(|root| package_dir(root, name, version))
             .filter(|dir| dir.join("package.json").is_file())
             .filter(|dir| integrity.is_none_or(|integrity| is_verified(dir, integrity)));
-        dir.is_none()
-            .then(|| self.missing.borrow_mut().insert((name.to_owned(), version.to_owned())));
-        dir
+        Some(dir.ok_or_else(|| Uncached { name: name.to_owned(), version: version.to_owned() }))
     }
 }
 
@@ -283,6 +272,37 @@ pub(crate) fn export_target(
     })
 }
 
+/// The conditions a browser matches in `exports`.
+pub(crate) const BROWSER: &[&str] = &["browser", "import", "default"];
+
+/// The subpath (`./sub`) under which `exports` exposes the package file
+/// `file` (`./dir/file.js`): the first key whose target, picked as
+/// [`export_target`] picks it, is `file` or a pattern matching it.
+pub(crate) fn reverse_export(
+    exports: &serde_json::Value,
+    file: &str,
+    conditions: &[&str],
+) -> Option<String> {
+    exports.as_object()?.iter().find_map(|(key, target)| {
+        match condition_target(target, None, conditions)? {
+            Resolved::Path(target) => subpath_of(key, &target, file),
+            Resolved::Null => None,
+        }
+    })
+}
+
+/// The `exports` key `key` with its `*` filled when its `target` matches
+/// `file`.
+fn subpath_of(key: &str, target: &str, file: &str) -> Option<String> {
+    match target.split_once('*') {
+        None => (target == file).then(|| key.to_owned()),
+        Some((before, after)) => {
+            let star = file.strip_prefix(before)?.strip_suffix(after)?;
+            Some(key.replacen('*', star, 1))
+        }
+    }
+}
+
 /// The target of the `exports` key with one `*` that matches `subpath` with
 /// the longest prefix, then the longest key.
 fn pattern_target(
@@ -385,17 +405,6 @@ pub(crate) struct Packages<'a> {
     pub(crate) pins: Option<&'a serde_json::Value>,
 }
 
-/// The parsed file `name` in the first of `dirs` where it reads and parses.
-pub(crate) fn nearest_json<'a, T: serde::de::DeserializeOwned>(
-    dirs: impl IntoIterator<Item = &'a Path>,
-    name: &str,
-) -> Option<T> {
-    dirs.into_iter().find_map(|dir| {
-        let text = std::fs::read_to_string(dir.join(name)).ok()?;
-        serde_json::from_str(&text).ok()
-    })
-}
-
 /// `dir`, or the current directory for the empty path.
 pub(crate) fn dir_or_here(dir: &Path) -> &Path {
     if dir.as_os_str().is_empty() { Path::new(".") } else { dir }
@@ -468,18 +477,14 @@ mod tests {
         std::fs::write(dir.join("package.json"), "{}")?;
         std::fs::write(dir.join(crate::INTEGRITY_FILE), "sha512-evil")?;
         let lit = serde_json::json!({ "version": "3.3.1", "integrity": "sha512-real" });
-        let scope = Scope {
-            library: None,
-            lock: Some(serde_json::json!({ "packages": { "node_modules/lit": lit } })),
-            cache: Some(cache.path()),
-            missing: RefCell::default(),
-        };
+        let lock = serde_json::json!({ "packages": { "node_modules/lit": lit } });
+        let scope = Scope { library: None, lock: Some(&lock), cache: Some(cache.path()) };
 
         // then it is missing, until it holds the lock's integrity
-        assert_eq!(scope.locked("lit"), None);
-        assert!(scope.missing.take().contains(&("lit".to_owned(), "3.3.1".to_owned())));
+        let uncached = Uncached { name: "lit".to_owned(), version: "3.3.1".to_owned() };
+        assert_eq!(scope.locked("lit"), Some(Err(uncached)));
         std::fs::write(dir.join(crate::INTEGRITY_FILE), "sha512-real")?;
-        assert_eq!(scope.locked("lit"), Some(dir));
+        assert_eq!(scope.locked("lit"), Some(Ok(dir)));
         Ok(())
     }
 
@@ -559,6 +564,27 @@ mod tests {
         assert_eq!(
             paths(&from_library("@s/kit/y", &package_json)).first().copied(),
             Some("/lib/any/y.d.ts")
+        );
+    }
+
+    #[test]
+    fn exports_conditions_resolve_by_key_order_not_by_condition_order() {
+        // `import` comes before `browser` in the file, after it in BROWSER
+        let exports = serde_json::json!({
+            "./a": {"import": "./a.mjs", "browser": "./a.js"},
+            "./b": {"browser": "./b.js", "import": "./b.mjs"}
+        });
+        assert_eq!(reverse_export(&exports, "./a.mjs", BROWSER), Some("./a".to_owned()));
+        assert_eq!(reverse_export(&exports, "./a.js", BROWSER), None);
+        assert_eq!(reverse_export(&exports, "./b.js", BROWSER), Some("./b".to_owned()));
+        assert_eq!(reverse_export(&exports, "./b.mjs", BROWSER), None);
+        let package_json = serde_json::json!({
+            "name": "kit",
+            "exports": {".": {"default": "./d.d.ts", "types": "./t.d.ts"}}
+        });
+        assert_eq!(
+            paths(&from_library("kit", &package_json)).first().copied(),
+            Some("/lib/d.d.ts")
         );
     }
 

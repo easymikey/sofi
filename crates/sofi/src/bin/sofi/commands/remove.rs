@@ -9,7 +9,10 @@ use super::{
     add::{self, Error},
     update,
 };
-use crate::dependencies::config_file::Pin;
+use crate::{
+    dependencies::{config_file::Pin, resolve},
+    shell,
+};
 
 /// Deletes a `[dependencies]` entry and the pins its tree no longer needs.
 #[derive(Debug, clap::Args)]
@@ -71,8 +74,12 @@ pub(crate) fn remove(args: &Remove, out: &mut impl Write) -> Result<(), Error> {
     let stored = add::pins_in(&doc);
     let old = add::old_pins(&doc);
     let trimmed = without_dependency(doc, &args.name)?;
+    let prefer = add::preferred(&old);
     let pruned = add::roots(&trimmed, dir)
-        .and_then(|asked| update::resolve_held(&asked, &old, &add::load_npmrc(dir)?))
+        .and_then(|asked| {
+            let npmrc = add::load_npmrc(dir)?;
+            shell::settle(&npmrc, &|known| resolve::resolve(&asked, &prefer, known))
+        })
         .map(|resolution| with_stored_integrity(&stored, add::pins_of(&resolution)));
     let (written, said) = match pruned {
         Ok(pins) => (add::with_pins(trimmed, &pins), update::pin_lines(&old, &pins)),

@@ -104,3 +104,8 @@ fn named_slot_keeps_its_slot() {
         r#"<sl-card><span slot="footer" style="display:contents">Total</span></sl-card>"#
     );
 }
+
+#[test]
+fn the_backend_name_obeys_the_law() {
+    assert!(sofi_core::obeys_name_law::<sofi_maud::Maud>());
+}

@@ -1,6 +1,6 @@
 //! The global attributes table and the `Globals` helper code.
 
-use super::{Element, Ident, Names, TokenStream, field_ident, quote};
+use super::{Element, Helper, Ident, Names, TokenStream, field_ident, quote};
 
 /// HTML global attributes, in output order after the element's own ones.
 pub(super) const GLOBALS: [(&str, Global); 11] = [
@@ -37,6 +37,8 @@ pub(super) struct Globals {
     pub(super) renders: TokenStream,
     /// The `__sofi_globals!` invocation that adds the setters.
     pub(super) setters: TokenStream,
+    /// The helpers `renders` call.
+    pub(super) helpers: Vec<Helper>,
 }
 
 /// The field doc of the global attribute `name` of `kind`.
@@ -98,7 +100,13 @@ pub(super) fn globals(element: &Element, owner: &Ident, taken: Names) -> Globals
     let text = of(|kind| matches!(kind, Global::Text));
     let flag = of(|kind| matches!(kind, Global::Flag));
     let pair = of(|kind| matches!(kind, Global::Pairs(_)));
+    let helpers = if texts.is_some() || !pairs.is_empty() {
+        vec![Helper::WriteGlobals, Helper::WriteEscaped]
+    } else {
+        Vec::new()
+    };
     Globals {
+        helpers,
         fields,
         renders: quote! { #texts #(#flags)* #(#pairs)* },
         setters: quote! {

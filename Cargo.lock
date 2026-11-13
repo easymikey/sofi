@@ -3602,6 +3602,7 @@ dependencies = [
  "clap",
  "flate2",
  "nodejs-semver",
+ "rstest",
  "serde",
  "serde_json",
  "sha2",

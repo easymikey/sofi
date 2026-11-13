@@ -66,6 +66,8 @@ pub(crate) struct DeclarationFile {
     stars: Vec<String>,
     /// Where each specifier of `import`, `export from` and `export *` leads.
     resolved: BTreeMap<String, PathBuf>,
+    /// The locked packages a specifier led to that the cache lacks.
+    missing: BTreeSet<Uncached>,
 }
 
 impl DeclarationFile {
@@ -73,6 +75,28 @@ impl DeclarationFile {
     pub(crate) fn links(&self) -> impl Iterator<Item = &PathBuf> {
         self.resolved.values()
     }
+
+    /// The locked packages a specifier led to that the cache lacks.
+    pub(crate) fn missing(&self) -> impl Iterator<Item = &Uncached> {
+        self.missing.iter()
+    }
+}
+
+/// Where a specifier leads.
+pub(crate) enum Resolution {
+    /// The declaration file.
+    Found(PathBuf),
+    /// A locked package the cache lacks.
+    NotCached(Uncached),
+    /// Nowhere a `.d.ts` can be read.
+    Nowhere,
+}
+
+/// A package at the version the lock names, missing from the cache.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Uncached {
+    pub(crate) name: String,
+    pub(crate) version: String,
 }
 
 #[derive(Debug)]
@@ -314,9 +338,9 @@ fn enum_instance(members: &[UnionMember], link: &Chain<'_>) -> Option<Resolved> 
 /// How many dependency packages one lookup chain may pass through.
 const MAX_PACKAGE_DEPTH: usize = 8;
 
-/// The names `source` declares; `resolve` maps each specifier it imports to
-/// the file it leads to.
-pub(crate) fn parse(source: &str, resolve: impl Fn(&str) -> Option<PathBuf>) -> DeclarationFile {
+/// The names `source` declares; `resolve` says where each specifier it
+/// imports leads.
+pub(crate) fn parse(source: &str, resolve: impl Fn(&str) -> Resolution) -> DeclarationFile {
     use swc_ecma_ast::EsVersion;
     use swc_ecma_parser::{Parser, StringInput, Syntax, TsSyntax, lexer::Lexer};
     let map = SourceMap::default();
@@ -345,16 +369,30 @@ pub(crate) fn parse(source: &str, resolve: impl Fn(&str) -> Option<PathBuf>) -> 
         .map(|from| from.value.to_string_lossy().into_owned())
         .collect();
     let names: BTreeMap<String, Definition> = entries.into_iter().collect();
-    let resolved = names
+    let resolutions: Vec<(String, Resolution)> = names
         .values()
         .filter_map(|definition| match definition {
             Definition::Import { from, .. } => Some(from),
             Definition::Alias { .. } | Definition::Enum(_) => None,
         })
         .chain(&stars)
-        .filter_map(|specifier| resolve(specifier).map(|target| (specifier.clone(), target)))
+        .map(|specifier| (specifier.clone(), resolve(specifier)))
         .collect();
-    DeclarationFile { names, declared: declared.collect(), stars, resolved }
+    let resolved = resolutions
+        .iter()
+        .filter_map(|(specifier, resolution)| match resolution {
+            Resolution::Found(target) => Some((specifier.clone(), target.clone())),
+            Resolution::NotCached(_) | Resolution::Nowhere => None,
+        })
+        .collect();
+    let missing = resolutions
+        .into_iter()
+        .filter_map(|(_, resolution)| match resolution {
+            Resolution::NotCached(package) => Some(package),
+            Resolution::Found(_) | Resolution::Nowhere => None,
+        })
+        .collect();
+    DeclarationFile { names, declared: declared.collect(), stars, resolved, missing }
 }
 
 /// The names `item` defines: what it imports or re-exports by name, or the
@@ -603,16 +641,34 @@ mod tests {
     /// import.
     fn load(root: &str, modules: &[&str]) -> Declarations {
         let root = Path::new(root);
+        let lock = lion_lock();
         crate::packages::exports::declarations(
             root,
             root,
             modules.iter().map(|module| entry(root, module)),
-            crate::packages::exports::Packages {
-                cache: Some(Path::new("tests/fixtures/cache")),
-                pins: None,
-            },
+            &fixture_scope(Some(&lock)),
         )
         .0
+    }
+
+    /// The packages of `tests/fixtures/lion/package-lock.json`, which the
+    /// cache fixture holds.
+    fn lion_lock() -> serde_json::Value {
+        serde_json::json!({ "packages": {
+            "node_modules/awesome-phonenumber": { "version": "6.0.0" },
+            "node_modules/cycle-a": { "version": "1.0.0" },
+            "node_modules/cycle-b": { "version": "1.0.0" },
+            "node_modules/deeper-package": { "version": "1.0.0" }
+        } })
+    }
+
+    /// No library, `lock`, and the cache fixture.
+    fn fixture_scope(lock: Option<&serde_json::Value>) -> crate::packages::exports::Scope<'_> {
+        crate::packages::exports::Scope {
+            library: None,
+            lock,
+            cache: Some(Path::new("tests/fixtures/cache")),
+        }
     }
 
     /// `name` looked up in `file` without arguments, as the first link.
@@ -643,14 +699,12 @@ mod tests {
     #[test]
     fn package_cycle_terminates() {
         let cycle = Path::new("tests/fixtures/cache/npm/cycle-a@1.0.0/index.d.ts");
+        let lock = lion_lock();
         let package = crate::packages::exports::declarations(
             Path::new("tests/fixtures/lion/dist-types"),
             Path::new("tests/fixtures/lion/dist-types"),
             [cycle.to_path_buf()],
-            crate::packages::exports::Packages {
-                cache: Some(Path::new("tests/fixtures/cache")),
-                pins: None,
-            },
+            &fixture_scope(Some(&lock)),
         )
         .0;
         assert!(lookup(&package, cycle, "Missing").is_none());

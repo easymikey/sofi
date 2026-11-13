@@ -5,10 +5,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use serde_json::Value;
 
-use crate::packages::exports::export_target;
-
-/// The conditions a browser matches in `exports`, in order.
-const BROWSER: &[&str] = &["browser", "import", "default"];
+use crate::packages::exports::{BROWSER, export_target};
 
 /// Where the packages of the import map are served from.
 ///
@@ -106,14 +103,7 @@ impl Imports {
             .zip(version)
             .map(|package| library_entries(&self.base, package, package_json, specifiers))
             .unwrap_or_default();
-        ImportMap(
-            self.dependencies
-                .0
-                .iter()
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .chain(own)
-                .collect(),
-        )
+        ImportMap(self.dependencies.0.clone().into_iter().chain(own).collect())
     }
 }
 

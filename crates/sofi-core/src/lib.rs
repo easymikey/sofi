@@ -35,7 +35,7 @@ mod plan;
 use std::path::PathBuf;
 
 pub use backend::Unsupported;
-pub use backend::{Backend, Content, Equality, Html, Interop, Scripts, Setters};
+pub use backend::{Backend, Content, Equality, Html, Interop, Scripts, Setters, obeys_name_law};
 pub use custom_data::{CustomDataData, CustomDataElement, CustomDataName, EditorAttribute};
 pub use error::{Diagnostic, Error, Errors, GlobProblem, PlacementProblem, RenameProblem};
 pub use lint::{Finding, FindingKind, Linter, Syntax};
@@ -50,8 +50,6 @@ pub use plan::placement::{Effect, FeatureTable, Plan};
 /// The generated module and what the person running sofi should hear about.
 #[derive(Debug)]
 pub struct Generated {
-    /// The Rust module.
-    pub code: String,
     /// What went wrong without stopping generation.
     pub diagnostics: Vec<Diagnostic>,
     /// The `.d.ts` files read to resolve named types, sorted.
@@ -63,7 +61,7 @@ pub struct Generated {
 impl std::fmt::Display for Generated {
     /// The one-file Rust module.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.code)
+        f.write_str(&self.parts.printed.code())
     }
 }
 

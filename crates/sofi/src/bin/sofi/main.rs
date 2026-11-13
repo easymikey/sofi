@@ -4,6 +4,7 @@ use std::{io::Write as _, process::ExitCode};
 
 mod commands;
 mod dependencies;
+mod shell;
 
 use clap::{Parser, Subcommand};
 use commands::{
