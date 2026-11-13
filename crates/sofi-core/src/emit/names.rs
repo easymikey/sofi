@@ -1,4 +1,3 @@
-// style: legacy
 //! Name allocation and Rust identifier helpers.
 
 use super::{Ident, Span, ToSnakeCase, ToUpperCamelCase, deunicode_with_tofu, format_ident};
@@ -29,20 +28,40 @@ impl Names {
         })
     }
 
+    /// Takes a name for each of `items` in order, the base of each given by
+    /// `base`; returns the updated names and the names given.
+    pub(super) fn take_each<T>(
+        self,
+        items: impl IntoIterator<Item = T>,
+        base: impl Fn(&Self, &T) -> String,
+    ) -> (Self, Vec<String>) {
+        items.into_iter().fold((self, Vec::new()), |(names, given), item| {
+            let base = base(&names, &item);
+            let (names, name) = names.take(&base);
+            (names, [given, vec![name]].concat())
+        })
+    }
+
+    fn take(mut self, base: &str) -> (Self, String) {
+        let name = self.fresh(base);
+        (self, name)
+    }
+
     /// `base`, or `base2`/`base_2`, … when taken; returns the name and takes
     /// it.
     pub fn fresh(&mut self, base: &str) -> String {
-        let mut name = base.to_owned();
         // `Size2`, `foo_2`, `V1_2`: no `_` after a letter in a camel-case
         // name, which `non_camel_case_types` rejects.
         let camel = base.starts_with(|c: char| c.is_ascii_uppercase())
             && base.ends_with(|c: char| c.is_ascii_alphabetic());
         let separator = if camel || base.ends_with('_') { "" } else { "_" };
-        let mut count = self.counts.get(base).copied().unwrap_or(1);
-        while !self.taken.insert(name.clone()) {
-            count += 1;
-            name = format!("{base}{separator}{count}");
-        }
+        let start = self.counts.get(base).copied().unwrap_or(1);
+        let (count, name) = std::iter::once((start, base.to_owned()))
+            .chain(
+                (start + 1..=usize::MAX).map(|count| (count, format!("{base}{separator}{count}"))),
+            )
+            .find(|(_, name)| self.taken.insert(name.clone()))
+            .unwrap_or_else(|| (start, base.to_owned()));
         *self.counts.entry(base.to_owned()).or_insert(count) = count;
         name
     }

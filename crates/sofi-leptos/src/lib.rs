@@ -130,11 +130,21 @@ fn components(module: &ModuleCode<'_>) -> BackendOutput {
     let items =
         module.elements.iter().map(component).fold(BackendOutput::default(), BackendOutput::merge);
     let components = &items.tokens;
+    // Only these kinds put a type or a helper of the parent module in a component.
+    let from_super = module.elements.iter().flat_map(|code| &code.element.attributes).any(|a| {
+        !matches!(
+            a.ty.kind,
+            AttributeKind::Boolean
+                | AttributeKind::String
+                | AttributeKind::JsOnly(_)
+                | AttributeKind::Unknown(_)
+        )
+    });
+    let import = from_super.then(|| quote! { use super::*; });
     let tokens = quote! {
         /// Leptos components wrapping the elements, for client-side rendering.
         pub mod components {
-            #[allow(unused_imports, clippy::wildcard_imports, reason = "generated types are reused as is, when an element has any")]
-            use super::*;
+            #import
 
             #components
         }
@@ -202,37 +212,34 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         .collect();
     let helpers: BTreeSet<Helper> =
         parts.iter().flat_map(|(_, _, called)| called.iter().copied()).collect();
-    let (mut props, mut markup): (Vec<_>, Vec<_>) =
+    let (part_props, part_markup): (Vec<_>, Vec<_>) =
         parts.into_iter().map(|(prop, entry, _)| (prop, entry)).unzip();
-    properties(element, &mut taken, &mut props, &mut markup);
-    let mut slots = Vec::new();
-    if has_children {
-        props.push(quote! {
-            /// The default slot.
-            #[prop(optional)]
-            children: Option<leptos::prelude::Children>,
-        });
-        slots.push("{children.map(|children| children())}".to_owned());
-    }
-    for slot in &element.slots {
-        let Slot::Named { name: slot, description } = slot else {
-            continue;
-        };
-        let prop = field_ident(&taken.fresh(&slot_base(&taken, slot)));
-        let doc = docs(description.as_deref());
-        let note = format!(" Rendered into slot=\"{slot}\".");
-        props.push(quote! {
-            #doc
-            #[doc = #note]
-            #[prop(optional, into)]
-            #prop: Option<leptos::prelude::ViewFn>,
-        });
-        slots.push(format!(
-            "{{{prop}.map(|content| view! {{\n    <span slot={slot:?} \
-             style=\"display:contents\">{{content.run()}}</span>\n}})}}"
-        ));
-    }
-    events(element, &mut taken, &mut props, &mut markup);
+    let (property_props, property_markup): (Vec<_>, Vec<_>) =
+        properties(element, &mut taken).into_iter().unzip();
+    let children = has_children.then(|| {
+        (
+            quote! {
+                /// The default slot.
+                #[prop(optional)]
+                children: Option<leptos::prelude::Children>,
+            },
+            "{children.map(|children| children())}".to_owned(),
+        )
+    });
+    let (slot_props, slot_texts) = named_slots(element, &mut taken);
+    let (event_props, event_markup): (Vec<_>, Vec<_>) =
+        events(element, &mut taken).into_iter().unzip();
+    let (children_prop, children_slot) = children.unzip();
+    let props: Vec<TokenStream> = part_props
+        .into_iter()
+        .chain(property_props)
+        .chain(children_prop)
+        .chain(slot_props)
+        .chain(event_props)
+        .collect();
+    let markup: Vec<(String, TokenStream)> =
+        part_markup.into_iter().chain(property_markup).chain(event_markup).collect();
+    let slots: Vec<String> = children_slot.into_iter().chain(slot_texts).collect();
     let doc = docs(element.description.as_deref());
     let body = Bodies::placeholder(name, "view");
     let tokens = quote! {
@@ -255,69 +262,98 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     }
 }
 
-/// Props and markup for the read-write JS properties of `element`.
-fn properties(
-    element: &Element,
-    taken: &mut Names,
-    props: &mut Vec<TokenStream>,
-    markup: &mut Vec<(String, TokenStream)>,
-) {
-    for property in &element.properties {
-        if property.access != Access::ReadWrite || !markup_name(&property.name, '_') {
-            continue;
-        }
-        let prop = field_ident(&taken.fresh(&field_base(&property.name)));
-        let (ty, storage) = property_type(&property.kind);
-        let storage = match storage {
-            PropertyStorage::Send => None,
-            PropertyStorage::JsOnly => Some(quote! { , leptos::prelude::LocalStorage }),
-        };
-        let value = if ty.to_string() == "wasm_bindgen :: JsValue" {
-            quote! { signal.get() }
-        } else {
-            quote! { wasm_bindgen::JsValue::from(signal.get()) }
-        };
-        let note = format!(" Sets the JS property `{}`.", property.name);
-        props.push(quote! {
-            #[doc = #note]
-            #[prop(optional, into)]
-            #prop: Option<leptos::prelude::Signal<#ty #storage>>,
-        });
-        let key = key("prop", &property.name);
-        markup.push((key, quote! { move || #prop.map(|signal| #value) }));
-    }
+/// Props and `slot` markup texts for the named slots of `element`.
+fn named_slots(element: &Element, taken: &mut Names) -> (Vec<TokenStream>, Vec<String>) {
+    element
+        .slots
+        .iter()
+        .filter_map(|slot| {
+            let Slot::Named { name: slot, description } = slot else {
+                return None;
+            };
+            let prop = field_ident(&taken.fresh(&slot_base(taken, slot)));
+            let doc = docs(description.as_deref());
+            let note = format!(" Rendered into slot=\"{slot}\".");
+            Some((
+                quote! {
+                    #doc
+                    #[doc = #note]
+                    #[prop(optional, into)]
+                    #prop: Option<leptos::prelude::ViewFn>,
+                },
+                format!(
+                    "{{{prop}.map(|content| view! {{\n    <span slot={slot:?} \
+                     style=\"display:contents\">{{content.run()}}</span>\n}})}}"
+                ),
+            ))
+        })
+        .unzip()
 }
 
+/// Props and markup for the read-write JS properties of `element`.
+fn properties(element: &Element, taken: &mut Names) -> Vec<Entry> {
+    element
+        .properties
+        .iter()
+        .filter(|property| property.access == Access::ReadWrite && markup_name(&property.name, '_'))
+        .map(|property| {
+            let prop = field_ident(&taken.fresh(&field_base(&property.name)));
+            let (ty, storage) = property_type(&property.kind);
+            let storage = match storage {
+                PropertyStorage::Send => None,
+                PropertyStorage::JsOnly => Some(quote! { , leptos::prelude::LocalStorage }),
+            };
+            let value = if ty.to_string() == "wasm_bindgen :: JsValue" {
+                quote! { signal.get() }
+            } else {
+                quote! { wasm_bindgen::JsValue::from(signal.get()) }
+            };
+            let note = format!(" Sets the JS property `{}`.", property.name);
+            let key = key("prop", &property.name);
+            (
+                quote! {
+                    #[doc = #note]
+                    #[prop(optional, into)]
+                    #prop: Option<leptos::prelude::Signal<#ty #storage>>,
+                },
+                (key, quote! { move || #prop.map(|signal| #value) }),
+            )
+        })
+        .collect()
+}
+
+/// A prop and the markup entry that reads it.
+type Entry = (TokenStream, (String, TokenStream));
+
 /// Callback props and listeners for the events of `element`.
-fn events(
-    element: &Element,
-    taken: &mut Names,
-    props: &mut Vec<TokenStream>,
-    markup: &mut Vec<(String, TokenStream)>,
-) {
-    for event in &element.events {
-        if !markup_name(&event.name, '-') {
-            continue;
-        }
-        let prop = field_ident(&taken.fresh(&format!("on_{}", field_base(&event.name))));
-        let note = format!(" Called on `{}`.", event.name);
-        props.push(quote! {
-            #[doc = #note]
-            #[prop(optional, into)]
-            #prop: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
-        });
-        let key = key("on", &event.name);
-        markup.push((
-            key,
-            quote! {
-                move |event: web_sys::Event| {
-                    if let Some(callback) = #prop {
-                        callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                    }
-                }
-            },
-        ));
-    }
+fn events(element: &Element, taken: &mut Names) -> Vec<Entry> {
+    element
+        .events
+        .iter()
+        .filter(|event| markup_name(&event.name, '-'))
+        .map(|event| {
+            let prop = field_ident(&taken.fresh(&format!("on_{}", field_base(&event.name))));
+            let note = format!(" Called on `{}`.", event.name);
+            let key = key("on", &event.name);
+            (
+                quote! {
+                    #[doc = #note]
+                    #[prop(optional, into)]
+                    #prop: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+                },
+                (
+                    key,
+                    quote! {
+                        move |event: web_sys::Event| {
+                            if let Some(callback) = #prop {
+                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                            }
+                        }
+                    },
+                ),
+            )
+        })
+        .collect()
 }
 
 /// The expression turning `value: T` into `Option<String>`, `None` for an

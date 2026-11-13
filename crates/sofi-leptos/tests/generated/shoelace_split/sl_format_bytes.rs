@@ -4,17 +4,7 @@ use super::{
     Html, Renders, SlFormatBytesDisplay, SlFormatBytesUnit, js_number, write_escaped,
     write_pairs, write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlFormatBytes {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Formats a number as a human readable bytes value.
 ///
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -55,11 +45,6 @@ pub struct SlFormatBytes {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlFormatBytes {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-format-bytes")?;

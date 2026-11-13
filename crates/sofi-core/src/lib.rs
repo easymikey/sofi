@@ -1,4 +1,3 @@
-// style: legacy
 //! Rust types from a Custom Elements Manifest.
 //!
 //! A build script describes the elements to generate with [`Elements`] and
@@ -33,7 +32,6 @@ mod importmap;
 mod inputs;
 mod lint;
 mod manifest;
-#[expect(missing_docs, reason = "model types for ports, named after the manifest fields")]
 mod model;
 mod plan;
 mod resolution;
@@ -119,10 +117,9 @@ fn lowered(
     manifest_json: &str,
     path: &Path,
     package: Option<&declarations::Declarations>,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Result<Vec<model::Element>, Error> {
+) -> Result<(Vec<model::Element>, Vec<Diagnostic>), Error> {
     let manifest = parse_manifest(manifest_json, path)?;
-    Ok(model::elements(&manifest, package, diagnostics))
+    Ok(model::elements(&manifest, package))
 }
 
 /// What changes for Rust users between the elements of two modules, in tag
@@ -164,9 +161,10 @@ pub(crate) fn generate_core(
     tags: &Tags,
     rename: &Rename,
 ) -> Result<Generated, Errors> {
-    let mut diagnostics = Vec::new();
-    let all =
-        lowered(manifest_json, Path::new(source), package, &mut diagnostics).map_err(Errors::from);
+    let (all, lowering) = match lowered(manifest_json, Path::new(source), package) {
+        Ok((all, lowering)) => (Ok(all), lowering),
+        Err(error) => (Err(Errors::from(error)), Vec::new()),
+    };
     let rules = rename.parse();
     let known: Vec<&str> = all
         .as_ref()
@@ -186,7 +184,6 @@ pub(crate) fn generate_core(
     }
     let (mut elements, mut dependencies, rename_diagnostics) =
         emitted(all, &selection, &rules, backend.scripts())?;
-    diagnostics.extend(rename_diagnostics);
     let unresolved: Vec<Diagnostic> = elements
         .iter()
         .filter_map(|element| {
@@ -208,21 +205,24 @@ pub(crate) fn generate_core(
             (!names.is_empty()).then(|| Diagnostic::Unresolved { tag: element.tag.clone(), names })
         })
         .collect();
-    match package_json {
+    let invalid_package_json = match package_json {
         Some(PackageJson { value: Ok(value), .. }) => {
             emit::specifiers(&mut elements, value);
             emit::specifiers(&mut dependencies, value);
+            None
         }
         Some(PackageJson { path, value: Err(problem), .. }) => {
-            diagnostics.push(Diagnostic::InvalidPackageJson {
-                path: path.clone(),
-                problem: problem.clone(),
-            });
+            Some(Diagnostic::InvalidPackageJson { path: path.clone(), problem: problem.clone() })
         }
-        None => {}
-    }
-    diagnostics.extend(unresolved);
-    diagnostics.extend(backend.diagnostics(&elements));
+        None => None,
+    };
+    let diagnostics: Vec<Diagnostic> = lowering
+        .into_iter()
+        .chain(rename_diagnostics)
+        .chain(invalid_package_json)
+        .chain(unresolved)
+        .chain(backend.diagnostics(&elements))
+        .collect();
     let imports = import_map(package_json, &elements, &dependencies);
     let (printed, structs) =
         emit::file(&elements, &dependencies.iter().collect::<Vec<_>>(), source, backend, &imports)?;
@@ -280,22 +280,25 @@ fn emitted(
     };
     let tags = || kept.iter().chain(reached.iter().copied());
     elements::invalid_tags(tags(), scripts, rules)?;
-    let mut diagnostics = unused_globs;
-    diagnostics.extend(rules.unused(tags().map(|element| element.tag.as_str())));
-    diagnostics.extend(unknown.into_iter().map(|(tag, dependency)| {
-        Diagnostic::UnknownDependency {
+    let diagnostics: Vec<Diagnostic> = unused_globs
+        .into_iter()
+        .chain(rules.unused(tags().map(|element| element.tag.as_str())))
+        .chain(unknown.into_iter().map(|(tag, dependency)| Diagnostic::UnknownDependency {
             tag: rules.rename_or_keep(&tag),
             dependency: rules.rename_or_keep(&dependency),
-        }
-    }));
+        }))
+        .collect();
     let reached: std::collections::BTreeSet<String> =
         reached.iter().map(|element| element.tag.to_string()).collect();
-    let mut dependencies = elements::rename_all(
+    let dependencies = elements::rename_all(
         others.into_iter().filter(|element| reached.contains(element.tag.as_str())),
         rules,
-    )?;
-    dependencies.sort_by(|a, b| a.tag.cmp(&b.tag));
-    dependencies.dedup_by(|a, b| a.tag == b.tag);
+    )
+    .map(|mut dependencies| {
+        dependencies.sort_by(|a, b| a.tag.cmp(&b.tag));
+        dependencies.dedup_by(|a, b| a.tag == b.tag);
+        dependencies
+    })?;
     let elements = elements::rename_all(kept, rules)?;
     Ok((elements, dependencies, diagnostics))
 }
@@ -474,7 +477,6 @@ fn editor_elements(elements: &[model::Element]) -> Vec<CustomDataElement> {
 }
 
 #[cfg(test)]
-#[expect(clippy::panic_in_result_fn, reason = "assertions in tests that use `?`")]
 mod tests {
     use super::*;
 

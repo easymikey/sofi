@@ -1,4 +1,3 @@
-// style: legacy
 //! Lowers a TypeScript type tree to an attribute type and its JSON shape.
 
 use swc_ecma_ast::{
@@ -40,7 +39,6 @@ pub(super) fn split_host(
 /// Whether `ty` only exists in JS: DOM and built-in objects, promises,
 /// functions, and arrays of them. A name the package declares itself is not
 /// a host type.
-#[expect(clippy::wildcard_enum_match_arm, reason = "every other type node is not a host type")]
 pub(super) fn is_host(ty: &TsType, scope: Option<&TypeLookup<'_>>) -> bool {
     match unparen(ty) {
         TsType::TsFnOrConstructorType(_) => true,
@@ -74,13 +72,28 @@ pub(super) fn is_host(ty: &TsType, scope: Option<&TypeLookup<'_>>) -> bool {
                 }
             }
         }
-        _ => false,
+        TsType::TsKeywordType(_)
+        | TsType::TsThisType(_)
+        | TsType::TsTypeQuery(_)
+        | TsType::TsTypeLit(_)
+        | TsType::TsTupleType(_)
+        | TsType::TsOptionalType(_)
+        | TsType::TsRestType(_)
+        | TsType::TsUnionOrIntersectionType(_)
+        | TsType::TsConditionalType(_)
+        | TsType::TsInferType(_)
+        | TsType::TsParenthesizedType(_)
+        | TsType::TsTypeOperator(_)
+        | TsType::TsIndexedAccessType(_)
+        | TsType::TsMappedType(_)
+        | TsType::TsLitType(_)
+        | TsType::TsTypePredicate(_)
+        | TsType::TsImportType(_) => false,
     }
 }
 
 pub(super) fn lower(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -> AttributeType {
-    let mut members = Vec::new();
-    flatten_union(ty, &mut members);
+    let members = flatten_union(ty);
     let rest: Vec<&TsType> = members
         .iter()
         .copied()
@@ -200,10 +213,6 @@ pub(super) fn present<'b>(ty: &'b TsType, source: &str) -> (Vec<&'b TsType>, Pre
     (rest, presence)
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "type nodes without a JSON shape are not modelled"
-)]
 pub(super) fn single_shape(
     ty: &TsType,
     source: &str,
@@ -215,7 +224,16 @@ pub(super) fn single_shape(
             TsKeywordTypeKind::TsStringKeyword => Some(JsonShape::String),
             TsKeywordTypeKind::TsNumberKeyword => Some(JsonShape::Number),
             TsKeywordTypeKind::TsBooleanKeyword => Some(JsonShape::Boolean),
-            _ => None,
+            TsKeywordTypeKind::TsAnyKeyword
+            | TsKeywordTypeKind::TsUnknownKeyword
+            | TsKeywordTypeKind::TsObjectKeyword
+            | TsKeywordTypeKind::TsBigIntKeyword
+            | TsKeywordTypeKind::TsSymbolKeyword
+            | TsKeywordTypeKind::TsVoidKeyword
+            | TsKeywordTypeKind::TsUndefinedKeyword
+            | TsKeywordTypeKind::TsNullKeyword
+            | TsKeywordTypeKind::TsNeverKeyword
+            | TsKeywordTypeKind::TsIntrinsicKeyword => None,
         },
         TsType::TsLitType(_) => literal_union(&[ty], source, scope),
         TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsUnionType(_)) => {
@@ -268,12 +286,24 @@ pub(super) fn single_shape(
                 }
             }
         }
-        _ => None,
+        TsType::TsThisType(_)
+        | TsType::TsTypeQuery(_)
+        | TsType::TsOptionalType(_)
+        | TsType::TsRestType(_)
+        | TsType::TsUnionOrIntersectionType(_)
+        | TsType::TsConditionalType(_)
+        | TsType::TsInferType(_)
+        | TsType::TsParenthesizedType(_)
+        | TsType::TsTypeOperator(_)
+        | TsType::TsIndexedAccessType(_)
+        | TsType::TsMappedType(_)
+        | TsType::TsTypePredicate(_)
+        | TsType::TsImportType(_)
+        | TsType::TsFnOrConstructorType(_) => None,
     }
 }
 
 /// The shape of tuple `elements`; labelled elements are not modelled.
-#[expect(clippy::wildcard_enum_match_arm, reason = "any other element is a plain type")]
 pub(super) fn tuple_shape(
     elements: &[TsTupleElement],
     source: &str,
@@ -298,12 +328,14 @@ pub(super) fn tuple_shape(
     }
     elements
         .iter()
-        .map(|element| match &*element.ty {
-            TsType::TsOptionalType(optional) => {
+        .map(|element| {
+            if let TsType::TsOptionalType(optional) = &*element.ty {
                 Some((single_shape(&optional.type_ann, source, scope)?, Presence::Optional))
+            } else if matches!(&*element.ty, TsType::TsRestType(_)) {
+                None
+            } else {
+                Some((single_shape(&element.ty, source, scope)?, Presence::Required))
             }
-            TsType::TsRestType(_) => None,
-            other => Some((single_shape(other, source, scope)?, Presence::Required)),
         })
         .collect::<Option<Vec<_>>>()
         .filter(|elements| !elements.is_empty())
@@ -312,7 +344,6 @@ pub(super) fn tuple_shape(
 
 /// The key of a method or function-typed property, which cannot be
 /// serialized.
-#[expect(clippy::wildcard_enum_match_arm, reason = "other members are not functions")]
 pub(super) fn function_key(member: &TsTypeElement) -> Option<&Expr> {
     match member {
         TsTypeElement::TsMethodSignature(method) => Some(&method.key),
@@ -328,14 +359,13 @@ pub(super) fn function_key(member: &TsTypeElement) -> Option<&Expr> {
         {
             Some(&property.key)
         }
-        _ => None,
+        TsTypeElement::TsPropertySignature(_)
+        | TsTypeElement::TsCallSignatureDecl(_)
+        | TsTypeElement::TsConstructSignatureDecl(_)
+        | TsTypeElement::TsIndexSignature(_) => None,
     }
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "methods, index signatures and computed keys are not modelled"
-)]
 pub(super) fn object(
     members: &[TsTypeElement],
     source: &str,
@@ -367,10 +397,14 @@ pub(super) fn object(
             let TsTypeElement::TsPropertySignature(property) = member else {
                 return None;
             };
-            let name = match &*property.key {
-                Expr::Ident(id) if !property.computed => id.sym.to_string(),
-                Expr::Lit(Lit::Str(value)) => value.value.to_string_lossy().into_owned(),
-                _ => return None,
+            let name = if let Expr::Ident(id) = &*property.key
+                && !property.computed
+            {
+                id.sym.to_string()
+            } else if let Expr::Lit(Lit::Str(value)) = &*property.key {
+                value.value.to_string_lossy().into_owned()
+            } else {
+                return None;
             };
             let (types, presence) = present(&property.type_ann.as_ref()?.type_ann, source);
             let presence = if property.optional { Presence::Optional } else { presence };
@@ -476,16 +510,10 @@ mod tests {
         assert_eq!(actual, expected);
     }
 
-    #[expect(clippy::too_many_lines, reason = "one case per shape")]
     #[test]
     fn lowers_json_shapes() {
         let json = |shape: JsonShape| AttributeKind::Json(shape);
         let array = |shape: JsonShape| JsonShape::Array(Box::new(shape));
-        let field = |name: &str, shape: JsonShape, presence: Presence| Field {
-            name: name.to_owned(),
-            shape,
-            presence,
-        };
         let literals = JsonShape::Union {
             name: None,
             members: vec![
@@ -497,7 +525,7 @@ mod tests {
             ("Array<number>", json(array(JsonShape::Number))),
             ("ReadonlyArray<boolean>", json(array(JsonShape::Boolean))),
             ("string[][]", json(array(array(JsonShape::String)))),
-            ("('a' | 'b')[]", json(array(literals.clone()))),
+            ("('a' | 'b')[]", json(array(literals))),
             (
                 "[string, number]",
                 json(JsonShape::Tuple(vec![
@@ -519,6 +547,40 @@ mod tests {
                     rest: Box::new(JsonShape::Number),
                 }),
             ),
+            ("string | string[]", json(JsonShape::OneOrMany(Box::new(JsonShape::String)))),
+            ("number[] | number", json(JsonShape::OneOrMany(Box::new(JsonShape::Number)))),
+            ("Record<string, number>", json(JsonShape::Map(Box::new(JsonShape::Number)))),
+            ("Record<'a' | 'b', string>", json(JsonShape::Map(Box::new(JsonShape::String)))),
+            ("{ [key: string]: boolean }", json(JsonShape::Map(Box::new(JsonShape::Boolean)))),
+            ("{ [key: number]: string }", json(JsonShape::Map(Box::new(JsonShape::String)))),
+            ("Boolean[]", json(array(JsonShape::Boolean))),
+            ("readonly string[]", json(array(JsonShape::String))),
+        ];
+        let actual = cases.iter().map(|(text, _)| parse_type(text)).collect::<Vec<_>>();
+        let expected = cases
+            .into_iter()
+            .map(|(_, kind)| AttributeType { kind, presence: Presence::Required })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn lowers_json_objects_and_js_only_types() {
+        let json = |shape: JsonShape| AttributeKind::Json(shape);
+        let array = |shape: JsonShape| JsonShape::Array(Box::new(shape));
+        let field = |name: &str, shape: JsonShape, presence: Presence| Field {
+            name: name.to_owned(),
+            shape,
+            presence,
+        };
+        let literals = JsonShape::Union {
+            name: None,
+            members: vec![
+                UnionMember::StringLiteral { value: "a".to_owned(), label: None },
+                UnionMember::StringLiteral { value: "b".to_owned(), label: None },
+            ],
+        };
+        let cases = [
             (
                 "{ a: string; 'b-c'?: number; d: boolean | null }",
                 json(JsonShape::Object {
@@ -542,14 +604,6 @@ mod tests {
                     dropped: Vec::new(),
                 })),
             ),
-            ("string | string[]", json(JsonShape::OneOrMany(Box::new(JsonShape::String)))),
-            ("number[] | number", json(JsonShape::OneOrMany(Box::new(JsonShape::Number)))),
-            ("Record<string, number>", json(JsonShape::Map(Box::new(JsonShape::Number)))),
-            ("Record<'a' | 'b', string>", json(JsonShape::Map(Box::new(JsonShape::String)))),
-            ("{ [key: string]: boolean }", json(JsonShape::Map(Box::new(JsonShape::Boolean)))),
-            ("{ [key: number]: string }", json(JsonShape::Map(Box::new(JsonShape::String)))),
-            ("Boolean[]", json(array(JsonShape::Boolean))),
-            ("readonly string[]", json(array(JsonShape::String))),
             (
                 "{ a: readonly number[] }",
                 json(JsonShape::Object {

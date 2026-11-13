@@ -732,13 +732,21 @@ pub(crate) fn fetch_inputs(path: &Path, text: &str) -> Result<FetchInputs, Vec<P
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "a failed setup step should fail the test")]
 mod tests {
     use std::{collections::BTreeSet, path::Path};
 
     use clap::ValueEnum as _;
 
+    use std::{error::Error, fmt::Debug};
+
     use super::{BackendChoice, Entry, Job, Layout, Problem, Split, Target, parse_config};
+
+    type Outcome = Result<(), Box<dyn Error>>;
+
+    /// A failure value that is not an `Error`, as text.
+    fn debug(failure: impl Debug) -> String {
+        format!("{failure:?}")
+    }
 
     const BUTTON: &str =
         concat!(env!("CARGO_MANIFEST_DIR"), "/../sofi-core/tests/fixtures/button.json");
@@ -770,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn each_choice_plans_its_own_port() {
+    fn each_choice_plans_its_own_port() -> Outcome {
         let modules: BTreeSet<String> = BackendChoice::value_variants()
             .iter()
             .map(|backend| {
@@ -778,105 +786,108 @@ mod tests {
                     backend: *backend,
                     ..entry(&[BUTTON], "out/button.rs", Layout::File)
                 })
-                .unwrap();
-                job.plan(|_| "button".to_owned()).check(job.target().root()).map_or_else(
-                    |errors| errors.to_string(),
-                    |effects| {
-                        effects
-                            .iter()
-                            .filter_map(|effect| serde_json::to_value(effect).ok())
-                            .find_map(|effect| {
-                                effect
-                                    .pointer("/new")
-                                    .and_then(serde_json::Value::as_str)
-                                    .map(str::to_owned)
-                            })
-                            .unwrap_or_default()
-                    },
+                .map_err(debug)?;
+                Ok::<_, String>(
+                    job.plan(|_| "button".to_owned()).check(job.target().root()).map_or_else(
+                        |errors| errors.to_string(),
+                        |effects| {
+                            effects
+                                .iter()
+                                .filter_map(|effect| serde_json::to_value(effect).ok())
+                                .find_map(|effect| {
+                                    effect
+                                        .pointer("/new")
+                                        .and_then(serde_json::Value::as_str)
+                                        .map(str::to_owned)
+                                })
+                                .unwrap_or_default()
+                        },
+                    ),
                 )
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         assert_eq!(modules.len(), 4, "one distinct module per port");
         assert!(modules.iter().all(|module| module.contains("SlButton")));
+        Ok(())
     }
 
     #[test]
-    fn targets_follow_the_output_and_layout() {
-        let target =
-            |output, layout| Job::try_from(entry(&[BUTTON], output, layout)).map(|job| job.target);
+    fn targets_follow_the_output_and_layout() -> Outcome {
+        let target = |output, layout| {
+            Job::try_from(entry(&[BUTTON], output, layout)).map(|job| job.target).map_err(debug)
+        };
         assert_eq!(
-            target("src/a.rs", Layout::File).unwrap(),
+            target("src/a.rs", Layout::File)?,
             Target::File { root: "src".into(), name: "a.rs".into() }
         );
+        assert_eq!(target("src/gen", Layout::File)?, Target::Each { root: "src/gen".into() });
         assert_eq!(
-            target("src/gen", Layout::File).unwrap(),
-            Target::Each { root: "src/gen".into() }
-        );
-        assert_eq!(
-            target("src/gen", Layout::Features).unwrap(),
+            target("src/gen", Layout::Features)?,
             Target::Dir { root: "src".into(), dir: "gen".into(), split: Split::Features }
         );
+        Ok(())
     }
 
     #[test]
     fn every_problem_of_an_entry_arrives_together() {
         let problems = Job::try_from(Entry { ..entry(&[BUTTON, BUTTON], "x.rs", Layout::Modules) })
-            .unwrap_err();
+            .err()
+            .unwrap_or_default();
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert_eq!(
-            Job::try_from(entry(&[], "x", Layout::File)).unwrap_err(),
+            Job::try_from(entry(&[], "x", Layout::File)).err().unwrap_or_default(),
             [Problem::NoManifests]
         );
     }
 
     /// A directory holding the libraries `a` and `b` (manifest
     /// `dist/cem.json`).
-    fn libraries() -> tempfile::TempDir {
-        let tmp = tempfile::tempdir().unwrap();
-        ["a", "b"]
-            .into_iter()
-            .try_for_each(|name| {
-                std::fs::create_dir(tmp.path().join(name))?;
-                std::fs::write(
-                    tmp.path().join(name).join("package.json"),
-                    format!(r#"{{ "name": "{name}", "customElements": "./dist/cem.json" }}"#),
-                )
-            })
-            .unwrap();
-        tmp
+    fn libraries() -> std::io::Result<tempfile::TempDir> {
+        let tmp = tempfile::tempdir()?;
+        ["a", "b"].into_iter().try_for_each(|name| {
+            std::fs::create_dir(tmp.path().join(name))?;
+            std::fs::write(
+                tmp.path().join(name).join("package.json"),
+                format!(r#"{{ "name": "{name}", "customElements": "./dist/cem.json" }}"#),
+            )
+        })?;
+        Ok(tmp)
     }
 
     #[test]
-    fn config_entries_are_relative_to_the_config_file() {
-        let tmp = libraries();
+    fn config_entries_are_relative_to_the_config_file() -> Outcome {
+        let tmp = libraries()?;
         let config = tmp.path().join("sofi.toml");
         let text = "[dependencies]\na = { path = \"a\", output = \"out\", only = [\"x-*\"], layout = \"modules\" }\n";
-        let jobs = parse_config(&config, text, false, None).unwrap();
+        let jobs = parse_config(&config, text, false, None).map_err(debug)?;
+        let job = jobs.first().ok_or("no job")?;
         assert_eq!(jobs.len(), 1);
-        assert_eq!(jobs.first().unwrap().manifests(), [tmp.path().join("a/dist/cem.json")]);
-        assert_eq!(jobs.first().unwrap().target().root(), tmp.path());
+        assert_eq!(job.manifests(), [tmp.path().join("a/dist/cem.json")]);
+        assert_eq!(job.target().root(), tmp.path());
         let unknown = parse_config(
             Path::new("sofi.toml"),
             "[dependencies]\na = { colour = 1 }\n",
             false,
             None,
         );
-        assert!(matches!(unknown.unwrap_err().as_slice(), [Problem::Config { .. }]));
+        assert!(matches!(unknown.err().unwrap_or_default().as_slice(), [Problem::Config { .. }]));
+        Ok(())
     }
 
     #[test]
-    fn print_features_needs_every_entry_in_the_features_layout() {
-        let tmp = libraries();
+    fn print_features_needs_every_entry_in_the_features_layout() -> Outcome {
+        let tmp = libraries()?;
         let config = tmp.path().join("sofi.toml");
         let text = "[dependencies]\na = { path = \"a\", output = \"a\", layout = \"features\" }\nb = { path = \"b\", output = \"b.rs\" }\n";
-        assert_eq!(parse_config(&config, text, false, None).unwrap().len(), 2);
+        assert_eq!(parse_config(&config, text, false, None).map_err(debug)?.len(), 2);
         assert_eq!(
-            parse_config(&config, text, true, None).unwrap_err(),
+            parse_config(&config, text, true, None).err().unwrap_or_default(),
             [Problem::Entry {
                 path: config,
                 name: "b".into(),
                 problem: Box::new(Problem::PrintFeatures { layout: "file" }),
             }]
         );
+        Ok(())
     }
 }

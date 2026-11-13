@@ -1,5 +1,4 @@
 //! `sofi gen` end to end on the built binary.
-#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 
 use std::{
     ffi::OsStr,

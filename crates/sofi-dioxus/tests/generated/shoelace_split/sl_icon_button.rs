@@ -4,17 +4,7 @@ use super::{
     Event, Html, Part, Property, Renders, SlIconButtonTarget, write_escaped, write_pairs,
     write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlIconButton {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Icons buttons are simple, icon-only buttons that can be used for actions and in toolbars.
 ///
 ///
@@ -81,11 +71,6 @@ pub struct SlIconButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlIconButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-icon-button")?;
@@ -155,11 +140,6 @@ impl core::fmt::Display for SlIconButton {
         f.write_str("</sl-icon-button>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButton {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -170,11 +150,6 @@ impl SlIconButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButton {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -184,22 +159,11 @@ impl SlIconButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlIconButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlIconButtonPart {
     Base,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButtonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -209,11 +173,6 @@ impl SlIconButtonPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButtonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -221,11 +180,6 @@ impl SlIconButtonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -241,23 +195,12 @@ impl SlIconButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlIconButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlIconButtonEvent {
     SlBlur,
     SlFocus,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButtonEvent {
     /// The event name as dispatched.
     #[must_use]

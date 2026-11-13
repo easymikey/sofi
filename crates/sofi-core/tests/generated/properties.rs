@@ -3,26 +3,20 @@
 /// Setters for the HTML global attributes an element struct has.
 macro_rules! __sofi_globals {
     (
-        $(#[$allow:meta])* $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*;
-        pairs : $($pairs:ident),*
+        $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*; pairs :
+        $($pairs:ident),*
     ) => {
-        $(#[$allow])* #[allow(dead_code, clippy::allow_attributes, reason =
-        "a crate may use only some of the elements")] impl $ty { $(#[doc =
-        concat!("Sets the global `", stringify!($text), "` attribute.")] pub fn $text
-        (self, value : impl Into < String >) -> Self { Self { $text : Some(value.into()),
-        ..self } })* $(#[doc = concat!("Sets the global `", stringify!($flag),
-        "` attribute.")] pub fn $flag (self, value : bool) -> Self { Self { $flag :
-        value, ..self } })* $(#[doc = concat!("Adds one `", stringify!($pairs),
-        "` attribute.")] pub fn $pairs (self, name : impl Into < String >, value : impl
-        Into < String >) -> Self { Self { $pairs : self. $pairs .into_iter()
-        .chain(core::iter::once((name.into(), value.into()))).collect(), ..self } })* }
+        impl $ty { $(#[doc = concat!("Sets the global `", stringify!($text),
+        "` attribute.")] pub fn $text (self, value : impl Into < String >) -> Self { Self
+        { $text : Some(value.into()), ..self } })* $(#[doc = concat!("Sets the global `",
+        stringify!($flag), "` attribute.")] pub fn $flag (self, value : bool) -> Self {
+        Self { $flag : value, ..self } })* $(#[doc = concat!("Adds one `",
+        stringify!($pairs), "` attribute.")] pub fn $pairs (self, name : impl Into <
+        String >, value : impl Into < String >) -> Self { Self { $pairs : self. $pairs
+        .into_iter().chain(core::iter::once((name.into(), value.into()))).collect(),
+        ..self } })* }
     };
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// A public JS property without an attribute; server render does
 /// not set it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,12 +26,6 @@ pub struct Property {
     pub ty: &'static str,
     pub readonly: bool,
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Element or slot content: `Text` is escaped on output, `Raw` is
 /// written as is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,41 +33,21 @@ pub enum Html {
     Text(String),
     Raw(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Default for Html {
     fn default() -> Self {
         Self::Text(String::new())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<&str> for Html {
     fn from(text: &str) -> Self {
         Self::Text(text.to_owned())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<String> for Html {
     fn from(text: String) -> Self {
         Self::Text(text)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for Html {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -88,35 +56,15 @@ impl core::fmt::Display for Html {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Marks the element structs of this file; they convert into raw
 /// content, already escaped by their own `Display`.
 pub trait Renders: core::fmt::Display {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for XProps {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl<T: Renders> From<T> for Html {
     fn from(element: T) -> Self {
         Self::Raw(element.to_string())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Concatenates the parts in order, text escaped and elements raw;
 /// no parts is the default.
 impl<T: Into<Html>> FromIterator<T> for Html {
@@ -128,21 +76,11 @@ impl<T: Into<Html>> FromIterator<T> for Html {
             .unwrap_or_default()
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
     fn from(parts: [T; N]) -> Self {
         parts.into_iter().collect()
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// # Methods
 ///
 /// - `focus`
@@ -178,11 +116,6 @@ pub struct XProps {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl XProps {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -218,11 +151,6 @@ __sofi_globals!(
     XProps; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for XProps {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-props")?;
@@ -269,11 +197,6 @@ impl core::fmt::Display for XProps {
         f.write_str("</x-props>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl XProps {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -309,19 +232,9 @@ impl XProps {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// The import map that loads the library's modules and the packages
 /// they import, as JSON; `sofi vendor` vendors the files it names.
 pub const IMPORT_MAP: &str = "{\"imports\":{}}";
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl XProps {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "x-props.js";
@@ -329,12 +242,6 @@ impl XProps {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// A tag of the file, then each tag they render that the file leaves
 /// out: the tags whose modules [`script_tags`] can load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -342,11 +249,6 @@ pub enum Tag {
     #[doc = concat!("The `", "x-props", "` element.")]
     XProps,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Tag {
     /// The tag as a page writes it.
     #[must_use]
@@ -368,11 +270,6 @@ impl Tag {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// The modules that define `tags` and the tags they render,
 /// deduplicated, in first-use order.
 #[must_use]
@@ -402,22 +299,12 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
         .last()
         .map_or_else(Vec::new, |(_, _, modules)| modules)
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before
 /// any module script.
 #[must_use]
 pub fn importmap() -> String {
     ["<script type=\"importmap\">", IMPORT_MAP, "</script>"].concat()
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// One `<script type="module">import "{module}";</script>` per module
 /// of [`module_imports`]; the page's [`importmap`] resolves the
 /// specifier to the built file.
@@ -445,11 +332,6 @@ pub fn script_tags(tags: &[Tag]) -> String {
         })
         .collect()
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Writes ` name="value"` for each set value, the value escaped.
 fn write_texts(
     f: &mut core::fmt::Formatter<'_>,
@@ -466,11 +348,6 @@ fn write_texts(
     }
     Ok(())
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Whether `name` can sit in markup as an attribute name: not empty, no
 /// whitespace or control character, none of `"'<>/=`.
 fn is_name(name: &str) -> bool {
@@ -479,11 +356,6 @@ fn is_name(name: &str) -> bool {
             .chars()
             .any(|c| { c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c) })
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Writes `{start}name="value"` for each pair with a valid name, both
 /// escaped.
 fn write_pairs(
@@ -500,11 +372,6 @@ fn write_pairs(
     }
     Ok(())
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {

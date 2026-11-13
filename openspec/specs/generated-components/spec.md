@@ -39,7 +39,7 @@ Each attribute SHALL be an `Option<T>` prop and the default slot `children: Elem
 
 #### Scenario: Named slot prop
 - **WHEN** the button fixture is generated for dioxus
-- **THEN** `prefix: Option<Element>` exists and `SlButton { prefix: rsx! { "icon" }, "Go" }` compiles (crates/sofi-dioxus/tests/compile.rs `named_slot_example`)
+- **THEN** `prefix: Option<Element>` exists and `SlButton { prefix: rsx! { "icon" }, "Go" }` compiles (crates/generated-dioxus/src/lib.rs `named_slot_example`)
 
 #### Scenario: Slot named like a property
 - **WHEN** a property has the same name as a slot

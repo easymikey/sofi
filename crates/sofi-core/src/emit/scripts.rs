@@ -1,4 +1,3 @@
-// style: legacy
 //! Script registration for server pages: per element the module that defines
 //! its tag, and free functions that list the modules a page needs.
 
@@ -24,9 +23,9 @@ pub(crate) fn specifiers(elements: &mut [Element], package_json: &Value) {
         .and_then(Value::as_str)
         .and_then(|path| path.trim_start_matches("./").rsplit_once('/'))
         .map(|(dir, _)| dir);
-    for element in elements {
-        let Module::Path(module) = &element.module else {
-            continue;
+    let specifier = |module: &Module| {
+        let Module::Path(module) = module else {
+            return None;
         };
         let module = module.as_str().trim_start_matches("./");
         let path = dir.map_or_else(|| module.to_owned(), |dir| format!("{dir}/{module}"));
@@ -35,8 +34,12 @@ pub(crate) fn specifiers(elements: &mut [Element], package_json: &Value) {
             .get("exports")
             .and_then(|exports| exported(exports, &path))
             .unwrap_or(path);
-        element.module = Module::Specifier(ModuleSpecifier::new(name, &path));
-    }
+        Some(Module::Specifier(ModuleSpecifier::new(name, &path)))
+    };
+    elements
+        .iter_mut()
+        .filter_map(|element| Some((specifier(&element.module)?, element)))
+        .for_each(|(module, element)| element.module = module);
 }
 
 /// `path` with a TypeScript source extension turned into the JavaScript the
@@ -91,9 +94,7 @@ pub(crate) fn items(
     let consts = elements.iter().zip(structs).map(|(element, name)| {
         let module = element.module.as_str();
         let dependencies = &element.dependencies;
-        let allow = super::expect_deprecated(element.deprecated.as_ref());
         quote! {
-            #allow
             impl #name {
                 /// The import specifier of the module that defines the tag.
                 pub const MODULE: &str = #module;

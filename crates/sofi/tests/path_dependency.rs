@@ -1,6 +1,5 @@
 //! A library on disk named in `[dependencies]` generates what its manifest
 //! given as a flag generates.
-#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 
 use std::{
     io,

@@ -1,5 +1,3 @@
-#![expect(clippy::disallowed_methods, reason = "the test inspects files on disk")]
-#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 //! The `fixtures/ui-kit` library, generated from its own directory only: no
 //! `node_modules` above it; its package.json sits above the manifest.
 

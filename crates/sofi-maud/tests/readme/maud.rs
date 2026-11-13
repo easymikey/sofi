@@ -1,13 +1,4 @@
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::doc_markdown,
-    clippy::struct_excessive_bools,
-    clippy::too_many_lines,
-    reason = "docs come from upstream manifests; element shapes come from upstream APIs"
-)]
-#[rustfmt::skip]
-#[path = "../generated/shoelace.rs"]
-pub mod shoelace;
+use generated_maud::shoelace;
 
 use shoelace::{SlButton, SlButtonVariant};
 

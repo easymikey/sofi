@@ -4,17 +4,7 @@ use super::{
     CssProperty, Event, Html, Part, Property, Renders, Slot, js_number, write_pairs,
     write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlImageComparer {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Compare visual differences between similar photos with a sliding panel.
 ///
 ///
@@ -83,11 +73,6 @@ pub struct SlImageComparer {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlImageComparer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-image-comparer")?;
@@ -135,11 +120,6 @@ impl core::fmt::Display for SlImageComparer {
         f.write_str("</sl-image-comparer>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparer {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -155,11 +135,6 @@ impl SlImageComparer {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparer {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -215,12 +190,6 @@ impl SlImageComparer {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlImageComparer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlImageComparerPart {
@@ -230,11 +199,6 @@ pub enum SlImageComparerPart {
     Divider,
     Handle,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparerPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -248,11 +212,6 @@ impl SlImageComparerPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparerPart {
     /// `host::part(name)`.
     #[must_use]
@@ -260,23 +219,12 @@ impl SlImageComparerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlImageComparer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlImageComparerCssVar {
     DividerWidth,
     HandleSize,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparerCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -287,19 +235,9 @@ impl SlImageComparerCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlImageComparer`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlImageComparerStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparerStyle {
     /// No declarations.
     #[must_use]
@@ -347,31 +285,16 @@ impl SlImageComparerStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlImageComparerStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlImageComparerStyle> for Option<String> {
     fn from(style: SlImageComparerStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparer {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -382,22 +305,11 @@ impl SlImageComparer {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlImageComparer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlImageComparerEvent {
     SlChange,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparerEvent {
     /// The event name as dispatched.
     #[must_use]

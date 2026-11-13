@@ -28,6 +28,7 @@
 - `sofi gen --check` lists each file to be written or removed.
 
 ### Changed
+- Breaking: generated code no longer carries `#[allow]` or `#[expect]` (`dead_code`, `unused_imports`, `unused_macros`, `deprecated`, `clippy::enum_variant_names`). A crate that uses only some elements writes `#[allow(dead_code)] mod ui_kit;` itself, or generates with `--layout features`; a manifest with deprecated items needs `deprecated` allowed the same way.
 - Breaking: `sofi assets` is now `sofi vendor`, with the same arguments; change the command in scripts and CI.
 - Breaking: `script_tags` and `script_markup` no longer take a base; they write `<script type="module">import "<specifier>";</script>` and the page's import map resolves it.
 - Breaking: `sofi gen --watch` is removed; use `build.rs` or a file watcher (see "Regenerate on change" in the readme).
@@ -95,6 +96,7 @@
 - `sofi gen` reports every problem together and writes nothing when any failed; `sofi.toml` problems name the entry (`sofi.toml [[gen]] #2: ..`) and say `output` and `layout`.
 
 ### Fixed
+- The dioxus and leptos `components` module imports `super::*` only when a component uses a type or helper of the parent module, so a manifest without typed props no longer gets an `unused_imports` warning.
 - Fixed: the version resolver (`sofi add`, `update`, `remove`) backtracks: when the newest version of a package asks a range that a sibling's range rules out, it tries older versions instead of failing with a conflict that a valid set of versions avoids. A conflict still names every range asked for the package that failed deepest.
 - Fixed: the package.json above a manifest that its `customElements` names is found, and `.ts` module paths become the `.js` the package exports, so scripts load the built JavaScript.
 - Fixed: a manifest path that starts with `..` (such as `../../fixtures/dist/custom-elements.json`) no longer turns its named types into `Unknown`.
@@ -104,6 +106,7 @@
 - Manifest text can no longer inject cargo instructions: every diagnostic line a build script prints starts with `cargo::warning=` (text is split at `\n` and `\r`), diagnostics quote module paths and member names with `{:?}`, and the CLI drops control characters (ANSI/OSC) from text output.
 - Type resolution stays inside the package: a `.d.ts` is read only when its canonical path (symlinks followed) is under the types directory, the manifest directory or the package cache, so a module `path` with `../`, a `package.json` `types` that leaves the manifest directory (ignored) and a `.d.ts` re-export outside the package read nothing; the elements are reported by the existing `Diagnostic::Unresolved`.
 - Hostile manifests no longer blow up time or stack: `Names::fresh` is linear for repeated names, a bare `\r` in a description is a line break in the generated rustdoc instead of breaking the compile, and the superclass walk, the `.d.ts` import closure and the generated `module_imports` are iterative.
+- `package.json` `exports` follows Node more closely: conditions are picked in the key order of the object, as the CLI already did and a library build now does too (sofi-core enables `serde_json/preserve_order`), a target that does not start with `./` or has a `.`, `..` or `node_modules` segment (also through a `*` match) is ignored, an exact key no longer falls back to patterns, a `null` condition or an empty array blocks the later conditions, a pattern key with two `*` matches nothing, a key without `*` keeps a literal `*` in its target, and equal prefixes prefer the longer key.
 - `Plan::run` prints nothing when `OUT_DIR` is not set.
 - Html and maud: named slot content renders inside `<span slot="…" style="display:contents">` like leptos (`SlCard::new().footer("Total")` lost its slot and landed in the default slot).
 - Fixed: the generated `js_number` prints what JS `String(n)` prints: `1e21` is `1e+21` (was `1e21`) and `-0.0` is `0` (was `-0`).

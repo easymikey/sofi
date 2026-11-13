@@ -64,3 +64,13 @@ jobs:
           tool: just@1.58.0,cargo-binstall,cargo-run-bin@1.7.5
       - run: cargo bin --install
       - run: just check-${{ matrix.recipe }}
+  e2e-registry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: just@1.58.0
+      - run: just e2e-registry

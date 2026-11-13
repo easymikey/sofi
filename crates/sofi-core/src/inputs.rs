@@ -1,6 +1,5 @@
 //! Reading the inputs of a run: the manifest, the package.json next to it,
 //! the lock and the declaration files its types come from.
-#![expect(clippy::disallowed_methods, reason = "the imperative shell")]
 use std::path::{Path, PathBuf};
 
 use crate::{

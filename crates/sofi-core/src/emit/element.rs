@@ -1,12 +1,10 @@
-// style: legacy
 //! Element codes, the element struct, its properties, events and setters.
 
 use super::{
     Access, Attribute, AttributeKind, Children, Detail, Element, ElementCode, ElementContent,
     Erased, Event, FieldCode, Globals, Ident, Json, Names, RESERVED_METHODS, Setters, Slot,
-    TokenStream, TypeNames, UnionMember, deprecation, docs, element_docs, expect_deprecated,
-    field_base, field_ident, format_ident, from_event, globals, pascal, quote, slot_base,
-    union_enum,
+    TokenStream, TypeNames, UnionMember, deprecation, docs, element_docs, field_base, field_ident,
+    format_ident, from_event, globals, pascal, quote, slot_base, union_enum,
 };
 
 /// The element views ports build on: `fields` holds the field names and Rust
@@ -62,9 +60,7 @@ pub(super) fn properties(element: &Element, name: &Ident, property: &Ident) -> T
         let readonly = item.access == Access::ReadOnly;
         quote! { #property { name: #field, ty: #ty, readonly: #readonly } }
     });
-    let allow = expect_deprecated(element.deprecated.as_ref());
     quote! {
-        #allow
         impl #name {
             /// JS properties without an attribute.
             pub const PROPERTIES: &[#property] = &[#(#entries),*];
@@ -105,11 +101,12 @@ pub(super) fn events(
         quote! { #event { name: #event_name, ty: #ty, description: #description } }
     });
     let enum_name = json.taken.fresh(&format!("{name}Event"));
-    let mut taken = Names::default();
     let variants: Vec<Ident> = element
         .events
         .iter()
-        .map(|item| format_ident!("{}", taken.fresh(&pascal(&item.name))))
+        .scan(Names::default(), |taken, item| {
+            Some(format_ident!("{}", taken.fresh(&pascal(&item.name))))
+        })
         .collect();
     let names = element.events.iter().map(|item| &item.name);
     let details: Vec<TokenStream> = element
@@ -122,16 +119,14 @@ pub(super) fn events(
             let base = format!("{name}{}Detail", pascal(&item.name));
             let (ty, read) = json.typed(shape, &base);
             if json.client && json.written.insert(format!("{ty} from_event")) {
-                json.items.push(from_event(&ty, &read, shape, &base));
+                json.add(from_event(&ty, &read, shape, &base));
             }
             let doc = format!(" Detail: [`{}`].", ty.to_string().replace(' ', ""));
             quote! { #[doc = #doc] }
         })
         .collect();
     let doc = format!(" Events of [`{name}`].");
-    let allow = expect_deprecated(element.deprecated.as_ref());
     quote! {
-        #allow
         impl #name {
             /// Events the element fires, own and inherited.
             pub const EVENTS: &[#event] = &[#(#entries),*];
@@ -155,7 +150,6 @@ pub(super) fn events(
     }
 }
 
-#[expect(clippy::too_many_lines, reason = "struct, enums, renders and component of one element")]
 pub(super) fn element(
     element: &Element,
     name: &Ident,
@@ -166,35 +160,17 @@ pub(super) fn element(
 ) -> (TokenStream, Built) {
     let doc = element_docs(element);
     let deprecated = deprecation(element.deprecated.as_ref());
-    let allow = (deprecated.is_some()
-        || element
-            .attributes
-            .iter()
-            .any(|attribute| deprecation(attribute.deprecated.as_ref()).is_some()))
-    .then(|| quote! { #[expect(deprecated, reason = "the manifest deprecates it")] });
     let has_children = element.slots.iter().any(|slot| matches!(slot, Slot::Default));
-    let mut taken = Names::taking(
+    let (attribute_names, attribute_idents) = Names::taking(
         has_children
             .then_some("children")
             .into_iter()
             .chain(RESERVED_METHODS)
             .chain(backend.reserved_field_names().iter().copied()),
-    );
-    let field_names: Vec<Ident> = element
-        .attributes
-        .iter()
-        .map(|attribute| field_ident(&taken.fresh(&field_base(&attribute.name))))
-        .collect();
-    let attribute_names = taken.clone();
-    let enum_items = element.attributes.iter().zip(enums).filter_map(|(attribute, id)| {
-        match (&attribute.ty.kind, id) {
-            (AttributeKind::Union(members), Some(id)) => {
-                Some(union_enum(id, attribute.description.as_deref(), members))
-            }
-            _ => None,
-        }
-    });
-    let enum_items: Vec<TokenStream> = enum_items.collect();
+    )
+    .take_each(&element.attributes, |_, attribute| field_base(&attribute.name));
+    let field_names: Vec<Ident> = attribute_idents.iter().map(|ident| field_ident(ident)).collect();
+    let enum_items = enum_items(element, enums);
     let (fields, types): (Vec<TokenStream>, Vec<TokenStream>) = element
         .attributes
         .iter()
@@ -210,44 +186,11 @@ pub(super) fn element(
         .collect();
     let children_field = has_children.then(|| quote! { pub children: #content, });
     let children_render = has_children.then(|| quote! { { let value = &self.children; #write } });
-    let named: Vec<(Ident, Option<&str>, &str)> = element
-        .slots
-        .iter()
-        .filter_map(|slot| match slot {
-            Slot::Named { name: slot_name, description } => Some((
-                field_ident(&taken.fresh(&slot_base(&taken, slot_name))),
-                description.as_deref(),
-                slot_name.as_str(),
-            )),
-            Slot::Default => None,
-        })
-        .collect();
-    let slot_fields = named.iter().map(|(field, description, slot)| {
-        let slot_doc = docs(*description);
-        let note = format!(" Rendered inside `<span slot=\"{slot}\" style=\"display:contents\">`.");
-        quote! { #slot_doc #[doc = #note] pub #field: Option<#content>, }
-    });
-    let slot_renders = named.iter().map(|(field, _, slot)| {
-        let open = format!("<span slot=\"{slot}\" style=\"display:contents\">");
-        quote! {
-            if let Some(value) = &self.#field {
-                f.write_str(#open)?;
-                #write
-                f.write_str("</span>")?;
-            }
-        }
-    });
-    let slot_setters = named.iter().map(|(field, description, slot)| {
-        let slot_doc = docs(*description);
-        let note = format!(" Rendered inside `<span slot=\"{slot}\" style=\"display:contents\">`.");
-        quote! {
-            #slot_doc
-            #[doc = #note]
-            pub fn #field(self, #field: impl Into<#content>) -> Self {
-                Self { #field: Some(#field.into()), ..self }
-            }
-        }
-    });
+    let named_slots = named_slots(element);
+    let (taken, slot_idents) =
+        attribute_names.clone().take_each(&named_slots, |taken, (slot, _)| slot_base(taken, slot));
+    let (slot_fields, slot_renders, slot_setters) =
+        slot_parts(&named_slots, &slot_idents, content, write);
     let attribute_setters = element
         .attributes
         .iter()
@@ -262,10 +205,8 @@ pub(super) fn element(
             }
         }
     });
-    // The `__sofi_globals!` impl only names the struct, not a deprecated field.
-    let struct_allow = expect_deprecated(element.deprecated.as_ref());
     let Globals { fields: global_fields, renders: global_renders, setters: global_setters } =
-        globals(element, name, struct_allow.as_ref(), &mut taken);
+        globals(element, name, taken);
     let members = quote! { #(#fields)* #children_field #(#slot_fields)* #(#global_fields)* };
     let body = if members.is_empty() {
         quote! { ; }
@@ -279,7 +220,6 @@ pub(super) fn element(
     let must_use = with_setters.then(|| quote! { #[must_use] });
     let inherent = with_setters.then(|| {
         quote! {
-            #allow
             impl #name {
                 /// An element with no attribute set; equals `Default`.
                 pub fn new() -> Self {
@@ -304,7 +244,6 @@ pub(super) fn element(
         #inherent
         #global_setters
 
-        #allow
         impl core::fmt::Display for #name {
             fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
                 f.write_str(#open)?;
@@ -318,6 +257,68 @@ pub(super) fn element(
         }
     };
     (item, Built { idents: field_names, types, taken: attribute_names })
+}
+
+/// The enums of the union attributes of `element`; `enums` names them.
+fn enum_items(element: &Element, enums: &[Option<Ident>]) -> Vec<TokenStream> {
+    element
+        .attributes
+        .iter()
+        .zip(enums)
+        .filter_map(|(attribute, id)| match (&attribute.ty.kind, id) {
+            (AttributeKind::Union(members), Some(id)) => {
+                Some(union_enum(id, attribute.description.as_deref(), members))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The named slots of `element` with their descriptions.
+fn named_slots(element: &Element) -> Vec<(&str, Option<&str>)> {
+    element
+        .slots
+        .iter()
+        .filter_map(|slot| match slot {
+            Slot::Named { name, description } => Some((name.as_str(), description.as_deref())),
+            Slot::Default => None,
+        })
+        .collect()
+}
+
+/// Fields, `Display` writes and setters of the named slots, which sit in
+/// the fields `idents`.
+fn slot_parts(
+    slots: &[(&str, Option<&str>)],
+    idents: &[String],
+    content: &TokenStream,
+    write: &TokenStream,
+) -> (Vec<TokenStream>, Vec<TokenStream>, Vec<TokenStream>) {
+    let parts = slots.iter().zip(idents).map(|((slot, description), field)| {
+        let field = field_ident(field);
+        let slot_doc = docs(*description);
+        let note = format!(" Rendered inside `<span slot=\"{slot}\" style=\"display:contents\">`.");
+        let open = format!("<span slot=\"{slot}\" style=\"display:contents\">");
+        let slot_field = quote! { #slot_doc #[doc = #note] pub #field: Option<#content>, };
+        let render = quote! {
+            if let Some(value) = &self.#field {
+                f.write_str(#open)?;
+                #write
+                f.write_str("</span>")?;
+            }
+        };
+        let setter = quote! {
+            #slot_doc
+            #[doc = #note]
+            pub fn #field(self, #field: impl Into<#content>) -> Self {
+                Self { #field: Some(#field.into()), ..self }
+            }
+        };
+        (slot_field, render, setter)
+    });
+    parts.fold((vec![], vec![], vec![]), |(fields, renders, setters), (a, b, c)| {
+        ([fields, vec![a]].concat(), [renders, vec![b]].concat(), [setters, vec![c]].concat())
+    })
 }
 
 /// What [`element`] leaves for ports: the field names and Rust types of the

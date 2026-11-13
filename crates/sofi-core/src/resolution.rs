@@ -1,6 +1,5 @@
 //! Resolving specifiers to declaration files: package.json `exports`, the
 //! lock, the package cache and the boundary files may be read from.
-#![expect(clippy::disallowed_methods, reason = "the imperative shell")]
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -90,7 +89,7 @@ fn closure(
 fn round(
     scope: &Scope<'_>,
     boundary: &Boundary,
-    mut known: Loaded,
+    known: Loaded,
     frontier: BTreeSet<PathBuf>,
 ) -> ControlFlow<Loaded, (Loaded, BTreeSet<PathBuf>)> {
     if frontier.is_empty() {
@@ -109,7 +108,7 @@ fn round(
         .flat_map(DeclarationFile::links)
         .cloned()
         .collect();
-    known.extend(round);
+    let known: Loaded = known.into_iter().chain(round).collect();
     let next = links.into_iter().filter(|file| !known.contains_key(file)).collect();
     ControlFlow::Continue((known, next))
 }
@@ -301,11 +300,11 @@ fn bare_candidates(specifier: &str, library: &Library<'_>) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The `exports` conditions that lead to declarations, in order.
+/// The `exports` conditions that lead to declarations.
 const TYPES: &[&str] = &["types", "import", "default"];
 
-/// The path `exports` gives `subpath` (`.` or `./sub`), choosing among
-/// `conditions` in order.
+/// The path `exports` gives `subpath` (`.` or `./sub`); an object of
+/// conditions gives its first key that is one of `conditions`.
 pub(crate) fn export_target(
     exports: &serde_json::Value,
     subpath: &str,
@@ -316,52 +315,87 @@ pub(crate) fn export_target(
         || {
             (subpath == ".")
                 .then_some(exports)
-                .and_then(|whole| condition_target(whole, "", conditions))
+                .and_then(|whole| condition_target(whole, None, conditions))
         },
+        // An exact key decides alone: Node does not try patterns after it.
         |map| {
-            map.get(subpath)
-                .and_then(|found| condition_target(found, "", conditions))
-                .or_else(|| pattern_target(map, subpath, conditions))
+            map.get(subpath).map_or_else(
+                || pattern_target(map, subpath, conditions),
+                |found| condition_target(found, None, conditions),
+            )
         },
     )
+    .and_then(|resolved| match resolved {
+        Resolved::Path(path) => Some(path),
+        Resolved::Null => None,
+    })
 }
 
-/// The target of the `exports` key with a `*` that matches `subpath` with the
-/// longest prefix.
+/// The target of the `exports` key with one `*` that matches `subpath` with
+/// the longest prefix, then the longest key.
 fn pattern_target(
     map: &serde_json::Map<String, serde_json::Value>,
     subpath: &str,
     conditions: &[&str],
-) -> Option<String> {
+) -> Option<Resolved> {
     map.iter()
         .filter_map(|(key, target)| {
             let (prefix, suffix) = key.split_once('*')?;
             let captured = subpath.strip_prefix(prefix)?.strip_suffix(suffix)?;
-            Some((prefix.len(), captured, target))
+            (!suffix.contains('*')).then_some(((prefix.len(), key.len()), captured, target))
         })
-        .max_by_key(|(prefix, ..)| *prefix)
-        .and_then(|(_, captured, target)| condition_target(target, captured, conditions))
+        .max_by_key(|(rank, ..)| *rank)
+        .and_then(|(_, captured, target)| condition_target(target, Some(captured), conditions))
 }
 
-/// The path in `target`, with `*` replaced by `captured`: a string, the first
-/// of an array that gives one, or the first of an object's `conditions`.
+/// What a target of `exports` gives, when it gives anything.
+enum Resolved {
+    Path(String),
+    /// `null`: nothing is exported and no sibling is tried.
+    Null,
+}
+
+/// What `target` gives: nothing (`None`: the next sibling is tried), `null` or
+/// a path. A string is a path when it is inside the package; an array gives
+/// its first path and an empty one `null`; an object gives its first key that
+/// is one of `conditions`. `captured` replaces each `*` of a pattern's target.
 fn condition_target(
     target: &serde_json::Value,
-    captured: &str,
+    captured: Option<&str>,
     conditions: &[&str],
-) -> Option<String> {
+) -> Option<Resolved> {
     use serde_json::Value;
     match target {
-        Value::String(path) => Some(path.replace('*', captured)),
-        Value::Array(targets) => {
-            targets.iter().find_map(|item| condition_target(item, captured, conditions))
+        Value::String(path) => {
+            let path = captured.map_or_else(|| path.clone(), |inner| path.replace('*', inner));
+            is_package_target(&path).then_some(Resolved::Path(path))
         }
-        Value::Object(object) => conditions
+        Value::Array(targets) if targets.is_empty() => Some(Resolved::Null),
+        Value::Array(targets) => targets.iter().find_map(|item| {
+            condition_target(item, captured, conditions)
+                .filter(|found| matches!(found, Resolved::Path(_)))
+        }),
+        Value::Object(object) => object
             .iter()
-            .find_map(|name| condition_target(object.get(*name)?, captured, conditions)),
-        Value::Null | Value::Bool(_) | Value::Number(_) => None,
+            .filter(|(name, _)| conditions.contains(&name.as_str()))
+            .find_map(|(_, found)| condition_target(found, captured, conditions)),
+        Value::Null => Some(Resolved::Null),
+        Value::Bool(_) | Value::Number(_) => None,
     }
 }
+
+/// Whether `path` starts with `./` and has no `.`, `..` or `node_modules`
+/// segment after it, so it stays inside the package.
+// shortcut: percent-encoded `node_modules` is not caught, the canonical-path boundary still holds.
+fn is_package_target(path: &str) -> bool {
+    path.strip_prefix("./").is_some_and(|rest| {
+        rest.split(['/', '\\']).all(|segment| {
+            let segment = segment.to_ascii_lowercase().replace("%2e", ".");
+            !matches!(segment.as_str(), "." | ".." | "node_modules")
+        })
+    })
+}
+
 /// `dir`, or the current directory for the empty path.
 pub(crate) fn dir_or_here(dir: &Path) -> &Path {
     if dir.as_os_str().is_empty() { Path::new(".") } else { dir }
@@ -402,6 +436,9 @@ fn is_typescript(file: &Path) -> bool {
 fn within(roots: &[PathBuf], file: &Path) -> bool {
     roots.iter().any(|root| file.starts_with(root))
 }
+
+#[cfg(test)]
+mod exports_cases;
 
 #[cfg(test)]
 mod tests {
@@ -494,11 +531,11 @@ mod tests {
     }
 
     #[test]
-    fn the_bare_name_resolves_through_exports_conditions_in_order() {
+    fn the_bare_name_resolves_through_the_first_exports_condition_it_accepts() {
         let package_json = serde_json::json!({
             "name": "kit",
             "types": "old.d.ts",
-            "exports": {".": {"default": "./d.js", "import": {"default": "./i.js", "types": "./t.d.ts"}}}
+            "exports": {".": {"import": {"types": "./t.d.ts", "default": "./i.js"}, "default": "./d.js"}}
         });
         let found = from_library("kit", &package_json);
         assert_eq!(paths(&found).first().copied(), Some("/lib/t.d.ts"));

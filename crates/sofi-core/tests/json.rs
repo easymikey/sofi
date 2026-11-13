@@ -1,10 +1,6 @@
-#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! JSON-valued attributes: freshness and rendering.
 
-#[expect(clippy::too_many_lines, reason = "one attribute per JSON shape")]
-#[rustfmt::skip]
-#[path = "generated/json.rs"]
-pub mod json;
+use generated_core::json;
 
 use json::{XData, XDataItems, XDataItemsTags, XDataJob, XDataList, XDataPoint, XDataValue};
 

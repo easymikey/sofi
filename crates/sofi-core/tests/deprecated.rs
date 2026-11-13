@@ -1,9 +1,5 @@
-#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
-//! Deprecated elements, attributes, events, slots and CSS names: the
-//! generated code compiles without unfulfilled lint expectations.
-
-#[rustfmt::skip]
-#[path = "generated/deprecated.rs"] pub mod core;
+//! Deprecated elements, attributes, events, slots and CSS names: the checked-in
+//! file is current and documents them.
 
 use sofi_core::html::Elements;
 

@@ -1,6 +1,5 @@
 //! A specifier naming the library itself resolves through the `exports` of its
 //! package.json; any other bare specifier leads nowhere.
-#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 
 use sofi_core::{Diagnostic, html::Elements};
 

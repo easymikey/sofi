@@ -4,17 +4,7 @@ use super::{
     Event, Html, Property, Renders, Slot, js_number, write_escaped, write_pairs,
     write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlAnimation {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Animate elements declaratively with nearly 100 baked-in presets, or roll your own with custom keyframes. Powered by the [Web Animations API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Animations_API).
 ///
 ///
@@ -113,11 +103,6 @@ pub struct SlAnimation {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlAnimation {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-animation")?;
@@ -202,11 +187,6 @@ impl core::fmt::Display for SlAnimation {
         f.write_str("</sl-animation>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimation {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -227,11 +207,6 @@ impl SlAnimation {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimation {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -241,11 +216,6 @@ impl SlAnimation {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimation {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -266,12 +236,6 @@ impl SlAnimation {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlAnimation`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAnimationEvent {
@@ -279,11 +243,6 @@ pub enum SlAnimationEvent {
     SlFinish,
     SlStart,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimationEvent {
     /// The event name as dispatched.
     #[must_use]

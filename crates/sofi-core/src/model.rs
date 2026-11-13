@@ -1,4 +1,3 @@
-// style: legacy
 //! Backend-neutral model of the elements in a manifest.
 
 use crate::{manifest, tag::TagName};
@@ -9,6 +8,7 @@ mod type_text;
 pub(crate) use lower::elements;
 pub(crate) use type_text::{TypeLookup, parse_in};
 
+/// One custom element, with the names it exposes to markup and CSS.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Element {
@@ -17,14 +17,21 @@ pub struct Element {
     /// The manifest's tag, which Rust names derive from; `tag` may be
     /// renamed.
     pub name: String,
+    /// The first line of the description.
     pub summary: Option<String>,
+    /// The full description.
     pub description: Option<String>,
+    /// The manifest's deprecation, when it has one.
     pub deprecated: Option<manifest::Deprecated>,
     /// Public instance methods, own and inherited.
     pub methods: Vec<Named>,
+    /// Own and inherited attributes.
     pub attributes: Vec<Attribute>,
+    /// Own and inherited JS fields without an attribute.
     pub properties: Vec<Property>,
+    /// Own and inherited events.
     pub events: Vec<Event>,
+    /// Own and inherited slots.
     pub slots: Vec<Slot>,
     /// Own and inherited: slots (`""` is the default one), CSS parts, CSS
     /// custom properties and custom states.
@@ -84,9 +91,13 @@ impl Module {
 #[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct Style {
+    /// Slot names, `""` for the default one.
     pub slots: Vec<Named>,
+    /// CSS parts.
     pub parts: Vec<Named>,
+    /// CSS custom properties.
     pub css_properties: Vec<CssProperty>,
+    /// Custom states.
     pub states: Vec<Named>,
 }
 
@@ -94,17 +105,25 @@ pub struct Style {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Named {
+    /// The name as the manifest has it.
     pub name: String,
+    /// The first line of the description, empty when absent.
     pub description: String,
+    /// The manifest's deprecation, when it has one.
     pub deprecated: Option<manifest::Deprecated>,
 }
 
+/// A CSS custom property of an element.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct CssProperty {
+    /// The property name, with its leading `--`.
     pub name: String,
+    /// The first line of the description, empty when absent.
     pub description: String,
+    /// The CSS syntax, such as `<length>`.
     pub syntax: Option<String>,
+    /// The default value as CSS text.
     pub default: Option<String>,
 }
 
@@ -112,10 +131,13 @@ pub struct CssProperty {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Event {
+    /// The event name.
     pub name: String,
     /// The TS type text as the manifest has it, empty when absent.
     pub text: String,
+    /// The description, when the manifest has one.
     pub description: Option<String>,
+    /// What `detail` carries.
     pub detail: Detail,
 }
 
@@ -135,57 +157,79 @@ pub enum Detail {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Property {
+    /// The field name.
     pub name: String,
     /// The TS type text as the manifest has it, empty when absent.
     pub text: String,
+    /// The type, as for an attribute.
     pub kind: AttributeKind,
+    /// Whether the field can be written.
     pub access: Access,
 }
 
+/// Whether a property can be written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
+    /// Readable and writable.
     ReadWrite,
+    /// Readable only.
     ReadOnly,
 }
 
+/// An HTML attribute of an element.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Attribute {
+    /// The attribute name.
     pub name: String,
+    /// The description, when the manifest has one.
     pub description: Option<String>,
+    /// The type and whether it may be absent.
     pub ty: AttributeType,
     /// Host-type members of the union dropped for server render, as TS text.
     pub dropped: Option<String>,
     /// The manifest default as JS text; `None` for `undefined`/`null`.
     pub default: Option<String>,
+    /// The manifest's deprecation, when it has one.
     pub deprecated: Option<manifest::Deprecated>,
 }
 
 /// Whether the attribute may be absent (`| undefined` or `| null` in the type).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Presence {
+    /// Always present.
     Required,
+    /// May be absent.
     Optional,
 }
 
+/// The type of an attribute and whether it may be absent.
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AttributeType {
+    /// The type.
     pub kind: AttributeKind,
+    /// Whether the attribute may be absent.
     pub presence: Presence,
 }
 
+/// The type of an attribute or property.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttributeKind {
+    /// `string`.
     String,
+    /// `number`.
     Number,
+    /// `boolean`.
     Boolean,
     /// A union of literals and keywords, in source order.
     Union(Vec<UnionMember>),
     /// A union declared as a named type in the package; emitted once, under
     /// the name.
     Alias {
+        /// The type's name.
         name: String,
+        /// The members, in source order.
         members: Vec<UnionMember>,
     },
     /// Arrays, tuples and objects, rendered as JSON the way Lit's default
@@ -201,25 +245,35 @@ pub enum AttributeKind {
 /// The type of a JSON-rendered value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JsonShape {
+    /// `string`.
     String,
+    /// `number`.
     Number,
+    /// `boolean`.
     Boolean,
     /// Literals and keywords; `name` when declared as a named type.
     Union {
+        /// The type's name, when declared.
         name: Option<String>,
+        /// The members, in source order.
         members: Vec<UnionMember>,
     },
+    /// `T[]`.
     Array(Box<JsonShape>),
     /// Elements; optional ones only after the required ones.
     Tuple(Vec<(JsonShape, Presence)>),
     /// `[A, ...B[]]`, written spread out.
     Rest {
+        /// The leading elements.
         first: Box<JsonShape>,
+        /// The element type of the spread tail.
         rest: Box<JsonShape>,
     },
     /// Object type; `name` when declared as a named type.
     Object {
+        /// The type's name, when declared.
         name: Option<String>,
+        /// The data members.
         fields: Vec<Field>,
         /// Function members left out: they only exist in JS.
         dropped: Vec<String>,
@@ -234,8 +288,11 @@ pub enum JsonShape {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Field {
+    /// The member name.
     pub name: String,
+    /// The member type.
     pub shape: JsonShape,
+    /// Whether the member may be absent.
     pub presence: Presence,
 }
 
@@ -244,22 +301,37 @@ pub struct Field {
 pub enum UnionMember {
     /// String literal, and the TS enum member name when it has one.
     StringLiteral {
+        /// The literal's text.
         value: String,
+        /// The TS enum member name, when it has one.
         label: Option<String>,
     },
     /// Number literal: its text, integers without `.0`, and the TS enum
     /// member name when it has one.
     NumberLiteral {
+        /// The literal's text.
         text: String,
+        /// The TS enum member name, when it has one.
         label: Option<String>,
     },
+    /// `string`.
     String,
+    /// `number`.
     Number,
+    /// `boolean`.
     Boolean,
 }
 
+/// A slot of an element.
 #[derive(Debug)]
 pub enum Slot {
+    /// The unnamed slot.
     Default,
-    Named { name: String, description: Option<String> },
+    /// A slot with a name.
+    Named {
+        /// The slot name.
+        name: String,
+        /// The description, when the manifest has one.
+        description: Option<String>,
+    },
 }

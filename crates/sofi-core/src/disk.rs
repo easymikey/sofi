@@ -2,7 +2,6 @@
 //! they replace. The pure core
 //! gets text in and gives text out; see `plan.rs` for the effects this module
 //! carries out.
-#![expect(clippy::disallowed_methods, reason = "the imperative shell")]
 use std::{
     collections::BTreeSet,
     io::ErrorKind,

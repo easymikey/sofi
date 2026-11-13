@@ -175,59 +175,56 @@ impl Checker {
             Syntax::Html => html_tags(source),
             Syntax::Maud => maud_tags(source),
         };
-        let mut findings = Vec::new();
-        for tag in &tags {
-            self.tag(tag, &mut findings);
-        }
-        findings
+        tags.iter().flat_map(|tag| self.tag(tag)).collect()
     }
 
-    fn tag(&self, tag: &Tag, findings: &mut Vec<Finding>) {
+    fn tag(&self, tag: &Tag) -> Vec<Finding> {
         let finding = |kind| Finding { line: tag.line, tag: tag.name.clone(), kind };
-        if let (Some(parent), Some((_, Some(slot)))) = (
+        let unknown_slot = if let (Some(parent), Some((_, Some(slot)))) = (
             tag.parent.as_ref().and_then(|p| self.elements.get(p).map(|k| (p, k))),
             tag.attributes.iter().find(|(name, _)| name == "slot"),
         ) && !parent.1.slots.contains(slot)
         {
-            findings.push(Finding {
+            Some(Finding {
                 line: tag.line,
                 tag: parent.0.clone(),
                 kind: FindingKind::UnknownSlot {
                     slot: slot.clone(),
                     suggestion: closest(slot, parent.1.slots.iter()),
                 },
-            });
-        }
-        let Some(known) = self.elements.get(&tag.name) else {
-            if self.prefixes.iter().any(|prefix| tag.name.starts_with(prefix.as_str())) {
-                findings.push(finding(FindingKind::UnknownElement {
-                    suggestion: closest(&tag.name, self.elements.keys()),
-                }));
-            }
-            return;
+            })
+        } else {
+            None
         };
-        for (name, value) in &tag.attributes {
-            match known.attributes.get(name) {
-                None if !global(name) => {
-                    findings.push(finding(FindingKind::UnknownAttribute {
-                        name: name.clone(),
-                        suggestion: closest(name, known.attributes.keys()),
-                    }));
-                }
+        let Some(known) = self.elements.get(&tag.name) else {
+            let unknown =
+                self.prefixes.iter().any(|prefix| tag.name.starts_with(prefix.as_str())).then(
+                    || {
+                        finding(FindingKind::UnknownElement {
+                            suggestion: closest(&tag.name, self.elements.keys()),
+                        })
+                    },
+                );
+            return unknown_slot.into_iter().chain(unknown).collect();
+        };
+        let attributes =
+            tag.attributes.iter().filter_map(|(name, value)| match known.attributes.get(name) {
+                None if !global(name) => Some(finding(FindingKind::UnknownAttribute {
+                    name: name.clone(),
+                    suggestion: closest(name, known.attributes.keys()),
+                })),
                 Some(Some(allowed)) => {
-                    if let Some(value) = value
-                        && !allowed.contains(value)
-                    {
-                        findings.push(finding(FindingKind::BadValue {
+                    value.as_ref().filter(|value| !allowed.contains(*value)).map(|value| {
+                        finding(FindingKind::BadValue {
                             name: name.clone(),
                             value: value.clone(),
                             allowed: allowed.clone(),
-                        }));
-                    }
+                        })
+                    })
                 }
-                None | Some(None) => {}
-            }
-        }
+                None | Some(None) => None,
+            });
+        unknown_slot.into_iter().chain(attributes).collect()
     }
 }
 
@@ -363,99 +360,104 @@ impl<'s> Cursor<'s> {
     /// `escapes`.
     fn quoted(&mut self, escapes: bool) -> String {
         let quote = self.bump();
-        let mut value = String::new();
-        while let Some(c) = self.bump() {
-            match c {
-                '\\' if escapes => value.extend(self.bump()),
-                c if Some(c) == quote => break,
-                c => value.push(c),
-            }
-        }
-        value
+        std::iter::from_fn(|| match self.bump()? {
+            '\\' if escapes => self.bump(),
+            c if Some(c) == quote => None,
+            c => Some(c),
+        })
+        .collect()
     }
 }
 
 fn html_tags(source: &str) -> Vec<Tag> {
     let mut cursor = Cursor::new(source);
     let mut open: Vec<String> = Vec::new();
-    let mut tags = Vec::new();
-    loop {
-        cursor.skip_past("<");
-        if cursor.rest.is_empty() {
-            return tags;
-        }
-        if cursor.rest.starts_with("!--") {
-            cursor.skip_past("-->");
-            continue;
-        }
-        if cursor.rest.starts_with('/') {
-            cursor.bump();
-            let name = cursor.take_while(is_name).to_ascii_lowercase();
-            if let Some(at) = open.iter().rposition(|tag| *tag == name) {
-                open.truncate(at);
-            }
-            continue;
-        }
-        let line = cursor.line;
-        let name = cursor.take_while(is_name).to_ascii_lowercase();
-        if name.is_empty() {
-            continue;
-        }
-        let mut attributes = Vec::new();
-        let mut self_closing = false;
+    std::iter::from_fn(|| {
         loop {
-            cursor.skip_space();
-            match cursor.peek() {
-                None | Some('>') => break,
-                Some('/') => {
-                    cursor.bump();
-                    self_closing = true;
-                    continue;
-                }
-                _ => {}
+            cursor.skip_past("<");
+            if cursor.rest.is_empty() {
+                return None;
             }
-            let attribute = cursor
-                .take_while(|c| !c.is_whitespace() && !matches!(c, '=' | '>' | '/'))
-                .to_ascii_lowercase();
-            if attribute.is_empty() {
-                cursor.bump();
+            if cursor.rest.starts_with("!--") {
+                cursor.skip_past("-->");
                 continue;
             }
-            cursor.skip_space();
-            let value = (cursor.peek() == Some('=')).then(|| {
+            if cursor.rest.starts_with('/') {
                 cursor.bump();
-                cursor.skip_space();
-                match cursor.peek() {
-                    Some('"' | '\'') => cursor.quoted(false),
-                    _ => cursor.take_while(|c| !c.is_whitespace() && c != '>').to_owned(),
+                let name = cursor.take_while(is_name).to_ascii_lowercase();
+                if let Some(at) = open.iter().rposition(|tag| *tag == name) {
+                    open.truncate(at);
                 }
-            });
-            attributes.push((attribute, value));
+                continue;
+            }
+            let line = cursor.line;
+            let name = cursor.take_while(is_name).to_ascii_lowercase();
+            if name.is_empty() {
+                continue;
+            }
+            let mut self_closing = false;
+            let attributes: Vec<_> = std::iter::from_fn(|| {
+                loop {
+                    cursor.skip_space();
+                    match cursor.peek() {
+                        None | Some('>') => return None,
+                        Some('/') => {
+                            cursor.bump();
+                            self_closing = true;
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    let attribute = cursor
+                        .take_while(|c| !c.is_whitespace() && !matches!(c, '=' | '>' | '/'))
+                        .to_ascii_lowercase();
+                    if attribute.is_empty() {
+                        cursor.bump();
+                        continue;
+                    }
+                    cursor.skip_space();
+                    let value = (cursor.peek() == Some('=')).then(|| {
+                        cursor.bump();
+                        cursor.skip_space();
+                        match cursor.peek() {
+                            Some('"' | '\'') => cursor.quoted(false),
+                            _ => cursor.take_while(|c| !c.is_whitespace() && c != '>').to_owned(),
+                        }
+                    });
+                    return Some((attribute, value));
+                }
+            })
+            .collect();
+            cursor.bump();
+            let tag = Tag { parent: open.last().cloned(), name: name.clone(), line, attributes };
+            if matches!(name.as_str(), "script" | "style") {
+                cursor.skip_past(&format!("</{name}"));
+            } else if !self_closing && !VOID.contains(&name.as_str()) {
+                open = std::mem::take(&mut open).into_iter().chain([name]).collect();
+            }
+            return Some(tag);
         }
-        cursor.bump();
-        tags.push(Tag { parent: open.last().cloned(), name: name.clone(), line, attributes });
-        if matches!(name.as_str(), "script" | "style") {
-            cursor.skip_past(&format!("</{name}"));
-        } else if !self_closing && !VOID.contains(&name.as_str()) {
-            open.push(name);
-        }
-    }
+    })
+    .collect()
 }
 
 fn maud_tags(source: &str) -> Vec<Tag> {
     let mut cursor = Cursor::new(source);
-    let mut tags = Vec::new();
-    loop {
-        cursor.skip_past("html!");
-        if cursor.rest.is_empty() {
-            return tags;
+    std::iter::from_fn(|| {
+        loop {
+            cursor.skip_past("html!");
+            if cursor.rest.is_empty() {
+                return None;
+            }
+            cursor.skip_space();
+            if cursor.peek() == Some('{') {
+                cursor.bump();
+                return Some(maud_block(&mut cursor, None));
+            }
         }
-        cursor.skip_space();
-        if cursor.peek() == Some('{') {
-            cursor.bump();
-            maud_block(&mut cursor, None, &mut tags);
-        }
-    }
+    })
+    .flatten()
+    .collect()
 }
 
 /// Skips a bracketed group starting at the cursor, strings inside included.
@@ -486,49 +488,53 @@ fn skip_group(cursor: &mut Cursor<'_>) {
 }
 
 /// Reads maud markup up to the `}` closing the block of `parent`.
-fn maud_block(cursor: &mut Cursor<'_>, parent: Option<&str>, tags: &mut Vec<Tag>) {
-    loop {
-        cursor.skip_space();
-        if cursor.rest.starts_with("//") {
-            cursor.skip_past("\n");
-            continue;
-        }
-        let Some(c) = cursor.peek() else { return };
-        match c {
-            '}' => {
-                cursor.bump();
-                return;
+fn maud_block(cursor: &mut Cursor<'_>, parent: Option<&str>) -> Vec<Tag> {
+    std::iter::from_fn(|| {
+        loop {
+            cursor.skip_space();
+            if cursor.rest.starts_with("//") {
+                cursor.skip_past("\n");
+                continue;
             }
-            '{' => {
-                cursor.bump();
-                maud_block(cursor, parent, tags);
-            }
-            '@' => {
-                // `@if …`, `@for …`, `@let …;`: children stay the parent's.
-                while let Some(next) = cursor.peek() {
-                    match next {
-                        '{' | ';' | '}' => break,
-                        '(' | '[' | '"' => skip_group(cursor),
-                        _ => {
-                            cursor.bump();
+            let c = cursor.peek()?;
+            match c {
+                '}' => {
+                    cursor.bump();
+                    return None;
+                }
+                '{' => {
+                    cursor.bump();
+                    return Some(maud_block(cursor, parent));
+                }
+                '@' => {
+                    // `@if …`, `@for …`, `@let …;`: children stay the parent's.
+                    while let Some(next) = cursor.peek() {
+                        match next {
+                            '{' | ';' | '}' => break,
+                            '(' | '[' | '"' => skip_group(cursor),
+                            _ => {
+                                cursor.bump();
+                            }
                         }
                     }
+                    if cursor.peek() == Some(';') {
+                        cursor.bump();
+                    }
                 }
-                if cursor.peek() == Some(';') {
+                '(' | '[' | '"' => skip_group(cursor),
+                c if is_name(c) => return Some(maud_element(cursor, parent)),
+                _ => {
                     cursor.bump();
                 }
             }
-            '(' | '[' | '"' => skip_group(cursor),
-            c if is_name(c) => maud_element(cursor, parent, tags),
-            _ => {
-                cursor.bump();
-            }
         }
-    }
+    })
+    .flatten()
+    .collect()
 }
 
 /// Reads one maud element from its name through its `;` or block.
-fn maud_element(cursor: &mut Cursor<'_>, parent: Option<&str>, tags: &mut Vec<Tag>) {
+fn maud_element(cursor: &mut Cursor<'_>, parent: Option<&str>) -> Vec<Tag> {
     let line = cursor.line;
     let name = cursor.take_while(is_name).to_owned();
     let mut attributes = Vec::new();
@@ -542,14 +548,9 @@ fn maud_element(cursor: &mut Cursor<'_>, parent: Option<&str>, tags: &mut Vec<Ta
             }
             Some('{') => {
                 cursor.bump();
-                tags.push(Tag {
-                    name: name.clone(),
-                    line,
-                    parent: parent.map(str::to_owned),
-                    attributes,
-                });
-                maud_block(cursor, Some(&name), tags);
-                return;
+                let tag =
+                    Tag { name: name.clone(), line, parent: parent.map(str::to_owned), attributes };
+                return std::iter::once(tag).chain(maud_block(cursor, Some(&name))).collect();
             }
             Some('.' | '#') => {
                 cursor.bump();
@@ -586,13 +587,13 @@ fn maud_element(cursor: &mut Cursor<'_>, parent: Option<&str>, tags: &mut Vec<Ta
                     }
                     _ => None,
                 };
-                attributes.push((attribute, value));
+                attributes = attributes.into_iter().chain([(attribute, value)]).collect();
             }
             Some(_) => {
                 // A bare string or splice: `name` was text, not an element.
-                return;
+                return vec![];
             }
         }
     }
-    tags.push(Tag { name, line, parent: parent.map(str::to_owned), attributes });
+    vec![Tag { name, line, parent: parent.map(str::to_owned), attributes }]
 }

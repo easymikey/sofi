@@ -4,8 +4,6 @@
 //! `OUT_DIR` is read from the environment, which a test cannot set safely, so
 //! the build scripts below are `#[ignore]`d tests that the real tests run as
 //! child processes with `OUT_DIR` set.
-#![expect(clippy::disallowed_methods, reason = "the test sets up files on disk")]
-#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 use std::{
     error::Error,
     path::{Path, PathBuf},

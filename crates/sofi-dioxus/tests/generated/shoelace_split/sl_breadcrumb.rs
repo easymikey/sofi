@@ -3,17 +3,7 @@
 use super::{
     Html, Part, Property, Renders, Slot, write_escaped, write_pairs, write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlBreadcrumb {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Breadcrumbs provide a group of links so users can easily navigate a website's hierarchy.
 ///
 ///
@@ -60,11 +50,6 @@ pub struct SlBreadcrumb {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlBreadcrumb {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-breadcrumb")?;
@@ -106,11 +91,6 @@ impl core::fmt::Display for SlBreadcrumb {
         f.write_str("</sl-breadcrumb>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumb {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -126,11 +106,6 @@ impl SlBreadcrumb {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumb {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -151,22 +126,11 @@ impl SlBreadcrumb {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlBreadcrumb`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlBreadcrumbPart {
     Base,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumbPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -176,11 +140,6 @@ impl SlBreadcrumbPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumbPart {
     /// `host::part(name)`.
     #[must_use]

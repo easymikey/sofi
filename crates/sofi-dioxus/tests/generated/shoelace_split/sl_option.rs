@@ -3,17 +3,7 @@
 use super::{
     Html, Part, Property, Renders, Slot, write_escaped, write_pairs, write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlOption {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Options define the selectable items within various form controls such as [select](/components/select).
 ///
 ///
@@ -80,11 +70,6 @@ pub struct SlOption {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlOption {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-option")?;
@@ -134,11 +119,6 @@ impl core::fmt::Display for SlOption {
         f.write_str("</sl-option>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlOption {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -164,11 +144,6 @@ impl SlOption {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlOption {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -209,12 +184,6 @@ impl SlOption {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlOption`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlOptionPart {
@@ -224,11 +193,6 @@ pub enum SlOptionPart {
     Prefix,
     Suffix,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlOptionPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -242,11 +206,6 @@ impl SlOptionPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlOptionPart {
     /// `host::part(name)`.
     #[must_use]

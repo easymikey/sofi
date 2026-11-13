@@ -1,7 +1,5 @@
 //! An event's `detail` type is a named type of the library, generated like
 //! the ones of properties.
-#![expect(clippy::disallowed_methods, reason = "the test sets up files on disk")]
-#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 
 use sofi_core::html::Elements;
 

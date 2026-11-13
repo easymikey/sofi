@@ -125,12 +125,10 @@ impl Backend for Maud {
     }
 
     fn element_items(&self, element: &backend::ElementCode<'_>) -> backend::BackendOutput {
-        let allow = backend::expect_deprecated(element.element.deprecated.as_ref());
         let name = element.struct_name;
         // The element's `Display` output is already HTML: write it unescaped.
         backend::BackendOutput {
             tokens: quote! {
-                #allow
                 impl maud::Render for #name {
                     fn render_to(&self, buf: &mut String) {
                         buf.push_str(&self.to_string());

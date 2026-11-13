@@ -4,12 +4,6 @@ use super::{
     CssProperty, Event, Part, Property, Slot, js_number, write_escaped, write_pairs,
     write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The preferred placement of the tooltip.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -22,11 +16,6 @@ pub enum SlCopyButtonTooltipPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButtonTooltipPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -40,11 +29,6 @@ impl SlCopyButtonTooltipPlacement {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Copies text data to the clipboard when the user clicks the trigger.
 ///
 ///
@@ -151,11 +135,6 @@ pub struct SlCopyButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -255,11 +234,6 @@ __sofi_globals!(
     SlCopyButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlCopyButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-copy-button")?;
@@ -343,11 +317,6 @@ impl core::fmt::Display for SlCopyButton {
         f.write_str("</sl-copy-button>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButton {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -383,11 +352,6 @@ impl SlCopyButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButton {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -455,12 +419,6 @@ impl SlCopyButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlCopyButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCopyButtonPart {
@@ -473,11 +431,6 @@ pub enum SlCopyButtonPart {
     TooltipBaseArrow,
     TooltipBody,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButtonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -494,11 +447,6 @@ impl SlCopyButtonPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButtonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -506,23 +454,12 @@ impl SlCopyButtonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlCopyButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCopyButtonCssVar {
     SuccessColor,
     ErrorColor,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButtonCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -533,19 +470,9 @@ impl SlCopyButtonCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlCopyButton`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlCopyButtonStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButtonStyle {
     /// No declarations.
     #[must_use]
@@ -593,31 +520,16 @@ impl SlCopyButtonStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlCopyButtonStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlCopyButtonStyle> for Option<String> {
     fn from(style: SlCopyButtonStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -633,23 +545,12 @@ impl SlCopyButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlCopyButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCopyButtonEvent {
     SlCopy,
     SlError,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButtonEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -660,21 +561,11 @@ impl SlCopyButtonEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlCopyButton {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/copy-button/copy-button.js";

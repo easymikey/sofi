@@ -1,8 +1,6 @@
-#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! A manifest without attributes: the generated file still compiles.
 
-#[rustfmt::skip]
-#[path = "generated/bare.rs"] pub mod bare;
+use generated_core::bare;
 
 use sofi_core::html::Elements;
 

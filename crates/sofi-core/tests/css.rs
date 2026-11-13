@@ -1,8 +1,6 @@
-#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! Own and inherited slots, CSS parts, custom properties and states.
 
-#[rustfmt::skip]
-#[path = "generated/css.rs"] pub mod css;
+use generated_core::css;
 
 use css::{CssProperty, Part, Slot, State, XCss, XCssCssVar, XCssPart, XCssState};
 use sofi_core::html::Elements;

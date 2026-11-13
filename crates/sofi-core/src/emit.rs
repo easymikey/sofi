@@ -1,4 +1,3 @@
-// style: legacy
 //! Rust source for the model: one struct per element, one enum per literal
 //! union.
 
@@ -23,8 +22,8 @@ mod unions;
 
 use content::{ElementContent, element_content, html_enum, html_name, write_escaped};
 use css::{StyleTypes, style};
+pub use docs::docs;
 use docs::{deprecation, element_docs};
-pub use docs::{docs, expect_deprecated};
 use element::{
     Built, element, element_codes, event_struct, events, properties, property_struct, struct_names,
 };
@@ -107,7 +106,6 @@ use crate::{
     },
 };
 
-#[expect(clippy::too_many_lines, reason = "names, items and helpers of one file")]
 /// The Rust module for `elements`, with `backend` behind one vtable so this
 /// is compiled once and not per backend.
 pub(crate) fn file(
@@ -117,7 +115,7 @@ pub(crate) fn file(
     backend: &dyn Erased,
     imports: &str,
 ) -> Result<(Printed, Vec<Ident>), Error> {
-    let mut json = Json::new();
+    let json = &mut Json::new();
     json.client = backend.interop() == Interop::ClientReaders;
     let property = elements
         .iter()
@@ -133,36 +131,8 @@ pub(crate) fn file(
     let content = backend.content();
     let html = html_name(elements, &content, &mut json.taken);
     let content = element_content(content, html.as_ref());
-    let mut named = Vec::new();
-    let enums: Vec<Vec<Option<Ident>>> = elements
-        .iter()
-        .zip(&structs)
-        .map(|(element, name)| {
-            element
-                .attributes
-                .iter()
-                .map(|attribute| match &attribute.ty.kind {
-                    AttributeKind::Union(_) => {
-                        Some(json.taken.fresh(&format!("{name}{}", pascal(&attribute.name))))
-                    }
-                    AttributeKind::Alias { name: declared, members } => {
-                        let (id, new) = json.alias(declared, &Alias::Members(members.clone()));
-                        if new {
-                            json.emitted.insert(id.to_string());
-                            named.push(union_enum(&id, None, members));
-                        }
-                        Some(id)
-                    }
-                    AttributeKind::String
-                    | AttributeKind::Number
-                    | AttributeKind::Boolean
-                    | AttributeKind::Json(_)
-                    | AttributeKind::JsOnly(_)
-                    | AttributeKind::Unknown(_) => None,
-                })
-                .collect()
-        })
-        .collect();
+    let (enums, named) = attribute_enums(elements, &structs, json);
+    let named: Vec<TokenStream> = named.into_iter().flatten().flatten().collect();
     let (items, built): (Vec<TokenStream>, Vec<Built>) = elements
         .iter()
         .zip(&structs)
@@ -170,14 +140,13 @@ pub(crate) fn file(
         .map(|((item, name), enums)| {
             let properties = property.as_ref().map(|property| properties(item, name, property));
             let style = style(item, name, &style_types, &mut json.taken);
-            let (item, built) = element(item, name, enums, backend, &content, &mut json);
+            let (item, built) = element(item, name, enums, backend, &content, json);
             (quote! { #item #properties #style }, built)
         })
         .unzip();
-    let events = all_events(elements, &structs, event.as_ref(), &mut json);
+    let events = all_events(elements, &structs, event.as_ref(), json);
     let property = property.as_ref().map(property_struct);
-    let html =
-        html.as_ref().map(|name| html_enum(name, &json.taken.fresh("Renders"), elements, &structs));
+    let html = html.as_ref().map(|name| html_enum(name, &json.taken.fresh("Renders"), &structs));
     let event = event.as_ref().map(event_struct);
     let style_structs = style_types.structs();
     let fields: Vec<Vec<FieldCode<'_>>> = elements
@@ -199,7 +168,7 @@ pub(crate) fn file(
         codes.iter().map(|code| json.absorb(backend.element_items(code))).collect();
     let module = json.absorb(backend.module_items(&ModuleCode { elements: &codes }));
     let scripts = scripts::items(elements, &structs, dependencies, tag.as_ref(), imports);
-    let types = &json.items;
+    let types: Vec<_> = json.items.iter().collect();
     let write_json_str = json.writes_str.then(write_json_str);
     let tokens = quote! {
         #property
@@ -225,7 +194,7 @@ pub(crate) fn file(
         (!elements.is_empty() && backend.setters() == Setters::Included).then(globals_macro);
     let tokens = quote! { #globals #tokens #write_escaped #js_number };
     json.bodies.verify(&tokens)?;
-    let file = quiet(&syn::parse2(tokens)?)?;
+    let file: syn::File = syn::parse2(tokens)?;
     let code = prettyplease::unparse(&file);
     Ok((
         Printed {
@@ -233,55 +202,47 @@ pub(crate) fn file(
                 "{GENERATED_HEADER} from {source}. Do not edit.{}\n\n{code}",
                 backend.header_note(),
             ),
-            bodies: json.bodies,
+            bodies: std::mem::take(&mut json.bodies),
         },
         structs,
     ))
 }
 
-/// The attribute of every generated item a binary crate may leave unused.
-/// `clippy::allow_attributes` is allowed too, for crates that warn on `allow`.
-fn unused() -> TokenStream {
-    quote! {
-        #[allow(
-            dead_code,
-            clippy::allow_attributes,
-            reason = "a crate may use only some of the elements"
-        )]
-    }
-}
+/// The enum name of each attribute of each element, and the enums that
+/// declared aliases add.
+type AttributeEnums = (Vec<Vec<Option<Ident>>>, Vec<Vec<Option<TokenStream>>>);
 
-/// The attribute of every generated enum: `unused`, and its variants are the
-/// manifest's tag and event names, which often share a prefix.
-fn named_variants() -> TokenStream {
-    quote! {
-        #[allow(
-            dead_code,
-            clippy::enum_variant_names,
-            clippy::allow_attributes,
-            reason = "a crate may use only some of the elements; variants follow the manifest's names"
-        )]
-    }
-}
-
-/// `file` with every top-level item allowed to be unused: a crate may use only
-/// some of the elements, and `include!` cannot carry an inner attribute. An
-/// `allow` on a `mod` or an `impl` covers what it holds.
-fn quiet(file: &syn::File) -> Result<syn::File, Error> {
-    let items = file.items.iter().map(|item| {
-        // An attribute on a macro invocation is ignored, and unused.
-        if matches!(item, syn::Item::Macro(_)) {
-            quote! { #item }
-        } else {
-            let unused =
-                if matches!(item, syn::Item::Enum(_)) { named_variants() } else { unused() };
-            quote! {
-                #unused
-                #item
-            }
-        }
-    });
-    Ok(syn::parse2(quote! { #(#items)* })?)
+fn attribute_enums(elements: &[Element], structs: &[Ident], json: &mut Json) -> AttributeEnums {
+    elements
+        .iter()
+        .zip(structs)
+        .map(|(element, name)| {
+            element
+                .attributes
+                .iter()
+                .map(|attribute| match &attribute.ty.kind {
+                    AttributeKind::Union(_) => (
+                        Some(json.taken.fresh(&format!("{name}{}", pascal(&attribute.name)))),
+                        None,
+                    ),
+                    AttributeKind::Alias { name: declared, members } => {
+                        let (id, new) = json.alias(declared, &Alias::Members(members.clone()));
+                        let item = new.then(|| {
+                            json.emitted.insert(id.to_string());
+                            union_enum(&id, None, members)
+                        });
+                        (Some(id), item)
+                    }
+                    AttributeKind::String
+                    | AttributeKind::Number
+                    | AttributeKind::Boolean
+                    | AttributeKind::Json(_)
+                    | AttributeKind::JsOnly(_)
+                    | AttributeKind::Unknown(_) => (None, None),
+                })
+                .unzip()
+        })
+        .unzip()
 }
 
 /// The event detail types of every element. They come last and carry no

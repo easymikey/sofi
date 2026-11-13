@@ -1,5 +1,4 @@
 //! Error texts name their input, quoted, and suggest a fix when one is clear.
-#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 
 use sofi_core::{Plan, html::Elements};
 

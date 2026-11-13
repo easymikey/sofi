@@ -1,5 +1,4 @@
 //! Named types resolved from the hand-written `named` package fixture.
-#![expect(clippy::disallowed_methods, reason = "the test sets up files on disk")]
 
 use sofi_core::{Diagnostic, Generated, html::Elements};
 

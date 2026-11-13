@@ -4,17 +4,7 @@ use super::{
     Event, Html, Part, Property, Renders, SlRadioGroupSize, Slot, write_escaped,
     write_pairs, write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlRadioGroup {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Radio groups are used to group multiple [radios](/components/radio) or [radio buttons](/components/radio-button) so they function as a single form control.
 ///
 ///
@@ -112,11 +102,6 @@ pub struct SlRadioGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlRadioGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-radio-group")?;
@@ -191,11 +176,6 @@ impl core::fmt::Display for SlRadioGroup {
         f.write_str("</sl-radio-group>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroup {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -226,11 +206,6 @@ impl SlRadioGroup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroup {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -275,12 +250,6 @@ impl SlRadioGroup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlRadioGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRadioGroupPart {
@@ -291,11 +260,6 @@ pub enum SlRadioGroupPart {
     ButtonGroup,
     ButtonGroupBase,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -310,11 +274,6 @@ impl SlRadioGroupPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroupPart {
     /// `host::part(name)`.
     #[must_use]
@@ -322,11 +281,6 @@ impl SlRadioGroupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroup {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -347,12 +301,6 @@ impl SlRadioGroup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlRadioGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRadioGroupEvent {
@@ -360,11 +308,6 @@ pub enum SlRadioGroupEvent {
     SlInput,
     SlInvalid,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroupEvent {
     /// The event name as dispatched.
     #[must_use]

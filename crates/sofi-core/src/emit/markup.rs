@@ -1,4 +1,3 @@
-// style: legacy
 //! Readable `view!` and `rsx!` bodies. prettyplease prints macro bodies on
 //! one long line, so components put a placeholder in the macro and the body
 //! sofi built is printed here as text: one attribute per line, children
@@ -202,42 +201,35 @@ fn whole_word(code: &str, word: &str) -> Option<usize> {
 /// `view!` body.
 #[must_use]
 pub fn leptos(tag: &str, attributes: &[(String, TokenStream)], children: &[String]) -> String {
-    let mut text = format!("<{tag}");
-    for (key, value) in attributes {
-        text.push_str("\n    ");
-        text.push_str(key);
-        text.push('=');
-        text.push_str(&indent(&expr(value)));
-    }
-    text.push_str(if attributes.is_empty() { ">" } else { "\n>" });
-    for child in children {
-        text.push_str("\n    ");
-        text.push_str(&indent(child));
-    }
-    text.push_str("\n</");
-    text.push_str(tag);
-    text.push('>');
-    text
+    let attrs = attributes
+        .iter()
+        .map(|(key, value)| format!("\n    {key}={}", indent(&expr(value))))
+        .collect::<Vec<_>>()
+        .concat();
+    let kids = children
+        .iter()
+        .map(|child| format!("\n    {}", indent(child)))
+        .collect::<Vec<_>>()
+        .concat();
+    let close = if attributes.is_empty() { ">" } else { "\n>" };
+    format!("<{tag}{attrs}{close}{kids}\n</{tag}>")
 }
 
 /// `tag {` with one `key: value,` per line, the children, `}`: an `rsx!`
 /// body.
 #[must_use]
 pub fn dioxus(tag: &str, attributes: &[(String, TokenStream)], children: &[String]) -> String {
-    let mut text = format!("{tag} {{");
-    for (key, value) in attributes {
-        text.push_str("\n    ");
-        text.push_str(key);
-        text.push_str(": ");
-        text.push_str(&indent(&expr(value)));
-        text.push(',');
-    }
-    for child in children {
-        text.push_str("\n    ");
-        text.push_str(&indent(child));
-    }
-    text.push_str("\n}");
-    text
+    let attrs = attributes
+        .iter()
+        .map(|(key, value)| format!("\n    {key}: {},", indent(&expr(value))))
+        .collect::<Vec<_>>()
+        .concat();
+    let kids = children
+        .iter()
+        .map(|child| format!("\n    {}", indent(child)))
+        .collect::<Vec<_>>()
+        .concat();
+    format!("{tag} {{{attrs}{kids}\n}}")
 }
 
 /// `text` with every line after the first indented one level.

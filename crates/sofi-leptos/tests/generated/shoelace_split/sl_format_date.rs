@@ -6,17 +6,7 @@ use super::{
     SlFormatDateTimeZoneName, SlFormatDateWeekday, SlFormatDateYear, write_escaped,
     write_pairs, write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlFormatDate {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Formats a date/time using the specified locale and options.
 ///
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -76,11 +66,6 @@ pub struct SlFormatDate {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlFormatDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-format-date")?;

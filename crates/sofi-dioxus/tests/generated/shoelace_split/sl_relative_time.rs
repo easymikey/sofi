@@ -4,17 +4,7 @@ use super::{
     Html, Renders, SlRelativeTimeFormat, SlRelativeTimeNumeric, write_escaped,
     write_pairs, write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlRelativeTime {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Outputs a localized time phrase relative to the current date and time.
 ///
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -63,11 +53,6 @@ pub struct SlRelativeTime {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlRelativeTime {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-relative-time")?;

@@ -4,17 +4,7 @@ use super::{
     CssProperty, Html, Part, Property, Renders, SlMenuItemType, Slot, write_escaped,
     write_pairs, write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlMenuItem {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Menu items provide options for the user to pick from in a menu.
 ///
 ///
@@ -103,11 +93,6 @@ pub struct SlMenuItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlMenuItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-menu-item")?;
@@ -173,11 +158,6 @@ impl core::fmt::Display for SlMenuItem {
         f.write_str("</sl-menu-item>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItem {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -193,11 +173,6 @@ impl SlMenuItem {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItem {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -263,12 +238,6 @@ impl SlMenuItem {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlMenuItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlMenuItemPart {
@@ -281,11 +250,6 @@ pub enum SlMenuItemPart {
     SpinnerBase,
     SubmenuIcon,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItemPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -302,11 +266,6 @@ impl SlMenuItemPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItemPart {
     /// `host::part(name)`.
     #[must_use]
@@ -314,22 +273,11 @@ impl SlMenuItemPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlMenuItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlMenuItemCssVar {
     SubmenuOffset,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItemCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -339,19 +287,9 @@ impl SlMenuItemCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlMenuItem`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlMenuItemStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItemStyle {
     /// No declarations.
     #[must_use]
@@ -381,21 +319,11 @@ impl SlMenuItemStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlMenuItemStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlMenuItemStyle> for Option<String> {
     fn from(style: SlMenuItemStyle) -> Self {
         Some(style.0)

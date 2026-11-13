@@ -1,7 +1,6 @@
-// style: legacy
 //! The children/slot content type and the HTML content enum.
 
-use super::{Content, Element, Equality, Ident, TokenStream, TypeNames, expect_deprecated, quote};
+use super::{Content, Element, Equality, Ident, TokenStream, TypeNames, quote};
 
 /// The type of children and slots in element structs, as [`Content`] and the
 /// content enum's name resolve it.
@@ -40,16 +39,8 @@ pub(super) fn html_name(
 
 /// Element content for the non-maud backends: text escaped by default, raw
 /// markup only when asked for.
-pub(super) fn html_enum(
-    name: &Ident,
-    marker: &Ident,
-    elements: &[Element],
-    structs: &[Ident],
-) -> TokenStream {
-    let marks = elements.iter().zip(structs).map(|(element, item)| {
-        let allow = expect_deprecated(element.deprecated.as_ref());
-        quote! { #allow impl #marker for #item {} }
-    });
+pub(super) fn html_enum(name: &Ident, marker: &Ident, structs: &[Ident]) -> TokenStream {
+    let marks = structs.iter().map(|item| quote! { impl #marker for #item {} });
     quote! {
         /// Element or slot content: `Text` is escaped on output, `Raw` is
         /// written as is.

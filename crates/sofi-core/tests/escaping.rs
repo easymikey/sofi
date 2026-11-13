@@ -1,15 +1,10 @@
-#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
-#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 //! Enum values stay raw; only the HTML `Display` path escapes them, so the
 //! client backends hand the DOM unescaped text.
 
 use generated::escaping::{XA, XALoose, XAMode};
 use sofi_core::html::Elements;
 
-pub mod generated {
-    #[rustfmt::skip]
-    #[path = "../generated/escaping.rs"] pub mod escaping;
-}
+use generated_core as generated;
 
 #[test]
 fn checked_in_file_is_current() -> Result<(), Box<dyn std::error::Error>> {

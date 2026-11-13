@@ -1,6 +1,5 @@
 //! The dioxus backend: checked-in files are current and generation is
 //! deterministic. `just check-dioxus` compiles them against `dioxus`.
-#![expect(clippy::disallowed_methods, reason = "the test sets up files on disk")]
 
 mod common;
 
@@ -41,6 +40,7 @@ fn checked_in_renamed_file_is_current() {
 /// Fixture name (in `tests/fixtures`), checked-in backend file.
 #[rstest]
 #[case::clash("clash", include_str!("generated/clash.rs"))]
+#[case::plain("plain", include_str!("generated/plain.rs"))]
 #[case::raw("raw", include_str!("generated/raw.rs"))]
 #[case::property("property", include_str!("generated/property.rs"))]
 #[case::slot_and_property(

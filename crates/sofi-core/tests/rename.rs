@@ -3,7 +3,6 @@
 mod elements {
     //! The same renames through [`sofi_core::html::Elements`] on the fixture
     //! files.
-    #![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 
     use std::error::Error as StdError;
 

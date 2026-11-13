@@ -21,6 +21,7 @@ rstest.workspace = true
 serde_json.workspace = true
 insta.workspace = true
 maud = "=0.27.0"
+generated-maud = { path = "../generated-maud" }
 
 [lints]
 workspace = true

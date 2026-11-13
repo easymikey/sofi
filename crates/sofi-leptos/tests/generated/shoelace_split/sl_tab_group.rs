@@ -4,26 +4,11 @@ use super::{
     CssProperty, Event, Html, Part, Property, Renders, SlTabGroupActivation,
     SlTabGroupPlacement, Slot, write_escaped, write_pairs, write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlTabGroup {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlTabGroupSlTabShowDetail {
     pub name: String,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupSlTabShowDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -43,11 +28,6 @@ impl SlTabGroupSlTabShowDetail {
         })
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupSlTabShowDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
@@ -57,20 +37,10 @@ impl SlTabGroupSlTabShowDetail {
         Self::from_js(&event.detail())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlTabGroupSlTabHideDetail {
     pub name: String,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupSlTabHideDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -90,11 +60,6 @@ impl SlTabGroupSlTabHideDetail {
         })
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupSlTabHideDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
@@ -104,11 +69,6 @@ impl SlTabGroupSlTabHideDetail {
         Self::from_js(&event.detail())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Tab groups organize content into a container that shows one section at a time.
 ///
 ///
@@ -192,11 +152,6 @@ pub struct SlTabGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlTabGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tab-group")?;
@@ -249,11 +204,6 @@ impl core::fmt::Display for SlTabGroup {
         f.write_str("</sl-tab-group>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroup {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -279,11 +229,6 @@ impl SlTabGroup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroup {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -357,12 +302,6 @@ impl SlTabGroup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabGroupPart {
@@ -376,11 +315,6 @@ pub enum SlTabGroupPart {
     ScrollButtonEnd,
     ScrollButtonBase,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -398,11 +332,6 @@ impl SlTabGroupPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupPart {
     /// `host::part(name)`.
     #[must_use]
@@ -410,12 +339,6 @@ impl SlTabGroupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabGroupCssVar {
@@ -423,11 +346,6 @@ pub enum SlTabGroupCssVar {
     TrackColor,
     TrackWidth,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -439,19 +357,9 @@ impl SlTabGroupCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlTabGroup`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlTabGroupStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupStyle {
     /// No declarations.
     #[must_use]
@@ -519,31 +427,16 @@ impl SlTabGroupStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlTabGroupStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlTabGroupStyle> for Option<String> {
     fn from(style: SlTabGroupStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroup {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -559,12 +452,6 @@ impl SlTabGroup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabGroupEvent {
@@ -573,11 +460,6 @@ pub enum SlTabGroupEvent {
     /// Detail: [`SlTabGroupSlTabHideDetail`].
     SlTabHide,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupEvent {
     /// The event name as dispatched.
     #[must_use]

@@ -19,3 +19,7 @@ Attribute, property and event detail types are parsed from the manifest's type t
 | `CustomEvent<T>` | event variant with a detail type `T` |
 | DOM and other JS-only types (`HTMLElement`, `Date`) | a property set on the client only |
 | anything else | `Unknown`, counted in a diagnostic |
+
+## Lints
+
+Generated code carries no `#[allow]` or `#[expect]`, so the lints of the crate that declares the module apply to it. A crate that uses only some elements allows `dead_code` on the module (`#[allow(dead_code)] mod ui_kit;`) or generates with `--layout features`. Manifest items marked deprecated make the generated impls use deprecated items, which `deprecated` reports; allow it on the module too. In the dioxus and leptos `components` module `use super::*;` is unused when no element has typed props. sofi's own checked-in files compile in the unpublished crates `generated-core`, `generated-maud`, `generated-leptos` and `generated-dioxus`, whose `[lints]` tables list what generated code trips.

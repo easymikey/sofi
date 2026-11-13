@@ -1,25 +1,6 @@
-#![expect(clippy::disallowed_methods, reason = "the test sets up files on disk")]
-#![expect(
-    missing_docs,
-    clippy::panic_in_result_fn,
-    reason = "the included generated module carries only upstream docs; assertions are how a test fails"
-)]
 //! Split output: `mod.rs` plus a file per element, optionally behind features.
 
-#[expect(dead_code, reason = "split tests need the whole output")]
-mod common;
-
-#[expect(
-    clippy::allow_attributes_without_reason,
-    clippy::cognitive_complexity,
-    clippy::doc_markdown,
-    clippy::struct_excessive_bools,
-    clippy::too_many_lines,
-    reason = "docs come from upstream manifests; element shapes come from upstream APIs"
-)]
-#[rustfmt::skip]
-#[path = "generated/shoelace_split/mod.rs"]
-pub mod shoelace_split;
+use generated_maud::shoelace_split;
 
 /// What a dry run of `plan` into a fresh directory would do.
 fn effects(plan: &sofi_maud::Plan) -> Result<Vec<sofi_core::Effect>, sofi_core::Errors> {
@@ -31,7 +12,10 @@ fn effects(plan: &sofi_maud::Plan) -> Result<Vec<sofi_core::Effect>, sofi_core::
 fn shoelace(
     shape: fn(&'static str, sofi_maud::Elements) -> sofi_maud::Plan,
 ) -> Result<Vec<sofi_core::Effect>, sofi_core::Errors> {
-    effects(&shape("elements", common::core_fixture("shoelace-2.20.1")))
+    effects(&shape(
+        "elements",
+        sofi_maud::Elements::new("../sofi-core/tests/fixtures/shoelace-2.20.1.json"),
+    ))
 }
 
 /// The text of the file written at `name`, if any.
@@ -84,16 +68,11 @@ fn element_types_go_to_the_element_file() -> Result<(), Box<dyn std::error::Erro
 }
 
 #[test]
-fn re_exports_allow_unused_imports() -> Result<(), Box<dyn std::error::Error>> {
+fn re_exports_carry_no_attribute() -> Result<(), Box<dyn std::error::Error>> {
     let effects = shoelace(sofi_maud::Plan::modules)?;
     let mod_rs = written(&effects, "elements/mod.rs").ok_or("no mod.rs")?;
-    assert!(
-        mod_rs.contains(
-            "#[allow(\n    unused_imports,\n    clippy::allow_attributes,\n    \
-             reason = \"a crate may use only some of the elements\"\n)]\npub use sl_button::"
-        ),
-        "{mod_rs}"
-    );
+    assert!(mod_rs.contains("\npub use sl_button::"), "{mod_rs}");
+    assert!(!mod_rs.contains("#[allow("), "{mod_rs}");
     Ok(())
 }
 

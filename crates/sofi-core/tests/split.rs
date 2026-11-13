@@ -2,8 +2,6 @@
 //! `OneFile` doubles as the smallest out-of-tree port: it implements
 //! `Backend` with the required methods only.
 
-#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
-
 use sofi_core::{
     Backend, Diagnostic, Elements, Scripts,
     backend::{self, Element, Unsupported},

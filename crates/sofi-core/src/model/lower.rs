@@ -1,4 +1,3 @@
-// style: legacy
 //! Lowers a manifest to the element model: inheritance, slots, events,
 //! dependencies.
 
@@ -19,64 +18,74 @@ use crate::{
     tag::TagName,
 };
 
+/// The diagnostic when `name` is no markup name.
+fn invalid_name(tag: &TagName, name: &str) -> Option<crate::Diagnostic> {
+    (!is_markup_name(name))
+        .then(|| crate::Diagnostic::InvalidName { tag: tag.clone(), name: name.to_owned() })
+}
+
+/// The `Ok` values of `items`, and the diagnostics of the `Err` ones.
+fn split<T>(
+    items: impl Iterator<Item = Result<T, crate::Diagnostic>>,
+) -> (Vec<T>, Vec<crate::Diagnostic>) {
+    let (kept, rejected): (Vec<_>, Vec<_>) = items.partition(Result::is_ok);
+    (kept.into_iter().flatten().collect(), rejected.into_iter().filter_map(Result::err).collect())
+}
+
+/// The first item of each key, in order.
+fn first_by<T, K: Ord>(items: impl Iterator<Item = T>, key: impl Fn(&T) -> K) -> Vec<T> {
+    items
+        .scan(std::collections::BTreeSet::new(), |seen, item| {
+            Some(seen.insert(key(&item)).then_some(item))
+        })
+        .flatten()
+        .collect()
+}
+
 /// The slots of `declaration` whose names are markup names, or the default
-/// slot when it declares none, so `children` exists.
+/// slot when it declares none, so `children` exists; with the diagnostics of
+/// the others.
 pub(super) fn declared_slots(
     tag: &TagName,
     declaration: &manifest::Declaration,
-    diagnostics: &mut Vec<crate::Diagnostic>,
-) -> Vec<Slot> {
+) -> (Vec<Slot>, Vec<crate::Diagnostic>) {
     if declaration.slots.is_empty() {
-        return vec![Slot::Default];
+        return (vec![Slot::Default], Vec::new());
     }
-    declaration
-        .slots
-        .iter()
-        .map(slot)
-        .filter(|slot| match slot {
-            Slot::Default => true,
-            Slot::Named { name, .. } => reported_name(tag, name, diagnostics),
-        })
-        .collect()
+    split(declaration.slots.iter().map(slot).map(|slot| {
+        let invalid = match &slot {
+            Slot::Default => None,
+            Slot::Named { name, .. } => invalid_name(tag, name),
+        };
+        invalid.map_or(Ok(slot), Err)
+    }))
 }
 
-/// The dependencies of `declaration` that are tags; the others go to
-/// `diagnostics`.
+/// The dependencies of `declaration` that are tags; the others become
+/// diagnostics.
 pub(super) fn parsed_dependencies(
     tag: &TagName,
     declaration: &manifest::Declaration,
-    diagnostics: &mut Vec<crate::Diagnostic>,
-) -> Vec<TagName> {
-    declaration
-        .dependencies
-        .iter()
-        .flatten()
-        .filter_map(|entry| {
-            entry
-                .parse::<TagName>()
-                .map_err(|_| {
-                    diagnostics.push(crate::Diagnostic::InvalidDependency {
-                        tag: tag.clone(),
-                        dependency: entry.clone(),
-                    });
-                })
-                .ok()
+) -> (Vec<TagName>, Vec<crate::Diagnostic>) {
+    split(declaration.dependencies.iter().flatten().map(|entry| {
+        entry.parse::<TagName>().map_err(|_| crate::Diagnostic::InvalidDependency {
+            tag: tag.clone(),
+            dependency: entry.clone(),
         })
-        .collect()
+    }))
 }
 
-/// Elements by first declaration of each tag. Attributes: own ones (from
+/// Elements by first declaration of each tag, with the diagnostics of the
+/// rest. Attributes: own ones (from
 /// `attributes`, then attribute-reflecting `members`), then inherited ones
 /// from the superclass and mixins declared in the same manifest, parent-first;
-/// the first attribute of each name wins. Later declarations of a tag go to
-/// `diagnostics`.
+/// the first attribute of each name wins. Later declarations of a tag are
+/// diagnostics.
 pub(crate) fn elements(
     manifest: &Manifest,
     package: Option<&declarations::Declarations>,
-    diagnostics: &mut Vec<crate::Diagnostic>,
-) -> Vec<Element> {
+) -> (Vec<Element>, Vec<crate::Diagnostic>) {
     let index = Index::new(manifest, package);
-    let mut tags = std::collections::BTreeSet::<TagName>::new();
     let definitions: std::collections::BTreeMap<&str, &str> = manifest
         .modules
         .iter()
@@ -88,34 +97,42 @@ pub(crate) fn elements(
                 .map(|export| (export.name.as_str(), module.path.as_str()))
         })
         .collect();
-    manifest
+    let candidates: Vec<_> = manifest
         .modules
         .iter()
         .flat_map(|module| module.declarations.iter().map(move |d| (module.path.as_str(), d)))
         .filter(|(_, declaration)| declaration.custom_element)
         .filter_map(|(path, declaration)| {
             let text = declaration.tag_name.as_deref()?;
-            let Ok(tag) = text.parse::<TagName>() else {
-                diagnostics.push(crate::Diagnostic::InvalidTag {
-                    tag: text.to_owned(),
-                    module: path.to_owned(),
-                });
-                return None;
+            Some((path, declaration, text, text.parse::<TagName>()))
+        })
+        .collect();
+    let (elements, diagnostics): (Vec<_>, Vec<_>) = candidates
+        .iter()
+        .enumerate()
+        .map(|(position, &(path, declaration, text, ref parsed))| {
+            let Ok(tag) = parsed else {
+                let invalid =
+                    crate::Diagnostic::InvalidTag { tag: text.to_owned(), module: path.to_owned() };
+                return (None, vec![invalid]);
             };
-            if !tags.insert(tag.clone()) {
-                diagnostics.push(crate::Diagnostic::DuplicateTag { tag, module: path.to_owned() });
-                return None;
+            if candidates
+                .iter()
+                .take(position)
+                .any(|(_, _, _, earlier)| earlier.as_ref() == Ok(tag))
+            {
+                let duplicate =
+                    crate::Diagnostic::DuplicateTag { tag: tag.clone(), module: path.to_owned() };
+                return (None, vec![duplicate]);
             }
-            let mut members = Members::default();
-            index.collect(path, declaration, &mut std::collections::BTreeSet::new(), &mut members);
-            let attributes = members
-                .attributes
-                .into_iter()
-                .filter(|attribute| reported_name(&tag, &attribute.name, diagnostics))
-                .collect();
-            let slots = declared_slots(&tag, declaration, diagnostics);
-            let dependencies = parsed_dependencies(&tag, declaration, diagnostics);
-            Some(Element {
+            let members = index.members(path, declaration);
+            let (attributes, invalid) =
+                split(members.attributes.into_iter().map(|attribute| {
+                    invalid_name(tag, &attribute.name).map_or(Ok(attribute), Err)
+                }));
+            let (slots, bad_slots) = declared_slots(tag, declaration);
+            let (dependencies, bad_dependencies) = parsed_dependencies(tag, declaration);
+            let element = Element {
                 summary: declaration.summary.clone(),
                 description: declaration.description.clone(),
                 deprecated: declaration.deprecated.clone(),
@@ -131,10 +148,12 @@ pub(crate) fn elements(
                 )),
                 dependencies,
                 name: tag.to_string(),
-                tag,
-            })
+                tag: tag.clone(),
+            };
+            (Some(element), [invalid, bad_slots, bad_dependencies].concat())
         })
-        .collect()
+        .unzip();
+    (elements.into_iter().flatten().collect(), diagnostics.into_iter().flatten().collect())
 }
 
 /// Whether `name` can sit in markup unescaped as an attribute or slot name:
@@ -145,62 +164,81 @@ pub(crate) fn is_markup_name(name: &str) -> bool {
         && !name.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c))
 }
 
-/// Whether `name` is a markup name; if not, pushes the diagnostic.
-pub(super) fn reported_name(
-    tag: &TagName,
-    name: &str,
-    diagnostics: &mut Vec<crate::Diagnostic>,
-) -> bool {
-    let valid = is_markup_name(name);
-    if !valid {
-        diagnostics
-            .push(crate::Diagnostic::InvalidName { tag: tag.clone(), name: name.to_owned() });
-    }
-    valid
-}
-
 /// Attributes and properties collected along the inheritance walk; the first
 /// of each name wins.
-#[derive(Default)]
-pub(super) struct Members<'m> {
-    attribute_names: std::collections::BTreeSet<&'m str>,
+pub(super) struct Members {
     attributes: Vec<Attribute>,
-    /// Names of all public fields seen, with or without an attribute.
-    field_names: std::collections::BTreeSet<&'m str>,
     properties: Vec<Property>,
-    event_names: std::collections::BTreeSet<&'m str>,
     events: Vec<Event>,
-    method_names: std::collections::BTreeSet<&'m str>,
     methods: Vec<Named>,
-    style_names: [std::collections::BTreeSet<&'m str>; 4],
     style: Style,
+}
+
+/// A manifest declaration with the path of the module declaring it.
+type Located<'m> = (&'m str, &'m manifest::Declaration);
+
+/// The slots, parts, CSS properties and states along `lineage`, the first of
+/// each name.
+fn style(lineage: &[Located<'_>]) -> Style {
+    let listed = |list: fn(&manifest::Declaration) -> &[manifest::Slot]| {
+        first_by(lineage.iter().flat_map(|(_, node)| list(node)), |&item| item.name.as_str())
+            .into_iter()
+            .map(|item| Named {
+                name: item.name.clone(),
+                description: first_line(item.description.as_deref()),
+                deprecated: item.deprecated.clone(),
+            })
+            .collect()
+    };
+    Style {
+        slots: listed(|d| &d.slots),
+        parts: listed(|d| &d.css_parts),
+        css_properties: first_by(
+            lineage
+                .iter()
+                .flat_map(|(_, node)| &node.css_properties)
+                .filter(|item| !item.name.is_empty()),
+            |&item| item.name.as_str(),
+        )
+        .into_iter()
+        .map(|item| CssProperty {
+            name: item.name.clone(),
+            description: first_line(item.description.as_deref()),
+            syntax: item.syntax.clone(),
+            default: item.default.clone(),
+        })
+        .collect(),
+        states: listed(|d| &d.css_states),
+    }
 }
 
 /// Declarations by `(module path, name)` and by name alone.
 pub(super) struct Index<'m> {
-    by_path: std::collections::BTreeMap<(&'m str, &'m str), (&'m str, &'m manifest::Declaration)>,
-    by_name: std::collections::BTreeMap<&'m str, (&'m str, &'m manifest::Declaration)>,
+    by_path: std::collections::BTreeMap<(&'m str, &'m str), Located<'m>>,
+    by_name: std::collections::BTreeMap<&'m str, Located<'m>>,
     package: Option<&'m declarations::Declarations>,
 }
 
 impl<'m> Index<'m> {
     fn new(manifest: &'m Manifest, package: Option<&'m declarations::Declarations>) -> Self {
-        let mut by_path = std::collections::BTreeMap::new();
-        let mut by_name = std::collections::BTreeMap::new();
-        for module in &manifest.modules {
-            for declaration in &module.declarations {
-                let entry = (module.path.as_str(), declaration);
-                by_path.entry((module.path.as_str(), declaration.name.as_str())).or_insert(entry);
-                by_name.entry(declaration.name.as_str()).or_insert(entry);
-            }
+        let entries: Vec<_> = manifest
+            .modules
+            .iter()
+            .flat_map(|module| module.declarations.iter().map(move |d| (module.path.as_str(), d)))
+            .collect();
+        // The first declaration of a name wins: collect the last one of the reversed list.
+        Self {
+            by_path: entries
+                .iter()
+                .rev()
+                .map(|&entry| ((entry.0, entry.1.name.as_str()), entry))
+                .collect(),
+            by_name: entries.iter().rev().map(|&entry| (entry.1.name.as_str(), entry)).collect(),
+            package,
         }
-        Self { by_path, by_name, package }
     }
 
-    fn resolve(
-        &self,
-        reference: &manifest::Reference,
-    ) -> Option<(&'m str, &'m manifest::Declaration)> {
+    fn resolve(&self, reference: &manifest::Reference) -> Option<Located<'m>> {
         reference
             .module
             .as_ref()
@@ -211,118 +249,110 @@ impl<'m> Index<'m> {
             .copied()
     }
 
-    /// Walks `declaration` and its ancestors depth-first, parents in order,
-    /// on an explicit stack so a deep chain cannot overflow the call stack.
-    fn collect(
-        &self,
-        path: &'m str,
-        declaration: &'m manifest::Declaration,
-        visited: &mut std::collections::BTreeSet<(&'m str, &'m str)>,
-        out: &mut Members<'m>,
-    ) {
-        let mut stack = vec![(path, declaration)];
-        while let Some((at, current)) = stack.pop() {
-            if visited.insert((at, current.name.as_str())) {
-                self.collect_own(at, current, out);
+    /// `declaration` and its ancestors depth-first, parents in order, each
+    /// once, on an explicit stack so a deep chain cannot overflow the call
+    /// stack.
+    fn lineage(&self, path: &'m str, declaration: &'m manifest::Declaration) -> Vec<Located<'m>> {
+        std::iter::successors(
+            Some((vec![(path, declaration)], std::collections::BTreeSet::new(), None)),
+            |(stack, visited, _): &(Vec<Located<'m>>, std::collections::BTreeSet<_>, _)| {
+                let (&(at, current), rest) = stack.split_last()?;
+                let key = (at, current.name.as_str());
+                let fresh = !visited.contains(&key);
                 let parents: Vec<_> = current
                     .superclass
                     .iter()
                     .chain(&declaration.mixins)
                     .filter_map(|parent| self.resolve(parent))
                     .collect();
-                stack.extend(parents.into_iter().rev());
-            }
-        }
+                Some((
+                    rest.iter()
+                        .copied()
+                        .chain(parents.into_iter().rev().filter(|_| fresh))
+                        .collect(),
+                    visited.iter().copied().chain(fresh.then_some(key)).collect(),
+                    fresh.then_some((at, current)),
+                ))
+            },
+        )
+        .filter_map(|(_, _, node)| node)
+        .collect()
     }
 
-    fn collect_own(
-        &self,
-        path: &'m str,
-        declaration: &'m manifest::Declaration,
-        out: &mut Members<'m>,
-    ) {
-        for own in &declaration.attributes {
-            if out.attribute_names.insert(own.name.as_str()) {
-                out.attributes.push(self.attribute(
-                    path,
+    fn members(&self, path: &'m str, declaration: &'m manifest::Declaration) -> Members {
+        let lineage = self.lineage(path, declaration);
+        let fields = || {
+            lineage.iter().flat_map(|&(at, node)| {
+                node.members
+                    .iter()
+                    .filter(|member| member.kind == "field" && !member.is_static)
+                    .map(move |member| (at, member))
+            })
+        };
+        let public =
+            |member: &manifest::Member| member.privacy.as_deref().is_none_or(|p| p == "public");
+        let attributes = lineage.iter().flat_map(|&(at, node)| {
+            let own = node.attributes.iter().map(move |own| {
+                self.attribute(
+                    at,
                     own.description.as_ref(),
                     own.ty.as_ref(),
                     &own.name,
                     own.default.as_deref(),
                     own.deprecated.as_ref(),
-                ));
-            }
-        }
-        for member in &declaration.members {
-            if member.kind == "method"
+                )
+            });
+            let reflected = node
+                .members
+                .iter()
+                .filter(|member| member.kind == "field" && !member.is_static)
+                .filter(|member| member.privacy.as_deref() != Some("private"))
+                .filter_map(move |member| {
+                    Some(self.attribute(
+                        at,
+                        member.description.as_ref(),
+                        member.ty.as_ref(),
+                        member.attribute.as_deref()?,
+                        member.default.as_deref(),
+                        member.deprecated.as_ref(),
+                    ))
+                });
+            own.chain(reflected)
+        });
+        let methods = lineage.iter().flat_map(|(_, node)| &node.members).filter(|member| {
+            member.kind == "method"
                 && !member.is_static
-                && member.privacy.as_deref().is_none_or(|p| p == "public")
+                && public(member)
                 && !member.name.starts_with(['#', '_'])
-                && out.method_names.insert(member.name.as_str())
-            {
-                out.methods.push(Named {
+        });
+        let properties = first_by(
+            fields().filter(|(_, member)| public(member) && !member.name.starts_with('#')),
+            |&(_, member)| member.name.as_str(),
+        );
+        let events = lineage
+            .iter()
+            .flat_map(|&(at, node)| node.events.iter().map(move |event| (at, event)))
+            .filter(|(_, event)| !event.name.is_empty());
+        Members {
+            attributes: first_by(attributes, |attribute| attribute.name.clone()),
+            properties: properties
+                .into_iter()
+                .filter(|(_, member)| member.attribute.is_none())
+                .map(|(at, member)| self.property(at, member))
+                .collect(),
+            events: first_by(events, |&(_, event)| event.name.as_str())
+                .into_iter()
+                .map(|(at, event)| self.event(at, event))
+                .collect(),
+            methods: first_by(methods, |member| member.name.as_str())
+                .into_iter()
+                .map(|member| Named {
                     name: member.name.clone(),
                     description: first_line(member.description.as_deref()),
                     deprecated: member.deprecated.clone(),
-                });
-            }
-            if member.kind != "field" || member.is_static {
-                continue;
-            }
-            if let Some(name) = member.attribute.as_deref()
-                && member.privacy.as_deref() != Some("private")
-                && out.attribute_names.insert(name)
-            {
-                out.attributes.push(self.attribute(
-                    path,
-                    member.description.as_ref(),
-                    member.ty.as_ref(),
-                    name,
-                    member.default.as_deref(),
-                    member.deprecated.as_ref(),
-                ));
-            }
-            let public = member.privacy.as_deref().is_none_or(|p| p == "public");
-            if !public
-                || member.name.starts_with('#')
-                || !out.field_names.insert(member.name.as_str())
-                || member.attribute.is_some()
-            {
-                continue;
-            }
-            out.properties.push(self.property(path, member));
-        }
-        for event in &declaration.events {
-            if !event.name.is_empty() && out.event_names.insert(event.name.as_str()) {
-                out.events.push(self.event(path, event));
-            }
-        }
-        let [slots, parts, properties, states] = &mut out.style_names;
-        let named = |seen: &mut std::collections::BTreeSet<&'m str>,
-                     list: &'m [manifest::Slot],
-                     into: &mut Vec<Named>| {
-            for item in list {
-                if seen.insert(item.name.as_str()) {
-                    into.push(Named {
-                        name: item.name.clone(),
-                        description: first_line(item.description.as_deref()),
-                        deprecated: item.deprecated.clone(),
-                    });
-                }
-            }
-        };
-        named(slots, &declaration.slots, &mut out.style.slots);
-        named(parts, &declaration.css_parts, &mut out.style.parts);
-        named(states, &declaration.css_states, &mut out.style.states);
-        for item in &declaration.css_properties {
-            if !item.name.is_empty() && properties.insert(item.name.as_str()) {
-                out.style.css_properties.push(CssProperty {
-                    name: item.name.clone(),
-                    description: first_line(item.description.as_deref()),
-                    syntax: item.syntax.clone(),
-                    default: item.default.clone(),
-                });
-            }
+                })
+                .collect(),
+            style: style(&lineage),
         }
     }
 
@@ -429,25 +459,34 @@ impl<'m> Index<'m> {
         let scope = self.package.map(|package| {
             TypeLookup::new(package, &declarations::entry(&package.root, path), &ty.references)
         });
-        let mut parsed = parse_typed(ty, scope.as_ref());
-        let mut dropped = None;
-        if matches!(parsed.kind, AttributeKind::Unknown(_))
-            && let Some((Some(renderable), host)) = split_host(&ty.text, scope.as_ref())
-        {
-            let kept = parse_in(&renderable, scope.as_ref());
-            if !matches!(kept.kind, AttributeKind::Unknown(_)) {
-                parsed = kept;
-                dropped = Some(host);
+        let first = parse_typed(ty, scope.as_ref());
+        let split = if matches!(first.kind, AttributeKind::Unknown(_)) {
+            match split_host(&ty.text, scope.as_ref()) {
+                Some((Some(renderable), host)) => {
+                    Some((parse_in(&renderable, scope.as_ref()), host))
+                }
+                _ => None,
             }
-        }
+        } else {
+            None
+        };
+        let rescued = split.filter(|(kept, _)| !matches!(kept.kind, AttributeKind::Unknown(_)));
+        let (parsed, dropped) = rescued.map_or((first, None), |(kept, host)| (kept, Some(host)));
         // Nothing renderable: server render treats it as any unmodelled type.
-        if let AttributeKind::JsOnly(text) = &parsed.kind {
-            parsed.kind = AttributeKind::Unknown(text.clone());
-        }
+        let kind = match parsed.kind {
+            AttributeKind::JsOnly(text) => AttributeKind::Unknown(text),
+            kind @ (AttributeKind::String
+            | AttributeKind::Number
+            | AttributeKind::Boolean
+            | AttributeKind::Union(_)
+            | AttributeKind::Alias { .. }
+            | AttributeKind::Json(_)
+            | AttributeKind::Unknown(_)) => kind,
+        };
         Attribute {
             name: name.to_owned(),
             description: description.cloned(),
-            ty: parsed,
+            ty: AttributeType { kind, presence: parsed.presence },
             dropped,
             default,
             deprecated: deprecated.cloned(),
@@ -455,23 +494,22 @@ impl<'m> Index<'m> {
     }
 }
 
-#[expect(clippy::wildcard_enum_match_arm, reason = "any other type is not a `CustomEvent`")]
 /// The detail type text of `CustomEvent<A>`, or `A | B` of
 /// `CustomEvent<A> | CustomEvent<B>`; `None` for anything else.
 pub(super) fn custom_event_detail(text: &str) -> Option<String> {
     with_type(text, |ty, source| {
         union_members(ty)
             .iter()
-            .map(|member| match unparen(member) {
-                TsType::TsTypeRef(reference) => {
-                    match (&reference.type_name, type_arguments(reference).as_slice()) {
-                        (TsEntityName::Ident(name), [detail]) if name.sym == "CustomEvent" => {
-                            Some(text_of(*detail, source))
-                        }
-                        _ => None,
+            .map(|member| {
+                let TsType::TsTypeRef(reference) = unparen(member) else {
+                    return None;
+                };
+                match (&reference.type_name, type_arguments(reference).as_slice()) {
+                    (TsEntityName::Ident(name), [detail]) if name.sym == "CustomEvent" => {
+                        Some(text_of(*detail, source))
                     }
+                    _ => None,
                 }
-                _ => None,
             })
             .collect::<Option<Vec<_>>>()
             .map(|details| details.join(" | "))
@@ -544,10 +582,8 @@ mod tests {
             ]}
         ]}"#;
         let manifest = serde_json::from_str::<crate::manifest::Manifest>(json).ok();
-        let elements = manifest
-            .as_ref()
-            .map(|manifest| super::elements(manifest, None, &mut Vec::new()))
-            .unwrap_or_default();
+        let elements =
+            manifest.as_ref().map(|manifest| super::elements(manifest, None).0).unwrap_or_default();
         assert_eq!(elements.len(), 1);
         let element = &elements.first().map(|e| &e.attributes);
         let names: Vec<_> = element

@@ -4,17 +4,7 @@ use super::{
     CssProperty, Event, Html, Part, Renders, SlAvatarLoading, SlAvatarShape, Slot,
     write_escaped, write_pairs, write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlAvatar {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Avatars are used to represent a person or object.
 ///
 ///
@@ -89,11 +79,6 @@ pub struct SlAvatar {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlAvatar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-avatar")?;
@@ -151,11 +136,6 @@ impl core::fmt::Display for SlAvatar {
         f.write_str("</sl-avatar>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatar {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -193,12 +173,6 @@ impl SlAvatar {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAvatarPart {
@@ -207,11 +181,6 @@ pub enum SlAvatarPart {
     Initials,
     Image,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatarPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -224,11 +193,6 @@ impl SlAvatarPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatarPart {
     /// `host::part(name)`.
     #[must_use]
@@ -236,22 +200,11 @@ impl SlAvatarPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAvatarCssVar {
     Size,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatarCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -261,19 +214,9 @@ impl SlAvatarCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlAvatar`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlAvatarStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatarStyle {
     /// No declarations.
     #[must_use]
@@ -301,31 +244,16 @@ impl SlAvatarStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlAvatarStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlAvatarStyle> for Option<String> {
     fn from(style: SlAvatarStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatar {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -336,22 +264,11 @@ impl SlAvatar {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAvatarEvent {
     SlError,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatarEvent {
     /// The event name as dispatched.
     #[must_use]

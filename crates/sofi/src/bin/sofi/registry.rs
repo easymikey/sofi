@@ -219,7 +219,6 @@ impl Registry {
 }
 
 #[cfg(test)]
-#[expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 mod tests {
     use super::*;
 

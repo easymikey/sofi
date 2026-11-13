@@ -3,27 +3,20 @@
 /// Setters for the HTML global attributes an element struct has.
 macro_rules! __sofi_globals {
     (
-        $(#[$allow:meta])* $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*;
-        pairs : $($pairs:ident),*
+        $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*; pairs :
+        $($pairs:ident),*
     ) => {
-        $(#[$allow])* #[allow(dead_code, clippy::allow_attributes, reason =
-        "a crate may use only some of the elements")] impl $ty { $(#[doc =
-        concat!("Sets the global `", stringify!($text), "` attribute.")] pub fn $text
-        (self, value : impl Into < String >) -> Self { Self { $text : Some(value.into()),
-        ..self } })* $(#[doc = concat!("Sets the global `", stringify!($flag),
-        "` attribute.")] pub fn $flag (self, value : bool) -> Self { Self { $flag :
-        value, ..self } })* $(#[doc = concat!("Adds one `", stringify!($pairs),
-        "` attribute.")] pub fn $pairs (self, name : impl Into < String >, value : impl
-        Into < String >) -> Self { Self { $pairs : self. $pairs .into_iter()
-        .chain(core::iter::once((name.into(), value.into()))).collect(), ..self } })* }
+        impl $ty { $(#[doc = concat!("Sets the global `", stringify!($text),
+        "` attribute.")] pub fn $text (self, value : impl Into < String >) -> Self { Self
+        { $text : Some(value.into()), ..self } })* $(#[doc = concat!("Sets the global `",
+        stringify!($flag), "` attribute.")] pub fn $flag (self, value : bool) -> Self {
+        Self { $flag : value, ..self } })* $(#[doc = concat!("Adds one `",
+        stringify!($pairs), "` attribute.")] pub fn $pairs (self, name : impl Into <
+        String >, value : impl Into < String >) -> Self { Self { $pairs : self. $pairs
+        .into_iter().chain(core::iter::once((name.into(), value.into()))).collect(),
+        ..self } })* }
     };
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Element or slot content: `Text` is escaped on output, `Raw` is
 /// written as is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,41 +24,21 @@ pub enum Html {
     Text(String),
     Raw(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Default for Html {
     fn default() -> Self {
         Self::Text(String::new())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<&str> for Html {
     fn from(text: &str) -> Self {
         Self::Text(text.to_owned())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<String> for Html {
     fn from(text: String) -> Self {
         Self::Text(text)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for Html {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -74,65 +47,20 @@ impl core::fmt::Display for Html {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Marks the element structs of this file; they convert into raw
 /// content, already escaped by their own `Display`.
 pub trait Renders: core::fmt::Display {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for XA {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for XAB {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for X1 {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for MyElement {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for AB {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for XD {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl<T: Renders> From<T> for Html {
     fn from(element: T) -> Self {
         Self::Raw(element.to_string())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Concatenates the parts in order, text escaped and elements raw;
 /// no parts is the default.
 impl<T: Into<Html>> FromIterator<T> for Html {
@@ -144,21 +72,11 @@ impl<T: Into<Html>> FromIterator<T> for Html {
             .unwrap_or_default()
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
     fn from(parts: [T; N]) -> Self {
         parts.into_iter().collect()
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// A slot; `""` is the default one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slot {
@@ -166,12 +84,6 @@ pub struct Slot {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Size {
@@ -181,11 +93,6 @@ pub enum Size {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Size {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -197,12 +104,6 @@ impl Size {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Level {
@@ -213,11 +114,6 @@ pub enum Level {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Level {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -230,12 +126,6 @@ impl Level {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Size2 {
@@ -245,11 +135,6 @@ pub enum Size2 {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Size2 {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -261,22 +146,12 @@ impl Size2 {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct XAData {
     pub foo_bar: String,
     pub foo_bar_2: f64,
     pub r#type: bool,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl XAData {
     fn write_json(&self, out: &mut String) {
         out.push('{');
@@ -313,12 +188,6 @@ impl XAData {
         out.push('}');
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum XAB2 {
@@ -328,11 +197,6 @@ pub enum XAB2 {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl XAB2 {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -344,12 +208,6 @@ impl XAB2 {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum XAMode {
@@ -367,11 +225,6 @@ pub enum XAMode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl XAMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -391,11 +244,6 @@ impl XAMode {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// # Slots
 ///
 /// - default
@@ -450,11 +298,6 @@ pub struct XA {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl XA {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -603,11 +446,6 @@ __sofi_globals!(
     XA; text : id, class, style, slot, role, title; flag : hidden, inert; pairs : aria,
     extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for XA {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-a")?;
@@ -750,11 +588,6 @@ impl core::fmt::Display for XA {
         f.write_str("</x-a>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl XA {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -769,11 +602,6 @@ impl XA {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct XAB {
@@ -802,11 +630,6 @@ pub struct XAB {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl XAB {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -830,11 +653,6 @@ __sofi_globals!(
     XAB; text : id, class, style, slot, role, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for XAB {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-a-b")?;
@@ -871,11 +689,6 @@ impl core::fmt::Display for XAB {
         f.write_str("</x-a-b>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct X1 {
@@ -903,11 +716,6 @@ pub struct X1 {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl X1 {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -925,11 +733,6 @@ __sofi_globals!(
     X1; text : id, class, style, slot, role, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for X1 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-1")?;
@@ -961,11 +764,6 @@ impl core::fmt::Display for X1 {
         f.write_str("</x-1>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MyElement {
@@ -993,11 +791,6 @@ pub struct MyElement {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl MyElement {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1015,11 +808,6 @@ __sofi_globals!(
     MyElement; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for MyElement {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<my-élément")?;
@@ -1051,11 +839,6 @@ impl core::fmt::Display for MyElement {
         f.write_str("</my-élément>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct AB {
@@ -1083,11 +866,6 @@ pub struct AB {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl AB {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1105,11 +883,6 @@ __sofi_globals!(
     AB; text : id, class, style, slot, role, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for AB {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<a--b")?;
@@ -1141,11 +914,6 @@ impl core::fmt::Display for AB {
         f.write_str("</a--b>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct XD {
@@ -1174,11 +942,6 @@ pub struct XD {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl XD {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1202,11 +965,6 @@ __sofi_globals!(
     XD; text : id, class, style, slot, role, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for XD {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-d")?;
@@ -1243,19 +1001,9 @@ impl core::fmt::Display for XD {
         f.write_str("</x-d>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// The import map that loads the library's modules and the packages
 /// they import, as JSON; `sofi vendor` vendors the files it names.
 pub const IMPORT_MAP: &str = "{\"imports\":{}}";
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl XA {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "c/a.js";
@@ -1263,11 +1011,6 @@ impl XA {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl XAB {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "c/b.js";
@@ -1275,11 +1018,6 @@ impl XAB {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl X1 {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "c/b.js";
@@ -1287,11 +1025,6 @@ impl X1 {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl MyElement {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "c/b.js";
@@ -1299,11 +1032,6 @@ impl MyElement {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl AB {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "c/b.js";
@@ -1311,11 +1039,6 @@ impl AB {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl XD {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "c/d.js";
@@ -1323,12 +1046,6 @@ impl XD {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// A tag of the file, then each tag they render that the file leaves
 /// out: the tags whose modules [`script_tags`] can load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1346,11 +1063,6 @@ pub enum Tag {
     #[doc = concat!("The `", "x-d", "` element.")]
     XD,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Tag {
     /// The tag as a page writes it.
     #[must_use]
@@ -1377,11 +1089,6 @@ impl Tag {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// The modules that define `tags` and the tags they render,
 /// deduplicated, in first-use order.
 #[must_use]
@@ -1411,22 +1118,12 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
         .last()
         .map_or_else(Vec::new, |(_, _, modules)| modules)
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before
 /// any module script.
 #[must_use]
 pub fn importmap() -> String {
     ["<script type=\"importmap\">", IMPORT_MAP, "</script>"].concat()
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// One `<script type="module">import "{module}";</script>` per module
 /// of [`module_imports`]; the page's [`importmap`] resolves the
 /// specifier to the built file.
@@ -1454,11 +1151,6 @@ pub fn script_tags(tags: &[Tag]) -> String {
         })
         .collect()
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 fn write_json_str(out: &mut String, value: &str) {
     out.push('"');
     for c in value.chars() {
@@ -1480,11 +1172,6 @@ fn write_json_str(out: &mut String, value: &str) {
     }
     out.push('"');
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Writes ` name="value"` for each set value, the value escaped.
 fn write_texts(
     f: &mut core::fmt::Formatter<'_>,
@@ -1501,11 +1188,6 @@ fn write_texts(
     }
     Ok(())
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Whether `name` can sit in markup as an attribute name: not empty, no
 /// whitespace or control character, none of `"'<>/=`.
 fn is_name(name: &str) -> bool {
@@ -1514,11 +1196,6 @@ fn is_name(name: &str) -> bool {
             .chars()
             .any(|c| { c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c) })
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Writes `{start}name="value"` for each pair with a valid name, both
 /// escaped.
 fn write_pairs(
@@ -1535,11 +1212,6 @@ fn write_pairs(
     }
     Ok(())
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {
@@ -1553,11 +1225,6 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
     }
     Ok(())
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 fn js_number(value: f64) -> String {
     let magnitude = value.abs();
     if value.is_nan() {

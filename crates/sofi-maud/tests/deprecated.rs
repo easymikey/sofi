@@ -1,11 +1,6 @@
-#![expect(missing_docs, reason = "the included generated module carries only upstream docs")]
-//! Deprecated items: the maud-backend code compiles without unfulfilled lint
-//! expectations and is current.
+//! Deprecated items: the checked-in maud-backend code is current.
 
 mod common;
-
-#[rustfmt::skip]
-#[path = "generated/deprecated.rs"] pub mod maud;
 
 #[test]
 fn checked_in_file_is_current() {

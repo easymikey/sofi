@@ -1,6 +1,5 @@
 //! The leptos backend: checked-in files are current. `just check-leptos`
 //! compiles them against `leptos`.
-#![expect(clippy::disallowed_methods, reason = "the test sets up files on disk")]
 
 mod common;
 
@@ -41,6 +40,7 @@ fn checked_in_renamed_file_is_current() {
 /// Fixture name (in `tests/fixtures`), checked-in backend file.
 #[rstest]
 #[case::clash("clash", include_str!("generated/clash.rs"))]
+#[case::plain("plain", include_str!("generated/plain.rs"))]
 #[case::raw("raw", include_str!("generated/raw.rs"))]
 fn checked_in_own_file_is_current(#[case] name: &str, #[case] checked_in: &str) {
     assert!(code(name) == checked_in, "stale generated file for {name}");

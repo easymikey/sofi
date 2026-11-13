@@ -1,12 +1,9 @@
-#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! The generated element structs: `new()`, one setter per field,
 //! `__sofi_globals!` for the HTML global attributes, and the names setters
 //! leave to traits.
 
-#[rustfmt::skip]
-#[path = "generated/button.rs"] pub mod button;
-#[rustfmt::skip]
-#[path = "generated/reserved.rs"] pub mod reserved;
+use generated_core::button;
+use generated_core::reserved;
 
 use button::{Html, SlButton, SlButtonVariant};
 

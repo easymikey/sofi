@@ -4,17 +4,7 @@ use super::{
     CssProperty, Event, Html, Part, Property, Renders, SlCarouselOrientation, Slot,
     js_number, write_escaped, write_pairs, write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlCarousel {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Carousels display an arbitrary number of content slides along a horizontal or vertical axis.
 ///
 ///
@@ -125,11 +115,6 @@ pub struct SlCarousel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlCarousel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-carousel")?;
@@ -206,11 +191,6 @@ impl core::fmt::Display for SlCarousel {
         f.write_str("</sl-carousel>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarousel {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -241,11 +221,6 @@ impl SlCarousel {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarousel {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -323,12 +298,6 @@ impl SlCarousel {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCarouselPart {
@@ -342,11 +311,6 @@ pub enum SlCarouselPart {
     NavigationButtonPrevious,
     NavigationButtonNext,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -364,11 +328,6 @@ impl SlCarouselPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselPart {
     /// `host::part(name)`.
     #[must_use]
@@ -376,12 +335,6 @@ impl SlCarouselPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCarouselCssVar {
@@ -389,11 +342,6 @@ pub enum SlCarouselCssVar {
     AspectRatio,
     ScrollHint,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -405,19 +353,9 @@ impl SlCarouselCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlCarousel`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlCarouselStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselStyle {
     /// No declarations.
     #[must_use]
@@ -487,31 +425,16 @@ impl SlCarouselStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlCarouselStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlCarouselStyle> for Option<String> {
     fn from(style: SlCarouselStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarousel {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -522,22 +445,11 @@ impl SlCarousel {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCarouselEvent {
     SlSlideChange,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselEvent {
     /// The event name as dispatched.
     #[must_use]

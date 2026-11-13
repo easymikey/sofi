@@ -1,7 +1,5 @@
 //! Types come only from the package: a manifest, a `package.json` or a
 //! `.d.ts` file that points outside it reads nothing there.
-#![expect(clippy::disallowed_methods, reason = "the test sets up files on disk")]
-#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 
 use rstest::rstest;
 use sofi_core::{Diagnostic, html::Elements};

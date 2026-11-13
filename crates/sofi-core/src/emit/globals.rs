@@ -1,7 +1,6 @@
-// style: legacy
 //! The global attributes table and the `Globals` helper code.
 
-use super::{Element, Ident, Names, TokenStream, field_ident, quote, unused};
+use super::{Element, Ident, Names, TokenStream, field_ident, quote};
 
 /// HTML global attributes, in output order after the element's own ones.
 pub(super) const GLOBALS: [(&str, Global); 11] = [
@@ -41,52 +40,59 @@ pub(super) struct Globals {
 }
 
 /// Fields, `Display` writes and setters for the global attributes `element`
-/// does not already have as its own; `owner` is its struct and `allow` the
-/// lint attribute its uses of deprecated items need.
-pub(super) fn globals(
-    element: &Element,
-    owner: &Ident,
-    allow: Option<&TokenStream>,
-    taken: &mut Names,
-) -> Globals {
-    let mut idents: Vec<(Ident, Global)> = Vec::new();
-    let mut fields = Vec::new();
-    let (mut texts, mut flags, mut pairs) = (Vec::new(), Vec::new(), Vec::new());
-    for &(name, kind) in
-        GLOBALS.iter().filter(|(name, _)| element.attributes.iter().all(|own| own.name != *name))
-    {
-        let field = field_ident(&taken.fresh(name));
-        idents.push((field.clone(), kind));
-        let doc = match kind {
-            Global::Pairs("") => {
-                " Other attributes, written as given after all the rest.".to_owned()
-            }
-            Global::Pairs(prefix) => {
-                format!(" `{prefix}*` attributes: names without the prefix.")
-            }
-            Global::Text | Global::Flag => format!(" The global `{name}` attribute."),
-        };
-        let ty = match kind {
-            Global::Text => {
-                texts.push(quote! { (#name, self.#field.as_deref()) });
-                quote! { Option<String> }
-            }
-            Global::Flag => {
-                let bare = format!(" {name}");
-                flags.push(quote! { if self.#field { f.write_str(#bare)?; } });
-                quote! { bool }
-            }
+/// does not already have as its own; `owner` is its struct.
+pub(super) fn globals(element: &Element, owner: &Ident, taken: Names) -> Globals {
+    let picked: Vec<(Ident, Global, &str)> = GLOBALS
+        .iter()
+        .filter(|(name, _)| element.attributes.iter().all(|own| own.name != *name))
+        .scan(taken, |taken, &(name, kind)| Some((field_ident(&taken.fresh(name)), kind, name)))
+        .collect();
+    let fields: Vec<TokenStream> = picked
+        .iter()
+        .map(|(field, kind, name)| {
+            let doc = match kind {
+                Global::Pairs("") => {
+                    " Other attributes, written as given after all the rest.".to_owned()
+                }
+                Global::Pairs(prefix) => {
+                    format!(" `{prefix}*` attributes: names without the prefix.")
+                }
+                Global::Text | Global::Flag => format!(" The global `{name}` attribute."),
+            };
+            let ty = match kind {
+                Global::Text => quote! { Option<String> },
+                Global::Flag => quote! { bool },
+                Global::Pairs(_) => quote! { Vec<(String, String)> },
+            };
+            quote! { #[doc = #doc] pub #field: #ty, }
+        })
+        .collect();
+    let texts: Vec<TokenStream> = picked
+        .iter()
+        .filter(|(_, kind, _)| matches!(kind, Global::Text))
+        .map(|(field, _, name)| quote! { (#name, self.#field.as_deref()) })
+        .collect();
+    let flags: Vec<TokenStream> = picked
+        .iter()
+        .filter(|(_, kind, _)| matches!(kind, Global::Flag))
+        .map(|(field, _, name)| {
+            let bare = format!(" {name}");
+            quote! { if self.#field { f.write_str(#bare)?; } }
+        })
+        .collect();
+    let pairs: Vec<TokenStream> = picked
+        .iter()
+        .filter_map(|(field, kind, _)| match kind {
             Global::Pairs(prefix) => {
                 let start = format!(" {prefix}");
-                pairs.push(quote! { write_pairs(f, #start, &self.#field)?; });
-                quote! { Vec<(String, String)> }
+                Some(quote! { write_pairs(f, #start, &self.#field)?; })
             }
-        };
-        fields.push(quote! { #[doc = #doc] pub #field: #ty, });
-    }
+            Global::Text | Global::Flag => None,
+        })
+        .collect();
     let texts = (!texts.is_empty()).then(|| quote! { write_texts(f, &[#(#texts),*])?; });
     let of = |wanted: fn(Global) -> bool| -> Vec<&Ident> {
-        idents.iter().filter(|&&(_, kind)| wanted(kind)).map(|(field, _)| field).collect()
+        picked.iter().filter(|&&(_, kind, _)| wanted(kind)).map(|(field, _, _)| field).collect()
     };
     let text = of(|kind| matches!(kind, Global::Text));
     let flag = of(|kind| matches!(kind, Global::Flag));
@@ -95,7 +101,7 @@ pub(super) fn globals(
         fields,
         renders: quote! { #texts #(#flags)* #(#pairs)* },
         setters: quote! {
-            __sofi_globals!(#allow #owner; text: #(#text),*; flag: #(#flag),*; pairs: #(#pair),*);
+            __sofi_globals!(#owner; text: #(#text),*; flag: #(#flag),*; pairs: #(#pair),*);
         },
     }
 }
@@ -104,13 +110,10 @@ pub(super) fn globals(
 /// global attributes: one `macro_rules!` instead of a copy of each setter per
 /// element.
 pub(super) fn globals_macro() -> TokenStream {
-    let unused = unused();
     quote! {
         /// Setters for the HTML global attributes an element struct has.
         macro_rules! __sofi_globals {
-            ($(#[$allow:meta])* $ty:ident; text: $($text:ident),*; flag: $($flag:ident),*; pairs: $($pairs:ident),*) => {
-                $(#[$allow])*
-                #unused
+            ($ty:ident; text: $($text:ident),*; flag: $($flag:ident),*; pairs: $($pairs:ident),*) => {
                 impl $ty {
                     $(
                         #[doc = concat!("Sets the global `", stringify!($text), "` attribute.")]

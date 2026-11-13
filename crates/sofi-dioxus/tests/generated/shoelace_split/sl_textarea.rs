@@ -5,17 +5,7 @@ use super::{
     SlTextareaEnterkeyhint, SlTextareaInputmode, SlTextareaResize, SlTextareaSize, Slot,
     js_number, write_escaped, write_pairs, write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlTextarea {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Textareas collect data from the user and allow multiple lines of text.
 ///
 ///
@@ -164,11 +154,6 @@ pub struct SlTextarea {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlTextarea {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-textarea")?;
@@ -308,11 +293,6 @@ impl core::fmt::Display for SlTextarea {
         f.write_str("</sl-textarea>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextarea {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -343,11 +323,6 @@ impl SlTextarea {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextarea {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -388,12 +363,6 @@ impl SlTextarea {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTextarea`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTextareaPart {
@@ -404,11 +373,6 @@ pub enum SlTextareaPart {
     Base,
     Textarea,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextareaPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -423,11 +387,6 @@ impl SlTextareaPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextareaPart {
     /// `host::part(name)`.
     #[must_use]
@@ -435,11 +394,6 @@ impl SlTextareaPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextarea {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -470,12 +424,6 @@ impl SlTextarea {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlTextarea`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTextareaEvent {
@@ -485,11 +433,6 @@ pub enum SlTextareaEvent {
     SlInput,
     SlInvalid,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextareaEvent {
     /// The event name as dispatched.
     #[must_use]

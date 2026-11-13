@@ -44,9 +44,9 @@ g $F/shoelace-2.20.1.json -o $L/shoelace.rs --backend leptos
 g $F/button.json -o $L/button_acme.rs --backend leptos --rename 'sl-*=acme-*'
 g $F/details.json -o $L/details.rs --backend leptos
 g $F/shoelace-2.20.1.json -o $L/shoelace_split --backend leptos --layout modules
-for f in clash raw property slot-and-property; do
+for f in clash plain raw property slot-and-property; do
   gd tests/fixtures/$f.json -o tests/generated/$(echo $f | tr - _).rs --backend dioxus
 done
-for f in clash raw; do
+for f in clash plain raw; do
   gl tests/fixtures/$f.json -o tests/generated/$f.rs --backend leptos
 done

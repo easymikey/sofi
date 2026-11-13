@@ -209,7 +209,7 @@ mod tests {
         let manifest = serde_json::from_str::<super::Manifest>(json).ok();
         let elements = manifest
             .as_ref()
-            .map(|manifest| crate::model::elements(manifest, None, &mut Vec::new()))
+            .map(|manifest| crate::model::elements(manifest, None).0)
             .unwrap_or_default();
         let kind = elements.first().and_then(|e| e.attributes.first()).map(|a| &a.ty.kind);
         assert_eq!(kind, Some(&union_of(&["s", "m"])));

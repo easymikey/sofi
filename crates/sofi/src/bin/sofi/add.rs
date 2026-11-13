@@ -439,7 +439,6 @@ fn add_path(args: &Add, path: &Path, out: &mut impl Write) -> Result<(), Error> 
 }
 
 #[cfg(test)]
-#[expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 mod tests {
     use super::*;
 

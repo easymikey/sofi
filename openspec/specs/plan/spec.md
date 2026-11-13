@@ -63,7 +63,7 @@ A file a placement writes that exists without the `GENERATED_HEADER` prefix SHAL
 - **THEN** the effect lists are equal and `check` wrote nothing (crates/sofi-core/tests/build.rs `check_returns_what_write_to_would_and_writes_nothing`)
 
 ### Requirement: write_to links split modules with mod items
-`write_to` / `check` SHALL link element files in `mod.rs` as `pub mod name;`. `run` SHALL link them with `pub mod name { include!(concat!(env!("OUT_DIR"), "/dir/name.rs")); }`. Re-exports in `mod.rs` SHALL carry `#[allow(unused_imports)]`.
+`write_to` / `check` SHALL link element files in `mod.rs` as `pub mod name;`. `run` SHALL link them with `pub mod name { include!(concat!(env!("OUT_DIR"), "/dir/name.rs")); }`.
 
 #### Scenario: Include from OUT_DIR
 - **WHEN** a crate `include!`s `OUT_DIR/elements/mod.rs` written by `run`

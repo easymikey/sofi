@@ -1,4 +1,3 @@
-// style: legacy
 //! Enums for literal unions and their variant names.
 
 use super::{Ident, Names, TokenStream, UnionMember, docs, format_ident, pascal, quote};
@@ -119,10 +118,9 @@ pub(super) fn other_variant(variants: &[Ident]) -> Ident {
 
 /// Variant names in member order; repeats numbered by [`Names`].
 pub(super) fn variants(members: &[UnionMember]) -> Vec<Ident> {
-    let mut taken = Names::default();
     members
         .iter()
-        .map(|member| {
+        .scan(Names::default(), |taken, member| {
             let base = match member {
                 UnionMember::StringLiteral { label: Some(value), .. }
                 | UnionMember::StringLiteral { value, label: None }
@@ -140,7 +138,7 @@ pub(super) fn variants(members: &[UnionMember]) -> Vec<Ident> {
                 UnionMember::Number => "Number".to_owned(),
                 UnionMember::Boolean => "Boolean".to_owned(),
             };
-            format_ident!("{}", taken.fresh(&base))
+            Some(format_ident!("{}", taken.fresh(&base)))
         })
         .collect()
 }

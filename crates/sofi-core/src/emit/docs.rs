@@ -1,4 +1,3 @@
-// style: legacy
 //! Doc comments and deprecation attributes.
 
 use super::{Deprecated, Element, Named, TokenStream, quote};
@@ -77,11 +76,4 @@ pub(super) fn deprecation(deprecated: Option<&Deprecated>) -> Option<TokenStream
         }
         Deprecated::Note(note) => Some(quote! { #[deprecated(note = #note)] }),
     }
-}
-
-/// `#[expect(deprecated)]` for impls of an item `deprecated` marks.
-#[must_use]
-pub fn expect_deprecated(deprecated: Option<&Deprecated>) -> Option<TokenStream> {
-    deprecation(deprecated)
-        .map(|_| quote! { #[expect(deprecated, reason = "the manifest deprecates it")] })
 }

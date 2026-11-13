@@ -1,8 +1,6 @@
-#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! Own and inherited events with typed details.
 
-#[rustfmt::skip]
-#[path = "generated/events.rs"] pub mod events;
+use generated_core::events;
 
 use events::{
     ChangeDetail, Event, XEvents, XEventsEvent, XEventsSlInputDetail, XEventsSlPickDetail,

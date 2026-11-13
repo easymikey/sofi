@@ -1,7 +1,5 @@
 //! Problems that do not stop generation come back as data.
 
-#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
-
 use quote::ToTokens;
 use sofi_core::{Diagnostic, backend::Unsupported, html::Elements};
 

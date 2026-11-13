@@ -4,18 +4,7 @@ use super::{
     CssProperty, Event, Html, Part, Property, Renders, SlDrawerPlacement, Slot,
     js_number, write_escaped, write_pairs, write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlDrawer {}
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SlDrawerSlRequestCloseDetailSource {
@@ -26,11 +15,6 @@ pub enum SlDrawerSlRequestCloseDetailSource {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerSlRequestCloseDetailSource {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -43,11 +27,6 @@ impl SlDrawerSlRequestCloseDetailSource {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerSlRequestCloseDetailSource {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -67,20 +46,10 @@ impl SlDrawerSlRequestCloseDetailSource {
         None
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlDrawerSlRequestCloseDetail {
     pub source: SlDrawerSlRequestCloseDetailSource,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerSlRequestCloseDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -100,11 +69,6 @@ impl SlDrawerSlRequestCloseDetail {
         })
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerSlRequestCloseDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
@@ -114,11 +78,6 @@ impl SlDrawerSlRequestCloseDetail {
         Self::from_js(&event.detail())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Drawers slide in from a container to expose additional options and information.
 ///
 ///
@@ -224,11 +183,6 @@ pub struct SlDrawer {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlDrawer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-drawer")?;
@@ -294,11 +248,6 @@ impl core::fmt::Display for SlDrawer {
         f.write_str("</sl-drawer>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawer {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -324,11 +273,6 @@ impl SlDrawer {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawer {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -420,12 +364,6 @@ impl SlDrawer {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDrawerPart {
@@ -440,11 +378,6 @@ pub enum SlDrawerPart {
     Body,
     Footer,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -463,11 +396,6 @@ impl SlDrawerPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerPart {
     /// `host::part(name)`.
     #[must_use]
@@ -475,12 +403,6 @@ impl SlDrawerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDrawerCssVar {
@@ -489,11 +411,6 @@ pub enum SlDrawerCssVar {
     BodySpacing,
     FooterSpacing,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -506,19 +423,9 @@ impl SlDrawerCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlDrawer`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlDrawerStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerStyle {
     /// No declarations.
     #[must_use]
@@ -606,31 +513,16 @@ impl SlDrawerStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlDrawerStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlDrawerStyle> for Option<String> {
     fn from(style: SlDrawerStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawer {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -666,12 +558,6 @@ impl SlDrawer {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDrawerEvent {
@@ -683,11 +569,6 @@ pub enum SlDrawerEvent {
     /// Detail: [`SlDrawerSlRequestCloseDetail`].
     SlRequestClose,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerEvent {
     /// The event name as dispatched.
     #[must_use]

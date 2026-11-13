@@ -1,4 +1,3 @@
-// style: legacy
 //! What changes for Rust users between the elements of two manifests.
 
 use std::collections::BTreeMap;
@@ -30,23 +29,27 @@ pub struct Change {
 pub(crate) fn elements(old: &[Element], new: &[Element]) -> Vec<Change> {
     let old: BTreeMap<&str, &Element> = old.iter().map(|e| (e.tag.as_str(), e)).collect();
     let new: BTreeMap<&str, &Element> = new.iter().map(|e| (e.tag.as_str(), e)).collect();
-    let mut out = Vec::new();
     let tags: std::collections::BTreeSet<&str> = old.keys().chain(new.keys()).copied().collect();
-    for tag in tags {
-        let mut push = |impact, what: String| {
-            out.push(Change { impact, tag: tag.to_owned(), what });
-        };
-        match (old.get(tag), new.get(tag)) {
-            (Some(_), None) => push(Impact::Breaking, "element removed".to_owned()),
-            (None, Some(_)) => push(Impact::Additive, "element added".to_owned()),
-            (Some(old), Some(new)) => element(old, new, &mut push),
-            (None, None) => {}
-        }
-    }
-    out
+    tags.into_iter()
+        .flat_map(|tag| {
+            let changes = match (old.get(tag), new.get(tag)) {
+                (Some(_), None) => vec![(Impact::Breaking, "element removed".to_owned())],
+                (None, Some(_)) => vec![(Impact::Additive, "element added".to_owned())],
+                (Some(old), Some(new)) => element(old, new),
+                (None, None) => vec![],
+            };
+            changes.into_iter().map(move |(impact, what)| Change {
+                impact,
+                tag: tag.to_owned(),
+                what,
+            })
+        })
+        .collect()
 }
 
-fn element(old: &Element, new: &Element, push: &mut impl FnMut(Impact, String)) {
+type Found = Vec<(Impact, String)>;
+
+fn element(old: &Element, new: &Element) -> Found {
     let attrs = |e: &Element| -> BTreeMap<String, AttributeKind> {
         e.attributes.iter().map(|a| (a.name.clone(), a.ty.kind.clone())).collect()
     };
@@ -65,14 +68,19 @@ fn element(old: &Element, new: &Element, push: &mut impl FnMut(Impact, String)) 
             })
             .collect()
     };
-    typed("attribute", &attrs(old), &attrs(new), push);
-    typed("property", &props(old), &props(new), push);
-    compare("event", &events(old), &events(new), push, |name, old, new, push| {
-        if old != new {
-            push(Impact::Breaking, format!("event `{name}` detail type `{old}` → `{new}`"));
-        }
-    });
-    compare("slot", &slots(old), &slots(new), push, |_, _, _, _| {});
+    [
+        typed("attribute", &attrs(old), &attrs(new)),
+        typed("property", &props(old), &props(new)),
+        compare("event", &events(old), &events(new), |name, old, new| {
+            if old == new {
+                vec![]
+            } else {
+                vec![(Impact::Breaking, format!("event `{name}` detail type `{old}` → `{new}`"))]
+            }
+        }),
+        compare("slot", &slots(old), &slots(new), |_, _, _| vec![]),
+    ]
+    .concat()
 }
 
 /// Removed, added and common keys of two maps; `common` reports changes of
@@ -81,41 +89,43 @@ fn compare<V>(
     noun: &str,
     old: &BTreeMap<String, V>,
     new: &BTreeMap<String, V>,
-    push: &mut impl FnMut(Impact, String),
-    mut common: impl FnMut(&str, &V, &V, &mut dyn FnMut(Impact, String)),
-) {
-    for (name, before) in old {
-        match new.get(name) {
-            None => push(Impact::Breaking, format!("{noun} `{name}` removed")),
-            Some(after) => common(name, before, after, push),
-        }
-    }
-    for name in new.keys().filter(|name| !old.contains_key(*name)) {
-        push(Impact::Additive, format!("{noun} `{name}` added"));
-    }
+    common: impl Fn(&str, &V, &V) -> Found,
+) -> Found {
+    let removed_or_common = old.iter().flat_map(|(name, before)| {
+        new.get(name).map_or_else(
+            || vec![(Impact::Breaking, format!("{noun} `{name}` removed"))],
+            |after| common(name, before, after),
+        )
+    });
+    let added = new
+        .keys()
+        .filter(|name| !old.contains_key(*name))
+        .map(|name| (Impact::Additive, format!("{noun} `{name}` added")));
+    removed_or_common.chain(added).collect()
 }
 
 fn typed(
     noun: &str,
     old: &BTreeMap<String, AttributeKind>,
     new: &BTreeMap<String, AttributeKind>,
-    push: &mut impl FnMut(Impact, String),
-) {
-    compare(noun, old, new, push, |name, old, new, push| match (literals(old), literals(new)) {
+) -> Found {
+    compare(noun, old, new, |name, old, new| match (literals(old), literals(new)) {
         (Some(before), Some(after)) if rust_type(old) == rust_type(new) => {
-            for value in before.iter().filter(|v| !after.contains(v)) {
-                push(Impact::Breaking, format!("{noun} `{name}` variant {value} removed"));
-            }
-            for value in after.iter().filter(|v| !before.contains(v)) {
-                push(Impact::Additive, format!("{noun} `{name}` variant {value} added"));
-            }
+            before
+                .iter()
+                .filter(|v| !after.contains(v))
+                .map(|value| (Impact::Breaking, format!("{noun} `{name}` variant {value} removed")))
+                .chain(after.iter().filter(|v| !before.contains(v)).map(|value| {
+                    (Impact::Additive, format!("{noun} `{name}` variant {value} added"))
+                }))
+                .collect()
         }
-        _ if old != new => push(
+        _ if old != new => vec![(
             Impact::Breaking,
             format!("{noun} `{name}` type `{}` → `{}`", rust_type(old), rust_type(new)),
-        ),
-        _ => {}
-    });
+        )],
+        _ => vec![],
+    })
 }
 
 /// The literal values of an all-literal union, quoted as in TS.

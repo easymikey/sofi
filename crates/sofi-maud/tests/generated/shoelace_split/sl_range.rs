@@ -4,12 +4,6 @@ use super::{
     CssProperty, Event, Part, Property, Slot, js_number, write_escaped, write_pairs,
     write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The preferred placement of the range's tooltip.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -21,11 +15,6 @@ pub enum SlRangeTooltip {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRangeTooltip {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -38,11 +27,6 @@ impl SlRangeTooltip {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Ranges allow the user to select a single value within a given range using a slider.
 ///
 ///
@@ -166,11 +150,6 @@ pub struct SlRange {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRange {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -272,11 +251,6 @@ __sofi_globals!(
     SlRange; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlRange {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-range")?;
@@ -366,11 +340,6 @@ impl core::fmt::Display for SlRange {
         f.write_str("</sl-range>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRange {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -406,11 +375,6 @@ impl SlRange {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRange {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -494,12 +458,6 @@ impl SlRange {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlRange`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRangePart {
@@ -511,11 +469,6 @@ pub enum SlRangePart {
     Input,
     Tooltip,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRangePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -531,11 +484,6 @@ impl SlRangePart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRangePart {
     /// `host::part(name)`.
     #[must_use]
@@ -543,12 +491,6 @@ impl SlRangePart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlRange`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRangeCssVar {
@@ -559,11 +501,6 @@ pub enum SlRangeCssVar {
     TrackHeight,
     TrackActiveOffset,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRangeCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -578,19 +515,9 @@ impl SlRangeCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlRange`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlRangeStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRangeStyle {
     /// No declarations.
     #[must_use]
@@ -718,31 +645,16 @@ impl SlRangeStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlRangeStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlRangeStyle> for Option<String> {
     fn from(style: SlRangeStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRange {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -773,12 +685,6 @@ impl SlRange {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlRange`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRangeEvent {
@@ -788,11 +694,6 @@ pub enum SlRangeEvent {
     SlInput,
     SlInvalid,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRangeEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -806,21 +707,11 @@ impl SlRangeEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlRange {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRange {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/range/range.js";

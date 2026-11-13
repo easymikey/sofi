@@ -1,8 +1,6 @@
-#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! Generated source for the button fixture: snapshot, freshness and rendering.
 
-#[rustfmt::skip]
-#[path = "generated/button.rs"] pub mod button;
+use generated_core::button;
 
 use button::{
     Html, SlButton, SlButtonSize, SlButtonStep, SlButtonTarget, SlButtonType, SlButtonVariant,

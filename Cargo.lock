@@ -1522,6 +1522,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "generated-core"
+version = "0.0.0"
+
+[[package]]
+name = "generated-dioxus"
+version = "0.0.0"
+dependencies = [
+ "dioxus",
+ "js-sys",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "generated-leptos"
+version = "0.0.0"
+dependencies = [
+ "js-sys",
+ "leptos",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "generated-maud"
+version = "0.0.0"
+dependencies = [
+ "maud",
+]
+
+[[package]]
 name = "generational-box"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3592,6 +3623,7 @@ name = "sofi-core"
 version = "0.1.0"
 dependencies = [
  "deunicode",
+ "generated-core",
  "heck",
  "insta",
  "prettyplease 0.2.37",
@@ -3614,36 +3646,29 @@ dependencies = [
 name = "sofi-dioxus"
 version = "0.1.0"
 dependencies = [
- "dioxus",
- "js-sys",
  "proc-macro2",
  "quote",
  "rstest",
  "serde_json",
  "sofi-core",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]
 name = "sofi-leptos"
 version = "0.1.0"
 dependencies = [
- "js-sys",
- "leptos",
  "proc-macro2",
  "quote",
  "rstest",
  "serde_json",
  "sofi-core",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]
 name = "sofi-maud"
 version = "0.1.0"
 dependencies = [
+ "generated-maud",
  "insta",
  "maud",
  "quote",

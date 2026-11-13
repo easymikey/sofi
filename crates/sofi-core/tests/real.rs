@@ -1,29 +1,9 @@
-#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! Real component library manifests: generation, compilation and unresolved
 //! types.
 
 use sofi_core::{Diagnostic, html::Elements};
 
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::doc_lazy_continuation,
-    clippy::doc_link_with_quotes,
-    clippy::doc_markdown,
-    clippy::doc_overindented_list_items,
-    clippy::struct_excessive_bools,
-    clippy::too_many_lines,
-    reason = "docs come from upstream manifests; element shapes come from upstream APIs"
-)]
-pub mod generated {
-    #[rustfmt::skip]
-    #[path = "../generated/lion.rs"] pub mod lion;
-    #[rustfmt::skip]
-    #[path = "../generated/material_web.rs"] pub mod material_web;
-    #[rustfmt::skip]
-    #[path = "../generated/shoelace.rs"] pub mod shoelace;
-    #[rustfmt::skip]
-    #[path = "../generated/webawesome.rs"] pub mod webawesome;
-}
+use generated_core as generated;
 
 /// The checked-in file for a fixture equals a fresh generation.
 fn assert_current(name: &str, source: &str, checked_in: &str, package: Option<&str>) {

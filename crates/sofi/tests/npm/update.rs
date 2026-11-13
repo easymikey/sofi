@@ -1,0 +1,148 @@
+//! `sofi update` on the built binary against a local registry: which pins move
+//! within the ranges of `sofi.toml`, and what it says about them.
+
+use std::{
+    io,
+    path::Path,
+    process::{Command, Output},
+};
+
+use crate::support::{Added, MiniRegistry};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const KIT: &str = "@acme/ui-kit";
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
+}
+
+/// `sofi update <args>` in `dir` with the cache `dir/cache` and an empty home.
+fn update(dir: &Path, args: &[&str]) -> io::Result<Output> {
+    Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .arg("update")
+        .args(args)
+        .arg("--cache")
+        .arg(dir.join("cache"))
+        .current_dir(dir)
+        .env("HOME", dir.join("home"))
+        .output()
+}
+
+/// The string at the JSON `pointer` into `sofi.toml` of `dir`.
+fn value(dir: &Path, pointer: &str) -> TestResult<Option<String>> {
+    let table: toml::Table = std::fs::read_to_string(dir.join("sofi.toml"))?.parse()?;
+    Ok(serde_json::to_value(table)?
+        .pointer(pointer)
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned))
+}
+
+/// A project that added `specs` (each asking `~1.0.0`, which pins 1.0.0).
+fn added(registry: &MiniRegistry, specs: &[&str]) -> TestResult<Added> {
+    let added = registry.add(specs, None)?;
+    assert!(added.status.success(), "{}", stderr(&added));
+    Ok(added)
+}
+
+/// `sofi.toml` of `dir` with every `~1.0.0` range written as `^1.0.0`: the
+/// pins stay at 1.0.0 while a newer version fits.
+fn loosen_ranges(dir: &Path) -> TestResult {
+    let text = std::fs::read_to_string(dir.join("sofi.toml"))?;
+    Ok(std::fs::write(dir.join("sofi.toml"), text.replace("~1.0.0", "^1.0.0"))?)
+}
+
+#[test]
+fn updating_moves_a_pin_within_its_range_and_says_what_changed() -> TestResult {
+    // given the kit pinned at 1.0.0 under ^1.0.0, whose cached 1.0.0 manifest
+    // has no element
+    let registry = MiniRegistry::start(None)?;
+    let added = added(&registry, &["@acme/ui-kit@~1.0.0"])?;
+    let dir = added.project.path();
+    loosen_ranges(dir)?;
+    std::fs::write(
+        dir.join("cache/npm/@acme/ui-kit@1.0.0/dist/custom-elements.json"),
+        r#"{ "schemaVersion": "1.0.0", "modules": [] }"#,
+    )?;
+
+    // when everything is updated
+    let updated = update(dir, &[])?;
+
+    // then the pin is 1.1.0, the range is as written, the output names the
+    // version change and the elements the new version adds
+    assert!(updated.status.success(), "{}", stderr(&updated));
+    let at = |pointer: &str| value(dir, pointer);
+    assert_eq!(at("/pins/@acme~1ui-kit/version")?.as_deref(), Some("1.1.0"));
+    assert_eq!(at("/dependencies/@acme~1ui-kit/version")?.as_deref(), Some("^1.0.0"));
+    assert!(dir.join("cache/npm/@acme/ui-kit@1.1.0").is_dir());
+    let said = stdout(&updated);
+    assert!(said.contains("~ @acme/ui-kit 1.0.0 -> 1.1.0"), "{said}");
+    assert!(said.contains("additive <"), "{said}");
+    assert!(said.contains("> element added"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn updating_within_a_range_that_excludes_the_newer_version_changes_nothing() -> TestResult {
+    // given the kit pinned at 1.0.0 under ~1.0.0
+    let registry = MiniRegistry::start(None)?;
+    let added = added(&registry, &["@acme/ui-kit@~1.0.0"])?;
+    let dir = added.project.path();
+    let before = std::fs::read_to_string(dir.join("sofi.toml"))?;
+
+    // when everything is updated
+    let updated = update(dir, &[])?;
+
+    // then the file is as it was and the output says everything is current
+    assert!(updated.status.success(), "{}", stderr(&updated));
+    assert_eq!(std::fs::read_to_string(dir.join("sofi.toml"))?, before);
+    let said = stdout(&updated);
+    assert!(said.contains("current"), "{said}");
+    assert!(!said.contains("->"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn updating_one_name_leaves_the_other_pins_alone() -> TestResult {
+    // given the kit and the icons both pinned one version behind their ranges
+    let registry = MiniRegistry::start(None)?;
+    let added = added(&registry, &["@acme/ui-kit@~1.0.0", "@acme/icons@~1.0.0"])?;
+    let dir = added.project.path();
+    loosen_ranges(dir)?;
+
+    // when only the icons are updated
+    let updated = update(dir, &["@acme/icons"])?;
+
+    // then the icons move to 1.2.0 and the kit stays at 1.0.0
+    assert!(updated.status.success(), "{}", stderr(&updated));
+    let at = |pointer: &str| value(dir, pointer);
+    assert_eq!(at("/pins/@acme~1icons/version")?.as_deref(), Some("1.2.0"));
+    assert_eq!(at("/pins/@acme~1ui-kit/version")?.as_deref(), Some("1.0.0"));
+    let said = stdout(&updated);
+    assert!(said.contains("~ @acme/icons 1.0.0 -> 1.2.0"), "{said}");
+    assert!(!said.contains("ui-kit"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn updating_an_unknown_name_is_an_error_that_writes_nothing() -> TestResult {
+    // given the kit added
+    let registry = MiniRegistry::start(None)?;
+    let added = added(&registry, &[KIT])?;
+    let dir = added.project.path();
+    let before = std::fs::read_to_string(dir.join("sofi.toml"))?;
+
+    // when another name is updated
+    let updated = update(dir, &["@acme/nope"])?;
+
+    // then it fails naming it and the file is untouched
+    let text = stderr(&updated);
+    assert_eq!(updated.status.code(), Some(2), "{text}");
+    assert!(text.contains("@acme/nope"), "{text}");
+    assert_eq!(std::fs::read_to_string(dir.join("sofi.toml"))?, before);
+    Ok(())
+}

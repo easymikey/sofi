@@ -3,11 +3,6 @@
 use super::{
     CssProperty, Part, Property, Slot, js_number, write_escaped, write_pairs, write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Progress rings are used to show the progress of a determinate operation in a circular fashion.
 ///
 ///
@@ -64,11 +59,6 @@ pub struct SlProgressRing {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRing {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -100,11 +90,6 @@ __sofi_globals!(
     SlProgressRing; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlProgressRing {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-progress-ring")?;
@@ -146,11 +131,6 @@ impl core::fmt::Display for SlProgressRing {
         f.write_str("</sl-progress-ring>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRing {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -166,11 +146,6 @@ impl SlProgressRing {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRing {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -230,23 +205,12 @@ impl SlProgressRing {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlProgressRing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlProgressRingPart {
     Base,
     Label,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRingPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -257,11 +221,6 @@ impl SlProgressRingPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRingPart {
     /// `host::part(name)`.
     #[must_use]
@@ -269,12 +228,6 @@ impl SlProgressRingPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlProgressRing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlProgressRingCssVar {
@@ -285,11 +238,6 @@ pub enum SlProgressRingCssVar {
     IndicatorColor,
     IndicatorTransitionDuration,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRingCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -304,19 +252,9 @@ impl SlProgressRingCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlProgressRing`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlProgressRingStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRingStyle {
     /// No declarations.
     #[must_use]
@@ -447,41 +385,21 @@ impl SlProgressRingStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlProgressRingStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlProgressRingStyle> for Option<String> {
     fn from(style: SlProgressRingStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlProgressRing {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRing {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/progress-ring/progress-ring.js";

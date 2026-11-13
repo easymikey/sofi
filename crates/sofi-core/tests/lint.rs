@@ -1,7 +1,5 @@
 //! `Linter` on fixtures with each finding kind.
 
-#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
-
 use sofi_core::{Errors, Finding, Linter, Syntax, html::Elements};
 
 const MANIFEST: &str = "tests/fixtures/button.json";

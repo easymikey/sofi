@@ -5,17 +5,7 @@ use super::{
     SlPopupAutoSize, SlPopupFlipFallbackStrategy, SlPopupPlacement, SlPopupStrategy,
     SlPopupSync, Slot, js_number, write_escaped, write_pairs, write_texts,
 };
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Renders for SlPopup {}
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Popup is a utility that lets you declaratively anchor "popup" containers to another element.
 ///
 ///
@@ -178,11 +168,6 @@ pub struct SlPopup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlPopup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-popup")?;
@@ -319,11 +304,6 @@ impl core::fmt::Display for SlPopup {
         f.write_str("</sl-popup>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopup {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -334,11 +314,6 @@ impl SlPopup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopup {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -394,12 +369,6 @@ impl SlPopup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlPopupPart {
@@ -407,11 +376,6 @@ pub enum SlPopupPart {
     Popup,
     HoverBridge,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -423,11 +387,6 @@ impl SlPopupPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupPart {
     /// `host::part(name)`.
     #[must_use]
@@ -435,12 +394,6 @@ impl SlPopupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlPopupCssVar {
@@ -449,11 +402,6 @@ pub enum SlPopupCssVar {
     AutoSizeAvailableWidth,
     AutoSizeAvailableHeight,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -466,19 +414,9 @@ impl SlPopupCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlPopup`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlPopupStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupStyle {
     /// No declarations.
     #[must_use]
@@ -576,31 +514,16 @@ impl SlPopupStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlPopupStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlPopupStyle> for Option<String> {
     fn from(style: SlPopupStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopup {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -611,22 +534,11 @@ impl SlPopup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlPopupEvent {
     SlReposition,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupEvent {
     /// The event name as dispatched.
     #[must_use]

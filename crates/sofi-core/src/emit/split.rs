@@ -1,4 +1,3 @@
-// style: legacy
 //! One file per element plus `mod.rs` for what several elements share.
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,7 +17,7 @@ pub(crate) struct Split {
     pub(crate) files: Vec<(String, String)>,
 }
 
-/// How `mod.rs` reaches the file of an element module.
+/// How `mod.rs` closures the file of an element module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Link<'a> {
     /// `pub mod sl_button;`, which a module directory on disk resolves.
@@ -53,9 +52,9 @@ impl Link<'_> {
 }
 
 /// Splits the `printed` module of `elements`, whose structs are `structs`:
-/// each element file holds its struct and the items only it reaches; with
+/// each element file holds its struct and the items only it closures; with
 /// `features`, each element module is behind the feature named after its tag;
-/// `mod.rs` reaches the files as `link` says. Each file gets the macro bodies
+/// `mod.rs` closures the files as `link` says. Each file gets the macro bodies
 /// of its own placeholders, so they keep their formatting.
 pub(crate) fn split_with(
     printed: &Printed,
@@ -68,23 +67,29 @@ pub(crate) fn split_with(
     let file = syn::parse_file(&printed.text)?;
     let roots: BTreeMap<String, usize> =
         structs.iter().enumerate().map(|(index, name)| (name.to_string(), index)).collect();
-    let mut items: Vec<(Option<String>, BTreeSet<String>, syn::Item)> = file
+    let parsed: Vec<(Option<String>, BTreeSet<String>, syn::Item)> = file
         .items
         .into_iter()
         .map(|item| (key(&item), refs(&item, &printed.bodies), item))
         .collect();
     // An impl for a foreign type (`From<SlButtonStyle> for Option<String>`)
     // goes with the type of the file it names.
-    let defined: BTreeSet<String> = items
+    let defined: BTreeSet<String> = parsed
         .iter()
         .filter(|(.., item)| !attached(item))
         .filter_map(|(key, ..)| key.clone())
         .collect();
-    for (key, names, item) in &mut items {
-        if attached(item) && key.as_ref().is_none_or(|key| !defined.contains(key)) {
-            *key = names.iter().filter(|name| defined.contains(*name)).min().cloned();
-        }
-    }
+    let items: Vec<(Option<String>, BTreeSet<String>, syn::Item)> = parsed
+        .into_iter()
+        .map(|(key, names, item)| {
+            let key = if attached(&item) && key.as_ref().is_none_or(|key| !defined.contains(key)) {
+                names.iter().filter(|name| defined.contains(*name)).min().cloned()
+            } else {
+                key
+            };
+            (key, names, item)
+        })
+        .collect();
     let homes = homes(&items, structs, &roots);
     // Explicit imports both ways: glob imports between 100+ modules make
     // `cargo check` several times slower.
@@ -95,64 +100,59 @@ pub(crate) fn split_with(
             key.as_ref().filter(|_| !attached(item)).map(|key| (key.clone(), home))
         })
         .collect();
-    let mut exports: Vec<Vec<Ident>> = structs.iter().map(|_| Vec::new()).collect();
-    let mut needs: Vec<BTreeSet<String>> = structs.iter().map(|_| BTreeSet::new()).collect();
-    for ((key, names, item), &home) in items.iter().zip(&homes) {
-        if let Some(need) = home.and_then(|index| needs.get_mut(index)) {
-            need.extend(names.iter().cloned());
-        }
-        let Some(key) = key.as_ref().filter(|_| !attached(item)) else {
-            continue;
-        };
-        if let Some(export) = home.and_then(|index| exports.get_mut(index))
-            && public(item)
-        {
-            export.push(format_ident!("{key}"));
-        }
-    }
-    let mut shared = Vec::new();
-    let mut parts: Vec<Vec<syn::Item>> = structs.iter().map(|_| Vec::new()).collect();
-    for ((_, names, mut item), home) in items.into_iter().zip(homes) {
-        if let Some(part) = home.and_then(|index| parts.get_mut(index)) {
-            part.push(item);
-            continue;
-        }
-        if features && names.iter().any(|name| roots.contains_key(name)) {
-            gate(&mut item, &roots, elements)?;
-        }
-        shared.push(item);
-    }
-    let mut files = Vec::new();
-    let mut decls: Vec<syn::Item> = Vec::new();
-    for (index, (((name, element), part), (exported, needed))) in
-        structs.iter().zip(elements).zip(parts).zip(exports.iter().zip(&needs)).enumerate()
-    {
-        let module = format_ident!("{}", name.to_string().to_snake_case());
-        let tag = &element.tag;
-        let cfg = features.then(|| quote::quote!(#[cfg(feature = #tag)]));
-        let declaration = link.module(&module);
-        decls.push(parse_quote!(#cfg #declaration));
-        decls.push(parse_quote!(#cfg #[allow(unused_imports, clippy::allow_attributes, reason = "a crate may use only some of the elements")] pub use #module::{#(#exported),*};));
-        let mut imports: Vec<&String> = needed
-            .iter()
-            .filter(|need| home_of.get(*need).is_some_and(|home| *home != Some(index)))
-            .collect();
-        imports.sort();
-        let imports = imports.into_iter().map(|need| format_ident!("{need}"));
-        let mut body: Vec<syn::Item> = vec![parse_quote!(use super::{#(#imports),*};)];
-        body.extend(part);
-        files.push((format!("{module}.rs"), text(header, Vec::new(), body, &printed.bodies)));
-    }
+    let exports = exports(&items, &homes, structs.len());
+    let needs = needs(&items, &homes, structs.len());
+    // `syn::Item` is not `Clone`: peel off one element's items at a time.
+    let (parts, rest) = (0..structs.len()).fold(
+        (Vec::<Vec<syn::Item>>::new(), items.into_iter().zip(homes).collect::<Vec<_>>()),
+        |(parts, rest), index| {
+            let (mine, rest): (Vec<_>, Vec<_>) =
+                rest.into_iter().partition(|(_, home)| *home == Some(index));
+            let mine = mine.into_iter().map(|((_, _, item), _)| item).collect();
+            (parts.into_iter().chain([mine]).collect(), rest)
+        },
+    );
+    let shared = rest
+        .into_iter()
+        .map(|((_, names, item), _)| {
+            if features && names.iter().any(|name| roots.contains_key(name)) {
+                gate(item, &roots, elements)
+            } else {
+                Ok(item)
+            }
+        })
+        .collect::<Result<Vec<syn::Item>, Error>>()?;
+    let (files, decls): (Vec<(String, String)>, Vec<[syn::Item; 2]>) = structs
+        .iter()
+        .zip(elements)
+        .zip(parts)
+        .zip(exports.iter().zip(&needs))
+        .enumerate()
+        .map(|(index, (((name, element), part), (exported, needed)))| {
+            let module = format_ident!("{}", name.to_string().to_snake_case());
+            let tag = &element.tag;
+            let cfg = features.then(|| quote::quote!(#[cfg(feature = #tag)]));
+            let declaration = link.module(&module);
+            let decl = parse_quote!(#cfg #declaration);
+            let export = parse_quote!(#cfg pub use #module::{#(#exported),*};);
+            // `needed` is a set: already sorted.
+            let imports = needed
+                .iter()
+                .filter(|need| home_of.get(*need).is_some_and(|home| *home != Some(index)))
+                .map(|need| format_ident!("{need}"));
+            let body: Vec<syn::Item> =
+                std::iter::once(parse_quote!(use super::{#(#imports),*};)).chain(part).collect();
+            (
+                (format!("{module}.rs"), text(header, Vec::new(), body, &printed.bodies)),
+                [decl, export],
+            )
+        })
+        .unzip();
+    let decls = decls.into_iter().flatten();
     // A `macro_rules!` is in scope only for the modules declared after it.
     // With no feature enabled no element calls it.
     let (macros, shared): (Vec<syn::Item>, Vec<syn::Item>) =
         shared.into_iter().partition(defines_macro);
-    let macros = macros.into_iter().map(|mut item| {
-        if let syn::Item::Macro(rules) = &mut item {
-            rules.attrs.push(parse_quote!(#[allow(unused_macros, clippy::allow_attributes)]));
-        }
-        item
-    });
     let decls: Vec<syn::Item> = macros.into_iter().chain(decls).chain(shared).collect();
     Ok(Split { shared: text(header, link.inner(file.attrs), decls, &printed.bodies), files })
 }
@@ -166,22 +166,23 @@ pub(crate) fn features(
     structs: &[Ident],
 ) -> Result<Vec<(String, Vec<String>)>, Error> {
     let file = syn::parse_file(&printed.text)?;
-    let mut names: Vec<BTreeSet<String>> = vec![BTreeSet::new(); structs.len()];
-    let index: BTreeMap<String, usize> =
-        structs.iter().enumerate().map(|(index, name)| (name.to_string(), index)).collect();
-    for item in &file.items {
-        if let Some(own) =
-            key(item).and_then(|key| index.get(&key)).and_then(|&at| names.get_mut(at))
-        {
-            own.extend(refs(item, &printed.bodies));
-        }
-    }
+    let names: Vec<BTreeSet<String>> = structs
+        .iter()
+        .map(|name| {
+            let name = name.to_string();
+            file.items
+                .iter()
+                .filter(|item| key(item).is_some_and(|key| key == name))
+                .flat_map(|item| refs(item, &printed.bodies))
+                .collect()
+        })
+        .collect();
     Ok(elements
         .iter()
         .zip(&names)
         .zip(structs)
         .map(|((element, names), own)| {
-            let mut needs: Vec<String> = elements
+            let needs: BTreeSet<String> = elements
                 .iter()
                 .zip(structs)
                 .filter(|(other, name)| {
@@ -191,14 +192,51 @@ pub(crate) fn features(
                 })
                 .map(|(other, _)| other.tag.to_string())
                 .collect();
-            needs.sort();
-            (element.tag.to_string(), needs)
+            (element.tag.to_string(), needs.into_iter().collect())
         })
         .collect())
 }
 
+/// The public items each element file exports.
+fn exports(
+    items: &[(Option<String>, BTreeSet<String>, syn::Item)],
+    homes: &[Option<usize>],
+    count: usize,
+) -> Vec<Vec<Ident>> {
+    (0..count)
+        .map(|index| {
+            items
+                .iter()
+                .zip(homes)
+                .filter(|((_, _, item), home)| {
+                    **home == Some(index) && !attached(item) && public(item)
+                })
+                .filter_map(|((key, ..), _)| key.as_ref().map(|key| format_ident!("{key}")))
+                .collect()
+        })
+        .collect()
+}
+
+/// The names the items of each element file refer to.
+fn needs(
+    items: &[(Option<String>, BTreeSet<String>, syn::Item)],
+    homes: &[Option<usize>],
+    count: usize,
+) -> Vec<BTreeSet<String>> {
+    (0..count)
+        .map(|index| {
+            items
+                .iter()
+                .zip(homes)
+                .filter(|(_, home)| **home == Some(index))
+                .flat_map(|((_, names, _), _)| names.iter().cloned())
+                .collect()
+        })
+        .collect()
+}
+
 /// Where each item goes: `Some(index)` for the file of element `index`,
-/// `None` for `mod.rs`. A type goes with the one element that reaches it,
+/// `None` for `mod.rs`. A type goes with the one element that closures it,
 /// or when none does with the element its name starts with (`SlButtonPart`),
 /// unless a shared item names it too.
 fn homes(
@@ -207,94 +245,127 @@ fn homes(
     roots: &BTreeMap<String, usize>,
 ) -> Vec<Option<usize>> {
     let keys: BTreeSet<&str> = items.iter().filter_map(|(key, ..)| key.as_deref()).collect();
-    let mut deps: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for (key, names, _) in items {
-        if let Some(key) = key.as_deref() {
-            deps.entry(key).or_default().extend(
-                names.iter().map(String::as_str).filter(|name| *name != key && keys.contains(name)),
-            );
-        }
-    }
-    let mut reached: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (index, name) in structs.iter().enumerate() {
-        let Some(&start) = keys.get(name.to_string().as_str()) else {
-            continue;
-        };
-        let mut seen = BTreeSet::from([start]);
-        let mut stack = vec![start];
-        while let Some(key) = stack.pop() {
-            for &dep in deps.get(key).into_iter().flatten() {
-                if !roots.contains_key(dep) && seen.insert(dep) {
-                    reached.entry(dep).or_default().push(index);
-                    stack.push(dep);
-                }
-            }
-        }
-    }
-    let mut owner: BTreeMap<&str, Option<usize>> = keys
+    let deps: BTreeMap<&str, BTreeSet<&str>> = keys
         .iter()
         .map(|&key| {
-            let only = match reached.get(key).map(Vec::as_slice) {
-                Some(&[only]) => Some(only),
-                Some(_) => None,
-                None => roots
+            let names = items
+                .iter()
+                .filter(|(own, ..)| own.as_deref() == Some(key))
+                .flat_map(|(_, names, _)| names.iter().map(String::as_str))
+                .filter(|name| *name != key && keys.contains(name))
+                .collect();
+            (key, names)
+        })
+        .collect();
+    let closures: Vec<(usize, BTreeSet<&str>)> = structs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| {
+            let &start = keys.get(name.to_string().as_str())?;
+            let first = deps.get(start).into_iter().flatten().copied().collect();
+            let seen = grow(&deps, &|dep| !roots.contains_key(dep), BTreeSet::from([start]), first);
+            Some((index, seen))
+        })
+        .collect();
+    let owner: BTreeMap<&str, Option<usize>> = keys
+        .iter()
+        .map(|&key| {
+            let reached: Vec<usize> = closures
+                .iter()
+                .filter(|(_, reach)| reach.contains(key))
+                .map(|&(index, _)| index)
+                .collect();
+            let only = match reached.as_slice() {
+                &[only] => Some(only),
+                [] => roots
                     .iter()
                     .filter(|(root, _)| key.starts_with(root.as_str()))
                     .max_by_key(|(root, _)| root.len())
                     .map(|(_, &index)| index),
+                _ => None,
             };
             (key, roots.get(key).copied().or(only))
         })
         .collect();
-    let mut stack: Vec<&str> = items
+    let shared: Vec<&str> = items
         .iter()
         .filter(|(key, ..)| {
             key.as_deref().is_none_or(|key| owner.get(key).copied().flatten().is_none())
         })
         .flat_map(|(_, names, _)| names.iter().map(String::as_str))
         .collect();
-    while let Some(name) = stack.pop() {
-        if roots.contains_key(name) {
-            continue;
-        }
-        if let Some(slot) = owner.get_mut(name)
-            && slot.take().is_some()
-        {
-            stack.extend(deps.get(name).into_iter().flatten().copied());
-        }
-    }
+    let dropped = grow(
+        &deps,
+        &|name| !roots.contains_key(name) && owner.get(name).copied().flatten().is_some(),
+        BTreeSet::new(),
+        shared,
+    );
     items
         .iter()
-        .map(|(key, ..)| key.as_deref().and_then(|key| owner.get(key).copied().flatten()))
+        .map(|(key, ..)| {
+            key.as_deref()
+                .filter(|key| !dropped.contains(key))
+                .and_then(|key| owner.get(key).copied().flatten())
+        })
         .collect()
+}
+
+/// `seen` and every name reached from `frontier` through `deps`, passing only
+/// names `allowed` accepts.
+fn grow<'a>(
+    deps: &BTreeMap<&'a str, BTreeSet<&'a str>>,
+    allowed: &dyn Fn(&str) -> bool,
+    seen: BTreeSet<&'a str>,
+    frontier: Vec<&'a str>,
+) -> BTreeSet<&'a str> {
+    let fresh: BTreeSet<&str> =
+        frontier.into_iter().filter(|name| allowed(name) && !seen.contains(name)).collect();
+    if fresh.is_empty() {
+        return seen;
+    }
+    let next =
+        fresh.iter().flat_map(|name| deps.get(name).into_iter().flatten().copied()).collect();
+    grow(deps, allowed, seen.union(&fresh).copied().collect(), next)
 }
 
 /// Puts each entry of a shared array that names an element struct behind
 /// that element's feature; any other shared item naming one is an error.
 fn gate(
-    item: &mut syn::Item,
+    item: syn::Item,
     roots: &BTreeMap<String, usize>,
     elements: &[Element],
-) -> Result<(), Error> {
-    if let syn::Item::Const(constant) = item
+) -> Result<syn::Item, Error> {
+    let shown = key(&item).unwrap_or_else(|| "an item".to_owned());
+    if let syn::Item::Const(mut constant) = item
         && let syn::Expr::Reference(reference) = &mut *constant.expr
         && let syn::Expr::Array(array) = &mut *reference.expr
     {
-        for entry in &mut array.elems {
-            let mut names = BTreeSet::new();
-            idents(entry.to_token_stream(), &mut names);
-            let Some(&index) = names.iter().find_map(|name| roots.get(name)) else {
-                continue;
-            };
-            if let (syn::Expr::Tuple(tuple), Some(Element { tag, .. })) =
-                (entry, elements.get(index))
-            {
-                tuple.attrs.push(parse_quote!(#[cfg(feature = #tag)]));
-            }
-        }
-        return Ok(());
+        array.elems = std::mem::take(&mut array.elems)
+            .into_iter()
+            .map(|entry| {
+                let names = idents(entry.to_token_stream());
+                let element = names
+                    .iter()
+                    .find_map(|name| roots.get(name))
+                    .and_then(|&index| elements.get(index));
+                match (entry, element) {
+                    (syn::Expr::Tuple(tuple), Some(Element { tag, .. })) => {
+                        syn::Expr::Tuple(syn::ExprTuple {
+                            attrs: tuple
+                                .attrs
+                                .into_iter()
+                                .chain([parse_quote!(#[cfg(feature = #tag)])])
+                                .collect(),
+                            ..tuple
+                        })
+                    }
+                    (entry, _) => entry,
+                }
+            })
+            .collect();
+        return Ok(syn::Item::Const(constant));
     }
-    Err(Error::SharedNamesElement(key(item).unwrap_or_else(|| "an item".to_owned())))
+    Err(Error::SharedNamesElement(shown))
 }
 
 /// Whether `item` adds to a type defined elsewhere: an `impl`, or a macro call
@@ -311,30 +382,30 @@ fn defines_macro(item: &syn::Item) -> bool {
 }
 
 /// Whether `item` is `pub`.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "syn items and types are non-exhaustive; the rest have no name"
-)]
-const fn public(item: &syn::Item) -> bool {
-    let vis = match item {
-        syn::Item::Struct(item) => &item.vis,
-        syn::Item::Enum(item) => &item.vis,
-        syn::Item::Fn(item) => &item.vis,
-        syn::Item::Const(item) => &item.vis,
-        syn::Item::Static(item) => &item.vis,
-        syn::Item::Type(item) => &item.vis,
-        syn::Item::Trait(item) => &item.vis,
-        _ => return false,
+fn public(item: &syn::Item) -> bool {
+    // `syn::Item` is non-exhaustive, so the kinds with a name are tried one by one.
+    let vis = if let syn::Item::Struct(item) = item {
+        &item.vis
+    } else if let syn::Item::Enum(item) = item {
+        &item.vis
+    } else if let syn::Item::Fn(item) = item {
+        &item.vis
+    } else if let syn::Item::Const(item) = item {
+        &item.vis
+    } else if let syn::Item::Static(item) = item {
+        &item.vis
+    } else if let syn::Item::Type(item) = item {
+        &item.vis
+    } else if let syn::Item::Trait(item) = item {
+        &item.vis
+    } else {
+        return false;
     };
     matches!(vis, syn::Visibility::Public(_))
 }
 
 /// The name an item defines, or for an impl or a macro call the type it is
 /// for.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "syn items and types are non-exhaustive; the rest have no name"
-)]
 fn key(item: &syn::Item) -> Option<String> {
     if let syn::Item::Macro(item) = item {
         return item
@@ -348,19 +419,26 @@ fn key(item: &syn::Item) -> Option<String> {
             })
             .filter(|_| item.ident.is_none());
     }
-    let ident = match item {
-        syn::Item::Struct(item) => &item.ident,
-        syn::Item::Enum(item) => &item.ident,
-        syn::Item::Fn(item) => &item.sig.ident,
-        syn::Item::Const(item) => &item.ident,
-        syn::Item::Static(item) => &item.ident,
-        syn::Item::Type(item) => &item.ident,
-        syn::Item::Trait(item) => &item.ident,
-        syn::Item::Impl(item) => match &*item.self_ty {
-            syn::Type::Path(path) => &path.path.segments.last()?.ident,
-            _ => return None,
-        },
-        _ => return None,
+    let ident = if let syn::Item::Struct(item) = item {
+        &item.ident
+    } else if let syn::Item::Enum(item) = item {
+        &item.ident
+    } else if let syn::Item::Fn(item) = item {
+        &item.sig.ident
+    } else if let syn::Item::Const(item) = item {
+        &item.ident
+    } else if let syn::Item::Static(item) = item {
+        &item.ident
+    } else if let syn::Item::Type(item) = item {
+        &item.ident
+    } else if let syn::Item::Trait(item) = item {
+        &item.ident
+    } else if let syn::Item::Impl(item) = item
+        && let syn::Type::Path(path) = &*item.self_ty
+    {
+        &path.path.segments.last()?.ident
+    } else {
+        return None;
     };
     Some(ident.to_string())
 }
@@ -370,40 +448,36 @@ fn key(item: &syn::Item) -> Option<String> {
 /// struct does not tie the two. A macro body behind a placeholder in `item`
 /// counts as part of it.
 fn refs(item: &syn::Item, bodies: &Bodies) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    if let syn::Item::Enum(item) = item {
-        for variant in &item.variants {
-            idents(variant.fields.to_token_stream(), &mut names);
-        }
+    let names: BTreeSet<String> = if let syn::Item::Enum(item) = item {
+        item.variants.iter().flat_map(|variant| idents(variant.fields.to_token_stream())).collect()
     } else {
-        idents(item.to_token_stream(), &mut names);
-    }
-    let in_bodies: Vec<TokenStream> = names.iter().map(|name| bodies.tokens(name)).collect();
-    in_bodies.into_iter().fold(names, |mut names, tokens| {
-        idents(tokens, &mut names);
-        names
-    })
+        idents(item.to_token_stream())
+    };
+    let in_bodies: BTreeSet<String> =
+        names.iter().flat_map(|name| idents(bodies.tokens(name))).collect();
+    names.union(&in_bodies).cloned().collect()
 }
 
-/// Every identifier in `tokens` not right after `::` into `names`.
-fn idents(tokens: TokenStream, names: &mut BTreeSet<String>) {
-    let mut colons = 0;
-    for tree in tokens {
-        match tree {
-            TokenTree::Ident(ident) => {
-                if colons < 2 {
-                    names.insert(ident.to_string());
+/// Every identifier in `tokens` not right after `::`.
+fn idents(tokens: TokenStream) -> BTreeSet<String> {
+    tokens
+        .into_iter()
+        .scan(0_u8, |colons, tree| {
+            let before = std::mem::take(colons);
+            Some(match tree {
+                TokenTree::Ident(ident) if before < 2 => BTreeSet::from([ident.to_string()]),
+                TokenTree::Group(group) => idents(group.stream()),
+                TokenTree::Punct(punct) if punct.as_char() == ':' => {
+                    *colons = before + 1;
+                    BTreeSet::new()
                 }
-                colons = 0;
-            }
-            TokenTree::Group(group) => {
-                idents(group.stream(), names);
-                colons = 0;
-            }
-            TokenTree::Punct(punct) if punct.as_char() == ':' => colons += 1,
-            TokenTree::Punct(_) | TokenTree::Literal(_) => colons = 0,
-        }
-    }
+                TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => {
+                    BTreeSet::new()
+                }
+            })
+        })
+        .flatten()
+        .collect()
 }
 
 /// `items` printed under `header`, with the `bodies` of their placeholders.

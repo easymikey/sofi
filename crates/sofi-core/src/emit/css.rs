@@ -1,4 +1,3 @@
-// style: legacy
 //! CSS helpers: typed custom property builders and part/state selectors.
 
 use crate::model::CssProperty;
@@ -12,52 +11,54 @@ pub(super) fn style_builder(
     taken: &mut TypeNames,
 ) -> TokenStream {
     let id = taken.fresh(&format!("{element}Style"));
-    let mut names = Names::default();
-    for reserved in ["new", "fmt", "into", "from"] {
-        names.fresh(reserved);
-    }
     let prefix = format!("--{tag}-");
-    let setters = properties.iter().map(|item| {
-        let short = item
-            .name
-            .strip_prefix(&prefix)
-            .or_else(|| item.name.strip_prefix("--"))
-            .unwrap_or(&item.name);
-        let setter = field_ident(&names.fresh(&field_base(short)));
-        let mut doc = vec![format!(" Sets `{}`.", item.name)];
-        if !item.description.is_empty() {
-            doc.extend([String::new(), format!(" {}", item.description)]);
-        }
-        if let Some(syntax) = &item.syntax {
-            doc.extend([String::new(), format!(" Syntax: `{syntax}`.")]);
-        }
-        if let Some(default) = &item.default {
-            doc.extend([String::new(), format!(" Default: `{default}`.")]);
-        }
-        doc.extend([
-            String::new(),
-            " A value holding `;`, `{`, `}` or a line break is dropped, so it".to_owned(),
-            " cannot add declarations of its own.".to_owned(),
-        ]);
-        let declaration = format!("{}: ", item.name);
-        quote! {
-            #(#[doc = #doc])*
-            #[must_use]
-            pub fn #setter(mut self, value: impl ::core::fmt::Display) -> Self {
-                let value = value.to_string();
-                if value.contains([';', '{', '}', '\n', '\r']) {
-                    return self;
+    let setters =
+        properties.iter().scan(Names::taking(["new", "fmt", "into", "from"]), |names, item| {
+            let short = item
+                .name
+                .strip_prefix(&prefix)
+                .or_else(|| item.name.strip_prefix("--"))
+                .unwrap_or(&item.name);
+            let setter = field_ident(&names.fresh(&field_base(short)));
+            let blank = |line: String| [String::new(), line];
+            let doc: Vec<String> = std::iter::once(format!(" Sets `{}`.", item.name))
+                .chain(
+                    (!item.description.is_empty())
+                        .then(|| blank(format!(" {}", item.description)))
+                        .into_iter()
+                        .flatten(),
+                )
+                .chain(item.syntax.iter().flat_map(|syntax| blank(format!(" Syntax: `{syntax}`."))))
+                .chain(
+                    item.default
+                        .iter()
+                        .flat_map(|default| blank(format!(" Default: `{default}`."))),
+                )
+                .chain([
+                    String::new(),
+                    " A value holding `;`, `{`, `}` or a line break is dropped, so it".to_owned(),
+                    " cannot add declarations of its own.".to_owned(),
+                ])
+                .collect();
+            let declaration = format!("{}: ", item.name);
+            Some(quote! {
+                #(#[doc = #doc])*
+                #[must_use]
+                pub fn #setter(mut self, value: impl ::core::fmt::Display) -> Self {
+                    let value = value.to_string();
+                    if value.contains([';', '{', '}', '\n', '\r']) {
+                        return self;
+                    }
+                    if !self.0.is_empty() {
+                        self.0.push(' ');
+                    }
+                    self.0.push_str(#declaration);
+                    self.0.push_str(&value);
+                    self.0.push(';');
+                    self
                 }
-                if !self.0.is_empty() {
-                    self.0.push(' ');
-                }
-                self.0.push_str(#declaration);
-                self.0.push_str(&value);
-                self.0.push(';');
-                self
-            }
-        }
-    });
+            })
+        });
     let doc = format!(
         " CSS custom properties of [`{element}`] for its `style` attribute, in call order."
     );
@@ -108,8 +109,8 @@ pub(super) fn selector(enum_name: &Ident, suffix: &str) -> Option<TokenStream> {
 }
 
 use super::{
-    Deprecated, Element, Ident, Named, Names, TokenStream, TypeNames, deprecation,
-    expect_deprecated, field_base, field_ident, format_ident, pascal, quote,
+    Deprecated, Element, Ident, Named, Names, TokenStream, TypeNames, deprecation, field_base,
+    field_ident, format_ident, pascal, quote,
 };
 
 /// Generated type names for the style lists, `None` when no element has
@@ -123,14 +124,14 @@ pub(super) struct StyleTypes {
 
 impl StyleTypes {
     pub(super) fn new(elements: &[Element], taken: &mut TypeNames) -> Self {
-        let mut any = |list: fn(&Element) -> bool, base: &str| {
-            elements.iter().any(list).then(|| taken.fresh(base))
+        let any = |names: &mut TypeNames, list: fn(&Element) -> bool, base: &str| {
+            elements.iter().any(list).then(|| names.fresh(base))
         };
         Self {
-            slot: any(|e| !e.style.slots.is_empty(), "Slot"),
-            part: any(|e| !e.style.parts.is_empty(), "Part"),
-            css_property: any(|e| !e.style.css_properties.is_empty(), "CssProperty"),
-            state: any(|e| !e.style.states.is_empty(), "State"),
+            slot: any(taken, |e| !e.style.slots.is_empty(), "Slot"),
+            part: any(taken, |e| !e.style.parts.is_empty(), "Part"),
+            css_property: any(taken, |e| !e.style.css_properties.is_empty(), "CssProperty"),
+            state: any(taken, |e| !e.style.states.is_empty(), "State"),
         }
     }
 
@@ -184,80 +185,91 @@ pub(super) fn style(
         });
         quote! { &[#(#entries),*] }
     };
-    let mut consts = Vec::new();
-    let mut enums = Vec::new();
-    let mut push = |id: Option<&Ident>,
-                    entries: TokenStream,
-                    constant: &str,
-                    doc: &str,
-                    variant: Option<(&str, StyleNames<'_>)>| {
-        let Some(id) = id else {
-            return;
-        };
-        let constant = format_ident!("{constant}");
-        consts.push(quote! { #[doc = #doc] pub const #constant: &[#id] = #entries; });
-        if let Some((suffix, names)) = variant {
-            let enum_name = taken.fresh(&format!("{name}{suffix}"));
-            enums.push(name_enum(&enum_name, name, &names));
-            enums.extend(selector(&enum_name, suffix));
+    let css_id = types.css_property.as_ref();
+    let css_entries = style.css_properties.iter().map(|item| {
+        let (item_name, description) = (&item.name, &item.description);
+        let syntax = optional(item.syntax.as_deref());
+        let default = optional(item.default.as_deref());
+        quote! {
+            #css_id { name: #item_name, description: #description, syntax: #syntax, default: #default }
         }
-    };
-    if !style.slots.is_empty() {
-        push(
-            types.slot.as_ref(),
-            named(types.slot.as_ref(), &style.slots),
-            "SLOTS",
-            " Slots, own and inherited.",
-            None,
-        );
-    }
-    if !style.parts.is_empty() {
-        push(
-            types.part.as_ref(),
-            named(types.part.as_ref(), &style.parts),
-            "PARTS",
-            " CSS shadow parts, own and inherited.",
-            Some(("Part", names(&style.parts))),
-        );
-    }
-    if !style.css_properties.is_empty() {
-        let id = types.css_property.as_ref();
-        let entries = style.css_properties.iter().map(|item| {
-            let (item_name, description) = (&item.name, &item.description);
-            let syntax = optional(item.syntax.as_deref());
-            let default = optional(item.default.as_deref());
-            quote! {
-                #id { name: #item_name, description: #description, syntax: #syntax, default: #default }
-            }
-        });
-        let property_names =
-            style.css_properties.iter().map(|item| (item.name.as_str(), None)).collect();
-        push(
-            id,
-            quote! { &[#(#entries),*] },
+    });
+    let css_entries = quote! { &[#(#css_entries),*] };
+    let property_names =
+        style.css_properties.iter().map(|item| (item.name.as_str(), None)).collect();
+    let (consts, groups): (Vec<TokenStream>, Vec<Vec<TokenStream>>) = [
+        (!style.slots.is_empty()).then(|| {
+            (
+                types.slot.as_ref(),
+                named(types.slot.as_ref(), &style.slots),
+                "SLOTS",
+                " Slots, own and inherited.",
+                None,
+            )
+        }),
+        (!style.parts.is_empty()).then(|| {
+            (
+                types.part.as_ref(),
+                named(types.part.as_ref(), &style.parts),
+                "PARTS",
+                " CSS shadow parts, own and inherited.",
+                Some(("Part", names(&style.parts))),
+            )
+        }),
+        (!style.css_properties.is_empty()).then_some((
+            css_id,
+            css_entries,
             "CSS_PROPERTIES",
             " CSS custom properties, own and inherited.",
             Some(("CssVar", property_names)),
-        );
-    }
-    if !style.states.is_empty() {
-        push(
-            types.state.as_ref(),
-            named(types.state.as_ref(), &style.states),
-            "STATES",
-            " CSS custom states, own and inherited.",
-            Some(("State", names(&style.states))),
-        );
-    }
-    if !style.css_properties.is_empty() {
-        enums.push(style_builder(element.tag.as_str(), name, &style.css_properties, taken));
-    }
+        )),
+        (!style.states.is_empty()).then(|| {
+            (
+                types.state.as_ref(),
+                named(types.state.as_ref(), &style.states),
+                "STATES",
+                " CSS custom states, own and inherited.",
+                Some(("State", names(&style.states))),
+            )
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(
+        |(id, entries, constant, doc, variant): (
+            Option<&Ident>,
+            _,
+            &str,
+            &str,
+            Option<(&str, StyleNames<'_>)>,
+        )| {
+            let id = id?;
+            let constant = format_ident!("{constant}");
+            let item = quote! { #[doc = #doc] pub const #constant: &[#id] = #entries; };
+            let enums: Vec<TokenStream> = variant
+                .into_iter()
+                .flat_map(|(suffix, names)| {
+                    let enum_name = taken.fresh(&format!("{name}{suffix}"));
+                    std::iter::once(name_enum(&enum_name, name, &names))
+                        .chain(selector(&enum_name, suffix))
+                })
+                .collect();
+            Some((item, enums))
+        },
+    )
+    .unzip();
+    let enums: Vec<TokenStream> = groups
+        .into_iter()
+        .flatten()
+        .chain(
+            (!style.css_properties.is_empty())
+                .then(|| style_builder(element.tag.as_str(), name, &style.css_properties, taken)),
+        )
+        .collect();
     if consts.is_empty() {
         return TokenStream::new();
     }
-    let allow = expect_deprecated(element.deprecated.as_ref());
     quote! {
-        #allow
         impl #name { #(#consts)* }
         #(#enums)*
     }
@@ -280,15 +292,14 @@ pub(super) fn name_enum(
     element: &Ident,
     names: &[(&str, Option<&Deprecated>)],
 ) -> TokenStream {
-    let mut taken = Names::default();
-    let variants: Vec<Ident> =
-        names.iter().map(|(item, _)| format_ident!("{}", taken.fresh(&pascal(item)))).collect();
+    let variants: Vec<Ident> = names
+        .iter()
+        .scan(Names::default(), |taken, (item, _)| {
+            Some(format_ident!("{}", taken.fresh(&pascal(item))))
+        })
+        .collect();
     let marks: Vec<Option<TokenStream>> =
         names.iter().map(|(_, deprecated)| deprecation(*deprecated)).collect();
-    let allow = marks
-        .iter()
-        .any(Option::is_some)
-        .then(|| quote! { #[expect(deprecated, reason = "the manifest deprecates it")] });
     let names = names.iter().map(|(item, _)| item);
     let doc = format!(" Names of [`{element}`].");
     quote! {
@@ -298,7 +309,6 @@ pub(super) fn name_enum(
             #(#marks #variants,)*
         }
 
-        #allow
         impl #enum_name {
             /// The name as CSS spells it.
             #[must_use]

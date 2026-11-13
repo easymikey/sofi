@@ -9,8 +9,8 @@ use proc_macro2::{Ident, TokenStream};
 pub use crate::{
     Diagnostic,
     emit::{
-        Bodies, Names, PropertyStorage, dioxus_markup, docs as doc_attributes, expect_deprecated,
-        field_base, field_ident, leptos_markup, property_type, slot_base,
+        Bodies, Names, PropertyStorage, dioxus_markup, docs as doc_attributes, field_base,
+        field_ident, leptos_markup, property_type, slot_base,
     },
     error::Unsupported,
     model::{Access, Attribute, AttributeKind, Element, JsonShape, Slot, UnionMember},

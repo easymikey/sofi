@@ -1,15 +1,7 @@
-#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! Awkward names: the `names` fixture compiles, and no file repeats a type
 //! name.
-#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the fixture element has many attributes"
-)]
-#[rustfmt::skip]
-#[path = "generated/names.rs"]
-pub mod names;
+use generated_core::names;
 
 use std::{collections::BTreeSet, error::Error};
 

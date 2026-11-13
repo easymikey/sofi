@@ -1,4 +1,3 @@
-// style: legacy
 //! `sofi`: Rust types from a Custom Elements Manifest.
 
 use std::{
@@ -494,9 +493,11 @@ fn diff(args: &Diff, stderr: &mut impl std::io::Write) -> Outcome {
             return report::fail(stderr, error, args.format);
         }
     };
-    let mut stdout = std::io::stdout().lock();
-    for change in &changes {
-        let line = match args.format {
+    let stdout = &mut std::io::stdout().lock();
+    // A closed stdout ends the output; the outcome stays that of the changes.
+    changes
+        .iter()
+        .map(|change| match args.format {
             Format::Json => serde_json::json!({
                 "kind": "change",
                 "impact": impact_name(change.impact),
@@ -505,11 +506,9 @@ fn diff(args: &Diff, stderr: &mut impl std::io::Write) -> Outcome {
             })
             .to_string(),
             Format::Text => change_text(change),
-        };
-        if writeln!(stdout, "{line}").is_err() {
-            break;
-        }
-    }
+        })
+        .take_while(|line| writeln!(stdout, "{line}").is_ok())
+        .for_each(drop);
     if changes.iter().any(|change| change.impact == Impact::Breaking) {
         Outcome::Drift
     } else {
@@ -605,17 +604,17 @@ fn rust_name(name: &str) -> String {
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "a failed setup step should fail the test")]
 mod tests {
     use sofi_core::{Error, Errors};
 
     use super::side;
 
     #[test]
-    fn a_side_with_only_nothing_selected_is_empty() {
+    fn a_side_with_only_nothing_selected_is_empty() -> Result<(), String> {
         let nothing =
             Errors::from(Error::NothingSelected { manifest: "a.json".into(), hint: None });
-        assert!(side(Err(nothing)).unwrap().is_none());
+        assert!(side(Err(nothing))?.is_none());
+        Ok(())
     }
 
     #[test]

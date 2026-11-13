@@ -132,14 +132,31 @@ impl Backend for Dioxus {
             .iter()
             .map(component)
             .fold(BackendOutput::default(), BackendOutput::merge);
-        let tokens = components_module(&items.tokens, events, properties);
+        // Only these kinds put a type or a helper of the parent module in a component.
+        let from_super =
+            module.elements.iter().flat_map(|code| &code.element.attributes).any(|a| {
+                !matches!(
+                    a.ty.kind,
+                    AttributeKind::Boolean
+                        | AttributeKind::String
+                        | AttributeKind::JsOnly(_)
+                        | AttributeKind::Unknown(_)
+                )
+            });
+        let tokens = components_module(&items.tokens, events, properties, from_super);
         BackendOutput { tokens, ..items }
     }
 }
 
 /// The `components` module holding the element components; their props
 /// name the element types from the parent module.
-fn components_module(components: &TokenStream, events: bool, properties: bool) -> TokenStream {
+fn components_module(
+    components: &TokenStream,
+    events: bool,
+    properties: bool,
+    from_super: bool,
+) -> TokenStream {
+    let import = from_super.then(|| quote! { use super::*; });
     let listeners = events.then(listeners);
     let set = properties.then(|| {
         quote! {
@@ -181,8 +198,7 @@ fn components_module(components: &TokenStream, events: bool, properties: bool) -
         /// Dioxus components, one per element, named like the element structs.
         pub mod components {
             use dioxus::prelude::*;
-            #[allow(unused_imports, reason = "not every element has typed props")]
-            use super::*;
+            #import
 
             #listeners
             #set

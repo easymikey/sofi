@@ -1,25 +1,8 @@
-#![expect(
-    missing_docs,
-    clippy::panic_in_result_fn,
-    reason = "the included generated modules carry only upstream docs; assertions are how a test fails"
-)]
 //! The maud backend: checked-in files are current, compile against `maud`
 //! and render without double escaping.
 
-#[rustfmt::skip]
-#[path = "generated/button.rs"] pub mod button;
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::doc_markdown,
-    clippy::struct_excessive_bools,
-    clippy::too_many_lines,
-    reason = "docs come from upstream manifests; element shapes come from upstream APIs"
-)]
-#[rustfmt::skip]
-#[path = "generated/shoelace.rs"]
-pub mod shoelace;
-
 use button::{SlButton, SlButtonVariant};
+use generated_maud::{button, shoelace};
 use rstest::rstest;
 
 /// The maud-backend code for the sofi-core fixture `name`, else the error

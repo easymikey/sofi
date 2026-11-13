@@ -21,7 +21,7 @@ Each command lives once, as a `just` recipe (`just --list`). The git hooks (`pre
 | commit | whitespace, TOML and YAML checks, `just fmt-check`, `just spell` |
 | commit message | `committed` (Conventional Commits) |
 | push | `just lint`, `just test`, `just doc`, `just style`, `just regen-check`, `just unused-deps`, and `just deps` when a `Cargo.toml` or `Cargo.lock` changed |
-| CI extra | `just check-leptos` and `just check-dioxus`, which build the framework test targets |
+| CI extra | `just check-leptos` and `just check-dioxus`, which build the framework test targets, and `just e2e-registry`, which runs sofi against a private Verdaccio in Docker (under Colima, `colima start` first) |
 | weekly (CI) | `just audit`, `just msrv` |
 | release (by hand) | `just release-check` |
 
@@ -43,7 +43,6 @@ The type does not decide the version: the maintainer picks the release level by 
 
 - `docs/` follows [Diátaxis](https://diataxis.fr): `tutorial/`, `how-to/`, `reference/`, `explanation/`. One type per page; start a page from the `_template.md` of its section.
 - Document only what is implemented, in the same commit as the code. Code in a page comes from a compiled example or runs as a doctest.
-- A decision that is hard to reverse, surprising without context, or a real trade-off gets a record in `docs/explanation/decisions/`.
 - Language: English, active voice, one line per paragraph, one term per concept. Avoid "simply", "just" and "easily". No dashes in text the user sees in the program.
 
 ## Changelog

@@ -16,5 +16,3 @@ The API of `sofi-core` keeps three roles apart. `Elements` says what to generate
 Collections extend, single values replace: `only`, `except` and `rename` append, `types` replaces. Setters on generated element structs follow the same rule.
 
 For a build script, `sofi_core::html::build("custom-elements.json")` is `Plan::file("elements.rs", Elements::new(manifest)).run()`, and each port crate has the same alias and `build` for its backend.
-
-Decisions behind this shape are in [decisions](decisions/).

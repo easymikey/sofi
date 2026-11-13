@@ -1,0 +1,154 @@
+[package]
+name = "generated-core"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The checked-in files sofi generates for the core backend, compiled under looser lints"
+publish = false
+
+[dependencies]
+
+# The workspace lint levels, minus what sofi's generated code legitimately trips: it
+# is written for users whose crates use only some elements, with upstream docs,
+# and carries no attribute that would silence these.
+[lints.rust]
+warnings = { level = "deny", priority = -1 }
+unsafe_code = "forbid"
+absolute_paths_not_starting_with_crate = "deny"
+non_ascii_idents = "deny"
+redundant_imports = "deny"
+trivial_casts = "deny"
+trivial_numeric_casts = "deny"
+unit_bindings = "deny"
+unreachable_pub = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unstable_features = "deny"
+unused_lifetimes = "deny"
+unused_qualifications = "deny"
+unused_unsafe = "deny"
+unused = { level = "deny", priority = -1 }
+unused_must_use = "deny"
+unexpected_cfgs = "deny"
+future_incompatible = { level = "deny", priority = -1 }
+nonstandard_style = { level = "deny", priority = -1 }
+missing_debug_implementations = "deny"
+rust_2018_idioms = { level = "deny", priority = -1 }
+rust_2024_compatibility = { level = "deny", priority = -1 }
+
+deprecated = "allow"
+
+[lints.rustdoc]
+bare_urls = "allow"
+unescaped_backticks = "allow"
+
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+missing_crate_level_docs = "deny"
+invalid_codeblock_attributes = "deny"
+invalid_rust_codeblocks = "deny"
+invalid_html_tags = "deny"
+redundant_explicit_links = "deny"
+[lints.clippy]
+wildcard_enum_match_arm = "deny"
+option_if_let_else = "deny"
+needless_pass_by_ref_mut = "deny"
+shadow_unrelated = "deny"
+same_name_method = "deny"
+unused_result_ok = "deny"
+let_underscore_must_use = "deny"
+let_underscore_untyped = "deny"
+as_conversions = "deny"
+excessive_nesting = "deny"
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+perf = { level = "deny", priority = -1 }
+style = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+
+exit = "deny"
+expect_used = "deny"
+get_unwrap = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+panic_in_result_fn = "deny"
+string_slice = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+unwrap_used = "deny"
+
+dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_precision_loss = "deny"
+cast_sign_loss = "deny"
+
+clone_on_copy = "deny"
+clone_on_ref_ptr = "deny"
+implicit_clone = "deny"
+mem_forget = "deny"
+redundant_clone = "deny"
+
+explicit_into_iter_loop = "deny"
+explicit_iter_loop = "deny"
+if_not_else = "deny"
+match_same_arms = "deny"
+match_wildcard_for_single_variants = "deny"
+needless_continue = "deny"
+wildcard_imports = "deny"
+
+empty_drop = "deny"
+empty_structs_with_brackets = "deny"
+fallible_impl_from = "deny"
+pathbuf_init_then_push = "deny"
+rc_buffer = "deny"
+rc_mutex = "deny"
+rest_pat_in_fully_bound_structs = "deny"
+
+undocumented_unsafe_blocks = "deny"
+
+missing_errors_doc = "deny"
+missing_panics_doc = "deny"
+
+disallowed_macros = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+multiple_crate_versions = "allow"
+
+iter_over_hash_type = "deny"
+useless_let_if_seq = "deny"
+try_err = "deny"
+needless_raw_strings = "deny"
+lossy_float_literal = "deny"
+string_add = "deny"
+assertions_on_result_states = "deny"
+if_then_some_else_none = "deny"
+format_push_string = "deny"
+infinite_loop = "deny"
+str_to_string = "deny"
+fn_params_excessive_bools = "deny"
+large_enum_variant = "deny"
+manual_let_else = "deny"
+must_use_candidate = "deny"
+needless_pass_by_value = "deny"
+redundant_closure_for_method_calls = "deny"
+semicolon_if_nothing_returned = "deny"
+single_match_else = "deny"
+trivially_copy_pass_by_ref = "deny"
+unneeded_field_pattern = "deny"
+cognitive_complexity = "allow"
+doc_lazy_continuation = "allow"
+doc_link_with_quotes = "allow"
+doc_markdown = "allow"
+doc_overindented_list_items = "allow"
+struct_excessive_bools = "allow"
+too_many_lines = "allow"

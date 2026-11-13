@@ -337,7 +337,6 @@ fn manifest_path(args: &Init, spec: &Spec) -> Result<PathBuf, InitError> {
 }
 
 #[cfg(test)]
-#[expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 mod tests {
     use std::path::Path;
 

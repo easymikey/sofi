@@ -22,15 +22,7 @@ name = "cli"
 required-features = ["cli"]
 
 [[test]]
-name = "registry"
-required-features = ["cli"]
-
-[[test]]
-name = "add"
-required-features = ["cli"]
-
-[[test]]
-name = "init"
+name = "npm"
 required-features = ["cli"]
 
 [[test]]

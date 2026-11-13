@@ -1,5 +1,3 @@
-#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
-#![expect(clippy::panic_in_result_fn, reason = "assertions are how a test fails")]
 //! Import specifiers and script registration from real manifests, observed
 //! through the generated `Tag`, `module_imports` and `script_tags`.
 
@@ -8,27 +6,7 @@ use generated::{
 };
 use sofi_core::{Diagnostic, html::Elements};
 
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::doc_lazy_continuation,
-    clippy::doc_markdown,
-    clippy::doc_overindented_list_items,
-    clippy::struct_excessive_bools,
-    clippy::too_many_lines,
-    reason = "docs come from upstream manifests; element shapes come from upstream APIs"
-)]
-pub mod generated {
-    #[rustfmt::skip]
-    #[path = "../generated/scripts_acme.rs"] pub mod scripts_acme;
-    #[rustfmt::skip]
-    #[path = "../generated/scripts_dialog.rs"] pub mod scripts_dialog;
-    #[rustfmt::skip]
-    #[path = "../generated/scripts_material.rs"] pub mod scripts_material;
-    #[rustfmt::skip]
-    #[path = "../generated/scripts_shoelace.rs"] pub mod scripts_shoelace;
-    #[rustfmt::skip]
-    #[path = "../generated/scripts_webawesome.rs"] pub mod scripts_webawesome;
-}
+use generated_core as generated;
 
 const SHOELACE: &str = "tests/fixtures/scripts/shoelace/custom-elements.json";
 const DIALOG_JS: &str = "@shoelace-style/shoelace/dist/components/dialog/dialog.js";

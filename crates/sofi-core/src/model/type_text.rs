@@ -1,4 +1,3 @@
-// style: legacy
 //! Parses CEM `type.text` into a small TypeScript type tree through swc.
 
 use std::path::{Path, PathBuf};
@@ -165,15 +164,13 @@ pub(super) fn parse_alias(source: &str) -> Option<Box<TsType>> {
         StringInput::from(&*file),
         None,
     );
-    let mut parser = Parser::new_from(lexer);
-    let mut body = parser.parse_module().ok()?.body;
+    let parser = &mut Parser::new_from(lexer);
+    let body = parser.parse_module().ok()?.body;
     if !parser.take_errors().is_empty() {
         return None;
     }
-    match (body.pop(), body.is_empty()) {
-        (Some(ModuleItem::Stmt(Stmt::Decl(Decl::TsTypeAlias(alias)))), true) => {
-            Some(alias.type_ann)
-        }
+    match <[ModuleItem; 1]>::try_from(body) {
+        Ok([ModuleItem::Stmt(Stmt::Decl(Decl::TsTypeAlias(alias)))]) => Some(alias.type_ann),
         _ => None,
     }
 }
@@ -258,72 +255,73 @@ pub(super) fn union(
     trees: &[Type],
     resolved: &[Option<declarations::Resolved>],
 ) -> Option<Vec<UnionMember>> {
-    let mut out: Vec<UnionMember> = Vec::new();
-    for (member, found) in trees.iter().zip(resolved) {
-        let members = match (member, found) {
-            (_, Some((_, ty))) => match &ty.kind {
-                AttributeKind::String => vec![UnionMember::String],
-                AttributeKind::Number => vec![UnionMember::Number],
-                AttributeKind::Boolean => vec![UnionMember::Boolean],
-                AttributeKind::Union(members) | AttributeKind::Alias { members, .. } => {
-                    members.clone()
+    let out = trees.iter().zip(resolved).try_fold(
+        Vec::<UnionMember>::new(),
+        |out, (member, found)| {
+            let members = match (member, found) {
+                (_, Some((_, ty))) => match &ty.kind {
+                    AttributeKind::String => vec![UnionMember::String],
+                    AttributeKind::Number => vec![UnionMember::Number],
+                    AttributeKind::Boolean => vec![UnionMember::Boolean],
+                    AttributeKind::Union(members) | AttributeKind::Alias { members, .. } => {
+                        members.clone()
+                    }
+                    AttributeKind::Json(_)
+                    | AttributeKind::JsOnly(_)
+                    | AttributeKind::Unknown(_) => {
+                        return None;
+                    }
+                },
+                (Type::StringLiteral(value), None) => {
+                    vec![UnionMember::StringLiteral { value: value.clone(), label: None }]
                 }
-                AttributeKind::Json(_) | AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => {
-                    return None;
+                (Type::NumberLiteral(value), None) => {
+                    vec![UnionMember::NumberLiteral { text: format!("{value}"), label: None }]
                 }
-            },
-            (Type::StringLiteral(value), None) => {
-                vec![UnionMember::StringLiteral { value: value.clone(), label: None }]
-            }
-            (Type::NumberLiteral(value), None) => {
-                vec![UnionMember::NumberLiteral { text: format!("{value}"), label: None }]
-            }
-            (Type::String, None) => vec![UnionMember::String],
-            (Type::Number, None) => vec![UnionMember::Number],
-            (Type::Boolean, None) => vec![UnionMember::Boolean],
-            (
-                Type::Null
-                | Type::Undefined
-                | Type::BooleanLiteral(_)
-                | Type::Union(_)
-                | Type::Array(_)
-                | Type::Tuple(_)
-                | Type::Object(_)
-                | Type::Reference { .. }
-                | Type::Function(_)
-                | Type::Other(_),
-                None,
-            ) => return None,
-        };
-        for value in members {
-            if !out.contains(&value) {
-                out.push(value);
-            }
-        }
-    }
+                (Type::String, None) => vec![UnionMember::String],
+                (Type::Number, None) => vec![UnionMember::Number],
+                (Type::Boolean, None) => vec![UnionMember::Boolean],
+                (
+                    Type::Null
+                    | Type::Undefined
+                    | Type::BooleanLiteral(_)
+                    | Type::Union(_)
+                    | Type::Array(_)
+                    | Type::Tuple(_)
+                    | Type::Object(_)
+                    | Type::Reference { .. }
+                    | Type::Function(_)
+                    | Type::Other(_),
+                    None,
+                ) => return None,
+            };
+            Some(members.into_iter().fold(out, |out, value| {
+                if out.contains(&value) { out } else { out.into_iter().chain([value]).collect() }
+            }))
+        },
+    )?;
     (!out.is_empty()).then_some(out)
 }
 
-#[expect(clippy::wildcard_enum_match_arm, reason = "other type nodes are their own unwrapped form")]
 pub(super) fn unparen(ty: &TsType) -> &TsType {
-    match ty {
-        TsType::TsParenthesizedType(inner) => unparen(&inner.type_ann),
-        TsType::TsTypeOperator(operator) if operator.op == TsTypeOperatorOp::ReadOnly => {
-            unparen(&operator.type_ann)
-        }
-        _ => ty,
+    if let TsType::TsParenthesizedType(inner) = ty {
+        unparen(&inner.type_ann)
+    } else if let TsType::TsTypeOperator(operator) = ty
+        && operator.op == TsTypeOperatorOp::ReadOnly
+    {
+        unparen(&operator.type_ann)
+    } else {
+        ty
     }
 }
 
-/// Pushes the members of `ty`, splicing parenthesised nested unions in.
-pub(super) fn flatten_union<'b>(ty: &'b TsType, out: &mut Vec<&'b TsType>) {
+/// The members of `ty`, splicing parenthesised nested unions in.
+pub(super) fn flatten_union(ty: &TsType) -> Vec<&TsType> {
     let ty = unparen(ty);
     if let TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsUnionType(union)) = ty {
-        for member in &union.types {
-            flatten_union(member, out);
-        }
+        union.types.iter().flat_map(|member| flatten_union(member)).collect()
     } else {
-        out.push(ty);
+        vec![ty]
     }
 }
 
@@ -335,10 +333,6 @@ pub(super) fn text_of<'s>(node: &impl Spanned, source: &'s str) -> &'s str {
     offset(span.lo).zip(offset(span.hi)).and_then(|(lo, hi)| source.get(lo..hi)).unwrap_or_default()
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "type nodes sofi does not walk all become `Other`"
-)]
 pub(super) fn tree(ty: &TsType, source: &str) -> Type {
     match ty {
         TsType::TsKeywordType(keyword) => match keyword.kind {
@@ -347,13 +341,20 @@ pub(super) fn tree(ty: &TsType, source: &str) -> Type {
             TsKeywordTypeKind::TsBooleanKeyword => Type::Boolean,
             TsKeywordTypeKind::TsNullKeyword => Type::Null,
             TsKeywordTypeKind::TsUndefinedKeyword => Type::Undefined,
-            _ => Type::Other(text_of(ty, source).to_owned()),
+            TsKeywordTypeKind::TsAnyKeyword
+            | TsKeywordTypeKind::TsUnknownKeyword
+            | TsKeywordTypeKind::TsObjectKeyword
+            | TsKeywordTypeKind::TsBigIntKeyword
+            | TsKeywordTypeKind::TsSymbolKeyword
+            | TsKeywordTypeKind::TsVoidKeyword
+            | TsKeywordTypeKind::TsNeverKeyword
+            | TsKeywordTypeKind::TsIntrinsicKeyword => Type::Other(text_of(ty, source).to_owned()),
         },
         TsType::TsLitType(literal) => match &literal.lit {
             TsLit::Str(value) => Type::StringLiteral(value.value.to_string_lossy().into_owned()),
             TsLit::Number(value) => Type::NumberLiteral(value.value),
             TsLit::Bool(value) => Type::BooleanLiteral(value.value),
-            _ => Type::Other(text_of(ty, source).to_owned()),
+            TsLit::BigInt(_) | TsLit::Tpl(_) => Type::Other(text_of(ty, source).to_owned()),
         },
         TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsUnionType(union)) => {
             Type::Union(union.types.iter().map(|member| tree(member, source)).collect())
@@ -400,7 +401,20 @@ pub(super) fn tree(ty: &TsType, source: &str) -> Type {
                 (name, _) => Type::Reference { name: text_of(name, source).to_owned(), arguments },
             }
         }
-        _ => Type::Other(text_of(ty, source).to_owned()),
+        TsType::TsThisType(_)
+        | TsType::TsTypeQuery(_)
+        | TsType::TsOptionalType(_)
+        | TsType::TsRestType(_)
+        | TsType::TsConditionalType(_)
+        | TsType::TsInferType(_)
+        | TsType::TsIndexedAccessType(_)
+        | TsType::TsMappedType(_)
+        | TsType::TsTypePredicate(_)
+        | TsType::TsImportType(_)
+        | TsType::TsParenthesizedType(_)
+        | TsType::TsTypeOperator(_)
+        | TsType::TsFnOrConstructorType(_)
+        | TsType::TsUnionOrIntersectionType(_) => Type::Other(text_of(ty, source).to_owned()),
     }
 }
 

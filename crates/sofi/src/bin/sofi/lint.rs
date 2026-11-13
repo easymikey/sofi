@@ -1,4 +1,3 @@
-// style: legacy
 //! `sofi lint`: custom elements in HTML and maud files against a manifest.
 
 use std::{io::Write as _, ops::ControlFlow, path::PathBuf};
@@ -45,7 +44,7 @@ pub(crate) fn lint(args: &Lint, stderr: &mut impl std::io::Write) -> Outcome {
         }
     };
     let linter = sofi_core::Linter::new(&generated);
-    let mut stdout = std::io::stdout().lock();
+    let stdout = &mut std::io::stdout().lock();
     let ended = args.files.iter().try_fold(Outcome::Clean, |code, file| {
         let syntax = if file.extension().is_some_and(|ext| ext == "rs") {
             sofi_core::Syntax::Maud

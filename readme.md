@@ -24,7 +24,7 @@ The examples below call `sofi gen` on a manifest directly. Every example uses Sh
 sofi gen node_modules/@shoelace-style/shoelace/dist/custom-elements.json -o src/shoelace.rs --only 'sl-*'
 ```
 
-With `mod shoelace;` in the crate root (or `include!(concat!(env!("OUT_DIR"), "/elements.rs"))` from a build script; a binary crate that uses only some elements builds without `dead_code` warnings):
+With `mod shoelace;` in the crate root (or `include!(concat!(env!("OUT_DIR"), "/elements.rs"))` from a build script):
 
 ```rust
 use shoelace::{SlButton, SlButtonVariant, Tag, script_tags};
@@ -45,6 +45,8 @@ fn page_scripts() -> String {
 ```
 
 The generated `Tag` enum has a variant per element and per tag the elements render internally, and `script_tags(&[Tag::SlDialog])` writes one `<script type="module">import "…";</script>` per module those tags need (resolved by the page's import map: `importmap()` writes it, `sofi vendor` vendors the files), dependencies included (`module_imports` returns the module paths). `Tag::name` gives the tag as the page writes it. With `--types`, the manifest's `package.json` turns module paths into import specifiers such as `@shoelace-style/shoelace/dist/components/dialog/dialog.js`.
+
+Generated code carries no `#[allow]` or `#[expect]`. A crate that uses only some elements gets `dead_code` warnings; silence them where the module is declared, with `#[allow(dead_code)] mod shoelace;` (or `[lints.rust] dead_code = "allow"` in `Cargo.toml`), or generate with `--layout features` and enable only the elements you use. Elements the manifest deprecates make the generated code use deprecated items: allow `deprecated` the same way.
 
 ### maud
 
@@ -146,7 +148,6 @@ Explanation:
 
 - [The public API](docs/explanation/api.md)
 - [Server render](docs/explanation/server-render.md)
-- [Decisions](docs/explanation/decisions/0001-record-decisions-in-the-repo.md)
 
 The full list is in [docs/index.md](docs/index.md).
 

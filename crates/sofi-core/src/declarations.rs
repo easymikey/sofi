@@ -1,4 +1,3 @@
-// style: legacy
 //! Named types (`type X = …`, `enum X { … }`) from a package's `.d.ts` files.
 
 use std::{
@@ -167,17 +166,21 @@ impl Declarations {
         arguments: &[String],
         chain: Option<&Chain<'_>>,
     ) -> Option<Resolved> {
-        let mut owners = self.modules.iter().filter(|(file, module)| {
-            self.dependency_root(file).is_none()
-                && matches!(
-                    module.names.get(name),
-                    Some(Definition::Alias { .. } | Definition::Enum(_))
-                )
-        });
-        let (file, _) = owners.next()?;
-        if owners.next().is_some() {
+        let owners: Vec<_> = self
+            .modules
+            .iter()
+            .filter(|(file, module)| {
+                self.dependency_root(file).is_none()
+                    && matches!(
+                        module.names.get(name),
+                        Some(Definition::Alias { .. } | Definition::Enum(_))
+                    )
+            })
+            .take(2)
+            .collect();
+        let [(file, _)] = owners.as_slice() else {
             return None;
-        }
+        };
         self.lookup(file, name, arguments, chain)
     }
 
@@ -202,11 +205,23 @@ impl Declarations {
                 let names: Vec<String> = params.iter().map(|param| param.name.clone()).collect();
                 let text = substitute(text, &names, &filled);
                 let name = instance_name(name, arguments);
-                let mut ty =
+                let ty =
                     model::parse_in(&text, Some(&model::TypeLookup::in_lookup(self, file, link)));
-                if let AttributeKind::Json(JsonShape::Object { name: object, .. }) = &mut ty.kind {
-                    object.get_or_insert_with(|| name.clone());
-                }
+                let kind = if let AttributeKind::Json(JsonShape::Object {
+                    name: object,
+                    fields,
+                    dropped,
+                }) = ty.kind
+                {
+                    AttributeKind::Json(JsonShape::Object {
+                        name: object.or_else(|| Some(name.clone())),
+                        fields,
+                        dropped,
+                    })
+                } else {
+                    ty.kind
+                };
+                let ty = AttributeType { kind, ..ty };
                 (!matches!(ty.kind, AttributeKind::Unknown(_))).then_some((name, ty))
             }
             Some(Definition::Enum(members)) if arguments.is_empty() => Some((
@@ -291,10 +306,6 @@ impl Declarations {
 /// How many dependency packages one lookup chain may pass through.
 const MAX_PACKAGE_DEPTH: usize = 8;
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "statements and types that declare no named type are skipped"
-)]
 /// The names `source` declares; `resolve` maps each specifier it imports to
 /// the file it leads to.
 pub(crate) fn parse(source: &str, resolve: impl Fn(&str) -> Option<PathBuf>) -> DeclarationFile {
@@ -355,14 +366,18 @@ pub(crate) fn parse(source: &str, resolve: impl Fn(&str) -> Option<PathBuf>) -> 
                         ))
                     })
                     .collect(),
-                other => item_decl(other)
+                other @ (ModuleItem::ModuleDecl(_) | ModuleItem::Stmt(_)) => item_decl(other)
                     .and_then(|declaration| match declaration {
                         Decl::TsTypeAlias(alias) => alias_definition(alias, source, base),
                         Decl::TsEnum(declaration) => enum_definition(declaration),
                         Decl::TsInterface(declaration) => {
                             interface_definition(declaration, source, base)
                         }
-                        _ => None,
+                        Decl::Class(_)
+                        | Decl::Fn(_)
+                        | Decl::Var(_)
+                        | Decl::Using(_)
+                        | Decl::TsModule(_) => None,
                     })
                     .into_iter()
                     .collect(),
@@ -403,17 +418,13 @@ fn item_decl(item: &ModuleItem) -> Option<&Decl> {
 }
 
 /// The type name `declaration` declares.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "declarations that declare no type name are skipped"
-)]
 fn declared_name(declaration: &Decl) -> Option<String> {
     match declaration {
         Decl::TsTypeAlias(alias) => Some(alias.id.sym.to_string()),
         Decl::TsInterface(interface) => Some(interface.id.sym.to_string()),
         Decl::TsEnum(declaration) => Some(declaration.id.sym.to_string()),
         Decl::Class(class) => Some(class.ident.sym.to_string()),
-        _ => None,
+        Decl::Fn(_) | Decl::Var(_) | Decl::Using(_) | Decl::TsModule(_) => None,
     }
 }
 
@@ -427,30 +438,25 @@ fn text(source: &str, base: BytePos, span: Span) -> String {
         .to_owned()
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "statements and types that declare no named type are skipped"
-)]
 fn alias_definition(
     alias: &TsTypeAliasDecl,
     source: &str,
     base: BytePos,
 ) -> Option<(String, Definition)> {
     let params = params(alias.type_params.as_deref(), source, base);
-    let definition = match &*alias.type_ann {
-        TsType::TsImportType(import) => {
-            let Some(TsEntityName::Ident(name)) = &import.qualifier else {
-                return None;
-            };
-            if import.type_args.is_some() || !params.is_empty() {
-                return None;
-            }
-            Definition::Import {
-                from: import.arg.value.to_string_lossy().into_owned(),
-                name: name.sym.to_string(),
-            }
+    let definition = if let TsType::TsImportType(import) = &*alias.type_ann {
+        let Some(TsEntityName::Ident(name)) = &import.qualifier else {
+            return None;
+        };
+        if import.type_args.is_some() || !params.is_empty() {
+            return None;
         }
-        other => Definition::Alias { params, text: text(source, base, other.span()) },
+        Definition::Import {
+            from: import.arg.value.to_string_lossy().into_owned(),
+            name: name.sym.to_string(),
+        }
+    } else {
+        Definition::Alias { params, text: text(source, base, alias.type_ann.span()) }
     };
     Some((alias.id.sym.to_string(), definition))
 }
@@ -488,77 +494,75 @@ fn params(declaration: Option<&TsTypeParamDecl>, source: &str, base: BytePos) ->
 /// argument. Member names (before `:` or `?:`) and qualified parts (after
 /// `.`) are left alone.
 fn substitute(text: &str, params: &[String], arguments: &[String]) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find(|c: char| c.is_alphabetic() || c == '_' || c == '$') {
-        let (before, word) = rest.split_at_checked(start).unwrap_or_default();
-        out.push_str(before);
-        let end = word
-            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-            .unwrap_or(word.len());
-        let (word, after) = word.split_at_checked(end).unwrap_or_default();
-        let next = after.trim_start();
-        let member = next.starts_with(':') || next.starts_with("?:");
-        let qualified = out.trim_end().ends_with('.');
-        match params.iter().position(|param| param == word).and_then(|index| arguments.get(index)) {
-            Some(argument) if !member && !qualified => {
-                out.push('(');
-                out.push_str(argument);
-                out.push(')');
-            }
-            _ => out.push_str(word),
-        }
-        rest = after;
-    }
-    out.push_str(rest);
-    out
+    substitute_from(text, params, arguments, "")
+}
+
+/// [`substitute`] of `rest`, appended to the already substituted `out`.
+fn substitute_from(rest: &str, params: &[String], arguments: &[String], out: &str) -> String {
+    let Some(start) = rest.find(|c: char| c.is_alphabetic() || c == '_' || c == '$') else {
+        return format!("{out}{rest}");
+    };
+    let (before, word) = rest.split_at_checked(start).unwrap_or_default();
+    let out = format!("{out}{before}");
+    let end =
+        word.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')).unwrap_or(word.len());
+    let (word, after) = word.split_at_checked(end).unwrap_or_default();
+    let next = after.trim_start();
+    let member = next.starts_with(':') || next.starts_with("?:");
+    let qualified = out.trim_end().ends_with('.');
+    let out = match params
+        .iter()
+        .position(|param| param == word)
+        .and_then(|index| arguments.get(index))
+    {
+        Some(argument) if !member && !qualified => format!("{out}({argument})"),
+        _ => format!("{out}{word}"),
+    };
+    substitute_from(after, params, arguments, &out)
 }
 
 /// `Box` with `number` → `BoxNumber`: the name of one instantiation.
 fn instance_name(name: &str, arguments: &[String]) -> String {
-    let mut out = name.to_owned();
-    for argument in arguments {
-        for word in argument.split(|c: char| !c.is_alphanumeric()) {
-            let mut chars = word.chars();
-            if let Some(first) = chars.next() {
-                out.extend(first.to_uppercase());
-                out.push_str(chars.as_str());
-            }
-        }
-    }
-    out
+    let words =
+        arguments.iter().flat_map(|argument| argument.split(|c: char| !c.is_alphanumeric()));
+    let capitalised = words.map(|word| {
+        word.chars()
+            .next()
+            .map(|first| first.to_uppercase().chain(word.chars().skip(1)).collect::<String>())
+    });
+    std::iter::once(name.to_owned()).chain(capitalised.flatten()).collect()
 }
 
 /// Members of a TS `enum` with literal or no initialisers, rendering the
 /// values.
 fn enum_definition(declaration: &TsEnumDecl) -> Option<(String, Definition)> {
-    let mut next = 0.0_f64;
-    let mut members = Vec::new();
-    for member in &declaration.members {
-        let label = Some(match &member.id {
-            TsEnumMemberId::Ident(id) => id.sym.to_string(),
-            TsEnumMemberId::Str(value) => value.value.to_string_lossy().into_owned(),
-        });
-        match member.init.as_deref() {
-            Some(Expr::Lit(Lit::Str(value))) => {
-                members.push(UnionMember::StringLiteral {
+    let members: Option<Vec<UnionMember>> = declaration
+        .members
+        .iter()
+        .scan(0.0_f64, |next, member| {
+            let label = Some(match &member.id {
+                TsEnumMemberId::Ident(id) => id.sym.to_string(),
+                TsEnumMemberId::Str(value) => value.value.to_string_lossy().into_owned(),
+            });
+            Some(match member.init.as_deref() {
+                Some(Expr::Lit(Lit::Str(value))) => Some(UnionMember::StringLiteral {
                     value: value.value.to_string_lossy().into_owned(),
                     label,
-                });
-            }
-            Some(Expr::Lit(Lit::Num(value))) => {
-                members
-                    .push(UnionMember::NumberLiteral { text: format!("{}", value.value), label });
-                next = value.value + 1.0;
-            }
-            None => {
-                members.push(UnionMember::NumberLiteral { text: format!("{next}"), label });
-                next += 1.0;
-            }
-            Some(_) => return None,
-        }
-    }
-    Some((declaration.id.sym.to_string(), Definition::Enum(members)))
+                }),
+                Some(Expr::Lit(Lit::Num(value))) => {
+                    *next = value.value + 1.0;
+                    Some(UnionMember::NumberLiteral { text: format!("{}", value.value), label })
+                }
+                None => {
+                    let text = format!("{next}");
+                    *next += 1.0;
+                    Some(UnionMember::NumberLiteral { text, label })
+                }
+                Some(_) => None,
+            })
+        })
+        .collect();
+    Some((declaration.id.sym.to_string(), Definition::Enum(members?)))
 }
 
 #[cfg(test)]

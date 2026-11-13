@@ -1,8 +1,6 @@
-#![expect(missing_docs, reason = "the included generated modules carry only upstream docs")]
 //! Properties without an attribute and host-typed attributes.
 
-#[rustfmt::skip]
-#[path = "generated/properties.rs"] pub mod properties;
+use generated_core::properties;
 
 use properties::{Property, XProps};
 use sofi_core::html::Elements;

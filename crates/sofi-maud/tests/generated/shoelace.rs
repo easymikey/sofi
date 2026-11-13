@@ -3,26 +3,20 @@
 /// Setters for the HTML global attributes an element struct has.
 macro_rules! __sofi_globals {
     (
-        $(#[$allow:meta])* $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*;
-        pairs : $($pairs:ident),*
+        $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*; pairs :
+        $($pairs:ident),*
     ) => {
-        $(#[$allow])* #[allow(dead_code, clippy::allow_attributes, reason =
-        "a crate may use only some of the elements")] impl $ty { $(#[doc =
-        concat!("Sets the global `", stringify!($text), "` attribute.")] pub fn $text
-        (self, value : impl Into < String >) -> Self { Self { $text : Some(value.into()),
-        ..self } })* $(#[doc = concat!("Sets the global `", stringify!($flag),
-        "` attribute.")] pub fn $flag (self, value : bool) -> Self { Self { $flag :
-        value, ..self } })* $(#[doc = concat!("Adds one `", stringify!($pairs),
-        "` attribute.")] pub fn $pairs (self, name : impl Into < String >, value : impl
-        Into < String >) -> Self { Self { $pairs : self. $pairs .into_iter()
-        .chain(core::iter::once((name.into(), value.into()))).collect(), ..self } })* }
+        impl $ty { $(#[doc = concat!("Sets the global `", stringify!($text),
+        "` attribute.")] pub fn $text (self, value : impl Into < String >) -> Self { Self
+        { $text : Some(value.into()), ..self } })* $(#[doc = concat!("Sets the global `",
+        stringify!($flag), "` attribute.")] pub fn $flag (self, value : bool) -> Self {
+        Self { $flag : value, ..self } })* $(#[doc = concat!("Adds one `",
+        stringify!($pairs), "` attribute.")] pub fn $pairs (self, name : impl Into <
+        String >, value : impl Into < String >) -> Self { Self { $pairs : self. $pairs
+        .into_iter().chain(core::iter::once((name.into(), value.into()))).collect(),
+        ..self } })* }
     };
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// A public JS property without an attribute; server render does
 /// not set it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,11 +26,6 @@ pub struct Property {
     pub ty: &'static str,
     pub readonly: bool,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -46,11 +35,6 @@ pub struct Event {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// A slot; `""` is the default one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slot {
@@ -58,11 +42,6 @@ pub struct Slot {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// A CSS shadow part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Part {
@@ -70,11 +49,6 @@ pub struct Part {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// A CSS custom property the element reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CssProperty {
@@ -84,32 +58,16 @@ pub struct CssProperty {
     pub syntax: Option<&'static str>,
     pub default: Option<&'static str>,
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum SlColorPickerSwatches {
     One(String),
     Many(Vec<String>),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Default for SlColorPickerSwatches {
     fn default() -> Self {
         Self::One(<String>::default())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlColorPickerSwatches {
     fn write_json(&self, out: &mut String) {
         match self {
@@ -129,32 +87,16 @@ impl SlColorPickerSwatches {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum SlSelectValue {
     One(String),
     Many(Vec<String>),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Default for SlSelectValue {
     fn default() -> Self {
         Self::One(<String>::default())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSelectValue {
     fn write_json(&self, out: &mut String) {
         match self {
@@ -174,12 +116,6 @@ impl SlSelectValue {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SlDialogSlRequestCloseDetailSource {
@@ -190,11 +126,6 @@ pub enum SlDialogSlRequestCloseDetailSource {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDialogSlRequestCloseDetailSource {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -207,21 +138,10 @@ impl SlDialogSlRequestCloseDetailSource {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlDialogSlRequestCloseDetail {
     pub source: SlDialogSlRequestCloseDetailSource,
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SlDrawerSlRequestCloseDetailSource {
@@ -232,11 +152,6 @@ pub enum SlDrawerSlRequestCloseDetailSource {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerSlRequestCloseDetailSource {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -249,30 +164,14 @@ impl SlDrawerSlRequestCloseDetailSource {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlDrawerSlRequestCloseDetail {
     pub source: SlDrawerSlRequestCloseDetailSource,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlIncludeSlErrorDetail {
     pub status: f64,
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SlRatingSlHoverDetailPhase {
@@ -283,11 +182,6 @@ pub enum SlRatingSlHoverDetailPhase {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRatingSlHoverDetailPhase {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -300,40 +194,19 @@ impl SlRatingSlHoverDetailPhase {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlRatingSlHoverDetail {
     pub phase: SlRatingSlHoverDetailPhase,
     pub value: f64,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlTabGroupSlTabShowDetail {
     pub name: String,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlTabGroupSlTabHideDetail {
     pub name: String,
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The alert's theme variant.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -347,11 +220,6 @@ pub enum SlAlertVariant {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAlertVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -366,12 +234,6 @@ impl SlAlertVariant {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Enables a countdown that indicates the remaining time the alert will be displayed.
 /// Typically used to indicate the remaining time before a whole app refresh.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -383,11 +245,6 @@ pub enum SlAlertCountdown {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAlertCountdown {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -399,11 +256,6 @@ impl SlAlertCountdown {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Alerts are used to display important messages inline or as toast notifications.
 ///
 ///
@@ -487,11 +339,6 @@ pub struct SlAlert {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAlert {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -550,11 +397,6 @@ __sofi_globals!(
     SlAlert; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlAlert {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-alert")?;
@@ -612,11 +454,6 @@ impl core::fmt::Display for SlAlert {
         f.write_str("</sl-alert>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAlert {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -632,11 +469,6 @@ impl SlAlert {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAlert {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -673,12 +505,6 @@ impl SlAlert {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlAlert`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAlertPart {
@@ -688,11 +514,6 @@ pub enum SlAlertPart {
     CloseButton,
     CloseButtonBase,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAlertPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -706,11 +527,6 @@ impl SlAlertPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAlertPart {
     /// `host::part(name)`.
     #[must_use]
@@ -718,11 +534,6 @@ impl SlAlertPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// A component for displaying animated GIFs and WEBPs that play and pause on interaction.
 ///
 ///
@@ -788,11 +599,6 @@ pub struct SlAnimatedImage {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimatedImage {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -837,11 +643,6 @@ __sofi_globals!(
     SlAnimatedImage; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlAnimatedImage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-animated-image")?;
@@ -892,11 +693,6 @@ impl core::fmt::Display for SlAnimatedImage {
         f.write_str("</sl-animated-image>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimatedImage {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -917,11 +713,6 @@ impl SlAnimatedImage {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimatedImage {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -957,22 +748,11 @@ impl SlAnimatedImage {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAnimatedImagePart {
     ControlBox,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimatedImagePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -982,11 +762,6 @@ impl SlAnimatedImagePart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimatedImagePart {
     /// `host::part(name)`.
     #[must_use]
@@ -994,23 +769,12 @@ impl SlAnimatedImagePart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAnimatedImageCssVar {
     ControlBoxSize,
     IconSize,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimatedImageCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -1021,19 +785,9 @@ impl SlAnimatedImageCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlAnimatedImage`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlAnimatedImageStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimatedImageStyle {
     /// No declarations.
     #[must_use]
@@ -1081,31 +835,16 @@ impl SlAnimatedImageStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlAnimatedImageStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlAnimatedImageStyle> for Option<String> {
     fn from(style: SlAnimatedImageStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Animate elements declaratively with nearly 100 baked-in presets, or roll your own with custom keyframes. Powered by the [Web Animations API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Animations_API).
 ///
 ///
@@ -1205,11 +944,6 @@ pub struct SlAnimation {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimation {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1306,11 +1040,6 @@ __sofi_globals!(
     SlAnimation; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlAnimation {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-animation")?;
@@ -1395,11 +1124,6 @@ impl core::fmt::Display for SlAnimation {
         f.write_str("</sl-animation>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimation {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -1420,11 +1144,6 @@ impl SlAnimation {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimation {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -1434,12 +1153,6 @@ impl SlAnimation {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Indicates how the browser should load the image.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1450,11 +1163,6 @@ pub enum SlAvatarLoading {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatarLoading {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -1466,12 +1174,6 @@ impl SlAvatarLoading {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The shape of the avatar.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1483,11 +1185,6 @@ pub enum SlAvatarShape {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatarShape {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -1500,11 +1197,6 @@ impl SlAvatarShape {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Avatars are used to represent a person or object.
 ///
 ///
@@ -1580,11 +1272,6 @@ pub struct SlAvatar {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatar {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -1638,11 +1325,6 @@ __sofi_globals!(
     SlAvatar; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlAvatar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-avatar")?;
@@ -1700,11 +1382,6 @@ impl core::fmt::Display for SlAvatar {
         f.write_str("</sl-avatar>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatar {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -1742,12 +1419,6 @@ impl SlAvatar {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAvatarPart {
@@ -1756,11 +1427,6 @@ pub enum SlAvatarPart {
     Initials,
     Image,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatarPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -1773,11 +1439,6 @@ impl SlAvatarPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatarPart {
     /// `host::part(name)`.
     #[must_use]
@@ -1785,22 +1446,11 @@ impl SlAvatarPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAvatarCssVar {
     Size,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatarCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -1810,19 +1460,9 @@ impl SlAvatarCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlAvatar`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlAvatarStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatarStyle {
     /// No declarations.
     #[must_use]
@@ -1850,32 +1490,16 @@ impl SlAvatarStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlAvatarStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlAvatarStyle> for Option<String> {
     fn from(style: SlAvatarStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The badge's theme variant.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1889,11 +1513,6 @@ pub enum SlBadgeVariant {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBadgeVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -1908,11 +1527,6 @@ impl SlBadgeVariant {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Badges are used to draw attention and display statuses or counts.
 ///
 ///
@@ -1963,11 +1577,6 @@ pub struct SlBadge {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBadge {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2000,11 +1609,6 @@ __sofi_globals!(
     SlBadge; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlBadge {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-badge")?;
@@ -2047,11 +1651,6 @@ impl core::fmt::Display for SlBadge {
         f.write_str("</sl-badge>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBadge {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -2068,22 +1667,11 @@ impl SlBadge {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlBadge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlBadgePart {
     Base,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBadgePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -2093,11 +1681,6 @@ impl SlBadgePart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBadgePart {
     /// `host::part(name)`.
     #[must_use]
@@ -2105,11 +1688,6 @@ impl SlBadgePart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Breadcrumbs provide a group of links so users can easily navigate a website's hierarchy.
 ///
 ///
@@ -2157,11 +1735,6 @@ pub struct SlBreadcrumb {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumb {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2195,11 +1768,6 @@ __sofi_globals!(
     SlBreadcrumb; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlBreadcrumb {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-breadcrumb")?;
@@ -2241,11 +1809,6 @@ impl core::fmt::Display for SlBreadcrumb {
         f.write_str("</sl-breadcrumb>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumb {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -2261,11 +1824,6 @@ impl SlBreadcrumb {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumb {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -2286,22 +1844,11 @@ impl SlBreadcrumb {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlBreadcrumb`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlBreadcrumbPart {
     Base,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumbPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -2311,11 +1858,6 @@ impl SlBreadcrumbPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumbPart {
     /// `host::part(name)`.
     #[must_use]
@@ -2323,12 +1865,6 @@ impl SlBreadcrumbPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The button's theme variant.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -2344,11 +1880,6 @@ pub enum SlButtonVariant {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -2365,12 +1896,6 @@ impl SlButtonVariant {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The button's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -2382,11 +1907,6 @@ pub enum SlButtonSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -2399,12 +1919,6 @@ impl SlButtonSize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The type of button. Note that the default value is `button` instead of `submit`, which is opposite of how native
 /// `<button>` elements behave. When the type is `submit`, the button will submit the surrounding form.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -2417,11 +1931,6 @@ pub enum SlButtonType {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -2434,12 +1943,6 @@ impl SlButtonType {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Tells the browser where to open the link. Only used when `href` is present.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -2452,11 +1955,6 @@ pub enum SlButtonTarget {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonTarget {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -2470,12 +1968,6 @@ impl SlButtonTarget {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Used to override the form owner's `enctype` attribute.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -2487,11 +1979,6 @@ pub enum SlButtonFormenctype {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonFormenctype {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -2504,12 +1991,6 @@ impl SlButtonFormenctype {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Used to override the form owner's `method` attribute.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -2520,11 +2001,6 @@ pub enum SlButtonFormmethod {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonFormmethod {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -2536,12 +2012,6 @@ impl SlButtonFormmethod {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Used to override the form owner's `target` attribute.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum SlButtonFormtarget {
@@ -2552,11 +2022,6 @@ pub enum SlButtonFormtarget {
     Top,
     String(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for SlButtonFormtarget {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2569,11 +2034,6 @@ impl core::fmt::Display for SlButtonFormtarget {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Buttons represent actions that are available to the user.
 ///
 ///
@@ -2718,11 +2178,6 @@ pub struct SlButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -2896,11 +2351,6 @@ __sofi_globals!(
     SlButton; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-button")?;
@@ -3037,11 +2487,6 @@ impl core::fmt::Display for SlButton {
         f.write_str("</sl-button>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButton {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -3067,11 +2512,6 @@ impl SlButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButton {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -3116,12 +2556,6 @@ impl SlButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlButtonPart {
@@ -3132,11 +2566,6 @@ pub enum SlButtonPart {
     Caret,
     Spinner,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -3151,11 +2580,6 @@ impl SlButtonPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -3163,12 +2587,6 @@ impl SlButtonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Tells the browser where to open the link. Only used when `href` is set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -3181,11 +2599,6 @@ pub enum SlBreadcrumbItemTarget {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumbItemTarget {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -3199,11 +2612,6 @@ impl SlBreadcrumbItemTarget {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Breadcrumb Items are used inside [breadcrumbs](/components/breadcrumb) to represent different links.
 ///
 ///
@@ -3272,11 +2680,6 @@ pub struct SlBreadcrumbItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumbItem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3340,11 +2743,6 @@ __sofi_globals!(
     SlBreadcrumbItem; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlBreadcrumbItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-breadcrumb-item")?;
@@ -3406,11 +2804,6 @@ impl core::fmt::Display for SlBreadcrumbItem {
         f.write_str("</sl-breadcrumb-item>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumbItem {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -3421,11 +2814,6 @@ impl SlBreadcrumbItem {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumbItem {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -3470,12 +2858,6 @@ impl SlBreadcrumbItem {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlBreadcrumbItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlBreadcrumbItemPart {
@@ -3485,11 +2867,6 @@ pub enum SlBreadcrumbItemPart {
     Suffix,
     Separator,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumbItemPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -3503,11 +2880,6 @@ impl SlBreadcrumbItemPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumbItemPart {
     /// `host::part(name)`.
     #[must_use]
@@ -3515,11 +2887,6 @@ impl SlBreadcrumbItemPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Button groups can be used to group related buttons into sections.
 ///
 ///
@@ -3563,11 +2930,6 @@ pub struct SlButtonGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonGroup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3593,11 +2955,6 @@ __sofi_globals!(
     SlButtonGroup; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlButtonGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-button-group")?;
@@ -3634,11 +2991,6 @@ impl core::fmt::Display for SlButtonGroup {
         f.write_str("</sl-button-group>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonGroup {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -3654,11 +3006,6 @@ impl SlButtonGroup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonGroup {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -3675,22 +3022,11 @@ impl SlButtonGroup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlButtonGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlButtonGroupPart {
     Base,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonGroupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -3700,11 +3036,6 @@ impl SlButtonGroupPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonGroupPart {
     /// `host::part(name)`.
     #[must_use]
@@ -3712,11 +3043,6 @@ impl SlButtonGroupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Cards can be used to group related subjects in a container.
 ///
 ///
@@ -3778,11 +3104,6 @@ pub struct SlCard {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCard {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -3824,11 +3145,6 @@ __sofi_globals!(
     SlCard; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-card")?;
@@ -3875,11 +3191,6 @@ impl core::fmt::Display for SlCard {
         f.write_str("</sl-card>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCard {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -3951,12 +3262,6 @@ impl SlCard {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlCard`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCardPart {
@@ -3966,11 +3271,6 @@ pub enum SlCardPart {
     Body,
     Footer,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCardPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -3984,11 +3284,6 @@ impl SlCardPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCardPart {
     /// `host::part(name)`.
     #[must_use]
@@ -3996,12 +3291,6 @@ impl SlCardPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlCard`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCardCssVar {
@@ -4010,11 +3299,6 @@ pub enum SlCardCssVar {
     BorderWidth,
     Padding,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCardCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -4027,19 +3311,9 @@ impl SlCardCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlCard`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlCardStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCardStyle {
     /// No declarations.
     #[must_use]
@@ -4127,32 +3401,16 @@ impl SlCardStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlCardStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlCardStyle> for Option<String> {
     fn from(style: SlCardStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Specifies the orientation in which the carousel will lay out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -4163,11 +3421,6 @@ pub enum SlCarouselOrientation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselOrientation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -4179,11 +3432,6 @@ impl SlCarouselOrientation {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Carousels display an arbitrary number of content slides along a horizontal or vertical axis.
 ///
 ///
@@ -4295,11 +3543,6 @@ pub struct SlCarousel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarousel {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4382,11 +3625,6 @@ __sofi_globals!(
     SlCarousel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlCarousel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-carousel")?;
@@ -4463,11 +3701,6 @@ impl core::fmt::Display for SlCarousel {
         f.write_str("</sl-carousel>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarousel {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -4498,11 +3731,6 @@ impl SlCarousel {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarousel {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -4580,12 +3808,6 @@ impl SlCarousel {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCarouselPart {
@@ -4599,11 +3821,6 @@ pub enum SlCarouselPart {
     NavigationButtonPrevious,
     NavigationButtonNext,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -4621,11 +3838,6 @@ impl SlCarouselPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselPart {
     /// `host::part(name)`.
     #[must_use]
@@ -4633,12 +3845,6 @@ impl SlCarouselPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCarouselCssVar {
@@ -4646,11 +3852,6 @@ pub enum SlCarouselCssVar {
     AspectRatio,
     ScrollHint,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -4662,19 +3863,9 @@ impl SlCarouselCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlCarousel`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlCarouselStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselStyle {
     /// No declarations.
     #[must_use]
@@ -4744,31 +3935,16 @@ impl SlCarouselStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlCarouselStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlCarouselStyle> for Option<String> {
     fn from(style: SlCarouselStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// A carousel item represent a slide within a [carousel](/components/carousel).
 ///
 ///
@@ -4807,11 +3983,6 @@ pub struct SlCarouselItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselItem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -4829,11 +4000,6 @@ __sofi_globals!(
     SlCarouselItem; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlCarouselItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-carousel-item")?;
@@ -4865,11 +4031,6 @@ impl core::fmt::Display for SlCarouselItem {
         f.write_str("</sl-carousel-item>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselItem {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -4888,22 +4049,11 @@ impl SlCarouselItem {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlCarouselItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCarouselItemCssVar {
     AspectRatio,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselItemCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -4913,19 +4063,9 @@ impl SlCarouselItemCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlCarouselItem`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlCarouselItemStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselItemStyle {
     /// No declarations.
     #[must_use]
@@ -4953,32 +4093,16 @@ impl SlCarouselItemStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlCarouselItemStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlCarouselItemStyle> for Option<String> {
     fn from(style: SlCarouselItemStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The checkbox's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -4990,11 +4114,6 @@ pub enum SlCheckboxSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCheckboxSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -5007,11 +4126,6 @@ impl SlCheckboxSize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Checkboxes allow the user to toggle an option on or off.
 ///
 ///
@@ -5118,11 +4232,6 @@ pub struct SlCheckbox {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCheckbox {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5208,11 +4317,6 @@ __sofi_globals!(
     SlCheckbox; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlCheckbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-checkbox")?;
@@ -5290,11 +4394,6 @@ impl core::fmt::Display for SlCheckbox {
         f.write_str("</sl-checkbox>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCheckbox {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -5320,11 +4419,6 @@ impl SlCheckbox {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCheckbox {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -5373,12 +4467,6 @@ impl SlCheckbox {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlCheckbox`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCheckboxPart {
@@ -5391,11 +4479,6 @@ pub enum SlCheckboxPart {
     Label,
     FormControlHelpText,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCheckboxPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -5412,11 +4495,6 @@ impl SlCheckboxPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCheckboxPart {
     /// `host::part(name)`.
     #[must_use]
@@ -5424,12 +4502,6 @@ impl SlCheckboxPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The format to use. If opacity is enabled, these will translate to HEXA, RGBA, HSLA, and HSVA respectively. The color
 /// picker will accept user input in any format (including CSS color names) and convert it to the desired format.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -5443,11 +4515,6 @@ pub enum SlColorPickerFormat {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlColorPickerFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -5461,12 +4528,6 @@ impl SlColorPickerFormat {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Determines the size of the color picker's trigger. This has no effect on inline color pickers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -5478,11 +4539,6 @@ pub enum SlColorPickerSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlColorPickerSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -5495,11 +4551,6 @@ impl SlColorPickerSize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Color pickers allow the user to select a color.
 ///
 ///
@@ -5660,11 +4711,6 @@ pub struct SlColorPicker {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlColorPicker {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -5769,11 +4815,6 @@ __sofi_globals!(
     SlColorPicker; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlColorPicker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-color-picker")?;
@@ -5864,11 +4905,6 @@ impl core::fmt::Display for SlColorPicker {
         f.write_str("</sl-color-picker>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlColorPicker {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -5914,11 +4950,6 @@ impl SlColorPicker {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlColorPicker {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -6074,12 +5105,6 @@ impl SlColorPicker {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlColorPickerPart {
@@ -6110,11 +5135,6 @@ pub enum SlColorPickerPart {
     FormatButtonSuffix,
     FormatButtonCaret,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlColorPickerPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -6149,11 +5169,6 @@ impl SlColorPickerPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlColorPickerPart {
     /// `host::part(name)`.
     #[must_use]
@@ -6161,12 +5176,6 @@ impl SlColorPickerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlColorPickerCssVar {
@@ -6177,11 +5186,6 @@ pub enum SlColorPickerCssVar {
     SliderHandleSize,
     SwatchSize,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlColorPickerCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -6196,19 +5200,9 @@ impl SlColorPickerCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlColorPicker`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlColorPickerStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlColorPickerStyle {
     /// No declarations.
     #[must_use]
@@ -6336,32 +5330,16 @@ impl SlColorPickerStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlColorPickerStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlColorPickerStyle> for Option<String> {
     fn from(style: SlColorPickerStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The preferred placement of the tooltip.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -6374,11 +5352,6 @@ pub enum SlCopyButtonTooltipPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButtonTooltipPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -6392,11 +5365,6 @@ impl SlCopyButtonTooltipPlacement {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Copies text data to the clipboard when the user clicks the trigger.
 ///
 ///
@@ -6503,11 +5471,6 @@ pub struct SlCopyButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -6607,11 +5570,6 @@ __sofi_globals!(
     SlCopyButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlCopyButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-copy-button")?;
@@ -6695,11 +5653,6 @@ impl core::fmt::Display for SlCopyButton {
         f.write_str("</sl-copy-button>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButton {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -6735,11 +5688,6 @@ impl SlCopyButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButton {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -6807,12 +5755,6 @@ impl SlCopyButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlCopyButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCopyButtonPart {
@@ -6825,11 +5767,6 @@ pub enum SlCopyButtonPart {
     TooltipBaseArrow,
     TooltipBody,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButtonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -6846,11 +5783,6 @@ impl SlCopyButtonPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButtonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -6858,23 +5790,12 @@ impl SlCopyButtonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlCopyButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCopyButtonCssVar {
     SuccessColor,
     ErrorColor,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButtonCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -6885,19 +5806,9 @@ impl SlCopyButtonCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlCopyButton`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlCopyButtonStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButtonStyle {
     /// No declarations.
     #[must_use]
@@ -6945,31 +5856,16 @@ impl SlCopyButtonStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlCopyButtonStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlCopyButtonStyle> for Option<String> {
     fn from(style: SlCopyButtonStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Details show a brief summary and expand to show additional content.
 ///
 ///
@@ -7048,11 +5944,6 @@ pub struct SlDetails {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDetails {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7110,11 +6001,6 @@ __sofi_globals!(
     SlDetails; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlDetails {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-details")?;
@@ -7172,11 +6058,6 @@ impl core::fmt::Display for SlDetails {
         f.write_str("</sl-details>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDetails {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -7207,11 +6088,6 @@ impl SlDetails {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDetails {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -7256,12 +6132,6 @@ impl SlDetails {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlDetails`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDetailsPart {
@@ -7271,11 +6141,6 @@ pub enum SlDetailsPart {
     SummaryIcon,
     Content,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDetailsPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -7289,11 +6154,6 @@ impl SlDetailsPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDetailsPart {
     /// `host::part(name)`.
     #[must_use]
@@ -7301,11 +6161,6 @@ impl SlDetailsPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Dialogs, sometimes called "modals", appear above the page and require the user's immediate attention.
 ///
 ///
@@ -7402,11 +6257,6 @@ pub struct SlDialog {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDialog {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7466,11 +6316,6 @@ __sofi_globals!(
     SlDialog; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlDialog {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-dialog")?;
@@ -7528,11 +6373,6 @@ impl core::fmt::Display for SlDialog {
         f.write_str("</sl-dialog>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDialog {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -7558,11 +6398,6 @@ impl SlDialog {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDialog {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -7654,12 +6489,6 @@ impl SlDialog {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDialogPart {
@@ -7674,11 +6503,6 @@ pub enum SlDialogPart {
     Body,
     Footer,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDialogPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -7697,11 +6521,6 @@ impl SlDialogPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDialogPart {
     /// `host::part(name)`.
     #[must_use]
@@ -7709,12 +6528,6 @@ impl SlDialogPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDialogCssVar {
@@ -7723,11 +6536,6 @@ pub enum SlDialogCssVar {
     BodySpacing,
     FooterSpacing,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDialogCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -7740,19 +6548,9 @@ impl SlDialogCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlDialog`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlDialogStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDialogStyle {
     /// No declarations.
     #[must_use]
@@ -7840,31 +6638,16 @@ impl SlDialogStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlDialogStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlDialogStyle> for Option<String> {
     fn from(style: SlDialogStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Dividers are used to visually separate or group elements.
 ///
 ///
@@ -7909,11 +6692,6 @@ pub struct SlDivider {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDivider {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -7935,11 +6713,6 @@ __sofi_globals!(
     SlDivider; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlDivider {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-divider")?;
@@ -7974,11 +6747,6 @@ impl core::fmt::Display for SlDivider {
         f.write_str("</sl-divider>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDivider {
     /// CSS custom properties, own and inherited.
     pub const CSS_PROPERTIES: &[CssProperty] = &[
@@ -8002,12 +6770,6 @@ impl SlDivider {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlDivider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDividerCssVar {
@@ -8015,11 +6777,6 @@ pub enum SlDividerCssVar {
     Width,
     Spacing,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDividerCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -8031,19 +6788,9 @@ impl SlDividerCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlDivider`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlDividerStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDividerStyle {
     /// No declarations.
     #[must_use]
@@ -8111,32 +6858,16 @@ impl SlDividerStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlDividerStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlDividerStyle> for Option<String> {
     fn from(style: SlDividerStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The direction from which the drawer will open.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -8149,11 +6880,6 @@ pub enum SlDrawerPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -8167,11 +6893,6 @@ impl SlDrawerPlacement {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Drawers slide in from a container to expose additional options and information.
 ///
 ///
@@ -8278,11 +6999,6 @@ pub struct SlDrawer {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawer {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -8354,11 +7070,6 @@ __sofi_globals!(
     SlDrawer; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlDrawer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-drawer")?;
@@ -8424,11 +7135,6 @@ impl core::fmt::Display for SlDrawer {
         f.write_str("</sl-drawer>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawer {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -8454,11 +7160,6 @@ impl SlDrawer {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawer {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -8550,12 +7251,6 @@ impl SlDrawer {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDrawerPart {
@@ -8570,11 +7265,6 @@ pub enum SlDrawerPart {
     Body,
     Footer,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -8593,11 +7283,6 @@ impl SlDrawerPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerPart {
     /// `host::part(name)`.
     #[must_use]
@@ -8605,12 +7290,6 @@ impl SlDrawerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDrawerCssVar {
@@ -8619,11 +7298,6 @@ pub enum SlDrawerCssVar {
     BodySpacing,
     FooterSpacing,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -8636,19 +7310,9 @@ impl SlDrawerCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlDrawer`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlDrawerStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerStyle {
     /// No declarations.
     #[must_use]
@@ -8736,32 +7400,16 @@ impl SlDrawerStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlDrawerStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlDrawerStyle> for Option<String> {
     fn from(style: SlDrawerStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The preferred placement of the dropdown panel. Note that the actual placement may vary as needed to keep the panel
 /// inside of the viewport.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -8783,11 +7431,6 @@ pub enum SlDropdownPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDropdownPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -8809,12 +7452,6 @@ impl SlDropdownPlacement {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Syncs the popup width or height to that of the trigger element.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -8826,11 +7463,6 @@ pub enum SlDropdownSync {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDropdownSync {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -8843,11 +7475,6 @@ impl SlDropdownSync {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Dropdowns expose additional content that "drops down" in a panel.
 ///
 ///
@@ -8950,11 +7577,6 @@ pub struct SlDropdown {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDropdown {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -9031,11 +7653,6 @@ __sofi_globals!(
     SlDropdown; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-dropdown")?;
@@ -9104,11 +7721,6 @@ impl core::fmt::Display for SlDropdown {
         f.write_str("</sl-dropdown>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDropdown {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -9134,11 +7746,6 @@ impl SlDropdown {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDropdown {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -9171,12 +7778,6 @@ impl SlDropdown {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlDropdown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDropdownPart {
@@ -9185,11 +7786,6 @@ pub enum SlDropdownPart {
     Trigger,
     Panel,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDropdownPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -9202,11 +7798,6 @@ impl SlDropdownPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDropdownPart {
     /// `host::part(name)`.
     #[must_use]
@@ -9214,12 +7805,6 @@ impl SlDropdownPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The type of unit to display.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9230,11 +7815,6 @@ pub enum SlFormatBytesUnit {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatBytesUnit {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9246,12 +7826,6 @@ impl SlFormatBytesUnit {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Determines how to display the result, e.g. "100 bytes", "100 b", or "100b".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9263,11 +7837,6 @@ pub enum SlFormatBytesDisplay {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatBytesDisplay {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9280,11 +7849,6 @@ impl SlFormatBytesDisplay {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Formats a number as a human readable bytes value.
 ///
 #[derive(Debug, Clone, Default)]
@@ -9326,11 +7890,6 @@ pub struct SlFormatBytes {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatBytes {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -9369,11 +7928,6 @@ __sofi_globals!(
     SlFormatBytes; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlFormatBytes {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-format-bytes")?;
@@ -9420,12 +7974,6 @@ impl core::fmt::Display for SlFormatBytes {
         f.write_str("</sl-format-bytes>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The format for displaying the weekday.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9437,11 +7985,6 @@ pub enum SlFormatDateWeekday {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatDateWeekday {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9454,12 +7997,6 @@ impl SlFormatDateWeekday {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The format for displaying the era.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9471,11 +8008,6 @@ pub enum SlFormatDateEra {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatDateEra {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9488,12 +8020,6 @@ impl SlFormatDateEra {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The format for displaying the year.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9504,11 +8030,6 @@ pub enum SlFormatDateYear {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatDateYear {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9520,12 +8041,6 @@ impl SlFormatDateYear {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The format for displaying the month.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9539,11 +8054,6 @@ pub enum SlFormatDateMonth {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatDateMonth {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9558,12 +8068,6 @@ impl SlFormatDateMonth {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The format for displaying the day.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9574,11 +8078,6 @@ pub enum SlFormatDateDay {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatDateDay {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9590,12 +8089,6 @@ impl SlFormatDateDay {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The format for displaying the hour.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9606,11 +8099,6 @@ pub enum SlFormatDateHour {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatDateHour {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9622,12 +8110,6 @@ impl SlFormatDateHour {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The format for displaying the minute.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9638,11 +8120,6 @@ pub enum SlFormatDateMinute {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatDateMinute {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9654,12 +8131,6 @@ impl SlFormatDateMinute {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The format for displaying the second.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9670,11 +8141,6 @@ pub enum SlFormatDateSecond {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatDateSecond {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9686,12 +8152,6 @@ impl SlFormatDateSecond {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The format for displaying the time.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9702,11 +8162,6 @@ pub enum SlFormatDateTimeZoneName {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatDateTimeZoneName {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9718,12 +8173,6 @@ impl SlFormatDateTimeZoneName {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The format for displaying the hour.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -9735,11 +8184,6 @@ pub enum SlFormatDateHourFormat {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatDateHourFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -9752,11 +8196,6 @@ impl SlFormatDateHourFormat {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Formats a date/time using the specified locale and options.
 ///
 #[derive(Debug, Clone, Default)]
@@ -9817,11 +8256,6 @@ pub struct SlFormatDate {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatDate {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -9928,11 +8362,6 @@ __sofi_globals!(
     SlFormatDate; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlFormatDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-format-date")?;
@@ -10024,12 +8453,6 @@ impl core::fmt::Display for SlFormatDate {
         f.write_str("</sl-format-date>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The formatting style to use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -10041,11 +8464,6 @@ pub enum SlFormatNumberType {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatNumberType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -10058,12 +8476,6 @@ impl SlFormatNumberType {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// How to display the currency.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -10076,11 +8488,6 @@ pub enum SlFormatNumberCurrencyDisplay {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatNumberCurrencyDisplay {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -10094,11 +8501,6 @@ impl SlFormatNumberCurrencyDisplay {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Formats a number using the specified locale and options.
 ///
 #[derive(Debug, Clone, Default)]
@@ -10158,11 +8560,6 @@ pub struct SlFormatNumber {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatNumber {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -10262,11 +8659,6 @@ __sofi_globals!(
     SlFormatNumber; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlFormatNumber {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-format-number")?;
@@ -10346,11 +8738,6 @@ impl core::fmt::Display for SlFormatNumber {
         f.write_str("</sl-format-number>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Icons are symbols that can be used to represent various options within an application.
 ///
 ///
@@ -10410,11 +8797,6 @@ pub struct SlIcon {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIcon {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -10462,11 +8844,6 @@ __sofi_globals!(
     SlIcon; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlIcon {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-icon")?;
@@ -10518,11 +8895,6 @@ impl core::fmt::Display for SlIcon {
         f.write_str("</sl-icon>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIcon {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -10536,23 +8908,12 @@ impl SlIcon {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlIcon`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlIconPart {
     Svg,
     Use,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -10563,11 +8924,6 @@ impl SlIconPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconPart {
     /// `host::part(name)`.
     #[must_use]
@@ -10575,12 +8931,6 @@ impl SlIconPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The fetch mode to use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -10592,11 +8942,6 @@ pub enum SlIncludeMode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIncludeMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -10609,11 +8954,6 @@ impl SlIncludeMode {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Includes give you the power to embed external HTML files into the page.
 ///
 ///
@@ -10665,11 +9005,6 @@ pub struct SlInclude {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInclude {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -10707,11 +9042,6 @@ __sofi_globals!(
     SlInclude; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlInclude {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-include")?;
@@ -10756,12 +9086,6 @@ impl core::fmt::Display for SlInclude {
         f.write_str("</sl-include>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Tells the browser where to open the link. Only used when `href` is set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -10774,11 +9098,6 @@ pub enum SlIconButtonTarget {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButtonTarget {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -10792,11 +9111,6 @@ impl SlIconButtonTarget {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Icons buttons are simple, icon-only buttons that can be used for actions and in toolbars.
 ///
 ///
@@ -10864,11 +9178,6 @@ pub struct SlIconButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -10941,11 +9250,6 @@ __sofi_globals!(
     SlIconButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlIconButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-icon-button")?;
@@ -11015,11 +9319,6 @@ impl core::fmt::Display for SlIconButton {
         f.write_str("</sl-icon-button>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButton {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -11030,11 +9329,6 @@ impl SlIconButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButton {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -11044,22 +9338,11 @@ impl SlIconButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlIconButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlIconButtonPart {
     Base,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButtonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -11069,11 +9352,6 @@ impl SlIconButtonPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButtonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -11081,11 +9359,6 @@ impl SlIconButtonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Compare visual differences between similar photos with a sliding panel.
 ///
 ///
@@ -11155,11 +9428,6 @@ pub struct SlImageComparer {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparer {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -11201,11 +9469,6 @@ __sofi_globals!(
     SlImageComparer; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlImageComparer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-image-comparer")?;
@@ -11253,11 +9516,6 @@ impl core::fmt::Display for SlImageComparer {
         f.write_str("</sl-image-comparer>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparer {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -11273,11 +9531,6 @@ impl SlImageComparer {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparer {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -11333,12 +9586,6 @@ impl SlImageComparer {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlImageComparer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlImageComparerPart {
@@ -11348,11 +9595,6 @@ pub enum SlImageComparerPart {
     Divider,
     Handle,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparerPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -11366,11 +9608,6 @@ impl SlImageComparerPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparerPart {
     /// `host::part(name)`.
     #[must_use]
@@ -11378,23 +9615,12 @@ impl SlImageComparerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlImageComparer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlImageComparerCssVar {
     DividerWidth,
     HandleSize,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparerCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -11405,19 +9631,9 @@ impl SlImageComparerCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlImageComparer`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlImageComparerStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparerStyle {
     /// No declarations.
     #[must_use]
@@ -11465,32 +9681,16 @@ impl SlImageComparerStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlImageComparerStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlImageComparerStyle> for Option<String> {
     fn from(style: SlImageComparerStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The type of input. Works the same as a native `<input>` element, but only a subset of types are supported. Defaults
 /// to `text`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -11510,11 +9710,6 @@ pub enum SlInputType {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInputType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -11534,12 +9729,6 @@ impl SlInputType {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The input's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -11551,11 +9740,6 @@ pub enum SlInputSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInputSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -11568,33 +9752,17 @@ impl SlInputSize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The input's minimum value. Only applies to date and number input types.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SlInputMin {
     Number(f64),
     String(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Default for SlInputMin {
     fn default() -> Self {
         Self::Number(0.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for SlInputMin {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -11604,33 +9772,17 @@ impl core::fmt::Display for SlInputMin {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The input's maximum value. Only applies to date and number input types.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SlInputMax {
     Number(f64),
     String(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Default for SlInputMax {
     fn default() -> Self {
         Self::Number(0.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for SlInputMax {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -11640,12 +9792,6 @@ impl core::fmt::Display for SlInputMax {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Specifies the granularity that the value must adhere to, or the special value `any` which means no stepping is
 /// implied, allowing any numeric value. Only applies to date and number input types.
 #[derive(Debug, Clone, PartialEq)]
@@ -11653,21 +9799,11 @@ pub enum SlInputStep {
     Number(f64),
     Any,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Default for SlInputStep {
     fn default() -> Self {
         Self::Number(0.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Writes the raw attribute value; HTML output escapes it.
 impl core::fmt::Display for SlInputStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -11677,12 +9813,6 @@ impl core::fmt::Display for SlInputStep {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Controls whether and how text input is automatically capitalized as it is entered by the user.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -11697,11 +9827,6 @@ pub enum SlInputAutocapitalize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInputAutocapitalize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -11717,12 +9842,6 @@ impl SlInputAutocapitalize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Indicates whether the browser's autocorrect feature is on or off.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -11733,11 +9852,6 @@ pub enum SlInputAutocorrect {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInputAutocorrect {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -11749,12 +9863,6 @@ impl SlInputAutocorrect {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Used to customize the label or icon of the Enter key on virtual keyboards.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -11770,11 +9878,6 @@ pub enum SlInputEnterkeyhint {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInputEnterkeyhint {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -11791,12 +9894,6 @@ impl SlInputEnterkeyhint {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
 /// keyboard on supportive devices.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -11814,11 +9911,6 @@ pub enum SlInputInputmode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInputInputmode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -11836,11 +9928,6 @@ impl SlInputInputmode {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Inputs collect data from the user.
 ///
 ///
@@ -12043,11 +10130,6 @@ pub struct SlInput {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInput {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -12312,11 +10394,6 @@ __sofi_globals!(
     SlInput; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-input")?;
@@ -12515,11 +10592,6 @@ impl core::fmt::Display for SlInput {
         f.write_str("</sl-input>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInput {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -12555,11 +10627,6 @@ impl SlInput {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInput {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -12636,12 +10703,6 @@ impl SlInput {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlInputPart {
@@ -12656,11 +10717,6 @@ pub enum SlInputPart {
     PasswordToggleButton,
     Suffix,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInputPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -12679,11 +10735,6 @@ impl SlInputPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInputPart {
     /// `host::part(name)`.
     #[must_use]
@@ -12691,11 +10742,6 @@ impl SlInputPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Menus provide a list of options for the user to choose from.
 ///
 ///
@@ -12734,11 +10780,6 @@ pub struct SlMenu {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenu {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -12756,11 +10797,6 @@ __sofi_globals!(
     SlMenu; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlMenu {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-menu")?;
@@ -12792,11 +10828,6 @@ impl core::fmt::Display for SlMenu {
         f.write_str("</sl-menu>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenu {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -12807,11 +10838,6 @@ impl SlMenu {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenu {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -12821,11 +10847,6 @@ impl SlMenu {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Menu labels are used to describe a group of menu items.
 ///
 ///
@@ -12864,11 +10885,6 @@ pub struct SlMenuLabel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuLabel {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -12886,11 +10902,6 @@ __sofi_globals!(
     SlMenuLabel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlMenuLabel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-menu-label")?;
@@ -12922,11 +10933,6 @@ impl core::fmt::Display for SlMenuLabel {
         f.write_str("</sl-menu-label>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuLabel {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -12943,22 +10949,11 @@ impl SlMenuLabel {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlMenuLabel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlMenuLabelPart {
     Base,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuLabelPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -12968,11 +10963,6 @@ impl SlMenuLabelPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuLabelPart {
     /// `host::part(name)`.
     #[must_use]
@@ -12980,11 +10970,6 @@ impl SlMenuLabelPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// The Mutation Observer component offers a thin, declarative interface to the [`MutationObserver API`](https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver).
 ///
 ///
@@ -13051,11 +11036,6 @@ pub struct SlMutationObserver {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMutationObserver {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -13104,11 +11084,6 @@ __sofi_globals!(
     SlMutationObserver; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlMutationObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-mutation-observer")?;
@@ -13160,11 +11135,6 @@ impl core::fmt::Display for SlMutationObserver {
         f.write_str("</sl-mutation-observer>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMutationObserver {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -13174,12 +11144,6 @@ impl SlMutationObserver {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The type of menu item to render. To use `checked`, this value must be set to `checkbox`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -13190,11 +11154,6 @@ pub enum SlMenuItemType {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItemType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -13206,11 +11165,6 @@ impl SlMenuItemType {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Menu items provide options for the user to pick from in a menu.
 ///
 ///
@@ -13300,11 +11254,6 @@ pub struct SlMenuItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -13372,11 +11321,6 @@ __sofi_globals!(
     SlMenuItem; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlMenuItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-menu-item")?;
@@ -13442,11 +11386,6 @@ impl core::fmt::Display for SlMenuItem {
         f.write_str("</sl-menu-item>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItem {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -13462,11 +11401,6 @@ impl SlMenuItem {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItem {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -13532,12 +11466,6 @@ impl SlMenuItem {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlMenuItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlMenuItemPart {
@@ -13550,11 +11478,6 @@ pub enum SlMenuItemPart {
     SpinnerBase,
     SubmenuIcon,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItemPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -13571,11 +11494,6 @@ impl SlMenuItemPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItemPart {
     /// `host::part(name)`.
     #[must_use]
@@ -13583,22 +11501,11 @@ impl SlMenuItemPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlMenuItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlMenuItemCssVar {
     SubmenuOffset,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItemCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -13608,19 +11515,9 @@ impl SlMenuItemCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlMenuItem`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlMenuItemStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItemStyle {
     /// No declarations.
     #[must_use]
@@ -13650,31 +11547,16 @@ impl SlMenuItemStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlMenuItemStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlMenuItemStyle> for Option<String> {
     fn from(style: SlMenuItemStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Options define the selectable items within various form controls such as [select](/components/select).
 ///
 ///
@@ -13742,11 +11624,6 @@ pub struct SlOption {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlOption {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -13793,11 +11670,6 @@ __sofi_globals!(
     SlOption; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlOption {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-option")?;
@@ -13847,11 +11719,6 @@ impl core::fmt::Display for SlOption {
         f.write_str("</sl-option>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlOption {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -13877,11 +11744,6 @@ impl SlOption {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlOption {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -13922,12 +11784,6 @@ impl SlOption {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlOption`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlOptionPart {
@@ -13937,11 +11793,6 @@ pub enum SlOptionPart {
     Prefix,
     Suffix,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlOptionPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -13955,11 +11806,6 @@ impl SlOptionPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlOptionPart {
     /// `host::part(name)`.
     #[must_use]
@@ -13967,12 +11813,6 @@ impl SlOptionPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The preferred placement of the popup. Note that the actual placement will vary as configured to keep the
 /// panel inside of the viewport.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -13994,11 +11834,6 @@ pub enum SlPopupPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -14020,12 +11855,6 @@ impl SlPopupPlacement {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Determines how the popup is positioned. The `absolute` strategy works well in most cases, but if overflow is
 /// clipped, using a `fixed` position strategy can often workaround it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -14037,11 +11866,6 @@ pub enum SlPopupStrategy {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupStrategy {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -14053,12 +11877,6 @@ impl SlPopupStrategy {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The placement of the arrow. The default is `anchor`, which will align the arrow as close to the center of the
 /// anchor as possible, considering available space and `arrow-padding`. A value of `start`, `end`, or `center` will
 /// align the arrow to the start, end, or center of the popover instead.
@@ -14073,11 +11891,6 @@ pub enum SlPopupArrowPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupArrowPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -14091,12 +11904,6 @@ impl SlPopupArrowPlacement {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// When neither the preferred placement nor the fallback placements fit, this value will be used to determine whether
 /// the popup should be positioned using the best available fit based on available space or as it was initially
 /// preferred.
@@ -14109,11 +11916,6 @@ pub enum SlPopupFlipFallbackStrategy {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupFlipFallbackStrategy {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -14125,12 +11927,6 @@ impl SlPopupFlipFallbackStrategy {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// When set, this will cause the popup to automatically resize itself to prevent it from overflowing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -14142,11 +11938,6 @@ pub enum SlPopupAutoSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupAutoSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -14159,12 +11950,6 @@ impl SlPopupAutoSize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Syncs the popup's width or height to that of the anchor element.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -14176,11 +11961,6 @@ pub enum SlPopupSync {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupSync {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -14193,11 +11973,6 @@ impl SlPopupSync {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Popup is a utility that lets you declaratively anchor "popup" containers to another element.
 ///
 ///
@@ -14361,11 +12136,6 @@ pub struct SlPopup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -14563,11 +12333,6 @@ __sofi_globals!(
     SlPopup; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlPopup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-popup")?;
@@ -14704,11 +12469,6 @@ impl core::fmt::Display for SlPopup {
         f.write_str("</sl-popup>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopup {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -14719,11 +12479,6 @@ impl SlPopup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopup {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -14779,12 +12534,6 @@ impl SlPopup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlPopupPart {
@@ -14792,11 +12541,6 @@ pub enum SlPopupPart {
     Popup,
     HoverBridge,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -14808,11 +12552,6 @@ impl SlPopupPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupPart {
     /// `host::part(name)`.
     #[must_use]
@@ -14820,12 +12559,6 @@ impl SlPopupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlPopupCssVar {
@@ -14834,11 +12567,6 @@ pub enum SlPopupCssVar {
     AutoSizeAvailableWidth,
     AutoSizeAvailableHeight,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -14851,19 +12579,9 @@ impl SlPopupCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlPopup`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlPopupStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupStyle {
     /// No declarations.
     #[must_use]
@@ -14961,31 +12679,16 @@ impl SlPopupStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlPopupStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlPopupStyle> for Option<String> {
     fn from(style: SlPopupStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Progress bars are used to show the status of an ongoing operation.
 ///
 ///
@@ -15045,11 +12748,6 @@ pub struct SlProgressBar {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressBar {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -15085,11 +12783,6 @@ __sofi_globals!(
     SlProgressBar; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlProgressBar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-progress-bar")?;
@@ -15134,11 +12827,6 @@ impl core::fmt::Display for SlProgressBar {
         f.write_str("</sl-progress-bar>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressBar {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -15190,12 +12878,6 @@ impl SlProgressBar {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlProgressBar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlProgressBarPart {
@@ -15203,11 +12885,6 @@ pub enum SlProgressBarPart {
     Indicator,
     Label,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressBarPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -15219,11 +12896,6 @@ impl SlProgressBarPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressBarPart {
     /// `host::part(name)`.
     #[must_use]
@@ -15231,12 +12903,6 @@ impl SlProgressBarPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlProgressBar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlProgressBarCssVar {
@@ -15245,11 +12911,6 @@ pub enum SlProgressBarCssVar {
     IndicatorColor,
     LabelColor,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressBarCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -15262,19 +12923,9 @@ impl SlProgressBarCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlProgressBar`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlProgressBarStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressBarStyle {
     /// No declarations.
     #[must_use]
@@ -15362,31 +13013,16 @@ impl SlProgressBarStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlProgressBarStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlProgressBarStyle> for Option<String> {
     fn from(style: SlProgressBarStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Progress rings are used to show the progress of a determinate operation in a circular fashion.
 ///
 ///
@@ -15443,11 +13079,6 @@ pub struct SlProgressRing {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRing {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -15479,11 +13110,6 @@ __sofi_globals!(
     SlProgressRing; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlProgressRing {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-progress-ring")?;
@@ -15525,11 +13151,6 @@ impl core::fmt::Display for SlProgressRing {
         f.write_str("</sl-progress-ring>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRing {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -15545,11 +13166,6 @@ impl SlProgressRing {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRing {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -15609,23 +13225,12 @@ impl SlProgressRing {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlProgressRing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlProgressRingPart {
     Base,
     Label,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRingPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -15636,11 +13241,6 @@ impl SlProgressRingPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRingPart {
     /// `host::part(name)`.
     #[must_use]
@@ -15648,12 +13248,6 @@ impl SlProgressRingPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlProgressRing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlProgressRingCssVar {
@@ -15664,11 +13258,6 @@ pub enum SlProgressRingCssVar {
     IndicatorColor,
     IndicatorTransitionDuration,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRingCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -15683,19 +13272,9 @@ impl SlProgressRingCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlProgressRing`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlProgressRingStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRingStyle {
     /// No declarations.
     #[must_use]
@@ -15826,32 +13405,16 @@ impl SlProgressRingStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlProgressRingStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlProgressRingStyle> for Option<String> {
     fn from(style: SlProgressRingStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The radio's size. When used inside a radio group, the size will be determined by the radio group's size so this
 /// attribute can typically be omitted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -15864,11 +13427,6 @@ pub enum SlRadioSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -15881,11 +13439,6 @@ impl SlRadioSize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Radios allow the user to select a single option from a group.
 ///
 ///
@@ -15949,11 +13502,6 @@ pub struct SlRadio {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadio {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -15990,11 +13538,6 @@ __sofi_globals!(
     SlRadio; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlRadio {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-radio")?;
@@ -16039,11 +13582,6 @@ impl core::fmt::Display for SlRadio {
         f.write_str("</sl-radio>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadio {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -16054,11 +13592,6 @@ impl SlRadio {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadio {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -16091,12 +13624,6 @@ impl SlRadio {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlRadio`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRadioPart {
@@ -16106,11 +13633,6 @@ pub enum SlRadioPart {
     CheckedIcon,
     Label,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -16124,11 +13646,6 @@ impl SlRadioPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioPart {
     /// `host::part(name)`.
     #[must_use]
@@ -16136,12 +13653,6 @@ impl SlRadioPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The level of error correction to use. [Learn more](https://www.qrcode.com/en/about/error_correction.html)
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -16154,11 +13665,6 @@ pub enum SlQrCodeErrorCorrection {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlQrCodeErrorCorrection {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -16172,11 +13678,6 @@ impl SlQrCodeErrorCorrection {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Generates a [QR code](https://www.qrcode.com/) and renders it using the [Canvas API](https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API).
 ///
 ///
@@ -16243,11 +13744,6 @@ pub struct SlQrCode {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlQrCode {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -16317,11 +13813,6 @@ __sofi_globals!(
     SlQrCode; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlQrCode {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-qr-code")?;
@@ -16388,11 +13879,6 @@ impl core::fmt::Display for SlQrCode {
         f.write_str("</sl-qr-code>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlQrCode {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -16403,11 +13889,6 @@ impl SlQrCode {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlQrCode {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -16417,22 +13898,11 @@ impl SlQrCode {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlQrCode`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlQrCodePart {
     Base,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlQrCodePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -16442,11 +13912,6 @@ impl SlQrCodePart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlQrCodePart {
     /// `host::part(name)`.
     #[must_use]
@@ -16454,12 +13919,6 @@ impl SlQrCodePart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The radio button's size. When used inside a radio group, the size will be determined by the radio group's size so
 /// this attribute can typically be omitted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -16472,11 +13931,6 @@ pub enum SlRadioButtonSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioButtonSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -16489,11 +13943,6 @@ impl SlRadioButtonSize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Radios buttons allow the user to select a single option from a group using a button-like control.
 ///
 ///
@@ -16571,11 +14020,6 @@ pub struct SlRadioButton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -16632,11 +14076,6 @@ __sofi_globals!(
     SlRadioButton; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlRadioButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-radio-button")?;
@@ -16694,11 +14133,6 @@ impl core::fmt::Display for SlRadioButton {
         f.write_str("</sl-radio-button>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioButton {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -16714,11 +14148,6 @@ impl SlRadioButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioButton {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -16763,12 +14192,6 @@ impl SlRadioButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlRadioButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRadioButtonPart {
@@ -16779,11 +14202,6 @@ pub enum SlRadioButtonPart {
     Label,
     Suffix,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioButtonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -16798,11 +14216,6 @@ impl SlRadioButtonPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioButtonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -16810,12 +14223,6 @@ impl SlRadioButtonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The radio group's size. This size will be applied to all child radios and radio buttons.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -16827,11 +14234,6 @@ pub enum SlRadioGroupSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroupSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -16844,11 +14246,6 @@ impl SlRadioGroupSize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Radio groups are used to group multiple [radios](/components/radio) or [radio buttons](/components/radio-button) so they function as a single form control.
 ///
 ///
@@ -16947,11 +14344,6 @@ pub struct SlRadioGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -17034,11 +14426,6 @@ __sofi_globals!(
     SlRadioGroup; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlRadioGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-radio-group")?;
@@ -17113,11 +14500,6 @@ impl core::fmt::Display for SlRadioGroup {
         f.write_str("</sl-radio-group>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroup {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -17148,11 +14530,6 @@ impl SlRadioGroup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroup {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -17197,12 +14574,6 @@ impl SlRadioGroup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlRadioGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRadioGroupPart {
@@ -17213,11 +14584,6 @@ pub enum SlRadioGroupPart {
     ButtonGroup,
     ButtonGroupBase,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -17232,11 +14598,6 @@ impl SlRadioGroupPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroupPart {
     /// `host::part(name)`.
     #[must_use]
@@ -17244,12 +14605,6 @@ impl SlRadioGroupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The preferred placement of the range's tooltip.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -17261,11 +14616,6 @@ pub enum SlRangeTooltip {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRangeTooltip {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -17278,11 +14628,6 @@ impl SlRangeTooltip {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Ranges allow the user to select a single value within a given range using a slider.
 ///
 ///
@@ -17406,11 +14751,6 @@ pub struct SlRange {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRange {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -17512,11 +14852,6 @@ __sofi_globals!(
     SlRange; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlRange {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-range")?;
@@ -17606,11 +14941,6 @@ impl core::fmt::Display for SlRange {
         f.write_str("</sl-range>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRange {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -17646,11 +14976,6 @@ impl SlRange {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRange {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -17734,12 +15059,6 @@ impl SlRange {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlRange`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRangePart {
@@ -17751,11 +15070,6 @@ pub enum SlRangePart {
     Input,
     Tooltip,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRangePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -17771,11 +15085,6 @@ impl SlRangePart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRangePart {
     /// `host::part(name)`.
     #[must_use]
@@ -17783,12 +15092,6 @@ impl SlRangePart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlRange`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRangeCssVar {
@@ -17799,11 +15102,6 @@ pub enum SlRangeCssVar {
     TrackHeight,
     TrackActiveOffset,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRangeCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -17818,19 +15116,9 @@ impl SlRangeCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlRange`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlRangeStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRangeStyle {
     /// No declarations.
     #[must_use]
@@ -17958,31 +15246,16 @@ impl SlRangeStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlRangeStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlRangeStyle> for Option<String> {
     fn from(style: SlRangeStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Ratings give users a way to quickly view and provide feedback.
 ///
 ///
@@ -18066,11 +15339,6 @@ pub struct SlRating {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRating {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -18134,11 +15402,6 @@ __sofi_globals!(
     SlRating; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlRating {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-rating")?;
@@ -18201,11 +15464,6 @@ impl core::fmt::Display for SlRating {
         f.write_str("</sl-rating>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRating {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -18216,11 +15474,6 @@ impl SlRating {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRating {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -18257,22 +15510,11 @@ impl SlRating {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRatingPart {
     Base,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRatingPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -18282,11 +15524,6 @@ impl SlRatingPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRatingPart {
     /// `host::part(name)`.
     #[must_use]
@@ -18294,12 +15531,6 @@ impl SlRatingPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRatingCssVar {
@@ -18308,11 +15539,6 @@ pub enum SlRatingCssVar {
     SymbolSize,
     SymbolSpacing,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRatingCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -18325,19 +15551,9 @@ impl SlRatingCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlRating`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlRatingStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRatingStyle {
     /// No declarations.
     #[must_use]
@@ -18425,32 +15641,16 @@ impl SlRatingStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlRatingStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlRatingStyle> for Option<String> {
     fn from(style: SlRatingStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The formatting style to use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18462,11 +15662,6 @@ pub enum SlRelativeTimeFormat {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRelativeTimeFormat {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18479,12 +15674,6 @@ impl SlRelativeTimeFormat {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// When `auto`, values such as "yesterday" and "tomorrow" will be shown when possible. When `always`, values such as
 /// "1 day ago" and "in 1 day" will be shown.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -18496,11 +15685,6 @@ pub enum SlRelativeTimeNumeric {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRelativeTimeNumeric {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18512,11 +15696,6 @@ impl SlRelativeTimeNumeric {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Outputs a localized time phrase relative to the current date and time.
 ///
 #[derive(Debug, Clone, Default)]
@@ -18566,11 +15745,6 @@ pub struct SlRelativeTime {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRelativeTime {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -18616,11 +15790,6 @@ __sofi_globals!(
     SlRelativeTime; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlRelativeTime {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-relative-time")?;
@@ -18670,11 +15839,6 @@ impl core::fmt::Display for SlRelativeTime {
         f.write_str("</sl-relative-time>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// The Resize Observer component offers a thin, declarative interface to the [`ResizeObserver API`](https://developer.mozilla.org/en-US/docs/Web/API/ResizeObserver).
 ///
 ///
@@ -18721,11 +15885,6 @@ pub struct SlResizeObserver {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlResizeObserver {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -18747,11 +15906,6 @@ __sofi_globals!(
     SlResizeObserver; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlResizeObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-resize-observer")?;
@@ -18786,11 +15940,6 @@ impl core::fmt::Display for SlResizeObserver {
         f.write_str("</sl-resize-observer>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlResizeObserver {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -18800,12 +15949,6 @@ impl SlResizeObserver {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Determines which effect the skeleton will use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18817,11 +15960,6 @@ pub enum SlSkeletonEffect {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSkeletonEffect {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -18834,11 +15972,6 @@ impl SlSkeletonEffect {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Skeletons are used to provide a visual representation of where content will eventually be drawn.
 ///
 ///
@@ -18884,11 +16017,6 @@ pub struct SlSkeleton {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSkeleton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -18913,11 +16041,6 @@ __sofi_globals!(
     SlSkeleton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlSkeleton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-skeleton")?;
@@ -18954,11 +16077,6 @@ impl core::fmt::Display for SlSkeleton {
         f.write_str("</sl-skeleton>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSkeleton {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -18993,23 +16111,12 @@ impl SlSkeleton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlSkeleton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSkeletonPart {
     Base,
     Indicator,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSkeletonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -19020,11 +16127,6 @@ impl SlSkeletonPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSkeletonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -19032,12 +16134,6 @@ impl SlSkeletonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlSkeleton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSkeletonCssVar {
@@ -19045,11 +16141,6 @@ pub enum SlSkeletonCssVar {
     Color,
     SheenColor,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSkeletonCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -19061,19 +16152,9 @@ impl SlSkeletonCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlSkeleton`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlSkeletonStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSkeletonStyle {
     /// No declarations.
     #[must_use]
@@ -19141,32 +16222,16 @@ impl SlSkeletonStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlSkeletonStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlSkeletonStyle> for Option<String> {
     fn from(style: SlSkeletonStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The select's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -19178,11 +16243,6 @@ pub enum SlSelectSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSelectSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -19195,12 +16255,6 @@ impl SlSelectSize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The preferred placement of the select's menu. Note that the actual placement may vary as needed to keep the listbox
 /// inside of the viewport.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19212,11 +16266,6 @@ pub enum SlSelectPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSelectPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -19228,11 +16277,6 @@ impl SlSelectPlacement {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Selects allow you to choose items from a menu of predefined options.
 ///
 ///
@@ -19418,11 +16462,6 @@ pub struct SlSelect {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSelect {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -19598,11 +16637,6 @@ __sofi_globals!(
     SlSelect; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-select")?;
@@ -19740,11 +16774,6 @@ impl core::fmt::Display for SlSelect {
         f.write_str("</sl-select>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSelect {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -19805,11 +16834,6 @@ impl SlSelect {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSelect {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -19914,12 +16938,6 @@ impl SlSelect {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSelectPart {
@@ -19941,11 +16959,6 @@ pub enum SlSelectPart {
     ClearButton,
     ExpandIcon,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSelectPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -19971,11 +16984,6 @@ impl SlSelectPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSelectPart {
     /// `host::part(name)`.
     #[must_use]
@@ -19983,11 +16991,6 @@ impl SlSelectPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Spinners are used to show the progress of an indeterminate operation.
 ///
 ///
@@ -20029,11 +17032,6 @@ pub struct SlSpinner {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSpinner {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -20051,11 +17049,6 @@ __sofi_globals!(
     SlSpinner; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlSpinner {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-spinner")?;
@@ -20087,11 +17080,6 @@ impl core::fmt::Display for SlSpinner {
         f.write_str("</sl-spinner>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSpinner {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -20128,22 +17116,11 @@ impl SlSpinner {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlSpinner`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSpinnerPart {
     Base,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSpinnerPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -20153,11 +17130,6 @@ impl SlSpinnerPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSpinnerPart {
     /// `host::part(name)`.
     #[must_use]
@@ -20165,12 +17137,6 @@ impl SlSpinnerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlSpinner`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSpinnerCssVar {
@@ -20179,11 +17145,6 @@ pub enum SlSpinnerCssVar {
     IndicatorColor,
     Speed,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSpinnerCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -20196,19 +17157,9 @@ impl SlSpinnerCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlSpinner`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlSpinnerStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSpinnerStyle {
     /// No declarations.
     #[must_use]
@@ -20296,32 +17247,16 @@ impl SlSpinnerStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlSpinnerStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlSpinnerStyle> for Option<String> {
     fn from(style: SlSpinnerStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The switch's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -20333,11 +17268,6 @@ pub enum SlSwitchSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSwitchSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -20350,11 +17280,6 @@ impl SlSwitchSize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Switches allow the user to toggle an option on or off.
 ///
 ///
@@ -20459,11 +17384,6 @@ pub struct SlSwitch {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSwitch {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -20544,11 +17464,6 @@ __sofi_globals!(
     SlSwitch; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlSwitch {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-switch")?;
@@ -20623,11 +17538,6 @@ impl core::fmt::Display for SlSwitch {
         f.write_str("</sl-switch>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSwitch {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -20653,11 +17563,6 @@ impl SlSwitch {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSwitch {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -20715,12 +17620,6 @@ impl SlSwitch {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSwitchPart {
@@ -20730,11 +17629,6 @@ pub enum SlSwitchPart {
     Label,
     FormControlHelpText,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSwitchPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -20748,11 +17642,6 @@ impl SlSwitchPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSwitchPart {
     /// `host::part(name)`.
     #[must_use]
@@ -20760,12 +17649,6 @@ impl SlSwitchPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSwitchCssVar {
@@ -20773,11 +17656,6 @@ pub enum SlSwitchCssVar {
     Height,
     ThumbSize,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSwitchCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -20789,19 +17667,9 @@ impl SlSwitchCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlSwitch`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlSwitchStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSwitchStyle {
     /// No declarations.
     #[must_use]
@@ -20869,32 +17737,16 @@ impl SlSwitchStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlSwitchStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlSwitchStyle> for Option<String> {
     fn from(style: SlSwitchStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// If no primary panel is designated, both panels will resize proportionally when the host element is resized. If a
 /// primary panel is designated, it will maintain its size and the other panel will grow or shrink as needed when the
 /// host element is resized.
@@ -20907,11 +17759,6 @@ pub enum SlSplitPanelPrimary {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSplitPanelPrimary {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -20923,11 +17770,6 @@ impl SlSplitPanelPrimary {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Split panels display two adjacent panels, allowing the user to reposition them.
 ///
 ///
@@ -21023,11 +17865,6 @@ pub struct SlSplitPanel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSplitPanel {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -21109,11 +17946,6 @@ __sofi_globals!(
     SlSplitPanel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlSplitPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-split-panel")?;
@@ -21187,11 +18019,6 @@ impl core::fmt::Display for SlSplitPanel {
         f.write_str("</sl-split-panel>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSplitPanel {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -21202,11 +18029,6 @@ impl SlSplitPanel {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSplitPanel {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -21270,12 +18092,6 @@ impl SlSplitPanel {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSplitPanelPart {
@@ -21284,11 +18100,6 @@ pub enum SlSplitPanelPart {
     Panel,
     Divider,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSplitPanelPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -21301,11 +18112,6 @@ impl SlSplitPanelPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSplitPanelPart {
     /// `host::part(name)`.
     #[must_use]
@@ -21313,12 +18119,6 @@ impl SlSplitPanelPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSplitPanelCssVar {
@@ -21327,11 +18127,6 @@ pub enum SlSplitPanelCssVar {
     Min,
     Max,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSplitPanelCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -21344,19 +18139,9 @@ impl SlSplitPanelCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlSplitPanel`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlSplitPanelStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSplitPanelStyle {
     /// No declarations.
     #[must_use]
@@ -21452,32 +18237,16 @@ impl SlSplitPanelStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlSplitPanelStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlSplitPanelStyle> for Option<String> {
     fn from(style: SlSplitPanelStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The placement of the tabs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -21490,11 +18259,6 @@ pub enum SlTabGroupPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -21508,12 +18272,6 @@ impl SlTabGroupPlacement {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// When set to auto, navigating tabs with the arrow keys will instantly show the corresponding tab panel. When set to
 /// manual, the tab will receive focus but will not show until the user presses spacebar or enter.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -21525,11 +18283,6 @@ pub enum SlTabGroupActivation {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupActivation {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -21541,11 +18294,6 @@ impl SlTabGroupActivation {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Tab groups organize content into a container that shows one section at a time.
 ///
 ///
@@ -21630,11 +18378,6 @@ pub struct SlTabGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroup {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -21686,11 +18429,6 @@ __sofi_globals!(
     SlTabGroup; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlTabGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tab-group")?;
@@ -21743,11 +18481,6 @@ impl core::fmt::Display for SlTabGroup {
         f.write_str("</sl-tab-group>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroup {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -21773,11 +18506,6 @@ impl SlTabGroup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroup {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -21851,12 +18579,6 @@ impl SlTabGroup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabGroupPart {
@@ -21870,11 +18592,6 @@ pub enum SlTabGroupPart {
     ScrollButtonEnd,
     ScrollButtonBase,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -21892,11 +18609,6 @@ impl SlTabGroupPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupPart {
     /// `host::part(name)`.
     #[must_use]
@@ -21904,12 +18616,6 @@ impl SlTabGroupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabGroupCssVar {
@@ -21917,11 +18623,6 @@ pub enum SlTabGroupCssVar {
     TrackColor,
     TrackWidth,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -21933,19 +18634,9 @@ impl SlTabGroupCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlTabGroup`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlTabGroupStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupStyle {
     /// No declarations.
     #[must_use]
@@ -22013,31 +18704,16 @@ impl SlTabGroupStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlTabGroupStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlTabGroupStyle> for Option<String> {
     fn from(style: SlTabGroupStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Tabs are used inside [tab groups](/components/tab-group) to represent and activate [tab panels](/components/tab-panel).
 ///
 ///
@@ -22103,11 +18779,6 @@ pub struct SlTab {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTab {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -22144,11 +18815,6 @@ __sofi_globals!(
     SlTab; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlTab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tab")?;
@@ -22194,11 +18860,6 @@ impl core::fmt::Display for SlTab {
         f.write_str("</sl-tab>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTab {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -22209,11 +18870,6 @@ impl SlTab {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTab {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -22238,12 +18894,6 @@ impl SlTab {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTab`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabPart {
@@ -22251,11 +18901,6 @@ pub enum SlTabPart {
     CloseButton,
     CloseButtonBase,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -22267,11 +18912,6 @@ impl SlTabPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabPart {
     /// `host::part(name)`.
     #[must_use]
@@ -22279,11 +18919,6 @@ impl SlTabPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Tab panels are used inside [tab groups](/components/tab-group) to display tabbed content.
 ///
 ///
@@ -22338,11 +18973,6 @@ pub struct SlTabPanel {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabPanel {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -22371,11 +19001,6 @@ __sofi_globals!(
     SlTabPanel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlTabPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tab-panel")?;
@@ -22415,11 +19040,6 @@ impl core::fmt::Display for SlTabPanel {
         f.write_str("</sl-tab-panel>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabPanel {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -22445,22 +19065,11 @@ impl SlTabPanel {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTabPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabPanelPart {
     Base,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabPanelPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -22470,11 +19079,6 @@ impl SlTabPanelPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabPanelPart {
     /// `host::part(name)`.
     #[must_use]
@@ -22482,22 +19086,11 @@ impl SlTabPanelPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTabPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabPanelCssVar {
     Padding,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabPanelCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -22507,19 +19100,9 @@ impl SlTabPanelCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlTabPanel`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlTabPanelStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabPanelStyle {
     /// No declarations.
     #[must_use]
@@ -22547,32 +19130,16 @@ impl SlTabPanelStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlTabPanelStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlTabPanelStyle> for Option<String> {
     fn from(style: SlTabPanelStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The textarea's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -22584,11 +19151,6 @@ pub enum SlTextareaSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextareaSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -22601,12 +19163,6 @@ impl SlTextareaSize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Controls how the textarea can be resized.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -22618,11 +19174,6 @@ pub enum SlTextareaResize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextareaResize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -22635,12 +19186,6 @@ impl SlTextareaResize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Controls whether and how text input is automatically capitalized as it is entered by the user.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -22655,11 +19200,6 @@ pub enum SlTextareaAutocapitalize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextareaAutocapitalize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -22675,12 +19215,6 @@ impl SlTextareaAutocapitalize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Used to customize the label or icon of the Enter key on virtual keyboards.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -22696,11 +19230,6 @@ pub enum SlTextareaEnterkeyhint {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextareaEnterkeyhint {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -22717,12 +19246,6 @@ impl SlTextareaEnterkeyhint {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Tells the browser what type of data will be entered by the user, allowing it to display the appropriate virtual
 /// keyboard on supportive devices.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -22740,11 +19263,6 @@ pub enum SlTextareaInputmode {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextareaInputmode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -22762,11 +19280,6 @@ impl SlTextareaInputmode {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Textareas collect data from the user and allow multiple lines of text.
 ///
 ///
@@ -22916,11 +19429,6 @@ pub struct SlTextarea {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextarea {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -23096,11 +19604,6 @@ __sofi_globals!(
     SlTextarea; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlTextarea {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-textarea")?;
@@ -23240,11 +19743,6 @@ impl core::fmt::Display for SlTextarea {
         f.write_str("</sl-textarea>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextarea {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -23275,11 +19773,6 @@ impl SlTextarea {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextarea {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -23320,12 +19813,6 @@ impl SlTextarea {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTextarea`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTextareaPart {
@@ -23336,11 +19823,6 @@ pub enum SlTextareaPart {
     Base,
     Textarea,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextareaPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -23355,11 +19837,6 @@ impl SlTextareaPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextareaPart {
     /// `host::part(name)`.
     #[must_use]
@@ -23367,12 +19844,6 @@ impl SlTextareaPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The tag's theme variant.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -23387,11 +19858,6 @@ pub enum SlTagVariant {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTagVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -23407,12 +19873,6 @@ impl SlTagVariant {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The tag's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -23424,11 +19884,6 @@ pub enum SlTagSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTagSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -23441,11 +19896,6 @@ impl SlTagSize {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Tags are used as labels to organize things or to indicate a selection.
 ///
 ///
@@ -23507,11 +19957,6 @@ pub struct SlTag {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTag {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -23551,11 +19996,6 @@ __sofi_globals!(
     SlTag; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlTag {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tag")?;
@@ -23603,11 +20043,6 @@ impl core::fmt::Display for SlTag {
         f.write_str("</sl-tag>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTag {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -23636,12 +20071,6 @@ impl SlTag {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTag`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTagPart {
@@ -23650,11 +20079,6 @@ pub enum SlTagPart {
     RemoveButton,
     RemoveButtonBase,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTagPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -23667,11 +20091,6 @@ impl SlTagPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTagPart {
     /// `host::part(name)`.
     #[must_use]
@@ -23679,12 +20098,6 @@ impl SlTagPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The preferred placement of the tooltip. Note that the actual placement may vary as needed to keep the tooltip
 /// inside of the viewport.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -23706,11 +20119,6 @@ pub enum SlTooltipPlacement {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTooltipPlacement {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -23732,11 +20140,6 @@ impl SlTooltipPlacement {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Tooltips display additional information based on a specific action.
 ///
 ///
@@ -23840,11 +20243,6 @@ pub struct SlTooltip {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTooltip {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -23922,11 +20320,6 @@ __sofi_globals!(
     SlTooltip; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlTooltip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tooltip")?;
@@ -23997,11 +20390,6 @@ impl core::fmt::Display for SlTooltip {
         f.write_str("</sl-tooltip>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTooltip {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -24022,11 +20410,6 @@ impl SlTooltip {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTooltip {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -24080,12 +20463,6 @@ impl SlTooltip {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTooltipPart {
@@ -24094,11 +20471,6 @@ pub enum SlTooltipPart {
     BaseArrow,
     Body,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTooltipPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -24111,11 +20483,6 @@ impl SlTooltipPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTooltipPart {
     /// `host::part(name)`.
     #[must_use]
@@ -24123,12 +20490,6 @@ impl SlTooltipPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTooltipCssVar {
@@ -24136,11 +20497,6 @@ pub enum SlTooltipCssVar {
     HideDelay,
     ShowDelay,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTooltipCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -24152,19 +20508,9 @@ impl SlTooltipCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlTooltip`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlTooltipStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTooltipStyle {
     /// No declarations.
     #[must_use]
@@ -24232,32 +20578,16 @@ impl SlTooltipStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlTooltipStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlTooltipStyle> for Option<String> {
     fn from(style: SlTooltipStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// The selection behavior of the tree. Single selection allows only one node to be selected at a time. Multiple
 /// displays checkboxes and allows more than one node to be selected. Leaf allows only leaf nodes to be selected.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24270,11 +20600,6 @@ pub enum SlTreeSelection {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTreeSelection {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -24287,11 +20612,6 @@ impl SlTreeSelection {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Trees allow you to display a hierarchical list of selectable [tree items](/components/tree-item). Items with children can be expanded and collapsed as desired by the user.
 ///
 ///
@@ -24360,11 +20680,6 @@ pub struct SlTree {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTree {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -24406,11 +20721,6 @@ __sofi_globals!(
     SlTree; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlTree {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tree")?;
@@ -24457,11 +20767,6 @@ impl core::fmt::Display for SlTree {
         f.write_str("</sl-tree>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTree {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -24482,11 +20787,6 @@ impl SlTree {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTree {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -24544,22 +20844,11 @@ impl SlTree {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTreePart {
     Base,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTreePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -24569,11 +20858,6 @@ impl SlTreePart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTreePart {
     /// `host::part(name)`.
     #[must_use]
@@ -24581,12 +20865,6 @@ impl SlTreePart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTreeCssVar {
@@ -24596,11 +20874,6 @@ pub enum SlTreeCssVar {
     IndentGuideStyle,
     IndentGuideWidth,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTreeCssVar {
     /// The name as CSS spells it.
     #[must_use]
@@ -24614,19 +20887,9 @@ impl SlTreeCssVar {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// CSS custom properties of [`SlTree`] for its `style` attribute, in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlTreeStyle(String);
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTreeStyle {
     /// No declarations.
     #[must_use]
@@ -24744,31 +21007,16 @@ impl SlTreeStyle {
         self
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl ::core::fmt::Display for SlTreeStyle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl From<SlTreeStyle> for Option<String> {
     fn from(style: SlTreeStyle) -> Self {
         Some(style.0)
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// A tree item serves as a hierarchical node that lives inside a [tree](/components/tree).
 ///
 ///
@@ -24869,11 +21117,6 @@ pub struct SlTreeItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTreeItem {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -24923,11 +21166,6 @@ __sofi_globals!(
     SlTreeItem; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlTreeItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tree-item")?;
@@ -24981,11 +21219,6 @@ impl core::fmt::Display for SlTreeItem {
         f.write_str("</sl-tree-item>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTreeItem {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -25036,11 +21269,6 @@ impl SlTreeItem {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTreeItem {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -25141,12 +21369,6 @@ impl SlTreeItem {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Names of [`SlTreeItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTreeItemPart {
@@ -25171,11 +21393,6 @@ pub enum SlTreeItemPart {
     CheckboxIndeterminateIcon,
     CheckboxLabel,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTreeItemPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -25204,11 +21421,6 @@ impl SlTreeItemPart {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTreeItemPart {
     /// `host::part(name)`.
     #[must_use]
@@ -25216,11 +21428,6 @@ impl SlTreeItemPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// The visually hidden utility makes content accessible to assistive devices without displaying it on the screen.
 ///
 ///
@@ -25255,11 +21462,6 @@ pub struct SlVisuallyHidden {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlVisuallyHidden {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -25277,11 +21479,6 @@ __sofi_globals!(
     SlVisuallyHidden; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl core::fmt::Display for SlVisuallyHidden {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-visually-hidden")?;
@@ -25313,11 +21510,6 @@ impl core::fmt::Display for SlVisuallyHidden {
         f.write_str("</sl-visually-hidden>")
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlVisuallyHidden {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -25327,11 +21519,6 @@ impl SlVisuallyHidden {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAlert {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -25357,12 +21544,6 @@ impl SlAlert {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlAlert`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAlertEvent {
@@ -25371,11 +21552,6 @@ pub enum SlAlertEvent {
     SlHide,
     SlAfterHide,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAlertEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -25388,11 +21564,6 @@ impl SlAlertEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimatedImage {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -25408,23 +21579,12 @@ impl SlAnimatedImage {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAnimatedImageEvent {
     SlLoad,
     SlError,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimatedImageEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -25435,11 +21595,6 @@ impl SlAnimatedImageEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimation {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -25460,12 +21615,6 @@ impl SlAnimation {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlAnimation`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAnimationEvent {
@@ -25473,11 +21622,6 @@ pub enum SlAnimationEvent {
     SlFinish,
     SlStart,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimationEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -25489,11 +21633,6 @@ impl SlAnimationEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatar {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -25504,22 +21643,11 @@ impl SlAvatar {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAvatarEvent {
     SlError,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatarEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -25529,11 +21657,6 @@ impl SlAvatarEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -25554,12 +21677,6 @@ impl SlButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlButtonEvent {
@@ -25567,11 +21684,6 @@ pub enum SlButtonEvent {
     SlFocus,
     SlInvalid,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -25583,11 +21695,6 @@ impl SlButtonEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarousel {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -25598,22 +21705,11 @@ impl SlCarousel {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCarouselEvent {
     SlSlideChange,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -25623,11 +21719,6 @@ impl SlCarouselEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCheckbox {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -25658,12 +21749,6 @@ impl SlCheckbox {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlCheckbox`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCheckboxEvent {
@@ -25673,11 +21758,6 @@ pub enum SlCheckboxEvent {
     SlInput,
     SlInvalid,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCheckboxEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -25691,11 +21771,6 @@ impl SlCheckboxEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlColorPicker {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -25726,12 +21801,6 @@ impl SlColorPicker {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlColorPickerEvent {
@@ -25741,11 +21810,6 @@ pub enum SlColorPickerEvent {
     SlInput,
     SlInvalid,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlColorPickerEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -25759,11 +21823,6 @@ impl SlColorPickerEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -25779,23 +21838,12 @@ impl SlCopyButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlCopyButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCopyButtonEvent {
     SlCopy,
     SlError,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButtonEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -25806,11 +21854,6 @@ impl SlCopyButtonEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDetails {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -25836,12 +21879,6 @@ impl SlDetails {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlDetails`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDetailsEvent {
@@ -25850,11 +21887,6 @@ pub enum SlDetailsEvent {
     SlHide,
     SlAfterHide,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDetailsEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -25867,11 +21899,6 @@ impl SlDetailsEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDialog {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -25907,12 +21934,6 @@ impl SlDialog {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDialogEvent {
@@ -25924,11 +21945,6 @@ pub enum SlDialogEvent {
     /// Detail: [`SlDialogSlRequestCloseDetail`].
     SlRequestClose,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDialogEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -25943,11 +21959,6 @@ impl SlDialogEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawer {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -25983,12 +21994,6 @@ impl SlDrawer {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDrawerEvent {
@@ -26000,11 +22005,6 @@ pub enum SlDrawerEvent {
     /// Detail: [`SlDrawerSlRequestCloseDetail`].
     SlRequestClose,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawerEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26019,11 +22019,6 @@ impl SlDrawerEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDropdown {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26049,12 +22044,6 @@ impl SlDropdown {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlDropdown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDropdownEvent {
@@ -26063,11 +22052,6 @@ pub enum SlDropdownEvent {
     SlHide,
     SlAfterHide,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDropdownEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26080,11 +22064,6 @@ impl SlDropdownEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIcon {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26100,23 +22079,12 @@ impl SlIcon {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlIcon`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlIconEvent {
     SlLoad,
     SlError,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26127,11 +22095,6 @@ impl SlIconEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInclude {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26147,12 +22110,6 @@ impl SlInclude {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlInclude`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlIncludeEvent {
@@ -26160,11 +22117,6 @@ pub enum SlIncludeEvent {
     /// Detail: [`SlIncludeSlErrorDetail`].
     SlError,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIncludeEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26175,11 +22127,6 @@ impl SlIncludeEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26195,23 +22142,12 @@ impl SlIconButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlIconButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlIconButtonEvent {
     SlBlur,
     SlFocus,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButtonEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26222,11 +22158,6 @@ impl SlIconButtonEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparer {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26237,22 +22168,11 @@ impl SlImageComparer {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlImageComparer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlImageComparerEvent {
     SlChange,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparerEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26262,11 +22182,6 @@ impl SlImageComparerEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInput {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26302,12 +22217,6 @@ impl SlInput {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlInputEvent {
@@ -26318,11 +22227,6 @@ pub enum SlInputEvent {
     SlInput,
     SlInvalid,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInputEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26337,11 +22241,6 @@ impl SlInputEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenu {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26352,22 +22251,11 @@ impl SlMenu {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlMenu`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlMenuEvent {
     SlSelect,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26377,11 +22265,6 @@ impl SlMenuEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMutationObserver {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26392,22 +22275,11 @@ impl SlMutationObserver {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlMutationObserver`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlMutationObserverEvent {
     SlMutation,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMutationObserverEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26417,11 +22289,6 @@ impl SlMutationObserverEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopup {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26432,22 +22299,11 @@ impl SlPopup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlPopupEvent {
     SlReposition,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopupEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26457,11 +22313,6 @@ impl SlPopupEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadio {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26477,23 +22328,12 @@ impl SlRadio {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlRadio`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRadioEvent {
     SlBlur,
     SlFocus,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26504,11 +22344,6 @@ impl SlRadioEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioButton {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26524,23 +22359,12 @@ impl SlRadioButton {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlRadioButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRadioButtonEvent {
     SlBlur,
     SlFocus,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioButtonEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26551,11 +22375,6 @@ impl SlRadioButtonEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroup {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26576,12 +22395,6 @@ impl SlRadioGroup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlRadioGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRadioGroupEvent {
@@ -26589,11 +22402,6 @@ pub enum SlRadioGroupEvent {
     SlInput,
     SlInvalid,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroupEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26605,11 +22413,6 @@ impl SlRadioGroupEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRange {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26640,12 +22443,6 @@ impl SlRange {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlRange`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRangeEvent {
@@ -26655,11 +22452,6 @@ pub enum SlRangeEvent {
     SlInput,
     SlInvalid,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRangeEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26673,11 +22465,6 @@ impl SlRangeEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRating {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26693,12 +22480,6 @@ impl SlRating {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRatingEvent {
@@ -26706,11 +22487,6 @@ pub enum SlRatingEvent {
     /// Detail: [`SlRatingSlHoverDetail`].
     SlHover,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRatingEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26721,11 +22497,6 @@ impl SlRatingEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlResizeObserver {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26736,22 +22507,11 @@ impl SlResizeObserver {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlResizeObserver`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlResizeObserverEvent {
     SlResize,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlResizeObserverEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26761,11 +22521,6 @@ impl SlResizeObserverEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSelect {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26821,12 +22576,6 @@ impl SlSelect {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSelectEvent {
@@ -26841,11 +22590,6 @@ pub enum SlSelectEvent {
     SlAfterHide,
     SlInvalid,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSelectEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26864,11 +22608,6 @@ impl SlSelectEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSwitch {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26899,12 +22638,6 @@ impl SlSwitch {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSwitchEvent {
@@ -26914,11 +22647,6 @@ pub enum SlSwitchEvent {
     SlFocus,
     SlInvalid,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSwitchEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26932,11 +22660,6 @@ impl SlSwitchEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSplitPanel {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26947,22 +22670,11 @@ impl SlSplitPanel {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSplitPanelEvent {
     SlReposition,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSplitPanelEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -26972,11 +22684,6 @@ impl SlSplitPanelEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroup {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -26992,12 +22699,6 @@ impl SlTabGroup {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabGroupEvent {
@@ -27006,11 +22707,6 @@ pub enum SlTabGroupEvent {
     /// Detail: [`SlTabGroupSlTabHideDetail`].
     SlTabHide,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroupEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -27021,11 +22717,6 @@ impl SlTabGroupEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTab {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -27036,22 +22727,11 @@ impl SlTab {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlTab`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabEvent {
     SlClose,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -27061,11 +22741,6 @@ impl SlTabEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextarea {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -27096,12 +22771,6 @@ impl SlTextarea {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlTextarea`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTextareaEvent {
@@ -27111,11 +22780,6 @@ pub enum SlTextareaEvent {
     SlInput,
     SlInvalid,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextareaEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -27129,11 +22793,6 @@ impl SlTextareaEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTag {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -27144,22 +22803,11 @@ impl SlTag {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlTag`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTagEvent {
     SlRemove,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTagEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -27169,11 +22817,6 @@ impl SlTagEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTooltip {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -27199,12 +22842,6 @@ impl SlTooltip {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTooltipEvent {
@@ -27213,11 +22850,6 @@ pub enum SlTooltipEvent {
     SlHide,
     SlAfterHide,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTooltipEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -27230,11 +22862,6 @@ impl SlTooltipEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTree {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -27245,22 +22872,11 @@ impl SlTree {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTreeEvent {
     SlSelectionChange,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTreeEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -27270,11 +22886,6 @@ impl SlTreeEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTreeItem {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -27310,12 +22921,6 @@ impl SlTreeItem {
         },
     ];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// Events of [`SlTreeItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTreeItemEvent {
@@ -27326,11 +22931,6 @@ pub enum SlTreeItemEvent {
     SlLazyChange,
     SlLazyLoad,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTreeItemEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -27345,599 +22945,299 @@ impl SlTreeItemEvent {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlAlert {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlAnimatedImage {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlAnimation {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlAvatar {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlBadge {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlBreadcrumb {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlButton {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlBreadcrumbItem {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlButtonGroup {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlCard {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlCarousel {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlCarouselItem {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlCheckbox {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlColorPicker {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlCopyButton {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlDetails {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlDialog {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlDivider {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlDrawer {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlDropdown {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlFormatBytes {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlFormatDate {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlFormatNumber {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlIcon {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlInclude {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlIconButton {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlImageComparer {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlInput {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlMenu {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlMenuLabel {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlMutationObserver {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlMenuItem {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlOption {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlPopup {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlProgressBar {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlProgressRing {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlRadio {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlQrCode {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlRadioButton {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlRadioGroup {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlRange {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlRating {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlRelativeTime {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlResizeObserver {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlSkeleton {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlSelect {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlSpinner {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlSwitch {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlSplitPanel {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlTabGroup {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlTab {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlTabPanel {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlTextarea {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlTag {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlTooltip {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlTree {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlTreeItem {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl maud::Render for SlVisuallyHidden {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// The import map that loads the library's modules and the packages
 /// they import, as JSON; `sofi vendor` vendors the files it names.
 pub const IMPORT_MAP: &str = "{\"imports\":{}}";
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAlert {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/alert/alert.js";
@@ -27945,11 +23245,6 @@ impl SlAlert {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon-button"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimatedImage {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/animated-image/animated-image.js";
@@ -27957,11 +23252,6 @@ impl SlAnimatedImage {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAnimation {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/animation/animation.js";
@@ -27969,11 +23259,6 @@ impl SlAnimation {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlAvatar {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/avatar/avatar.js";
@@ -27981,11 +23266,6 @@ impl SlAvatar {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBadge {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/badge/badge.js";
@@ -27993,11 +23273,6 @@ impl SlBadge {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumb {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/breadcrumb/breadcrumb.js";
@@ -28005,11 +23280,6 @@ impl SlBreadcrumb {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/button/button.js";
@@ -28017,11 +23287,6 @@ impl SlButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon", "sl-spinner"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlBreadcrumbItem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/breadcrumb-item/breadcrumb-item.js";
@@ -28029,11 +23294,6 @@ impl SlBreadcrumbItem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlButtonGroup {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/button-group/button-group.js";
@@ -28041,11 +23301,6 @@ impl SlButtonGroup {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCard {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/card/card.js";
@@ -28053,11 +23308,6 @@ impl SlCard {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarousel {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/carousel/carousel.js";
@@ -28065,11 +23315,6 @@ impl SlCarousel {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCarouselItem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/carousel-item/carousel-item.js";
@@ -28077,11 +23322,6 @@ impl SlCarouselItem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCheckbox {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/checkbox/checkbox.js";
@@ -28089,11 +23329,6 @@ impl SlCheckbox {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlColorPicker {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/color-picker/color-picker.js";
@@ -28107,11 +23342,6 @@ impl SlColorPicker {
         "sl-visually-hidden",
     ];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlCopyButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/copy-button/copy-button.js";
@@ -28119,11 +23349,6 @@ impl SlCopyButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon", "sl-tooltip"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDetails {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/details/details.js";
@@ -28131,11 +23356,6 @@ impl SlDetails {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDialog {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/dialog/dialog.js";
@@ -28143,11 +23363,6 @@ impl SlDialog {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon-button"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDivider {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/divider/divider.js";
@@ -28155,11 +23370,6 @@ impl SlDivider {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDrawer {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/drawer/drawer.js";
@@ -28167,11 +23377,6 @@ impl SlDrawer {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon-button"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlDropdown {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/dropdown/dropdown.js";
@@ -28179,11 +23384,6 @@ impl SlDropdown {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-popup"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatBytes {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/format-bytes/format-bytes.js";
@@ -28191,11 +23391,6 @@ impl SlFormatBytes {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatDate {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/format-date/format-date.js";
@@ -28203,11 +23398,6 @@ impl SlFormatDate {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlFormatNumber {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/format-number/format-number.js";
@@ -28215,11 +23405,6 @@ impl SlFormatNumber {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIcon {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/icon/icon.js";
@@ -28227,11 +23412,6 @@ impl SlIcon {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInclude {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/include/include.js";
@@ -28239,11 +23419,6 @@ impl SlInclude {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlIconButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/icon-button/icon-button.js";
@@ -28251,11 +23426,6 @@ impl SlIconButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlImageComparer {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/image-comparer/image-comparer.js";
@@ -28263,11 +23433,6 @@ impl SlImageComparer {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlInput {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/input/input.js";
@@ -28275,11 +23440,6 @@ impl SlInput {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenu {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/menu/menu.js";
@@ -28287,11 +23447,6 @@ impl SlMenu {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuLabel {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/menu-label/menu-label.js";
@@ -28299,11 +23454,6 @@ impl SlMenuLabel {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMutationObserver {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/mutation-observer/mutation-observer.js";
@@ -28311,11 +23461,6 @@ impl SlMutationObserver {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlMenuItem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/menu-item/menu-item.js";
@@ -28323,11 +23468,6 @@ impl SlMenuItem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon", "sl-popup", "sl-spinner"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlOption {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/option/option.js";
@@ -28335,11 +23475,6 @@ impl SlOption {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlPopup {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/popup/popup.js";
@@ -28347,11 +23482,6 @@ impl SlPopup {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressBar {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/progress-bar/progress-bar.js";
@@ -28359,11 +23489,6 @@ impl SlProgressBar {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlProgressRing {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/progress-ring/progress-ring.js";
@@ -28371,11 +23496,6 @@ impl SlProgressRing {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadio {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/radio/radio.js";
@@ -28383,11 +23503,6 @@ impl SlRadio {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlQrCode {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/qr-code/qr-code.js";
@@ -28395,11 +23510,6 @@ impl SlQrCode {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioButton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/radio-button/radio-button.js";
@@ -28407,11 +23517,6 @@ impl SlRadioButton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRadioGroup {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/radio-group/radio-group.js";
@@ -28419,11 +23524,6 @@ impl SlRadioGroup {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-button-group"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRange {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/range/range.js";
@@ -28431,11 +23531,6 @@ impl SlRange {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRating {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/rating/rating.js";
@@ -28443,11 +23538,6 @@ impl SlRating {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlRelativeTime {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/relative-time/relative-time.js";
@@ -28455,11 +23545,6 @@ impl SlRelativeTime {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlResizeObserver {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/resize-observer/resize-observer.js";
@@ -28467,11 +23552,6 @@ impl SlResizeObserver {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSkeleton {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/skeleton/skeleton.js";
@@ -28479,11 +23559,6 @@ impl SlSkeleton {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSelect {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/select/select.js";
@@ -28491,11 +23566,6 @@ impl SlSelect {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon", "sl-popup", "sl-tag"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSpinner {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/spinner/spinner.js";
@@ -28503,11 +23573,6 @@ impl SlSpinner {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSwitch {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/switch/switch.js";
@@ -28515,11 +23580,6 @@ impl SlSwitch {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlSplitPanel {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/split-panel/split-panel.js";
@@ -28527,11 +23587,6 @@ impl SlSplitPanel {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabGroup {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/tab-group/tab-group.js";
@@ -28539,11 +23594,6 @@ impl SlTabGroup {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon-button"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTab {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/tab/tab.js";
@@ -28551,11 +23601,6 @@ impl SlTab {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon-button"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTabPanel {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/tab-panel/tab-panel.js";
@@ -28563,11 +23608,6 @@ impl SlTabPanel {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTextarea {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/textarea/textarea.js";
@@ -28575,11 +23615,6 @@ impl SlTextarea {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTag {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/tag/tag.js";
@@ -28587,11 +23622,6 @@ impl SlTag {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-icon-button"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTooltip {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/tooltip/tooltip.js";
@@ -28599,11 +23629,6 @@ impl SlTooltip {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-popup"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTree {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/tree/tree.js";
@@ -28611,11 +23636,6 @@ impl SlTree {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlTreeItem {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/tree-item/tree-item.js";
@@ -28623,11 +23643,6 @@ impl SlTreeItem {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &["sl-checkbox", "sl-icon", "sl-spinner"];
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl SlVisuallyHidden {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "components/visually-hidden/visually-hidden.js";
@@ -28635,12 +23650,6 @@ impl SlVisuallyHidden {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
-#[allow(
-    dead_code,
-    clippy::enum_variant_names,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements; variants follow the manifest's names"
-)]
 /// A tag of the file, then each tag they render that the file leaves
 /// out: the tags whose modules [`script_tags`] can load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28762,11 +23771,6 @@ pub enum Tag {
     #[doc = concat!("The `", "sl-visually-hidden", "` element.")]
     SlVisuallyHidden,
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 impl Tag {
     /// The tag as a page writes it.
     #[must_use]
@@ -28991,11 +23995,6 @@ impl Tag {
         }
     }
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// The modules that define `tags` and the tags they render,
 /// deduplicated, in first-use order.
 #[must_use]
@@ -29025,22 +24024,12 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
         .last()
         .map_or_else(Vec::new, |(_, _, modules)| modules)
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before
 /// any module script.
 #[must_use]
 pub fn importmap() -> String {
     ["<script type=\"importmap\">", IMPORT_MAP, "</script>"].concat()
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// One `<script type="module">import "{module}";</script>` per module
 /// of [`module_imports`]; the page's [`importmap`] resolves the
 /// specifier to the built file.
@@ -29068,31 +24057,16 @@ pub fn script_tags(tags: &[Tag]) -> String {
         })
         .collect()
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// [`script_tags`] as maud markup.
 #[must_use]
 pub fn script_markup(tags: &[Tag]) -> maud::Markup {
     maud::PreEscaped(script_tags(tags))
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// [`importmap`] as maud markup.
 #[must_use]
 pub fn importmap_markup() -> maud::Markup {
     maud::PreEscaped(importmap())
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 fn write_json_str(out: &mut String, value: &str) {
     out.push('"');
     for c in value.chars() {
@@ -29114,11 +24088,6 @@ fn write_json_str(out: &mut String, value: &str) {
     }
     out.push('"');
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Writes ` name="value"` for each set value, the value escaped.
 fn write_texts(
     f: &mut core::fmt::Formatter<'_>,
@@ -29135,11 +24104,6 @@ fn write_texts(
     }
     Ok(())
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Whether `name` can sit in markup as an attribute name: not empty, no
 /// whitespace or control character, none of `"'<>/=`.
 fn is_name(name: &str) -> bool {
@@ -29148,11 +24112,6 @@ fn is_name(name: &str) -> bool {
             .chars()
             .any(|c| { c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c) })
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 /// Writes `{start}name="value"` for each pair with a valid name, both
 /// escaped.
 fn write_pairs(
@@ -29169,11 +24128,6 @@ fn write_pairs(
     }
     Ok(())
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
     for c in value.chars() {
         match c {
@@ -29187,11 +24141,6 @@ fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Re
     }
     Ok(())
 }
-#[allow(
-    dead_code,
-    clippy::allow_attributes,
-    reason = "a crate may use only some of the elements"
-)]
 fn js_number(value: f64) -> String {
     let magnitude = value.abs();
     if value.is_nan() {

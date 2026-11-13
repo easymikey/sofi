@@ -1,4 +1,3 @@
-// style: legacy
 //! JSON read and write code for typed properties.
 
 use super::{
@@ -74,7 +73,7 @@ pub(super) enum Alias {
 /// Type names in the file and the types JSON-valued attributes need, each
 /// emitted once.
 pub(super) struct Json {
-    pub(super) items: Vec<TokenStream>,
+    pub(super) items: std::collections::VecDeque<TokenStream>,
     pub(super) taken: TypeNames,
     /// Declared types by declared name and definition, with their Rust names.
     pub(super) aliases: Vec<(String, Alias, Ident)>,
@@ -93,8 +92,7 @@ pub(super) struct Json {
 
 impl Json {
     pub(super) fn new() -> Self {
-        let mut taken = Names::default();
-        for reserved in [
+        let taken = Names::taking([
             "String",
             "Option",
             "Some",
@@ -110,11 +108,9 @@ impl Json {
             "Debug",
             "PartialEq",
             "Eq",
-        ] {
-            taken.fresh(reserved);
-        }
+        ]);
         Self {
-            items: Vec::new(),
+            items: std::collections::VecDeque::new(),
             taken: TypeNames(taken),
             aliases: Vec::new(),
             emitted: std::collections::BTreeSet::new(),
@@ -139,6 +135,11 @@ impl Json {
         emitted.tokens
     }
 
+    /// Adds `item` to the file.
+    pub(super) fn add(&mut self, item: TokenStream) {
+        self.items.push_back(item);
+    }
+
     /// The Rust name for the declared type `name` with `definition`, and
     /// whether it is new: identical definitions share one name, different
     /// ones under the same name get `2`, `3`.
@@ -149,7 +150,10 @@ impl Json {
             return (id.clone(), false);
         }
         let id = self.taken.fresh(&pascal(name));
-        self.aliases.push((name.to_owned(), definition.clone(), id.clone()));
+        self.aliases = std::mem::take(&mut self.aliases)
+            .into_iter()
+            .chain([(name.to_owned(), definition.clone(), id.clone())])
+            .collect();
         (id, true)
     }
 
@@ -161,7 +165,6 @@ impl Json {
     /// The Rust type for `shape`, as [`Json::ty`], and an expression reading
     /// it from the `&JsValue` `value`, valid in a body returning `Option`
     /// (`?` gives up on another shape).
-    #[expect(clippy::too_many_lines, reason = "one arm per shape")]
     pub(super) fn typed(&mut self, shape: &JsonShape, base: &str) -> (TokenStream, TokenStream) {
         match shape {
             JsonShape::String => (quote! { String }, quote! { value.as_string()? }),
@@ -171,102 +174,31 @@ impl Json {
                 let (inner, read) = self.typed(inner, base);
                 (quote! { Vec<#inner> }, read_array(&quote! { value }, &read))
             }
-            JsonShape::Tuple(items) => {
-                let (items, reads): (Vec<TokenStream>, Vec<TokenStream>) = items
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (item, presence))| {
-                        let (ty, read) = self.typed(item, &format!("{base}{}", index + 1));
-                        let at = proc_macro2::Literal::u32_unsuffixed(
-                            u32::try_from(index).unwrap_or(u32::MAX),
-                        );
-                        let source = quote! { array.get(#at) };
-                        match presence {
-                            Presence::Required => (ty, read_at(&source, &read, false)),
-                            Presence::Optional => {
-                                (quote! { Option<#ty> }, read_at(&source, &read, true))
-                            }
-                        }
-                    })
-                    .unzip();
-                let read = quote! {
-                    {
-                        let array = wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?;
-                        (#(#reads,)*)
-                    }
-                };
-                (quote! { (#(#items,)*) }, read)
-            }
-            JsonShape::Rest { first, rest } => {
-                let id = self.taken.fresh(base);
-                let (first_ty, first_read) = self.typed(first, &format!("{base}First"));
-                let (rest_ty, rest_read) = self.typed(rest, &format!("{base}Rest"));
-                if self.client {
-                    let first_read_at = read_at(&quote! { array.get(0) }, &first_read, false);
-                    let rest_read = read_array(&quote! { array.iter().skip(1) }, &rest_read);
-                    self.items.push(from_js(
-                        &id,
-                        &quote! {
-                            let array = wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?;
-                            Some(Self {
-                                first: #first_read_at,
-                                rest: #rest_read,
-                            })
-                        },
-                    ));
-                }
-                self.items.push(quote! {
-                    #[derive(Debug, Clone, Default, PartialEq)]
-                    pub struct #id {
-                        pub first: #first_ty,
-                        pub rest: Vec<#rest_ty>,
-                    }
-                });
-                if !self.plain {
-                    let write_first = self.write(first, &format_ident!("value"));
-                    let write_rest = self.write(rest, &format_ident!("value"));
-                    self.items.push(quote! {
-                        impl #id {
-                            fn write_json(&self, out: &mut String) {
-                                out.push('[');
-                                {
-                                    let value = &self.first;
-                                    #write_first
-                                }
-                                for value in &self.rest {
-                                    out.push(',');
-                                    #write_rest
-                                }
-                                out.push(']');
-                            }
-                        }
-                    });
-                }
-                (quote! { #id }, read_own(&id))
-            }
+            JsonShape::Tuple(items) => self.tuple(items, base),
+            JsonShape::Rest { first, rest } => self.rest(first, rest, base),
             JsonShape::Union { name: Some(name), members } => {
                 let (id, _) = self.alias(name, &Alias::Members(members.clone()));
                 if self.emitted.insert(id.to_string()) {
-                    self.items.push(union_enum(&id, None, members));
+                    self.add(union_enum(&id, None, members));
                 }
                 if !self.plain && self.written.insert(id.to_string()) {
                     let write = self.union_json(&id, members);
-                    self.items.push(write);
+                    self.add(write);
                 }
                 if self.client && self.written.insert(format!("{id} from_js")) {
-                    self.items.push(union_from_js(&id, members));
+                    self.add(union_from_js(&id, members));
                 }
                 (quote! { #id }, read_own(&id))
             }
             JsonShape::Union { name: None, members } => {
                 let id = self.taken.fresh(base);
-                self.items.push(union_enum(&id, None, members));
+                self.add(union_enum(&id, None, members));
                 if !self.plain {
                     let write = self.union_json(&id, members);
-                    self.items.push(write);
+                    self.add(write);
                 }
                 if self.client {
-                    self.items.push(union_from_js(&id, members));
+                    self.add(union_from_js(&id, members));
                 }
                 (quote! { #id }, read_own(&id))
             }
@@ -282,7 +214,7 @@ impl Json {
                     None => self.taken.fresh(base),
                 };
                 let item = self.object(&id, fields, dropped);
-                self.items.push(item);
+                self.add(item);
                 (quote! { #id }, read_own(&id))
             }
             JsonShape::Map(inner) => {
@@ -299,58 +231,137 @@ impl Json {
                 };
                 (quote! { std::collections::BTreeMap<String, #inner> }, read)
             }
-            JsonShape::OneOrMany(inner) => {
-                let id = self.taken.fresh(base);
-                let (item, read) = self.typed(inner, &format!("{base}Item"));
-                if self.client {
-                    let many = read_array(&quote! { array.iter() }, &read);
-                    self.items.push(from_js(
-                        &id,
-                        &quote! {
-                            if let Some(array) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value) {
-                                return Some(Self::Many(#many));
-                            }
-                            Some(Self::One(#read))
-                        },
-                    ));
-                }
-                if self.plain {
-                    self.items.push(quote! {
-                        #[derive(Debug, Clone, PartialEq)]
-                        pub enum #id {
-                            One(#item),
-                            Many(Vec<#item>),
-                        }
-                    });
-                    return (quote! { #id }, read_own(&id));
-                }
-                let one = self.write(inner, &format_ident!("value"));
-                let many = self.write(&JsonShape::Array(inner.clone()), &format_ident!("value"));
-                self.items.push(quote! {
-                    #[derive(Debug, Clone, PartialEq)]
-                    pub enum #id {
-                        One(#item),
-                        Many(Vec<#item>),
-                    }
-
-                    impl Default for #id {
-                        fn default() -> Self {
-                            Self::One(<#item>::default())
-                        }
-                    }
-
-                    impl #id {
-                        fn write_json(&self, out: &mut String) {
-                            match self {
-                                Self::One(value) => { #one }
-                                Self::Many(value) => { #many }
-                            }
-                        }
-                    }
-                });
-                (quote! { #id }, read_own(&id))
-            }
+            JsonShape::OneOrMany(inner) => self.one_or_many(inner, base),
         }
+    }
+
+    fn tuple(&mut self, items: &[(JsonShape, Presence)], base: &str) -> (TokenStream, TokenStream) {
+        let (items, reads): (Vec<TokenStream>, Vec<TokenStream>) = items
+            .iter()
+            .enumerate()
+            .map(|(index, (item, presence))| {
+                let (ty, read) = self.typed(item, &format!("{base}{}", index + 1));
+                let at =
+                    proc_macro2::Literal::u32_unsuffixed(u32::try_from(index).unwrap_or(u32::MAX));
+                let source = quote! { array.get(#at) };
+                match presence {
+                    Presence::Required => (ty, read_at(&source, &read, false)),
+                    Presence::Optional => (quote! { Option<#ty> }, read_at(&source, &read, true)),
+                }
+            })
+            .unzip();
+        let read = quote! {
+            {
+                let array = wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?;
+                (#(#reads,)*)
+            }
+        };
+        (quote! { (#(#items,)*) }, read)
+    }
+
+    fn rest(
+        &mut self,
+        first: &JsonShape,
+        rest: &JsonShape,
+        base: &str,
+    ) -> (TokenStream, TokenStream) {
+        let id = self.taken.fresh(base);
+        let (first_ty, first_read) = self.typed(first, &format!("{base}First"));
+        let (rest_ty, rest_read) = self.typed(rest, &format!("{base}Rest"));
+        if self.client {
+            let first_read_at = read_at(&quote! { array.get(0) }, &first_read, false);
+            let rest_read = read_array(&quote! { array.iter().skip(1) }, &rest_read);
+            self.add(from_js(
+                &id,
+                &quote! {
+                    let array = wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?;
+                    Some(Self {
+                        first: #first_read_at,
+                        rest: #rest_read,
+                    })
+                },
+            ));
+        }
+        self.add(quote! {
+            #[derive(Debug, Clone, Default, PartialEq)]
+            pub struct #id {
+                pub first: #first_ty,
+                pub rest: Vec<#rest_ty>,
+            }
+        });
+        if !self.plain {
+            let write_first = self.write(first, &format_ident!("value"));
+            let write_rest = self.write(rest, &format_ident!("value"));
+            self.add(quote! {
+                impl #id {
+                    fn write_json(&self, out: &mut String) {
+                        out.push('[');
+                        {
+                            let value = &self.first;
+                            #write_first
+                        }
+                        for value in &self.rest {
+                            out.push(',');
+                            #write_rest
+                        }
+                        out.push(']');
+                    }
+                }
+            });
+        }
+        (quote! { #id }, read_own(&id))
+    }
+
+    fn one_or_many(&mut self, inner: &JsonShape, base: &str) -> (TokenStream, TokenStream) {
+        let id = self.taken.fresh(base);
+        let (item, read) = self.typed(inner, &format!("{base}Item"));
+        if self.client {
+            let many = read_array(&quote! { array.iter() }, &read);
+            self.add(from_js(
+                &id,
+                &quote! {
+                    if let Some(array) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value) {
+                        return Some(Self::Many(#many));
+                    }
+                    Some(Self::One(#read))
+                },
+            ));
+        }
+        if self.plain {
+            self.add(quote! {
+                #[derive(Debug, Clone, PartialEq)]
+                pub enum #id {
+                    One(#item),
+                    Many(Vec<#item>),
+                }
+            });
+            return (quote! { #id }, read_own(&id));
+        }
+        let one = self.write(inner, &format_ident!("value"));
+        let many = self.write(&JsonShape::Array(Box::new(inner.clone())), &format_ident!("value"));
+        self.add(quote! {
+            #[derive(Debug, Clone, PartialEq)]
+            pub enum #id {
+                One(#item),
+                Many(Vec<#item>),
+            }
+
+            impl Default for #id {
+                fn default() -> Self {
+                    Self::One(<#item>::default())
+                }
+            }
+
+            impl #id {
+                fn write_json(&self, out: &mut String) {
+                    match self {
+                        Self::One(value) => { #one }
+                        Self::Many(value) => { #many }
+                    }
+                }
+            }
+        });
+        (quote! { #id }, read_own(&id))
     }
 
     pub(super) fn object(
@@ -365,44 +376,41 @@ impl Json {
             let doc = format!(" Leaves out the function members {names}: they only exist in JS.");
             quote! { #[doc = #doc] }
         });
-        let mut defs = Vec::new();
-        let mut writes = Vec::new();
-        let mut reads = Vec::new();
-        let mut taken = Names::default();
-        for field in fields {
-            let name = field_ident(&taken.fresh(&field_base(&field.name)));
-            let (ty, read) = self.typed(&field.shape, &format!("{id}{}", pascal(&field.name)));
-            let raw = &field.name;
-            let source = quote! {
-                js_sys::Reflect::get(value, &wasm_bindgen::JsValue::from_str(#raw)).ok()?
-            };
-            let read = read_at(&source, &read, field.presence == Presence::Optional);
-            reads.push(quote! { #name: #read, });
-            if self.plain {
-                defs.push(match field.presence {
+        let parts: Vec<(TokenStream, TokenStream, Option<TokenStream>)> = fields
+            .iter()
+            .scan(Names::default(), |taken, field| {
+                let name = field_ident(&taken.fresh(&field_base(&field.name)));
+                let (ty, read) = self.typed(&field.shape, &format!("{id}{}", pascal(&field.name)));
+                let raw = &field.name;
+                let source = quote! {
+                    js_sys::Reflect::get(value, &wasm_bindgen::JsValue::from_str(#raw)).ok()?
+                };
+                let read = read_at(&source, &read, field.presence == Presence::Optional);
+                let read = quote! { #name: #read, };
+                let def = match field.presence {
                     Presence::Required => quote! { pub #name: #ty, },
                     Presence::Optional => quote! { pub #name: Option<#ty>, },
+                };
+                let entry = (!self.plain).then(|| {
+                    let key = format!("{}:", json_string(&field.name));
+                    let write = self.write(&field.shape, &format_ident!("value"));
+                    let body = quote! {
+                        if out.len() > start { out.push(','); }
+                        out.push_str(#key);
+                        #write
+                    };
+                    match field.presence {
+                        Presence::Required => quote! { { let value = &self.#name; #body } },
+                        Presence::Optional => quote! { if let Some(value) = &self.#name { #body } },
+                    }
                 });
-                continue;
-            }
-            let key = format!("{}:", json_string(&field.name));
-            let write = self.write(&field.shape, &format_ident!("value"));
-            let body = quote! {
-                if out.len() > start { out.push(','); }
-                out.push_str(#key);
-                #write
-            };
-            match field.presence {
-                Presence::Required => {
-                    defs.push(quote! { pub #name: #ty, });
-                    writes.push(quote! { { let value = &self.#name; #body } });
-                }
-                Presence::Optional => {
-                    defs.push(quote! { pub #name: Option<#ty>, });
-                    writes.push(quote! { if let Some(value) = &self.#name { #body } });
-                }
-            }
-        }
+                Some((read, def, entry))
+            })
+            .collect();
+        let (reads, rest): (Vec<_>, Vec<_>) =
+            parts.into_iter().map(|(read, def, write)| (read, (def, write))).unzip();
+        let (defs, writes): (Vec<_>, Vec<_>) = rest.into_iter().unzip();
+        let writes: Vec<TokenStream> = writes.into_iter().flatten().collect();
         let from_js = self.client.then(|| {
             from_js(
                 id,
@@ -654,12 +662,13 @@ pub(super) fn read_array(items: &TokenStream, read: &TokenStream) -> TokenStream
 
 /// `read` as an `Option`: its `?` dropped, or wrapped in `Some`.
 pub(super) fn some(read: &TokenStream) -> TokenStream {
-    let mut tokens: Vec<proc_macro2::TokenTree> = read.clone().into_iter().collect();
-    if matches!(tokens.last(), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '?') {
-        tokens.pop();
-        return tokens.into_iter().collect();
+    let tokens: Vec<proc_macro2::TokenTree> = read.clone().into_iter().collect();
+    match tokens.split_last() {
+        Some((proc_macro2::TokenTree::Punct(p), init)) if p.as_char() == '?' => {
+            init.iter().cloned().collect()
+        }
+        _ => quote! { Some(#read) },
     }
-    quote! { Some(#read) }
 }
 
 /// `from_js` for a union enum made by [`union_enum`]: literals match the raw

@@ -27,19 +27,19 @@ spell:
 
 # push stage
 
-# run clippy with every feature; sofi-dioxus and sofi-leptos test targets build dioxus and leptos, `check-dioxus` and `check-leptos` run them
+# run clippy with every feature; generated-dioxus and generated-leptos build dioxus and leptos, `check-dioxus` and `check-leptos` run them
 lint:
-    cargo clippy --workspace --exclude sofi-dioxus --exclude sofi-leptos --all-targets --all-features --locked -- -D warnings
-    cargo clippy -p sofi-dioxus -p sofi-leptos --lib --all-features --locked -- -D warnings
+    cargo clippy --workspace --exclude generated-dioxus --exclude generated-leptos --all-targets --all-features --locked -- -D warnings
+    cargo clippy -p generated-dioxus -p generated-leptos --lib --all-features --locked -- -D warnings
 
 # run the tests of the crates `check-dioxus` and `check-leptos` do not cover
 test:
-    cargo bin cargo-nextest run --workspace --exclude sofi-dioxus --exclude sofi-leptos --all-features --locked
+    cargo bin cargo-nextest run --workspace --exclude generated-dioxus --exclude generated-leptos --all-features --locked
 
-# run the doctests and build the docs with rustdoc lints as errors
+# run the doctests and build the docs with rustdoc lints as errors; the generated-* crates only compile checked-in files, upstream docs included
 doc:
-    cargo test --doc --workspace --exclude sofi-dioxus --exclude sofi-leptos --all-features --locked
-    RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace --exclude sofi-dioxus --exclude sofi-leptos --all-features --locked
+    cargo test --doc --workspace --exclude generated-core --exclude generated-maud --exclude generated-dioxus --exclude generated-leptos --all-features --locked
+    RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace --exclude generated-core --exclude generated-maud --exclude generated-dioxus --exclude generated-leptos --all-features --locked
 
 # check what clippy cannot (scripts/style.sh)
 style:
@@ -58,17 +58,19 @@ deps:
 unused-deps:
     cargo bin cargo-machete
 
-# lint and test sofi-dioxus with its test targets, which compile the checked-in dioxus-backend files; slow, so not in `gate`
+# lint and test generated-dioxus, which compiles the checked-in dioxus-backend files; slow, so not in `gate`
 check-dioxus:
-    cargo clippy -p sofi-dioxus --all-targets --all-features --locked -- -D warnings
-    cargo bin cargo-nextest run -p sofi-dioxus --all-features --locked
-    cargo test --doc -p sofi-dioxus --all-features --locked
+    cargo clippy -p generated-dioxus --all-targets --all-features --locked -- -D warnings
+    cargo bin cargo-nextest run -p generated-dioxus --all-features --locked
 
-# lint and test sofi-leptos with its test targets, which compile the checked-in leptos-backend files; slow, so not in `gate`
+# lint and test generated-leptos, which compiles the checked-in leptos-backend files; slow, so not in `gate`
 check-leptos:
-    cargo clippy -p sofi-leptos --all-targets --all-features --locked -- -D warnings
-    cargo bin cargo-nextest run -p sofi-leptos --all-features --locked
-    cargo test --doc -p sofi-leptos --all-features --locked
+    cargo clippy -p generated-leptos --all-targets --all-features --locked -- -D warnings
+    cargo bin cargo-nextest run -p generated-leptos --all-features --locked
+
+# run sofi against a private Verdaccio in Docker; slow, so not in `gate`
+e2e-registry:
+    sh scripts/e2e-registry.sh
 
 # weekly
 

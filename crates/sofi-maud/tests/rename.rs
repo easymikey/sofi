@@ -1,8 +1,6 @@
-#![expect(missing_docs, reason = "the included generated module carries only upstream docs")]
 //! Renamed tags: maud renders the new tag.
 
-#[rustfmt::skip]
-#[path = "generated/button_acme.rs"] pub mod button_acme;
+use generated_maud::button_acme;
 
 #[test]
 fn maud_renders_the_new_tag() {

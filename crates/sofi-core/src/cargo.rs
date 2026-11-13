@@ -1,5 +1,4 @@
 //! The cargo side: `OUT_DIR`, and what a build script tells cargo.
-#![expect(clippy::disallowed_methods, reason = "the imperative shell")]
 use std::{collections::BTreeSet, io::Write, path::PathBuf};
 
 use crate::{Effect, Error, Errors, Plan, emit::Link};

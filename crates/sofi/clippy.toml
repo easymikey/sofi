@@ -4,6 +4,9 @@
 doc-valid-idents = [".."]
 
 disallowed-methods = [
+  { path = "std::vec::Vec::push", reason = "build collections with collect/map/fold, not by mutation" },
+  { path = "std::iter::Extend::extend", reason = "build collections with collect/map/fold, not by mutation" },
+  { path = "std::string::String::push_str", reason = "build collections with collect/map/fold, not by mutation" },
   { path = "std::panic::catch_unwind", reason = "a panic is a bug, not an error to handle" },
   { path = "std::time::Duration::from_secs_f64", reason = "panics on negative or NaN; use Duration::try_from_secs_f64" },
   { path = "std::time::Duration::from_secs_f32", reason = "panics on negative or NaN; use Duration::try_from_secs_f32" },
