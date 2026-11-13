@@ -41,7 +41,7 @@ pub use error::{Diagnostic, Error, Errors, GlobProblem, PlacementProblem, Rename
 pub use lint::{Finding, FindingKind, Linter, Syntax};
 pub use manifest::tag::{InvalidTagName, TagName};
 #[doc(hidden)]
-pub use packages::{cache_root, package_dir};
+pub use packages::{INTEGRITY_FILE, cache_root, exports::package_file, is_verified, package_dir};
 pub use plan::diff::{Change, Impact, diff};
 pub use plan::elements::{Elements, html};
 pub use plan::import_map::ImportBase;
@@ -65,35 +65,6 @@ impl std::fmt::Display for Generated {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.code)
     }
-}
-
-impl Generated {
-    /// `self`, or [`Error::NothingSelected`] when the module emits no
-    /// element; `manifest` is the manifest as given.
-    pub(crate) fn nonempty(self, manifest: &str) -> Result<Self, Errors> {
-        let hint = self.diagnostics.iter().find_map(closest_glob);
-        let selected = !self.elements().is_empty();
-        let nothing = Error::NothingSelected { manifest: PathBuf::from(manifest), hint };
-        selected.then_some(self).ok_or_else(|| nothing.into())
-    }
-
-    /// The elements the module emits, under their renamed tags.
-    pub(crate) fn elements(&self) -> &[model::Element] {
-        &self.parts.elements
-    }
-
-    /// What went wrong without stopping generation.
-    pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
-        self.diagnostics.iter()
-    }
-}
-
-/// The closest tag an unused glob was meant to match, for a hint.
-fn closest_glob(diagnostic: &Diagnostic) -> Option<String> {
-    let Diagnostic::UnusedGlob { closest, .. } = diagnostic else {
-        return None;
-    };
-    closest.as_ref().map(ToString::to_string)
 }
 
 // Carries the `compile_fail` doctests of tests/compile_fail.md: what generated

@@ -96,3 +96,28 @@ fn removing_an_unknown_name_lists_the_dependencies_and_writes_nothing() -> TestR
     assert_eq!(std::fs::read_to_string(dir.join("sofi.toml"))?, before);
     Ok(())
 }
+
+#[test]
+fn removing_without_the_registry_drops_the_entry_and_keeps_the_pins() -> TestResult {
+    // given the icons and the kit added, then the registry out of reach
+    let registry = MiniRegistry::start(None)?;
+    let added = registry.add(&[ICONS, KIT], None)?;
+    let dir = added.project.path();
+    std::fs::write(dir.join(".npmrc"), "registry=http://127.0.0.1:9/\n")?;
+
+    // when the kit is removed
+    let removed = remove(dir, &[KIT])?;
+
+    // then its entry is gone, every pin stays, and the output says to run
+    // sofi update
+    assert!(added.status.success(), "{}", stderr(&added));
+    assert!(removed.status.success(), "{}", stderr(&removed));
+    let at = |pointer: &str| value(dir, pointer);
+    assert_eq!(at("/dependencies/@acme~1ui-kit/version")?, None);
+    assert_eq!(at("/pins/@acme~1ui-kit/version")?.as_deref(), Some("1.1.0"));
+    assert_eq!(at("/pins/lit/version")?.as_deref(), Some("3.3.1"));
+    let said = stdout(&removed);
+    assert!(said.contains("pins not pruned: "), "{said}");
+    assert!(said.contains("; run sofi update"), "{said}");
+    Ok(())
+}

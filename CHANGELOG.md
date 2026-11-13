@@ -113,6 +113,30 @@
 - An attribute named `default` gets the setter `default_2` (it shadowed `Default::default`, so `new()` failed to compile); the generated macro is `__sofi_globals!` and is `#[allow(unused_macros)]` in the features layout.
 - `sofi lint --rename foo` (no `=`) is an error naming the rule and `FROM=TO`, as in `sofi gen`; it used to rename to an empty tag. A bad rule in `sofi.toml` is a config parse error.
 - `sofi gen --watch` generates once per change (it generated twice) and prints `sofi: an input changed, generating again` (`{"kind":"regenerated"}` with `--format json`) before each rerun.
+- `sofi gen` fails and writes nothing when two `sofi.toml` entries write the same output, or one writes inside the other's module directory; the error names both entries. One entry's code used to overwrite the other's.
+- `sofi gen --vscode-data` and `--css-data` hold the elements of every `sofi.toml` entry (they held only the last one's) and create the file's directory.
+- `sofi gen` without manifests fails on `-o`, `--types`, `--only`, `--except`, `--rename`, `--layout` and `--backend`, naming the flag; the config file's entries ignored them.
+- `sofi diff --only` or `--except` that keeps no element of either manifest fails instead of reporting no change.
+- The package cache holds what a lock or pin asked for: `sofi fetch` records the verified digest in `.sofi-integrity` beside the package, and `fetch`, `gen` and the dependency types count a cached `name@version` only when that digest is the integrity of the lock or pin, so a lock that installs other files under the same name and version can no longer poison other projects.
+- `sofi fetch` reads the `.npmrc` beside the config file (or beside the lock with `--manifest`), as `sofi add` does, instead of the one in the current directory, so a private registry that works in `add` works in `fetch`.
+- `sofi fetch` says "only sha512 integrity is supported" for a lock entry with only a `sha1-` integrity, instead of reporting a tarball that does not match.
+- `.npmrc` token keys without a trailing slash (`//npm.acme.dev:_authToken`) only match their host: a request to `npm.acme.dev.evil.com` no longer gets the token.
+- `sofi.toml` and `.npmrc` are written to a temporary file beside them and renamed, so Ctrl-C or a full disk no longer leaves a truncated file; `.npmrc` keeps its permissions.
+- `sofi remove` works without the registry: it deletes the entry, keeps the pins and prints `pins not pruned: <error>; run sofi update`.
+- `sofi add` keeps the pins of the other packages instead of moving them to the newest versions their ranges allow; it moves them only when the new package needs it.
+- `sofi add` and `sofi update` stop with `registry changed the tarball of <name>@<version>` when a pinned version comes back with another integrity, instead of overwriting the pin; `--accept-tarball-change` pins the new integrity on purpose. `sofi remove` keeps the stored integrity.
+- `sofi vendor` fails with "not in the cache; run `sofi fetch`" for a pin or lock entry the cache lacks or holds with another integrity; it printed `0 files written` and exited 0.
+- `sofi vendor` into a directory inside a path library no longer copies its own output again on each run.
+- The import map maps a module to the library only when its specifier is the library's name or `name/...`: a sibling such as `@acme/ui-icons/icon.js` of `@acme/ui` got a URL inside `@acme/ui` and loaded a 404.
+- The import map reads a cached package.json only when the package holds the lock's integrity, and a build script reruns when the package-lock.json or a cached package.json it read changes, so a dependency bump no longer leaves `IMPORT_MAP` at the old version.
+- A `customElements` field that leads outside its package (`/etc/hosts`, `../other@1/cem.json`) counts as missing in `sofi gen`, `init` and `update`, and `sofi update` compares elements only of cached packages that hold their pin's integrity.
+- `sofi add lib` with no range takes the `latest` tag when it is a prerelease, as npm does, and writes `^<latest>`; a library that only publishes `1.0.0-rc.3` failed with "no version satisfies *".
+- `sofi update` compares the elements of a moved pin with the dependency types of the `--cache` it was given, not the default cache.
+- `sofi gen` into a directory names a manifest whose file stem is not UTF-8 as a problem ("rename it") instead of writing its module to `.rs`.
+
+### Changed
+- `sofi init --build-rs` for a registry package stops with "run `sofi init <name> --commit`": the `build.rs` it wrote named this machine's cache and ignored the pins. For a library folder it no longer asks for an output path and prints the `include!(concat!(env!("OUT_DIR"), "/elements.rs"))` line. `--output` and `--build-rs` exclude each other.
+- `sofi init` ends with the next commands: `sofi gen` (for a committed file) and `sofi vendor <dir>`.
 
 ### Removed
 - Removed: the hidden `sofi debug-resolve`; `sofi add` covers it.

@@ -57,17 +57,18 @@ pub(crate) struct Gen {
     check: bool,
     /// `file`: a file per manifest; `modules`: `-o` is a directory with
     /// `mod.rs` and a file per element; `features`: as `modules`, each
-    /// element module behind the cargo feature named after its tag.
-    #[arg(long, value_enum, default_value_t = Layout::File)]
-    layout: Layout,
+    /// element module behind the cargo feature named after its tag; default:
+    /// `file`.
+    #[arg(long, value_enum)]
+    layout: Option<Layout>,
     /// With `--layout features`, print the `[features]` table for Cargo.toml.
     #[arg(long)]
     print_features: bool,
     /// What the generated code plugs into: `maud` adds `maud::Render`,
     /// `dioxus` a component per element, `leptos` a module of leptos
-    /// components.
-    #[arg(long, value_enum, default_value_t = BackendChoice::Html)]
-    backend: BackendChoice,
+    /// components; default: `html`.
+    #[arg(long, value_enum)]
+    backend: Option<BackendChoice>,
     /// How diagnostics and drift are printed on stderr: `json` is one
     /// object per line.
     #[arg(long, value_enum, default_value_t = Format::Text)]
@@ -108,14 +109,65 @@ pub(crate) fn run(args: &Gen) -> Run {
             report: report::errors(problems.iter().map(ToString::to_string), view.format),
             outcome: Outcome::Failed,
         },
-        Ok(jobs) => {
-            let runs: Vec<Run> = jobs.iter().map(|job| run_job(job, args, view)).collect();
-            Run {
-                outcome: runs.iter().map(|run| run.outcome).max().unwrap_or(Outcome::Clean),
-                report: runs.into_iter().map(|run| run.report).collect(),
-            }
-        }
+        Ok(jobs) => run_jobs(&jobs, args, view),
     }
+}
+
+/// Every job written or checked, then, when all were written, the editor
+/// custom data of all of them.
+fn run_jobs(jobs: &[Job], args: &Gen, view: View) -> Run {
+    let runs: Vec<Run> = jobs.iter().map(|job| run_job(job, view)).collect();
+    let outcome = runs.iter().map(|run| run.outcome).max().unwrap_or(Outcome::Clean);
+    let editor = if view.mode == Mode::Write && outcome != Outcome::Failed {
+        write_editor_data(args, jobs)
+    } else {
+        Ok(())
+    };
+    let failure = editor
+        .as_ref()
+        .err()
+        .map(|error| report::errors([error.to_string()], view.format))
+        .unwrap_or_default();
+    Run {
+        outcome: if editor.is_ok() { outcome } else { Outcome::Failed },
+        report: runs.into_iter().map(|run| run.report).chain([failure]).collect(),
+    }
+}
+
+/// Every two entries of `named`, from the config file `config`, where one
+/// writes a path the other writes too or one inside it.
+pub(crate) fn overlaps(config: &Path, named: &[(String, Job)]) -> Vec<Problem> {
+    let outputs: Vec<(&str, PathBuf)> = named
+        .iter()
+        .flat_map(|(name, job)| {
+            job.outputs(module).into_iter().map(move |path| (name.as_str(), path))
+        })
+        .collect();
+    outputs
+        .iter()
+        .enumerate()
+        .flat_map(|(at, later)| overlaps_of(config, later, outputs.iter().take(at)))
+        .collect()
+}
+
+/// The overlaps of the output `later` with the `earlier` outputs of other
+/// entries.
+fn overlaps_of<'a>(
+    config: &Path,
+    (second, path): &(&str, PathBuf),
+    earlier: impl Iterator<Item = &'a (&'a str, PathBuf)>,
+) -> Vec<Problem> {
+    earlier
+        .filter(|(first, other)| {
+            first != second && (path.starts_with(other) || other.starts_with(path))
+        })
+        .map(|(first, other)| Problem::Overlap {
+            config: config.to_path_buf(),
+            first: (*first).to_owned(),
+            second: (*second).to_owned(),
+            output: if path.starts_with(other) { path.clone() } else { other.clone() },
+        })
+        .collect()
 }
 
 /// The job given by flags, else every entry of the config file.
@@ -127,8 +179,25 @@ fn jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
         .map(|jobs| jobs.into_iter().map(|job| job.cache(args.cache.clone())).collect())
 }
 
-/// Every entry of the config file, as jobs.
+/// Every entry of the config file, as jobs; a generation flag, which only
+/// the entries set here, is a problem.
 fn configured_jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
+    let flags: Vec<Problem> = [
+        ("--output", args.output.is_some()),
+        ("--types", args.types.is_some()),
+        ("--only", !args.only.is_empty()),
+        ("--except", !args.except.is_empty()),
+        ("--rename", !args.rename.is_empty()),
+        ("--layout", args.layout.is_some()),
+        ("--backend", args.backend.is_some()),
+    ]
+    .into_iter()
+    .filter(|(_, given)| *given)
+    .map(|(flag, _)| Problem::FlagWithConfig { flag, config: args.config.clone() })
+    .collect();
+    if !flags.is_empty() {
+        return Err(flags);
+    }
     std::fs::read_to_string(&args.config)
         .map_err(|error| {
             vec![Problem::Config {
@@ -148,15 +217,16 @@ fn configured_jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
 
 /// The one job the flags give, writing to `output`.
 fn flag_job(args: &Gen, output: &Path) -> Result<Vec<Job>, Vec<Problem>> {
-    if args.print_features && args.layout != Layout::Features {
-        return Err(vec![Problem::PrintFeatures { layout: args.layout.name() }]);
+    let layout = args.layout.unwrap_or(Layout::File);
+    if args.print_features && layout != Layout::Features {
+        return Err(vec![Problem::PrintFeatures { layout: layout.name() }]);
     }
     Job::try_from(Entry {
         manifests: args.manifests.clone(),
         output: output.to_path_buf(),
         types: args.types.clone(),
-        backend: args.backend,
-        layout: args.layout,
+        backend: args.backend.unwrap_or(BackendChoice::Html),
+        layout,
         only: args.only.clone(),
         except: args.except.clone(),
         rename: args.rename.clone(),
@@ -165,58 +235,42 @@ fn flag_job(args: &Gen, output: &Path) -> Result<Vec<Job>, Vec<Problem>> {
     .map(|job| vec![job])
 }
 
-/// Writes or checks the plan of `job`, then the custom data when asked for.
-fn run_job(job: &Job, flags: &Gen, view: View) -> Run {
-    let plan = job.plan(|manifest| {
-        module_name(
-            manifest,
-            std::fs::read_to_string(sibling_package_json(manifest)).ok().as_deref(),
-        )
-    });
+/// Writes or checks the plan of `job`.
+fn run_job(job: &Job, view: View) -> Run {
+    let plan = job.plan(module);
     let root = job.target().root();
     let result = match view.mode {
         Mode::Check => plan.check(root),
         Mode::Write => plan.write_to(root),
     };
-    let (said, outcome) = match result {
-        Ok(effects) => {
-            let editor = match view.mode {
-                Mode::Write => write_editor_data(flags, job),
-                Mode::Check => Ok(()),
-            };
-            let drift = view.mode == Mode::Check && effects.iter().any(Effect::changes_disk);
-            let failure = editor
-                .as_ref()
-                .err()
-                .map(|error| report::errors([error.to_string()], view.format))
-                .unwrap_or_default();
-            (
-                [report::effects(&effects, view), failure].into_iter().collect::<Report>(),
-                match (editor.is_ok(), drift) {
-                    (false, _) => Outcome::Failed,
-                    (true, true) => Outcome::Drift,
-                    (true, false) => Outcome::Clean,
-                },
-            )
-        }
-        Err(errors) => (
-            report::errors(errors.into_iter().map(|error| error.to_string()), view.format),
-            Outcome::Failed,
-        ),
-    };
-    Run { report: said, outcome }
+    match result {
+        Ok(effects) => Run {
+            outcome: if view.mode == Mode::Check && effects.iter().any(Effect::changes_disk) {
+                Outcome::Drift
+            } else {
+                Outcome::Clean
+            },
+            report: report::effects(&effects, view),
+        },
+        Err(errors) => Run {
+            report: report::errors(errors.into_iter().map(|error| error.to_string()), view.format),
+            outcome: Outcome::Failed,
+        },
+    }
 }
 
 /// Writes the `--vscode-data` and `--css-data` files that were asked for,
-/// from the elements of every manifest of `job` under their renamed tags.
-fn write_editor_data(flags: &Gen, job: &Job) -> Result<(), Errors> {
+/// each once, from the elements of every manifest of `jobs` under their
+/// renamed tags.
+fn write_editor_data(flags: &Gen, jobs: &[Job]) -> Result<(), Errors> {
     if flags.vscode_data.is_none() && flags.css_data.is_none() {
         return Ok(());
     }
-    let editor: Vec<sofi_core::CustomDataElement> = job
-        .manifests()
+    let editor: Vec<sofi_core::CustomDataElement> = jobs
         .iter()
-        .map(|manifest| job.editor_elements(manifest).generate())
+        .flat_map(|job| {
+            job.manifests().iter().map(|manifest| job.editor_elements(manifest).generate())
+        })
         .collect::<Result<Vec<_>, Errors>>()?
         .iter()
         .flat_map(|generated| CustomDataData::from(generated).0)
@@ -225,7 +279,9 @@ fn write_editor_data(flags: &Gen, job: &Job) -> Result<(), Errors> {
         .into_iter()
         .filter_map(|(path, value)| path.as_ref().map(|path| (path, value)))
         .try_for_each(|(path, value)| {
-            std::fs::write(path, format!("{value:#}\n"))
+            path.parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(path, format!("{value:#}\n")))
                 .map_err(|source| Errors::from(Error::Write { path: path.clone(), source }))
         })
 }
@@ -289,9 +345,15 @@ fn sibling_package_json(manifest: &Path) -> PathBuf {
     manifest_dir(manifest).join("package.json")
 }
 
+/// The module name of `manifest`, from the package.json beside it.
+fn module(manifest: &Path) -> String {
+    module_name(manifest, std::fs::read_to_string(sibling_package_json(manifest)).ok().as_deref())
+}
+
 /// The output file stem: package.json `name` without its scope, else the
 /// manifest's file stem, as a Rust module name.
 fn module_name(manifest: &Path, package_json: Option<&str>) -> String {
+    // `Job` refuses a stem that is not UTF-8, so the default is for no stem.
     let name = package_field(package_json, &["name"])
         .and_then(|name| name.rsplit('/').next().map(str::to_owned))
         .or_else(|| manifest.file_stem().and_then(|stem| stem.to_str()).map(str::to_owned))

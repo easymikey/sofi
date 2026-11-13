@@ -3,36 +3,23 @@ use std::{collections::BTreeSet, io::Write, path::PathBuf};
 
 use crate::{Effect, Error, Errors, Plan, codegen::Link};
 
-impl Plan {
-    /// For a build script: writes the plan into `OUT_DIR` and tells cargo
-    /// what to watch. Prints `cargo::rerun-if-changed=` for every manifest,
-    /// also of a placement that failed, so cargo runs the script again once
-    /// the manifest is fixed, and for the package.json and `.d.ts` files that
-    /// were read; then, when nothing failed, `cargo::warning=` for every
-    /// diagnostic.
-    ///
-    /// # Errors
-    ///
-    /// As [`write_to`](Self::write_to), and [`Error::OutDir`] when `OUT_DIR`
-    /// is not set, as outside a build script, together with the rest.
-    pub fn run(&self) -> Result<(), Errors> {
-        self.run_in(crate::files::read::out_dir(), &mut std::io::stdout().lock())
-    }
-
-    /// [`run`](Self::run) with the `OUT_DIR` result and the output given.
-    /// Without an `OUT_DIR` nothing is printed: cargo would watch files of a
-    /// build that cannot run.
-    fn run_in(&self, out: Result<PathBuf, Error>, stdout: &mut impl Write) -> Result<(), Errors> {
-        let staged = self.stage(|dir| Link::Include(dir));
-        let manifests = staged.manifests.clone();
-        let has_out = out.is_ok();
-        let effects = staged.resolve(out);
-        let rerun = rerun_lines(&manifests, effects.as_deref().unwrap_or_default());
-        has_out.then(|| print_all(stdout, &rerun)).transpose()?;
-        let effects = effects?;
-        crate::files::write::apply(&effects)?;
-        print_all(stdout, &warning_lines(&effects)).map_err(Errors::from)
-    }
+/// [`Plan::run`] with the `OUT_DIR` result and the output given.
+/// Without an `OUT_DIR` nothing is printed: cargo would watch files of a
+/// build that cannot run.
+pub(super) fn run_in(
+    plan: &Plan,
+    out: Result<PathBuf, Error>,
+    stdout: &mut impl Write,
+) -> Result<(), Errors> {
+    let staged = plan.stage(|dir| Link::Include(dir));
+    let manifests = staged.manifests.clone();
+    let has_out = out.is_ok();
+    let effects = staged.resolve(out);
+    let rerun = rerun_lines(&manifests, effects.as_deref().unwrap_or_default());
+    has_out.then(|| print_all(stdout, &rerun)).transpose()?;
+    let effects = effects?;
+    crate::files::write::apply(&effects)?;
+    print_all(stdout, &warning_lines(&effects)).map_err(Errors::from)
 }
 
 /// `cargo::rerun-if-changed=` for the manifests, also of a placement that
@@ -150,7 +137,7 @@ mod tests {
     fn without_out_dir_nothing_is_printed() {
         let plan = Plan::file("a.rs", crate::html::Elements::new("a.json"));
         let result =
-            plan.run_in(Err(Error::OutDir), &mut Closed).map_err(|errors| errors.to_string());
+            run_in(&plan, Err(Error::OutDir), &mut Closed).map_err(|errors| errors.to_string());
         assert!(
             result
                 .is_err_and(|text| text.contains("OUT_DIR is not set")

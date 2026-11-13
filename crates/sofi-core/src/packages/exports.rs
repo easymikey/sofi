@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::package_dir;
+use super::{is_verified, package_dir};
 use crate::{
     Diagnostic,
     manifest::declarations::{self, DeclarationFile, Declarations},
@@ -162,16 +162,18 @@ impl Scope<'_> {
     // shortcut: only the top-level `node_modules/<name>` entry counts, never a
     // nested one; upgrade when a library needs two versions of one package.
     fn locked(&self, name: &str) -> Option<PathBuf> {
-        let version = self
-            .lock
-            .as_ref()?
-            .get("packages")?
-            .get(format!("node_modules/{name}").as_str())?
-            .get("version")?
-            .as_str()?;
-        let dir = self.cache.and_then(|root| package_dir(root, name, version));
-        let cached = dir.as_ref().is_some_and(|dir| dir.join("package.json").is_file());
-        (!cached).then(|| self.missing.borrow_mut().insert((name.to_owned(), version.to_owned())));
+        let entry =
+            self.lock.as_ref()?.get("packages")?.get(format!("node_modules/{name}").as_str())?;
+        let version = entry.get("version")?.as_str()?;
+        // An entry without integrity (a link) has nothing to check the cache against.
+        let integrity = entry.get("integrity").and_then(serde_json::Value::as_str);
+        let dir = self
+            .cache
+            .and_then(|root| package_dir(root, name, version))
+            .filter(|dir| dir.join("package.json").is_file())
+            .filter(|dir| integrity.is_none_or(|integrity| is_verified(dir, integrity)));
+        dir.is_none()
+            .then(|| self.missing.borrow_mut().insert((name.to_owned(), version.to_owned())));
         dir
     }
 }
@@ -334,6 +336,33 @@ fn condition_target(
     }
 }
 
+/// The file in the package `dir` that a package.json field such as
+/// `customElements` names, with or without a leading `./`; none when the
+/// field would lead outside the package.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+///
+/// let dir = Path::new("/c/npm/kit@1.0.0");
+/// assert_eq!(
+///     sofi_core::package_file(dir, "./dist/cem.json"),
+///     Some(dir.join("dist/cem.json"))
+/// );
+/// assert_eq!(sofi_core::package_file(dir, "/etc/hosts"), None);
+/// assert_eq!(sofi_core::package_file(dir, "../other@1/cem.json"), None);
+/// ```
+#[doc(hidden)]
+#[must_use]
+pub fn package_file(dir: &Path, field: &str) -> Option<PathBuf> {
+    let rest = field.strip_prefix("./").unwrap_or(field);
+    // `is_package_target` lets an empty segment through, so `/etc` would join as a root.
+    let relative =
+        Path::new(rest).components().all(|part| matches!(part, std::path::Component::Normal(_)));
+    (relative && is_package_target(&format!("./{rest}"))).then(|| dir.join(rest))
+}
+
 /// Whether `path` starts with `./` and has no `.`, `..` or `node_modules`
 /// segment after it, so it stays inside the package.
 // shortcut: percent-encoded `node_modules` is not caught, the canonical-path boundary still holds.
@@ -428,6 +457,30 @@ mod tests {
         assert!(within(&roots, Path::new("/a/b/x.d.ts")));
         assert!(!within(&roots, Path::new("/ab/x.d.ts")));
         assert!(!within(&roots, Path::new("/x.d.ts")));
+    }
+
+    #[test]
+    fn a_cached_package_counts_only_with_the_integrity_the_lock_names() -> std::io::Result<()> {
+        // given lit in the cache, installed by a lock with another integrity
+        let cache = tempfile::tempdir()?;
+        let dir = cache.path().join("npm").join("lit@3.3.1");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("package.json"), "{}")?;
+        std::fs::write(dir.join(crate::INTEGRITY_FILE), "sha512-evil")?;
+        let lit = serde_json::json!({ "version": "3.3.1", "integrity": "sha512-real" });
+        let scope = Scope {
+            library: None,
+            lock: Some(serde_json::json!({ "packages": { "node_modules/lit": lit } })),
+            cache: Some(cache.path()),
+            missing: RefCell::default(),
+        };
+
+        // then it is missing, until it holds the lock's integrity
+        assert_eq!(scope.locked("lit"), None);
+        assert!(scope.missing.take().contains(&("lit".to_owned(), "3.3.1".to_owned())));
+        std::fs::write(dir.join(crate::INTEGRITY_FILE), "sha512-real")?;
+        assert_eq!(scope.locked("lit"), Some(dir));
+        Ok(())
     }
 
     fn paths(found: &[PathBuf]) -> Vec<&str> {

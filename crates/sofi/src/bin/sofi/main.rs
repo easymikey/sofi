@@ -36,8 +36,8 @@ Exit status: 0 clean, 1 drift under --check, 2 error.")]
     /// answer the questions, and without a terminal the rest takes defaults.
     #[command(after_help = "Examples:
   sofi init
-  sofi init @acme/ui-kit --backend maud --output src/ui.rs --build-rs
-  sofi init ../ui-kit --commit
+  sofi init @acme/ui-kit --backend maud --output src/ui.rs
+  sofi init ../ui-kit --build-rs
 
 Exit status: 0 done, 2 error or cancelled.")]
     Init(init::Init),
@@ -57,7 +57,7 @@ Exit status: 0 no finding, 1 finding, 2 error.")]
     Lint(lint::Lint),
     /// Download the packages of `[pins]` into the cache `sofi gen` reads
     /// dependency types from (with `--manifest`, those the library's
-    /// package-lock.json names); the only command that uses the network.
+    /// package-lock.json names); `sofi gen` itself never uses the network.
     #[command(after_help = "Examples:
   sofi fetch --manifest ui/custom-elements.json
   sofi fetch        # every pin of sofi.toml

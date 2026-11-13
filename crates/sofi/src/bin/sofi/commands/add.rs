@@ -3,13 +3,14 @@
 
 use std::{
     collections::BTreeMap,
+    ffi::{OsStr, OsString},
     io::Write,
     path::{Path, PathBuf},
 };
 
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
-use super::{fetch, generate::job::BackendChoice};
+use super::{fetch, generate::job::BackendChoice, update};
 use crate::dependencies::{
     config_file::{self, Pin},
     npmrc::{self, Npmrc},
@@ -41,6 +42,10 @@ pub(crate) struct Add {
     /// The config file to write; created when missing.
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub(crate) config: PathBuf,
+    /// Pins the new integrity of a pinned version whose tarball the registry
+    /// changed, instead of stopping.
+    #[arg(long)]
+    pub(crate) accept_tarball_change: bool,
     /// The cache to fill; for tests.
     #[arg(long, hide = true)]
     pub(crate) cache: Option<PathBuf>,
@@ -99,6 +104,10 @@ pub(crate) enum Error {
     UnknownDependency { name: String, known: String },
     #[error("{0} is not in [dependencies] or [pins]")]
     UnknownPackage(String),
+    #[error(
+        "registry changed the tarball of {0}; check it, then rerun with --accept-tarball-change"
+    )]
+    TarballChanged(String),
 }
 
 impl Error {
@@ -116,7 +125,8 @@ impl Error {
             | Self::NotATable(_)
             | Self::Unresolved(_)
             | Self::UnknownDependency { .. }
-            | Self::UnknownPackage(_) => None,
+            | Self::UnknownPackage(_)
+            | Self::TarballChanged(_) => None,
         }
     }
 }
@@ -157,8 +167,29 @@ fn route_scope(dir: &Path, name: &str, url: &str) -> Result<(), Error> {
         return Ok(());
     }
     let separator = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
-    std::fs::write(&path, format!("{text}{separator}{line}\n"))
-        .map_err(|error| config_error(&path, &error))
+    write_file(&path, &format!("{text}{separator}{line}\n"))
+}
+
+/// Writes `text` to `path` through a temporary file beside it and a rename,
+/// so an interrupted write leaves the old file whole; its permissions stay.
+pub(crate) fn write_file(path: &Path, text: &str) -> Result<(), Error> {
+    // A symlinked file keeps its link: the file it points at is replaced.
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let temporary =
+        PathBuf::from([target.as_os_str(), OsStr::new(".tmp")].into_iter().collect::<OsString>());
+    let permissions = std::fs::metadata(&target).ok().map(|old| old.permissions());
+    std::fs::File::create(&temporary)
+        .and_then(|file| {
+            // Set before the text goes in, so a token in `.npmrc` is never readable by others.
+            permissions.map_or(Ok(()), |permissions| file.set_permissions(permissions))?;
+            (&file).write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&temporary, &target))
+        .map_err(|error| {
+            drop(std::fs::remove_file(&temporary));
+            config_error(path, &error)
+        })
 }
 
 /// A root ask of `range` for the package `name`.
@@ -204,16 +235,26 @@ fn library_roots(library: &Path, path: &str) -> Result<Vec<(String, Ask)>, Error
         .collect())
 }
 
-/// The version of each `[pins]` entry.
-pub(crate) fn old_pins(doc: &DocumentMut) -> BTreeMap<String, String> {
+/// The `[pins]` entries that have a version and an integrity.
+pub(crate) fn pins_in(doc: &DocumentMut) -> BTreeMap<String, Pin> {
     doc.get("pins")
         .and_then(Item::as_table_like)
         .into_iter()
         .flat_map(TableLike::iter)
         .filter_map(|(name, item)| {
-            Some((name.to_owned(), item.as_table_like()?.get("version")?.as_str()?.to_owned()))
+            let entry = item.as_table_like()?;
+            let text = |key: &str| Some(entry.get(key)?.as_str()?.to_owned());
+            Some((
+                name.to_owned(),
+                Pin { version: text("version")?, integrity: text("integrity")? },
+            ))
         })
         .collect()
+}
+
+/// The version of each `[pins]` entry.
+pub(crate) fn old_pins(doc: &DocumentMut) -> BTreeMap<String, String> {
+    pins_in(doc).into_iter().map(|(name, pin)| (name, pin.version)).collect()
 }
 
 /// The names of the `[dependencies]` entries.
@@ -327,6 +368,30 @@ pub(crate) fn changes(old: &BTreeMap<String, String>, new: &BTreeMap<String, Pin
         .collect()
 }
 
+/// The pins of `new` that `old` holds at the same version with another
+/// integrity: an error naming the first, unless `accept`, then a line each.
+pub(crate) fn tarball_changes(
+    old: &BTreeMap<String, Pin>,
+    new: &BTreeMap<String, Pin>,
+    accept: bool,
+) -> Result<Vec<String>, Error> {
+    let changed: Vec<String> = new
+        .iter()
+        .filter(|(name, pin)| {
+            old.get(*name)
+                .is_some_and(|was| was.version == pin.version && was.integrity != pin.integrity)
+        })
+        .map(|(name, pin)| format!("{name}@{}", pin.version))
+        .collect();
+    match (changed.first(), accept) {
+        (Some(package), false) => Err(Error::TarballChanged(package.clone())),
+        (None | Some(_), _) => Ok(changed
+            .iter()
+            .map(|package| format!("! {package} tarball changed; its new integrity is pinned"))
+            .collect()),
+    }
+}
+
 /// The directory the paths of the config file are relative to.
 pub(crate) fn config_dir(config: &Path) -> &Path {
     config.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."))
@@ -347,17 +412,31 @@ pub(crate) fn default_output(name: &str) -> String {
     format!("src/{}.rs", super::generate::rust_name(name.rsplit('/').next().unwrap_or(name)))
 }
 
-/// Resolves `asked`, fetches the tree, and returns it with its pins.
+/// Resolves `asked` with the `stored` pins held, but for a package asked
+/// with a range; stops on a pin whose tarball changed unless accepted; fetches
+/// the tree, and returns it with its pins.
 fn resolve_and_fetch(
     args: &Add,
     asked: &[(String, Ask)],
+    stored: &BTreeMap<String, Pin>,
     out: &mut impl Write,
 ) -> Result<(Resolution, BTreeMap<String, Pin>), Error> {
     let npmrc = load_npmrc(config_dir(&args.config))?;
-    let resolution = resolve::resolve(asked, &|package| npmrc.packument(package))?;
+    let held: BTreeMap<String, String> = stored
+        .iter()
+        .filter(|(name, _)| !matches!(&args.spec, Spec::Registry(spec, Some(_)) if spec == *name))
+        .map(|(name, pin)| (name.clone(), pin.version.clone()))
+        .collect();
+    // A package that cannot agree with the held pins may move them, as in `cargo add`.
+    let resolution = update::resolve_held(asked, &held, &npmrc).or_else(|_| {
+        resolve::resolve(asked, &|package| npmrc.packument(package)).map_err(Error::from)
+    })?;
     let pins = pins_of(&resolution);
+    let accepted = tarball_changes(stored, &pins, args.accept_tarball_change)?;
     let root = fetch::cache_dir(args.cache.as_ref())?;
     fetch::fetch_pins(&pins, &root, &npmrc, out)?;
+    // A closed stream only loses the notes, not the run.
+    drop(accepted.iter().try_for_each(|line| writeln!(out, "{line}")));
     Ok((resolution, pins))
 }
 
@@ -372,8 +451,7 @@ fn write_config(
     let Addition { name, source, pins, note } = addition;
     let said = changes(&old_pins(&doc), pins);
     let written = with_pins(with_dependency(doc, name, args, source)?, pins);
-    std::fs::write(&args.config, written.to_string())
-        .map_err(|error| config_error(&args.config, &error))?;
+    write_file(&args.config, &written.to_string())?;
     // A closed stream only loses the notes, not the run.
     drop(said.into_iter().chain(note).try_for_each(|line| writeln!(out, "{line}")));
     Ok(())
@@ -418,7 +496,7 @@ fn add_registry(
             Requester::Root,
         )])
         .collect();
-    let (resolution, pins) = resolve_and_fetch(args, &asked, out)?;
+    let (resolution, pins) = resolve_and_fetch(args, &asked, &pins_in(&doc), out)?;
     let picked = resolution.pins.get(name).ok_or_else(|| Error::Unresolved(name.clone()))?;
     let version = range.cloned().or_else(|| existing.is_none().then(|| format!("^{picked}")));
     let source = Source::Version(version.as_deref());
@@ -441,7 +519,7 @@ fn add_path(args: &Add, path: &Path, out: &mut impl Write) -> Result<(), Error> 
         .filter(|(root, ask)| *root != name || ask.by != Requester::Root)
         .chain(library_roots(&library, path_text)?)
         .collect();
-    let (_, pins) = resolve_and_fetch(args, &asked, out)?;
+    let (_, pins) = resolve_and_fetch(args, &asked, &pins_in(&doc), out)?;
     let note = format!("+ {name} (path {})", path.display());
     let addition =
         Addition { name: &name, source: Source::Path(path), pins: &pins, note: Some(note) };
@@ -462,6 +540,7 @@ mod tests {
             output: None,
             registry: None,
             config: "sofi.toml".into(),
+            accept_tarball_change: false,
             cache: None,
         };
         let doc: DocumentMut =
@@ -494,5 +573,20 @@ mod tests {
         assert_eq!(parse_spec("lit"), Ok(registry("lit", None)));
         assert_eq!(parse_spec("../ui"), Ok(Spec::Path("../ui".into())));
         assert_eq!(parse_spec("").ok(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_rewrite_replaces_the_file_whole_and_keeps_its_permissions() -> TestResult {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(".npmrc");
+        std::fs::write(&path, "//h/:_authToken=secret\n")?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        write_file(&path, "registry=https://h/\n")?;
+        assert_eq!(std::fs::read_to_string(&path)?, "registry=https://h/\n");
+        assert_eq!(std::fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
     }
 }

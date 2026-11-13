@@ -1,7 +1,7 @@
 //! `sofi remove`: a dependency out of `sofi.toml`, and the pins nothing needs
 //! any more, without touching the rest of the file.
 
-use std::{io::Write, path::PathBuf};
+use std::{collections::BTreeMap, io::Write, path::PathBuf};
 
 use toml_edit::{DocumentMut, Item};
 
@@ -9,6 +9,7 @@ use super::{
     add::{self, Error},
     update,
 };
+use crate::dependencies::config_file::Pin;
 
 /// Deletes a `[dependencies]` entry and the pins its tree no longer needs.
 #[derive(Debug, clap::Args)]
@@ -30,9 +31,24 @@ fn without_dependency(mut doc: DocumentMut, name: &str) -> Result<DocumentMut, E
     Ok(doc)
 }
 
+/// `pins` with the integrity of `stored` wherever the version is the same.
+fn with_stored_integrity(
+    stored: &BTreeMap<String, Pin>,
+    pins: BTreeMap<String, Pin>,
+) -> BTreeMap<String, Pin> {
+    pins.into_iter()
+        .map(|(name, pin)| {
+            let kept = stored.get(&name).filter(|was| was.version == pin.version);
+            (name, kept.cloned().unwrap_or(pin))
+        })
+        .collect()
+}
+
 /// Runs `sofi remove`: deletes the entry, resolves the roots that remain with
 /// the pins held, writes the pins that are still needed, and prints a line per
-/// pin dropped. The generated output file is left alone, and said.
+/// pin dropped. A pin keeps its stored integrity, since nothing is fetched.
+/// When the registry cannot answer, the pins stay as they are, and said. The
+/// generated output file is left alone, and said.
 pub(crate) fn remove(args: &Remove, out: &mut impl Write) -> Result<(), Error> {
     let dir = add::config_dir(&args.config);
     let doc = add::read_doc(&args.config)?;
@@ -52,19 +68,18 @@ pub(crate) fn remove(args: &Remove, out: &mut impl Write) -> Result<(), Error> {
         .and_then(Item::as_table_like)
         .and_then(|entry| entry.get("output")?.as_str())
         .map(|output| format!("{output} is no longer generated; delete it if unused"));
+    let stored = add::pins_in(&doc);
     let old = add::old_pins(&doc);
     let trimmed = without_dependency(doc, &args.name)?;
-    let asked = add::roots(&trimmed, dir)?;
-    let npmrc = add::load_npmrc(dir)?;
-    let pins = add::pins_of(&update::resolve_held(&asked, &old, &npmrc)?);
-    std::fs::write(&args.config, add::with_pins(trimmed, &pins).to_string())
-        .map_err(|error| add::config_error(&args.config, &error))?;
+    let pruned = add::roots(&trimmed, dir)
+        .and_then(|asked| update::resolve_held(&asked, &old, &add::load_npmrc(dir)?))
+        .map(|resolution| with_stored_integrity(&stored, add::pins_of(&resolution)));
+    let (written, said) = match pruned {
+        Ok(pins) => (add::with_pins(trimmed, &pins), update::pin_lines(&old, &pins)),
+        Err(error) => (trimmed, vec![format!("pins not pruned: {error}; run sofi update")]),
+    };
+    add::write_file(&args.config, &written.to_string())?;
     // A closed stream only loses the notes, not the run.
-    drop(
-        update::pin_lines(&old, &pins)
-            .into_iter()
-            .chain(output)
-            .try_for_each(|line| writeln!(out, "{line}")),
-    );
+    drop(said.into_iter().chain(output).try_for_each(|line| writeln!(out, "{line}")));
     Ok(())
 }

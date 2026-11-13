@@ -35,11 +35,11 @@ pub(crate) enum Requester {
 }
 
 impl fmt::Display for Requester {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Root => write!(out, "the project"),
-            Self::Package { name, version } => write!(out, "{name}@{version}"),
-            Self::Library(label) => write!(out, "{label}"),
+            Self::Root => write!(f, "the project"),
+            Self::Package { name, version } => write!(f, "{name}@{version}"),
+            Self::Library(label) => write!(f, "{label}"),
         }
     }
 }
@@ -52,8 +52,8 @@ pub(crate) struct Ask {
 }
 
 impl fmt::Display for Ask {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{} (asked by {})", self.range, self.by)
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} (asked by {})", self.range, self.by)
     }
 }
 
@@ -242,7 +242,8 @@ fn load(
 }
 
 /// The versions of `packument` that satisfy every ask: `latest`, then the rest
-/// from the highest down.
+/// from the highest down. An ask of `*` takes `latest` even when it is a
+/// prerelease, which `*` leaves out, as npm does.
 fn candidates<'a>(
     name: &str,
     asks: &[Ask],
@@ -250,10 +251,13 @@ fn candidates<'a>(
 ) -> Result<Vec<(&'a Version, &'a Release)>, Error> {
     let ranges = asks.iter().map(|ask| parse_range(name, ask)).collect::<Result<Vec<_>, _>>()?;
     let fits = |version: &&Version| ranges.iter().all(|range| version.satisfies(range));
+    let latest_fits = |version: &&Version| {
+        ranges.iter().zip(asks).all(|(range, ask)| ask.range == "*" || version.satisfies(range))
+    };
     Ok(packument
         .latest
         .iter()
-        .filter(fits)
+        .filter(latest_fits)
         .chain(
             packument
                 .releases
@@ -440,6 +444,7 @@ mod tests {
         ("a", &[("1.0.0", &[("c", "^1")]), ("2.0.0", &[("c", "^2")])], "2.0.0"),
         ("b", &[("1.0.0", &[("c", "^1")])], "1.0.0"),
         ("c", &[("1.0.0", &[]), ("2.0.0", &[])], "2.0.0"),
+        ("next", &[("0.9.0", &[]), ("1.0.0-rc.3", &[])], "1.0.0-rc.3"),
     ];
 
     fn source(name: &str) -> Result<Packument, registry::Error> {
@@ -480,6 +485,13 @@ mod tests {
     fn the_latest_tag_wins_over_a_higher_version_when_it_satisfies() -> TestResult {
         assert_eq!(pins_of(&[("lib", ">=1")])?, ["lib@1.2.0"]);
         assert_eq!(pins_of(&[("lib", "^2")])?, ["lib@2.0.0"]);
+        Ok(())
+    }
+
+    #[test]
+    fn any_version_takes_a_prerelease_latest_tag_as_npm_does() -> TestResult {
+        assert_eq!(pins_of(&[("next", "*")])?, ["next@1.0.0-rc.3"]);
+        assert_eq!(pins_of(&[("next", "^0.9")])?, ["next@0.9.0"]);
         Ok(())
     }
 

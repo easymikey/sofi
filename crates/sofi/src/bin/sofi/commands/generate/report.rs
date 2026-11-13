@@ -46,8 +46,8 @@ pub(crate) struct Report {
 }
 
 impl FromIterator<Report> for Report {
-    fn from_iter<I: IntoIterator<Item = Self>>(reports: I) -> Self {
-        reports.into_iter().fold(Self::default(), |all, next| Self {
+    fn from_iter<I: IntoIterator<Item = Self>>(iter: I) -> Self {
+        iter.into_iter().fold(Self::default(), |all, next| Self {
             stdout: all.stdout.into_iter().chain(next.stdout).collect(),
             stderr: all.stderr.into_iter().chain(next.stderr).collect(),
         })

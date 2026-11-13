@@ -12,7 +12,7 @@ Commands:
   init  Write a `sofi.toml` with an entry per package in `node_modules` that has a custom-elements.json
   diff  Compare the elements of two custom-elements.json files as the generated Rust sees them; exit 1 when a change is breaking
   lint  Check custom elements in HTML files and maud `html!` blocks of `.rs` files against a manifest; exit 1 when anything is found
-  fetch  Download the packages of `[pins]` into the cache `sofi gen` reads dependency types from (with `--manifest`, those the library's package-lock.json names); the only command that uses the network
+  fetch  Download the packages of `[pins]` into the cache `sofi gen` reads dependency types from (with `--manifest`, those the library's package-lock.json names); `sofi gen` itself never uses the network
   add   Add a library from an npm registry to `sofi.toml`: resolve its tree, write the entry and the `[pins]`, and fetch the packages; a library directory is added as a path dependency
   help  Print this message or the help of the given subcommand(s)
 
@@ -57,28 +57,24 @@ Options:
           Write nothing; exit 1 with a diff for outputs that differ from the generated code
 
       --layout <LAYOUT>
-          `file`: a file per manifest; `modules`: `-o` is a directory with `mod.rs` and a file per element; `features`: as `modules`, each element module behind the cargo feature named after its tag
+          `file`: a file per manifest; `modules`: `-o` is a directory with `mod.rs` and a file per element; `features`: as `modules`, each element module behind the cargo feature named after its tag; default: `file`
 
           Possible values:
           - file:     A file per manifest
           - modules:  A directory with `mod.rs` and a file per element
           - features: As `modules`, each element module behind the cargo feature named after its tag
 
-          [default: file]
-
       --print-features
           With `--layout features`, print the `[features]` table for Cargo.toml
 
       --backend <BACKEND>
-          What the generated code plugs into: `maud` adds `maud::Render`, `dioxus` a component per element, `leptos` a module of leptos components
+          What the generated code plugs into: `maud` adds `maud::Render`, `dioxus` a component per element, `leptos` a module of leptos components; default: `html`
 
           Possible values:
           - html:   Plain markup strings
           - maud:   `maud::Render` impls
           - dioxus: A component per element
           - leptos: A module of leptos components
-
-          [default: html]
 
       --format <FORMAT>
           How diagnostics and drift are printed on stderr: `json` is one object per line
@@ -111,7 +107,7 @@ Exit status: 0 clean, 1 drift under --check, 2 error.
 
 ## sofi init
 
-Asks what to add and how the project uses it, then runs the same code as `sofi add`. The questions, each skipped when a flag or the argument answers it: what to add (a package from a registry, or a library in a folder), the package name or the folder (a folder is checked like `sofi add` checks it, and asked again when it is no library), the backend, the output path (default as in `sofi add`), and whether `build.rs` regenerates the code or the generated file is committed. When the registry does not know a package of a scope no `.npmrc` line routes, init asks for the registry URL of the scope and `sofi add` appends the line to `.npmrc`; when a token is missing it prints the `.npmrc` line with `${NPM_TOKEN}` and stops, and it never asks for a token. With `--build-rs` it writes `build.rs` when the project has none, else it prints the lines to add; both print the `[build-dependencies]` line for Cargo.toml. Last it prints what `sofi add` printed and a hint to put `importmap()` (maud: `importmap_markup()`) in the page head. An existing `sofi.toml` is added to. Esc or Ctrl-C ends init before anything is written. Without a terminal on stdin no question is asked: every answer that no flag gives takes its default (backend `html`, committed file), and a missing package or folder is an error.
+Asks what to add and how the project uses it, then runs the same code as `sofi add`. The questions, each skipped when a flag or the argument answers it: what to add (a package from a registry, or a library in a folder), the package name or the folder (a folder is checked like `sofi add` checks it, and asked again when it is no library), the backend, whether `build.rs` regenerates the code (only for a library folder: a registry package with `--build-rs` is an error) or the generated file is committed, and for a committed file the output path (default as in `sofi add`). When the registry does not know a package of a scope no `.npmrc` line routes, init asks for the registry URL of the scope and `sofi add` appends the line to `.npmrc`; when a token is missing it prints the `.npmrc` line with `${NPM_TOKEN}` and stops, and it never asks for a token. With `--build-rs` it writes `build.rs` when the project has none, else it prints the lines to add; both print the `[build-dependencies]` line for Cargo.toml and the `include!(concat!(env!("OUT_DIR"), "/elements.rs"))` line. Last it prints what `sofi add` printed, `sofi gen` to run for a committed file, a hint to put `importmap()` (maud: `importmap_markup()`) in the page head, and `sofi vendor <dir>` to run. init does not run `sofi gen` itself, so gen keeps its own flags and errors. An existing `sofi.toml` is added to. Esc or Ctrl-C ends init before anything is written. Without a terminal on stdin no question is asked: every answer that no flag gives takes its default (backend `html`, committed file), and a missing package or folder is an error.
 
 ```text
 Ask what to add and how the project uses it, then run `sofi add`; flags answer the questions, and without a terminal the rest takes defaults
@@ -154,8 +150,8 @@ Options:
 
 Examples:
   sofi init
-  sofi init @acme/ui-kit --backend maud --output src/ui.rs --build-rs
-  sofi init ../ui-kit --commit
+  sofi init @acme/ui-kit --backend maud --output src/ui.rs
+  sofi init ../ui-kit --build-rs
 
 Exit status: 0 done, 2 error or cancelled.
 ```
@@ -321,10 +317,10 @@ Exit status: 0 done, 2 error.
 
 ## sofi fetch
 
-A library's dependencies are not in a `node_modules`: `sofi gen` reads their types from a cache, at the versions `[pins]` holds, for registry and path dependencies alike. `sofi fetch` fills that cache from the registry `.npmrc` routes each package to, checks each tarball against the pin's `integrity` hash, and skips packages that are already there. It is the only command that uses the network; `sofi gen` and `build.rs` read the cache offline. A path library's dependency that is not pinned or not cached is a problem naming it: run `sofi add` or `sofi fetch`. With `--manifest` (no config file) the packages come from the library's `package-lock.json`, the nearest one above the manifest; without a lock that is an error: run `npm install` in it once.
+A library's dependencies are not in a `node_modules`: `sofi gen` reads their types from a cache, at the versions `[pins]` holds, for registry and path dependencies alike. `sofi fetch` fills that cache from the registry `.npmrc` routes each package to, checks each tarball against the pin's `integrity` hash, and skips packages that are already there. `sofi add`, `update` and `init` fetch the same way; `sofi gen` and `build.rs` read the cache offline. A path library's dependency that is not pinned or not cached is a problem naming it: run `sofi add` or `sofi fetch`. With `--manifest` (no config file) the packages come from the library's `package-lock.json`, the nearest one above the manifest; without a lock that is an error: run `npm install` in it once.
 
 ```text
-Download the packages the library's package-lock.json names into the cache `sofi gen` reads dependency types from; the only command that uses the network
+Download the packages the library's package-lock.json names into the cache `sofi gen` reads dependency types from
 
 Usage: sofi fetch [OPTIONS]
 

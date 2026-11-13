@@ -1,6 +1,6 @@
 //! `sofi fetch`: the packages of `[pins]`, or those a library's
 //! package-lock.json names for a manifest given as a flag, into the cache that
-//! `sofi gen` reads types from. The only command that uses the network.
+//! `sofi gen` reads types from; `add`, `update` and `init` fetch through it.
 
 use std::{
     collections::BTreeMap,
@@ -13,6 +13,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use nodejs_semver::Version;
 use sha2::{Digest as _, Sha512};
 
+use super::add::{config_dir, load_npmrc};
 use crate::dependencies::{
     config_file::{self, Pin},
     npmrc::{self, Npmrc, token_key},
@@ -60,7 +61,7 @@ pub(crate) struct Locked {
     /// The tarball's URL.
     resolved: String,
     /// The `sha512-<base64>` of the tarball.
-    integrity: String,
+    pub(crate) integrity: String,
 }
 
 impl Locked {
@@ -106,13 +107,20 @@ pub(crate) fn locked(lock: &serde_json::Value) -> Vec<Locked> {
         .collect()
 }
 
-/// Whether `bytes` hash to one of the `sha512-<base64>` digests in `integrity`.
-fn verifies(bytes: &[u8], integrity: &str) -> bool {
-    let digest = STANDARD.encode(Sha512::digest(bytes));
-    integrity
-        .split_whitespace()
-        .filter_map(|hash| hash.strip_prefix("sha512-"))
-        .any(|hash| hash == digest)
+/// The `sha512-<base64>` digest of `bytes` when it is one of those in
+/// `integrity`, else why not.
+fn verified(bytes: &[u8], integrity: &str) -> Result<String, &'static str> {
+    let digest = format!("sha512-{}", STANDARD.encode(Sha512::digest(bytes)));
+    let sha512: Vec<&str> =
+        integrity.split_whitespace().filter(|hash| hash.starts_with("sha512-")).collect();
+    // A weaker digest would weaken the check, so it is not read at all.
+    if sha512.is_empty() {
+        Err("only sha512 integrity is supported")
+    } else if sha512.contains(&digest.as_str()) {
+        Ok(digest)
+    } else {
+        Err("the tarball does not match its integrity hash")
+    }
 }
 
 /// Writes the files of the `.tgz` `bytes` into `into`, without their leading
@@ -142,16 +150,20 @@ fn extract(mut entry: tar::Entry<'_, impl Read>, into: &Path) -> std::io::Result
     }
 }
 
-/// Unpacks `bytes` into a sibling of `dir`, then renames it to `dir`: a
-/// package is there whole or not at all.
-fn install(bytes: &[u8], dir: &Path) -> std::io::Result<()> {
+/// Unpacks `bytes`, verified against the digest `integrity`, into a sibling
+/// of `dir` that records the digest, then renames it to `dir`: a package is
+/// there whole with its digest, or not at all.
+fn install(bytes: &[u8], integrity: &str, dir: &Path) -> std::io::Result<()> {
     let staging = dir.with_file_name(format!(".partial-{}", std::process::id()));
     drop(std::fs::remove_dir_all(&staging));
-    unpack(bytes, &staging).and_then(|()| std::fs::rename(&staging, dir)).or_else(|error| {
-        drop(std::fs::remove_dir_all(&staging));
-        // Another `sofi fetch` may have installed it first.
-        dir.is_dir().then_some(()).ok_or(error)
-    })
+    unpack(bytes, &staging)
+        .and_then(|()| std::fs::write(staging.join(sofi_core::INTEGRITY_FILE), integrity))
+        .and_then(|()| std::fs::rename(&staging, dir))
+        .or_else(|error| {
+            drop(std::fs::remove_dir_all(&staging));
+            // Another `sofi fetch` may have installed it first.
+            sofi_core::is_verified(dir, integrity).then_some(()).ok_or(error)
+        })
 }
 
 /// A GET of the tarball at `url`, with the `.npmrc` token of its host.
@@ -209,27 +221,28 @@ fn download(package: &Locked, npmrc: &Npmrc) -> Result<Vec<u8>, String> {
         .map_err(|error| error.to_string())
 }
 
-/// Puts `package` into the cache under `root` unless it is there; whether it
-/// was fetched.
+/// Puts `package` into the cache under `root` unless it is there with its
+/// integrity; whether it was fetched.
 fn ensure(package: &Locked, root: &Path, npmrc: &Npmrc) -> Result<bool, Error> {
     let dir = package
         .dir(root)
         .ok_or_else(|| package.failed("the name or version is not a plain path"))?;
-    if dir.is_dir() {
+    if sofi_core::is_verified(&dir, &package.integrity) {
         return Ok(false);
     }
     let bytes = download(package, npmrc).map_err(|message| package.failed(message))?;
-    if !verifies(&bytes, &package.integrity) {
-        return Err(package.failed("the tarball does not match its integrity hash"));
-    }
-    install(&bytes, &dir).map_err(|error| package.failed(error.to_string()))?;
+    let integrity =
+        verified(&bytes, &package.integrity).map_err(|message| package.failed(message))?;
+    // What is there came from another lock or an older sofi: the verified tarball replaces it.
+    drop(std::fs::remove_dir_all(&dir));
+    install(&bytes, &integrity, &dir).map_err(|error| package.failed(error.to_string()))?;
     Ok(true)
 }
 
 /// Puts the package `name` at the version of `pin` into the cache under
-/// `root` unless it is there, asking the registry `npmrc` routes `name` to for
-/// the tarball's URL; whether it was fetched. The tarball must match the pin's
-/// integrity, whatever the registry says.
+/// `root` unless it is there with the pin's integrity, asking the registry
+/// `npmrc` routes `name` to for the tarball's URL; whether it was fetched. The
+/// tarball must match the pin's integrity, whatever the registry says.
 fn ensure_pinned(name: &str, pin: &Pin, root: &Path, npmrc: &Npmrc) -> Result<bool, Error> {
     let pending = Locked {
         name: name.to_owned(),
@@ -240,7 +253,7 @@ fn ensure_pinned(name: &str, pin: &Pin, root: &Path, npmrc: &Npmrc) -> Result<bo
     let dir = pending
         .dir(root)
         .ok_or_else(|| pending.failed("the name or version is not a plain path"))?;
-    if dir.is_dir() {
+    if sofi_core::is_verified(&dir, &pin.integrity) {
         return Ok(false);
     }
     let resolved = npmrc
@@ -322,14 +335,14 @@ fn note_fetched(out: &mut impl Write, fetched: bool, name: &str, version: &str) 
     usize::from(fetched)
 }
 
-/// Runs `sofi fetch`.
+/// Runs `sofi fetch` with the `.npmrc` beside the lock, or beside the config
+/// file, as `sofi add` writes it.
 pub(crate) fn fetch(args: &Fetch, out: &mut impl Write) -> Result<(), Error> {
     let root = cache_dir(args.cache.as_ref())?;
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let npmrc = Npmrc::load(Path::new("."), home.as_deref(), &|name| std::env::var(name).ok())?;
-    match &args.manifest {
-        Some(manifest) => fetch_lock(&lock_of(manifest)?, &root, &npmrc, out),
-        None => fetch_pins(&inputs(&args.config)?.1, &root, &npmrc, out),
+    let config = &args.config;
+    match args.manifest.as_deref().map(lock_of).transpose()? {
+        Some(lock) => fetch_lock(&lock, &root, &load_npmrc(config_dir(&lock))?, out),
+        None => fetch_pins(&inputs(config)?.1, &root, &load_npmrc(config_dir(config))?, out),
     }
 }
 
@@ -471,25 +484,115 @@ mod tests {
     }
 
     #[test]
-    fn a_tarball_matches_only_its_own_digest() {
-        assert!(verifies(TINY, TINY_INTEGRITY));
-        assert!(verifies(TINY, &format!("sha1-x {TINY_INTEGRITY}")));
-        assert!(!verifies(b"tampered", TINY_INTEGRITY));
-        assert!(!verifies(TINY, "sha1-x"));
+    fn a_tarball_matches_only_its_own_sha512_digest() {
+        let tiny = Ok(TINY_INTEGRITY.to_owned());
+        assert_eq!(verified(TINY, TINY_INTEGRITY), tiny);
+        assert_eq!(verified(TINY, &format!("sha1-x {TINY_INTEGRITY}")), tiny);
+        assert_eq!(
+            verified(b"tampered", TINY_INTEGRITY),
+            Err("the tarball does not match its integrity hash")
+        );
+        assert_eq!(verified(TINY, "sha1-x"), Err("only sha512 integrity is supported"));
     }
 
     #[test]
     fn a_tarball_unpacks_without_its_package_directory() -> TestResult {
         let tmp = tempfile::tempdir()?;
         let dir = tmp.path().join("npm").join("tiny@1.0.0");
-        install(TINY, &dir)?;
+        install(TINY, TINY_INTEGRITY, &dir)?;
         assert_eq!(
             std::fs::read_to_string(dir.join("index.d.ts"))?,
             "export type Tiny = \"a\" | \"b\";\n"
         );
         assert!(dir.join("package.json").is_file());
+        assert!(sofi_core::is_verified(&dir, TINY_INTEGRITY));
         // Nothing but the package is left in its parent.
         assert_eq!(std::fs::read_dir(tmp.path().join("npm"))?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_cached_package_with_another_integrity_is_fetched_again() -> TestResult {
+        // given lit in the cache, installed by a lock with another integrity,
+        // and a tarball URL nothing listens on
+        let cache = tempfile::tempdir()?;
+        let lit = Locked {
+            resolved: "http://127.0.0.1:1/lit.tgz".to_owned(),
+            integrity: "sha512-real".to_owned(),
+            ..package("lit", "3.3.1")
+        };
+        let dir = cache.path().join("npm").join("lit@3.3.1");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join(sofi_core::INTEGRITY_FILE), "sha512-evil")?;
+        let npmrc = npmrc_of("")?;
+
+        // then it is downloaded again, until it holds the lock's integrity
+        assert!(matches!(ensure(&lit, cache.path(), &npmrc), Err(Error::Package { .. })));
+        std::fs::write(dir.join(sofi_core::INTEGRITY_FILE), "sha512-real")?;
+        assert!(!ensure(&lit, cache.path(), &npmrc)?);
+        Ok(())
+    }
+
+    /// A tar entry: its path as written, its symlink target, its contents.
+    type Raw<'a> = (&'a str, Option<&'a Path>, &'a [u8]);
+
+    type Tgz = tar::Builder<flate2::write::GzEncoder<Vec<u8>>>;
+
+    /// `header` for `path` as written, which `tar::Header::set_path` would
+    /// refuse for a `..`: a symlink to `link` when given, else a file of `data`.
+    // `mut` because tar's setters take `&mut self`.
+    fn raw_header(
+        mut header: tar::Header,
+        (path, link, data): Raw<'_>,
+    ) -> std::io::Result<tar::Header> {
+        header.as_old_mut().name.iter_mut().zip(path.bytes()).for_each(|(slot, byte)| *slot = byte);
+        header.set_size(u64::try_from(data.len()).map_err(std::io::Error::other)?);
+        header.set_mode(0o644);
+        header.set_entry_type(link.map_or(tar::EntryType::Regular, |_| tar::EntryType::Symlink));
+        link.map_or(Ok(()), |target| header.set_link_name(target))?;
+        header.set_cksum();
+        Ok(header)
+    }
+
+    /// `builder` with the entry `raw` appended.
+    // `mut` because tar's `append` takes `&mut self`.
+    fn appended(mut builder: Tgz, raw: Raw<'_>) -> std::io::Result<Tgz> {
+        let header = raw_header(tar::Header::new_gnu(), raw)?;
+        builder.append(&header, raw.2).map(|()| builder)
+    }
+
+    /// A `.tgz` of `entries`.
+    fn tarball(entries: &[Raw<'_>]) -> std::io::Result<Vec<u8>> {
+        let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        entries
+            .iter()
+            .try_fold(tar::Builder::new(gzip), |builder, &raw| appended(builder, raw))?
+            .into_inner()?
+            .finish()
+    }
+
+    #[test]
+    fn no_tarball_entry_lands_outside_the_package() -> TestResult {
+        // given a tarball that climbs out with `..` and through a symlink
+        let tmp = tempfile::tempdir()?;
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir(&outside)?;
+        let into = tmp.path().join("npm").join("evil@1.0.0");
+        let bytes = tarball(&[
+            ("package/../../x.js", None, b"evil"),
+            ("package/link", Some(&outside), b""),
+            ("package/link/passwd", None, b"evil"),
+            ("package/ok.js", None, b"fine"),
+        ])?;
+
+        // when it is unpacked
+        unpack(&bytes, &into)?;
+
+        // then only the plain file lands, and only inside the package
+        assert!(!tmp.path().join("x.js").exists());
+        assert_eq!(std::fs::read_dir(&outside)?.count(), 0);
+        assert!(!std::fs::symlink_metadata(into.join("link"))?.file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(into.join("ok.js"))?, "fine");
         Ok(())
     }
 }

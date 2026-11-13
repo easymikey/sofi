@@ -234,9 +234,35 @@ fn fetch_leaves_a_package_that_is_cached_alone() -> TestResult {
     )?;
     let cache = tmp.path().join("cache");
     std::fs::create_dir_all(cache.join("npm/lit@3.3.1"))?;
+    std::fs::write(cache.join("npm/lit@3.3.1/.sofi-integrity"), "sha512-x")?;
     let output = fetch(&manifest, &cache)?;
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(stdout(&output).contains("0 fetched, 1 already cached"), "{}", stdout(&output));
+    Ok(())
+}
+
+#[test]
+fn fetch_reads_the_npmrc_beside_the_config() -> TestResult {
+    // given a config in app/ whose .npmrc names a registry nothing listens on
+    let tmp = tempfile::tempdir()?;
+    let app = tmp.path().join("app");
+    std::fs::create_dir(&app)?;
+    std::fs::write(
+        app.join("sofi.toml"),
+        "[dependencies]\n[pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-x\" }\n",
+    )?;
+    std::fs::write(app.join(".npmrc"), "registry=http://127.0.0.1:1/\n")?;
+
+    // when sofi fetch runs from the directory above
+    let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .args(["fetch", "--config", "app/sofi.toml", "--cache"])
+        .arg(tmp.path().join("cache"))
+        .env("HOME", tmp.path())
+        .current_dir(tmp.path())
+        .output()?;
+
+    // then it asks that registry
+    assert!(stderr(&output).contains("127.0.0.1:1"), "{}", stderr(&output));
     Ok(())
 }
 
@@ -288,6 +314,7 @@ fn vendor_copies_the_files_the_import_map_reaches_once() -> TestResult {
     ["index.js", "index.js.map", "index.d.ts", "package.json", "node_modules/inner/x.js"]
         .iter()
         .try_for_each(|file| std::fs::write(package.join(file), "{}"))?;
+    std::fs::write(package.join(".sofi-integrity"), "sha512-x")?;
     let run = || {
         Command::new(env!("CARGO_BIN_EXE_sofi"))
             .arg("vendor")
@@ -317,6 +344,42 @@ fn vendor_copies_the_files_the_import_map_reaches_once() -> TestResult {
         ]
     );
     assert!(stdout(&second).contains("0 files written"), "{}", stdout(&second));
+    Ok(())
+}
+
+#[test]
+fn vendor_refuses_a_locked_package_the_cache_holds_with_another_integrity() -> TestResult {
+    // given a lock naming lit with one integrity and a cache holding another
+    let tmp = tempfile::tempdir()?;
+    std::fs::copy(fixture("button.json"), tmp.path().join("custom-elements.json"))?;
+    std::fs::write(
+        tmp.path().join("package-lock.json"),
+        r#"{"lockfileVersion": 3, "packages": {"": {}, "node_modules/lit": {
+            "version": "3.3.1", "resolved": "x", "integrity": "sha512-real"}}}"#,
+    )?;
+    let package = tmp.path().join("cache/npm/lit@3.3.1");
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(package.join("index.js"), "export {}")?;
+    std::fs::write(package.join(".sofi-integrity"), "sha512-evil")?;
+
+    // when vendor runs
+    let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .arg("vendor")
+        .arg(tmp.path().join("out"))
+        .arg("--manifest")
+        .arg(tmp.path().join("custom-elements.json"))
+        .arg("--cache")
+        .arg(tmp.path().join("cache"))
+        .output()?;
+
+    // then it fails and says to fetch, writing nothing
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("lit@3.3.1: not in the cache; run `sofi fetch`"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!tmp.path().join("out").exists());
     Ok(())
 }
 
@@ -534,6 +597,84 @@ fn gen_without_manifests_runs_every_config_entry() -> TestResult {
     Ok(())
 }
 
+/// `sofi gen --config {dir}/sofi.toml` with `[dependencies]` `entries` and
+/// the extra `args`.
+fn gen_config(dir: &Path, entries: &str, args: &[&OsStr]) -> io::Result<Output> {
+    std::fs::write(dir.join("sofi.toml"), format!("[dependencies]\n{entries}"))?;
+    sofi(&[&["--config".as_ref(), dir.join("sofi.toml").as_os_str()], args].concat())
+}
+
+#[test]
+fn entries_with_overlapping_outputs_fail_naming_both() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    library(dir, "a", &fixture("button.json"))?;
+    library(dir, "b", &fixture("named.json"))?;
+    let same = gen_config(
+        dir,
+        "a = { path = \"a\", output = \"src/out.rs\" }\nb = { path = \"b\", output = \"src/./out.rs\" }\n",
+        &[],
+    )?;
+    assert_eq!(same.status.code(), Some(2), "{}", stderr(&same));
+    let text = stderr(&same);
+    assert!(text.contains("\"a\"") && text.contains("\"b\"") && text.contains("out.rs"), "{text}");
+    assert!(!dir.join("src/out.rs").exists());
+    let inside = gen_config(
+        dir,
+        "a = { path = \"a\", output = \"src/kit\", layout = \"modules\" }\nb = { path = \"b\", output = \"src/kit/extra.rs\" }\n",
+        &[],
+    )?;
+    assert_eq!(inside.status.code(), Some(2), "{}", stderr(&inside));
+    assert!(!dir.join("src/kit").exists());
+    let apart = gen_config(
+        dir,
+        "a = { path = \"a\", output = \"src\" }\nb = { path = \"b\", output = \"src/kit.rs\" }\n",
+        &[],
+    )?;
+    assert!(apart.status.success(), "{}", stderr(&apart));
+    Ok(())
+}
+
+#[test]
+fn editor_data_holds_every_config_entry() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    library(dir, "a", &fixture("button.json"))?;
+    library(dir, "b", &fixture("named.json"))?;
+    let (html, css) = (dir.join("editor/html.json"), dir.join("editor/css.json"));
+    let output = gen_config(
+        dir,
+        "a = { path = \"a\", output = \"a.rs\" }\nb = { path = \"b\", output = \"b.rs\" }\n",
+        &["--vscode-data".as_ref(), html.as_os_str(), "--css-data".as_ref(), css.as_os_str()],
+    )?;
+    assert!(output.status.success(), "{}", stderr(&output));
+    let html = std::fs::read_to_string(html)?;
+    assert!(html.contains("\"sl-button\"") && html.contains("\"x-a\""), "{html}");
+    assert!(css.is_file());
+    Ok(())
+}
+
+#[test]
+fn generation_flags_without_manifests_fail_naming_the_flag() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    library(dir, "a", &fixture("button.json"))?;
+    let entries = "a = { path = \"a\", output = \"a.rs\" }\n";
+    let flags = gen_config(
+        dir,
+        entries,
+        &["--backend".as_ref(), "maud".as_ref(), "--only".as_ref(), "nothing-*".as_ref()],
+    )?;
+    assert_eq!(flags.status.code(), Some(2));
+    let text = stderr(&flags);
+    assert!(text.contains("--backend") && text.contains("--only"), "{text}");
+    let output = gen_config(dir, entries, &["-o".as_ref(), dir.join("x.rs").as_os_str()])?;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("--output"), "{}", stderr(&output));
+    assert!(!dir.join("a.rs").exists());
+    Ok(())
+}
+
 #[test]
 fn unknown_config_key_names_key_and_file() -> TestResult {
     let tmp = tempfile::tempdir()?;
@@ -618,6 +759,9 @@ fn diff_classifies_changes_and_fails_on_breaking() -> TestResult {
         stdout(&additive).trim(),
         r#"{"kind":"change","impact":"additive","tag":"x-new","change":"element added"}"#
     );
+    let typo = diff(&["--only", "typo-*"])?;
+    assert_eq!(typo.status.code(), Some(2));
+    assert!(stderr(&typo).contains("--only"), "{}", stderr(&typo));
     Ok(())
 }
 

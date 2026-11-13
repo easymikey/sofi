@@ -83,7 +83,7 @@ fn entry(
         });
     }
     let manifest = super::package_field(Some(&text), &["customElements"])
-        .map(|field| library.join(field.trim_start_matches("./")))
+        .and_then(|field| sofi_core::package_file(&library, &field))
         .ok_or(Problem::NoCustomElements { path: package_json })?;
     if is_path {
         pinned_dependencies(&text, pins, cache)?;
@@ -98,7 +98,9 @@ fn entry(
         except: dependency.except,
         rename: dependency.rename,
         pins: Some(
-            pins.iter().map(|(package, pin)| (package.clone(), pin.version.clone())).collect(),
+            pins.iter()
+                .map(|(package, pin)| (package.clone(), pin.version.clone(), pin.integrity.clone()))
+                .collect(),
         ),
     })
 }
@@ -145,16 +147,17 @@ fn pinned_dependencies(
     })
 }
 
-/// Whether the package `name` at `pin` is fetched into the cache `root`.
+/// Whether the package `name` at `pin` is fetched into the cache `root`, with
+/// the pin's integrity.
 fn cached(root: &Path, name: &str, pin: &Pin) -> Result<(), Problem> {
     sofi_core::package_dir(root, name, &pin.version)
-        .filter(|package| package.is_dir())
+        .filter(|package| sofi_core::is_verified(package, &pin.integrity))
         .map(drop)
         .ok_or_else(|| Problem::NotCached { name: name.to_owned(), version: pin.version.clone() })
 }
 
 /// The directory in `cache` of the package `name` as `pins` hold it, which
-/// must satisfy `range` and be fetched.
+/// must satisfy `range` and be fetched with the pin's integrity.
 fn pinned_library(
     name: &str,
     range: &str,
@@ -171,7 +174,10 @@ fn pinned_library(
     )?;
     let root = cache.ok_or(Problem::NoCache)?;
     sofi_core::package_dir(root, name, &pin.version)
-        .filter(|library| library.join("package.json").is_file())
+        .filter(|library| {
+            library.join("package.json").is_file()
+                && sofi_core::is_verified(library, &pin.integrity)
+        })
         .ok_or_else(|| Problem::NotCached { name: name.to_owned(), version: pin.version.clone() })
 }
 
@@ -221,11 +227,44 @@ pub(crate) enum Problem {
         /// The output.
         output: PathBuf,
     },
+    /// A manifest whose file stem would name its file in a directory output
+    /// is not UTF-8.
+    #[error("{} has a file name that is not UTF-8: rename it", manifest.display())]
+    NotUtf8Stem {
+        /// The manifest.
+        manifest: PathBuf,
+    },
     /// Printing the features table needs the `features` layout.
     #[error("print-features needs layout features, not {layout}")]
     PrintFeatures {
         /// The layout.
         layout: &'static str,
+    },
+    /// Two entries of the config file write the same path, or one writes
+    /// inside the other's module directory.
+    #[error(
+        "{} [dependencies] {first:?} and {second:?} both write {}; give each its own output",
+        config.display(),
+        output.display()
+    )]
+    Overlap {
+        /// The config file.
+        config: PathBuf,
+        /// The earlier entry.
+        first: String,
+        /// The later entry.
+        second: String,
+        /// The path both write.
+        output: PathBuf,
+    },
+    /// A generation flag given without manifests, where the config file's
+    /// entries decide instead.
+    #[error("{flag} needs manifests; without them set it per entry in {}", config.display())]
+    FlagWithConfig {
+        /// The flag as typed in its long form.
+        flag: &'static str,
+        /// The config file.
+        config: PathBuf,
     },
     /// A registry dependency, or a dependency of a path library, has no entry
     /// in `[pins]`.
@@ -291,8 +330,8 @@ pub(crate) enum Problem {
         /// Its `name`, empty when it has none.
         found: String,
     },
-    /// The package.json has no `customElements` field.
-    #[error("{} has no customElements field", path.display())]
+    /// The package.json has no `customElements` field inside the package.
+    #[error("{} has no customElements field inside the package", path.display())]
     NoCustomElements {
         /// The package.json.
         path: PathBuf,
@@ -357,7 +396,8 @@ fn together<T>(
 /// paths are relative to the file's directory, or every problem. A registry
 /// dependency reads its pinned package from `cache`.
 ///
-/// With `print_features`, an entry without the `features` layout is a problem.
+/// Two entries whose outputs overlap are a problem; with `print_features`,
+/// so is an entry without the `features` layout.
 pub(crate) fn parse_config(
     path: &Path,
     text: &str,
@@ -365,7 +405,7 @@ pub(crate) fn parse_config(
     cache: Option<&Path>,
 ) -> Result<Vec<Job>, Vec<Problem>> {
     let (dir, file) = read_file(path, text)?;
-    together(file.dependencies.into_iter().map(|(name, dependency)| {
+    let named = together(file.dependencies.into_iter().map(|(name, dependency)| {
         let layout = dependency.layout;
         let misfit = (print_features && layout != Layout::Features)
             .then(|| Problem::PrintFeatures { layout: layout.name() });
@@ -373,8 +413,16 @@ pub(crate) fn parse_config(
         let job = entry(dependency, &name, &dir, pinned)
             .map_err(|problem| vec![problem])
             .and_then(Job::try_from);
-        fitting(job, misfit).map_err(|problems| of_entry(path, &name, problems))
-    }))
+        fitting(job, misfit)
+            .map_err(|problems| of_entry(path, &name, problems))
+            .map(|job| (name, job))
+    }))?;
+    let overlaps = crate::commands::generate::overlaps(path, &named);
+    if overlaps.is_empty() {
+        Ok(named.into_iter().map(|(_, job)| job).collect())
+    } else {
+        Err(overlaps)
+    }
 }
 
 /// `job` unless it or the entry around it has problems; then all of them.
@@ -426,9 +474,32 @@ pub(crate) fn fetch_inputs(path: &Path, text: &str) -> Result<FetchInputs, Vec<P
 mod tests {
     use std::{error::Error, fmt::Debug, path::Path};
 
-    use super::{Problem, parse_config};
+    use super::{Pin, Problem, cached, parse_config, pinned_library};
 
     type Outcome = Result<(), Box<dyn Error>>;
+
+    #[test]
+    fn a_cached_package_counts_only_with_the_integrity_of_its_pin() -> Outcome {
+        // given lit in the cache, installed by a lock with another integrity
+        let cache = tempfile::tempdir()?;
+        let dir = cache.path().join("npm").join("lit@3.3.1");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("package.json"), "{}")?;
+        std::fs::write(dir.join(sofi_core::INTEGRITY_FILE), "sha512-evil")?;
+        let pin = Pin { version: "3.3.1".into(), integrity: "sha512-real".into() };
+        let pins = [("lit".to_owned(), pin.clone())].into();
+        let not_cached = || Problem::NotCached { name: "lit".into(), version: "3.3.1".into() };
+
+        // then neither a dependency nor the library counts as fetched
+        assert_eq!(cached(cache.path(), "lit", &pin), Err(not_cached()));
+        assert_eq!(pinned_library("lit", "^3", &pins, Some(cache.path())), Err(not_cached()));
+
+        // until it holds the pin's integrity
+        std::fs::write(dir.join(sofi_core::INTEGRITY_FILE), "sha512-real")?;
+        assert_eq!(cached(cache.path(), "lit", &pin), Ok(()));
+        assert_eq!(pinned_library("lit", "^3", &pins, Some(cache.path())), Ok(dir));
+        Ok(())
+    }
 
     /// A failure value that is not an `Error`, as text.
     fn debug(failure: impl Debug) -> String {
@@ -450,6 +521,23 @@ mod tests {
             dir.join(name).join("package.json"),
             format!(r#"{{ "name": "{name}", "customElements": "./dist/cem.json" }}"#),
         )
+    }
+
+    #[test]
+    fn a_custom_elements_field_outside_the_package_is_a_problem() -> Outcome {
+        let tmp = tempfile::tempdir()?;
+        std::fs::create_dir(tmp.path().join("a"))?;
+        let package_json = tmp.path().join("a/package.json");
+        std::fs::write(&package_json, r#"{ "name": "a", "customElements": "../b/cem.json" }"#)?;
+        let text = "[dependencies]\na = { path = \"a\", output = \"out\" }\n";
+        let config = tmp.path().join("sofi.toml");
+        let problems = parse_config(&config, text, false, None).err();
+        let problem = Box::new(Problem::NoCustomElements { path: package_json });
+        assert_eq!(
+            problems,
+            Some(vec![Problem::Entry { path: config, name: "a".into(), problem }])
+        );
+        Ok(())
     }
 
     #[test]

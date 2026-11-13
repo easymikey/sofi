@@ -8,8 +8,8 @@ use crate::{
     manifest::declarations::{self, Declarations},
     packages::{
         cache_root,
-        exports::{self, Packages, dir_or_here, nearest_json},
-        package_dir,
+        exports::{self, Packages, dir_or_here},
+        is_verified, package_dir,
     },
     plan::import_map::Imports,
 };
@@ -110,20 +110,50 @@ fn declaring_package_json(manifest: &Path) -> Option<(PathBuf, String)> {
 
 /// The import map entries of the packages the nearest package-lock.json at or
 /// above `dir` names (or `pins`, when given), with the package.json files of
-/// the cache.
+/// the cache that hold the integrity the lock names.
 fn lock_imports(dir: &Path, base: &ImportBase, packages: Packages<'_>) -> Imports {
-    let cached = |name: &str, version: &str| {
-        let cached_dir = packages.cache.and_then(|root| package_dir(root, name, version))?;
-        serde_json::from_str(&std::fs::read_to_string(cached_dir.join("package.json")).ok()?).ok()
-    };
-    packages
+    let found = packages
         .pins
         .cloned()
-        .or_else(|| nearest_json(dir.ancestors(), "package-lock.json"))
-        .map_or_else(
-            || Imports { base: base.clone(), ..Imports::default() },
-            |lock| Imports::of_lock(&lock, cached, base.clone()),
-        )
+        .map(|pins| (None, pins))
+        .or_else(|| nearest_lock(dir).map(|(path, lock)| (Some(path), lock)));
+    found.map_or_else(
+        || Imports { base: base.clone(), ..Imports::default() },
+        |(path, lock)| {
+            let imports = Imports::of_lock(
+                &lock,
+                |name, version| cached(&lock, packages.cache?, (name, version)),
+                base.clone(),
+            );
+            Imports { read_files: path.into_iter().chain(imports.read_files).collect(), ..imports }
+        },
+    )
+}
+
+/// The path and the document of the nearest package-lock.json at or above
+/// `dir`.
+fn nearest_lock(dir: &Path) -> Option<(PathBuf, serde_json::Value)> {
+    dir.ancestors().map(|at| at.join("package-lock.json")).find_map(|path| {
+        let lock = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+        Some((path, lock))
+    })
+}
+
+/// The path and the document of the package.json of `name` at `version` in
+/// the cache `root`, when the cached package holds the integrity `lock` names.
+fn cached(
+    lock: &serde_json::Value,
+    root: &Path,
+    (name, version): (&str, &str),
+) -> Option<(PathBuf, serde_json::Value)> {
+    let entry = lock.get("packages")?.get(format!("node_modules/{name}").as_str())?;
+    // An entry without integrity (a link) has nothing to check the cache against.
+    let integrity = entry.get("integrity").and_then(serde_json::Value::as_str);
+    let path = package_dir(root, name, version)
+        .filter(|dir| integrity.is_none_or(|integrity| is_verified(dir, integrity)))?
+        .join("package.json");
+    let value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+    Some((path, value))
 }
 /// The directory of the `.d.ts` entry point that package.json names, else
 /// `dir`; also `dir` when the directory, with symlinks followed, is outside
@@ -146,4 +176,53 @@ fn types_dir(package_json: Option<&PackageJson>, dir: &Path) -> PathBuf {
 /// variable.
 pub(crate) fn out_dir() -> Result<PathBuf, Error> {
     std::env::var_os("OUT_DIR").map(PathBuf::from).ok_or(Error::OutDir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// A library in a temporary directory whose lock names lit 3.3.1 with
+    /// `sha512-real`, and a cache where lit holds `held`.
+    fn library(held: &str) -> std::io::Result<tempfile::TempDir> {
+        let tmp = tempfile::tempdir()?;
+        std::fs::write(
+            tmp.path().join("package-lock.json"),
+            r#"{ "packages": { "node_modules/lit": { "version": "3.3.1", "integrity": "sha512-real" } } }"#,
+        )?;
+        let lit = tmp.path().join("cache/npm/lit@3.3.1");
+        std::fs::create_dir_all(&lit)?;
+        std::fs::write(lit.join("package.json"), r#"{ "main": "index.js" }"#)?;
+        std::fs::write(lit.join(crate::INTEGRITY_FILE), held)?;
+        Ok(tmp)
+    }
+
+    fn imports(dir: &Path) -> Imports {
+        let cache = dir.join("cache");
+        let packages = Packages { cache: Some(&cache), pins: None };
+        lock_imports(dir, &ImportBase::default(), packages)
+    }
+
+    #[test]
+    fn the_map_names_the_lock_and_the_cached_package_json_it_read() -> TestResult {
+        let tmp = library("sha512-real")?;
+        assert_eq!(
+            imports(tmp.path()).read_files,
+            [
+                tmp.path().join("package-lock.json"),
+                tmp.path().join("cache/npm/lit@3.3.1/package.json")
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_cached_package_with_another_integrity_has_no_entry_file() -> TestResult {
+        let tmp = library("sha512-evil")?;
+        let map = imports(tmp.path()).with_library(&serde_json::json!({}), [].into_iter()).json();
+        assert_eq!(map, r#"{"imports":{"lit/":"/vendor/lit@3.3.1/"}}"#);
+        Ok(())
+    }
 }

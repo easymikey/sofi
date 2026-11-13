@@ -70,10 +70,34 @@ fn init_with_every_flag_and_no_terminal_does_what_sofi_add_does() -> TestResult 
     assert_eq!(
         stdout(&initialised),
         format!(
-            "{}Put `importmap_markup()` in the page head, before the module scripts.\n",
+            "{}Run `sofi gen` to write src/kit.rs.\n\
+             Put `importmap_markup()` in the page head, before the module scripts.\n\
+             Run `sofi vendor <dir>` to copy the scripts it names where the server serves them.\n",
             stdout(&added)
         )
     );
+    Ok(())
+}
+
+#[test]
+fn init_refuses_a_build_script_for_a_registry_package() -> TestResult {
+    // given a project routed to a registry that has the kit
+    let registry = MiniRegistry::start(None)?;
+    let project = project(&format!("registry={}\n", registry.url))?;
+
+    // when init is asked to generate the kit from build.rs
+    let output = sofi(project.path(), "init", &[KIT, "--build-rs"])?;
+
+    // then it says how to commit the code instead, and writes nothing
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "sofi: build.rs can only generate from a library folder: run `sofi init {KIT} --commit`\n"
+        )
+    );
+    assert!(!project.path().join("sofi.toml").exists());
+    assert!(!project.path().join("build.rs").exists());
     Ok(())
 }
 
@@ -120,6 +144,11 @@ fn init_adds_a_library_folder_and_writes_the_build_script() -> TestResult {
         )
     );
     assert!(stdout(&output).contains("wrote build.rs"), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains(r#"include!(concat!(env!("OUT_DIR"), "/elements.rs"));"#),
+        "{}",
+        stdout(&output)
+    );
     Ok(())
 }
 

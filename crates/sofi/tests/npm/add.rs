@@ -367,3 +367,25 @@ fn a_directory_name_is_looked_up_beside_the_config_file() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn adding_a_package_keeps_the_pins_of_the_others() -> TestResult {
+    // given lit pinned at 3.0.0 under ^3.0.0, which 3.3.1 also satisfies
+    let registry = MiniRegistry::start(None)?;
+    let project = project(&format!("registry={}\n", registry.url), "")?;
+    let first = sofi(project.path(), "add", &["lit@~3.0.0"])?;
+    let config = std::fs::read_to_string(project.path().join("sofi.toml"))?;
+    std::fs::write(project.path().join("sofi.toml"), config.replace("~3.0.0", "^3.0.0"))?;
+
+    // when the icons are added
+    let added = sofi(project.path(), "add", &["@acme/icons"])?;
+
+    // then lit stays at 3.0.0 and only the icons are said
+    assert!(first.status.success(), "{}", stderr(&first));
+    assert!(added.status.success(), "{}", stderr(&added));
+    assert_eq!(value(project.path(), "/pins/lit/version")?.as_deref(), Some("3.0.0"));
+    let said = stdout(&added);
+    assert!(said.contains("+ @acme/icons 1.2.0"), "{said}");
+    assert!(!said.contains("lit"), "{said}");
+    Ok(())
+}

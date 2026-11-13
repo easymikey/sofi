@@ -53,6 +53,28 @@ pub fn package_dir(root: &Path, name: &str, version: &str) -> Option<PathBuf> {
         .then(|| root.join("npm").join(dir))
 }
 
+/// The file in a cached package that holds the `sha512-<base64>` digest its
+/// tarball was verified against when `sofi fetch` installed it.
+#[doc(hidden)]
+pub const INTEGRITY_FILE: &str = ".sofi-integrity";
+
+/// Whether the cached package in `dir` was verified against one of the
+/// digests in `integrity`. The cache is keyed by name and version only, so a
+/// package another lock installed under the same key does not count.
+///
+/// # Examples
+///
+/// ```
+/// let dir = std::path::Path::new("/nowhere/npm/lit@3.3.1");
+/// assert!(!sofi_core::is_verified(dir, "sha512-x"));
+/// ```
+#[doc(hidden)]
+#[must_use]
+pub fn is_verified(dir: &Path, integrity: &str) -> bool {
+    std::fs::read_to_string(dir.join(INTEGRITY_FILE))
+        .is_ok_and(|held| integrity.split_whitespace().any(|hash| hash == held.trim()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

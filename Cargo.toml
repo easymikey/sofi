@@ -91,6 +91,8 @@ let_underscore_untyped = "deny"
 as_conversions = "deny"
 cognitive_complexity = "deny"
 excessive_nesting = "deny"
+multiple_inherent_impl = "deny"
+renamed_function_params = "deny"
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
 perf = { level = "deny", priority = -1 }

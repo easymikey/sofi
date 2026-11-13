@@ -5,6 +5,8 @@ doc-valid-idents = [".."]
 
 excessive-nesting-threshold = 2
 too-many-arguments-threshold = 4
+# lint public signatures too
+avoid-breaking-exported-api = false
 
 disallowed-methods = [
   { path = "std::vec::Vec::push", reason = "build collections with collect/map/fold, not by mutation" },

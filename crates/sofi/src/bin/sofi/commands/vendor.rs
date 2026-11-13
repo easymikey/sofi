@@ -34,25 +34,28 @@ pub(crate) struct Vendor {
     cache: Option<PathBuf>,
 }
 
-/// The files under `dir` a browser may need, without following symlinks.
-fn files(dir: &Path) -> Vec<PathBuf> {
+/// The files under `dir` a browser may need, without following symlinks or
+/// entering `vendor`, the canonical directory being written.
+fn files(dir: &Path, vendor: Option<&Path>) -> Vec<PathBuf> {
     std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
-        .flat_map(|entry| entry_files(&entry))
+        .flat_map(|entry| entry_files(&entry, vendor))
         .collect()
 }
 
 /// The served files of one directory `entry`: itself, or those under it.
-fn entry_files(entry: &std::fs::DirEntry) -> Vec<PathBuf> {
+fn entry_files(entry: &std::fs::DirEntry, vendor: Option<&Path>) -> Vec<PathBuf> {
     let path = entry.path();
     let kind = entry.file_type().ok();
-    let skipped = entry.file_name().to_str().is_some_and(|name| SKIPPED.contains(&name));
+    let skipped = entry.file_name().to_str().is_some_and(|name| SKIPPED.contains(&name))
+        || vendor
+            .is_some_and(|vendor| std::fs::canonicalize(&path).is_ok_and(|real| real == vendor));
     let served =
         path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| SERVED.contains(&ext));
     if kind.is_some_and(|kind| kind.is_dir()) && !skipped {
-        files(&path)
+        files(&path, vendor)
     } else if kind.is_some_and(|kind| kind.is_file()) && served {
         vec![path]
     } else {
@@ -60,12 +63,25 @@ fn entry_files(entry: &std::fs::DirEntry) -> Vec<PathBuf> {
     }
 }
 
-/// Copies the served files of `from` to `to`, leaving those that are already
-/// equal; the count of files written.
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<usize> {
-    files(from)
+/// Copies the served files of `from` to `label` in `dir`, leaving those that
+/// are already equal; the count of files written.
+fn copy_tree(from: &Path, dir: &Path, label: &str) -> std::io::Result<usize> {
+    let to = dir.join(label);
+    // A vendor directory inside a library would otherwise be copied into itself.
+    let vendor = std::fs::canonicalize(dir).ok();
+    files(from, vendor.as_deref())
         .iter()
-        .try_fold(0, |count, file| copy_file(file, from, to).map(|copied| count + copied))
+        .try_fold(0, |count, file| copy_file(file, from, &to).map(|copied| count + copied))
+}
+
+/// The error for `name@version` when the cache lacks it or holds another
+/// tarball than `integrity` names.
+fn not_cached(name: &str, version: &str) -> Error {
+    Error::Package {
+        name: name.to_owned(),
+        version: version.to_owned(),
+        message: "not in the cache; run `sofi fetch`".to_owned(),
+    }
 }
 
 /// Copies `file` of `from` to its place under `to` unless it is equal there;
@@ -97,21 +113,29 @@ fn copy_package_files(lock: &Path, cache: &Path, dir: &Path) -> Result<usize, Er
     let value = std::fs::read_to_string(lock)
         .map_err(|error| failed(error.to_string()))
         .and_then(|text| serde_json::from_str(&text).map_err(|error| failed(error.to_string())))?;
-    let packages = locked(&value).into_iter().filter_map(|package| {
-        let from = package.dir(cache)?;
-        Some((from, dir.join(format!("{}@{}", package.name, package.version))))
-    });
-    let own = lock.parent().and_then(library).map(|(root, name)| (root, dir.join(name)));
+    let packages = locked(&value)
+        .into_iter()
+        .map(|package| {
+            package
+                .dir(cache)
+                .filter(|from| sofi_core::is_verified(from, &package.integrity))
+                .map(|from| (from, format!("{}@{}", package.name, package.version)))
+                .ok_or_else(|| not_cached(&package.name, &package.version))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     packages
-        .chain(own)
-        .try_fold(0, |count, (from, to)| copy_tree(&from, &to).map(|copied| count + copied))
+        .into_iter()
+        .chain(lock.parent().and_then(library))
+        .try_fold(0, |count, (from, label)| {
+            copy_tree(&from, dir, &label).map(|copied| count + copied)
+        })
         .map_err(|error| failed(error.to_string()))
 }
 
 /// Copies the library in `root` to `<name>@<version>` in `dir`; the count of
 /// files written.
 fn vendor_library(root: &Path, dir: &Path) -> Result<usize, Error> {
-    library(root).map_or(Ok(0), |(from, name)| copy_tree(&from, &dir.join(name))).map_err(|error| {
+    library(root).map_or(Ok(0), |(from, name)| copy_tree(&from, dir, &name)).map_err(|error| {
         Error::Unreadable { path: root.display().to_string(), message: error.to_string() }
     })
 }
@@ -125,8 +149,10 @@ fn vendor_pins(
 ) -> Result<(), Error> {
     pins.iter().try_for_each(|(name, pin)| {
         let label = format!("{name}@{}", pin.version);
-        sofi_core::package_dir(cache, name, &pin.version)
-            .map_or(Ok(0), |from| copy_tree(&from, &dir.join(&label)))
+        let from = sofi_core::package_dir(cache, name, &pin.version)
+            .filter(|from| sofi_core::is_verified(from, &pin.integrity))
+            .ok_or_else(|| not_cached(name, &pin.version))?;
+        copy_tree(&from, dir, &label)
             .map_err(|error| Error::Unreadable { path: label.clone(), message: error.to_string() })
             .map(|copied| note_written(out, &label, copied, dir))
     })

@@ -81,6 +81,12 @@ fn picked(
         .collect()
 }
 
+/// Whether the token `key` applies to the `request` key: a prefix that ends
+/// at a `/` or `:`, so `//h` does not cover `//h.evil.dev/`.
+fn covers(key: &str, request: &str) -> bool {
+    request.strip_prefix(key).is_some_and(|rest| key.ends_with('/') || rest.starts_with(['/', ':']))
+}
+
 /// The text of the file at `path`; a missing file is an empty one.
 pub(crate) fn read(path: &Path) -> Result<String, Error> {
     match std::fs::read_to_string(path) {
@@ -142,12 +148,13 @@ impl Npmrc {
     }
 
     /// The token of the longest `//host/path/` key that is a prefix of
-    /// `request_url`; a key names its host, so no other host gets it.
+    /// `request_url` ending at a `/` or `:`; a key names its host, so no other
+    /// host gets it, even when the key lacks its trailing `/`.
     pub(crate) fn token_for(&self, request_url: &str) -> Option<&str> {
         let request = token_key(request_url);
         self.tokens
             .iter()
-            .filter(|(key, _)| request.starts_with(key.as_str()))
+            .filter(|(key, _)| covers(key, &request))
             .max_by_key(|(key, _)| key.len())
             .map(|(_, token)| token.as_str())
     }
@@ -234,6 +241,14 @@ mod tests {
         assert_eq!(npmrc.token_for("https://h/lit"), Some("short"));
         assert_eq!(npmrc.token_for("https://h.evil.dev/lit"), None);
         assert_eq!(npmrc.token_for("https://other/lit"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_key_without_a_trailing_slash_still_names_only_its_host() -> TestResult {
+        let npmrc = Npmrc::parse("", "//npm.acme.dev:_authToken=SECRET\n", &env)?;
+        assert_eq!(npmrc.token_for("https://npm.acme.dev/x.tgz"), Some("SECRET"));
+        assert_eq!(npmrc.token_for("https://npm.acme.dev.evil.com/x.tgz"), None);
         Ok(())
     }
 }

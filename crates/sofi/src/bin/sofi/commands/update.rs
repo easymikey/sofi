@@ -26,6 +26,10 @@ pub(crate) struct Update {
     /// The config file to write.
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub(crate) config: PathBuf,
+    /// Pins the new integrity of a pinned version whose tarball the registry
+    /// changed, instead of stopping.
+    #[arg(long)]
+    pub(crate) accept_tarball_change: bool,
     /// The cache to fill; for tests.
     #[arg(long, hide = true)]
     pub(crate) cache: Option<PathBuf>,
@@ -80,13 +84,14 @@ fn unlocked(
 }
 
 /// The custom-elements.json of the cached package `name` at `version`.
-fn manifest(cache: &Path, name: &str, version: &str) -> Result<PathBuf, String> {
+fn manifest(cache: &Path, name: &str, Pin { version, integrity }: &Pin) -> Result<PathBuf, String> {
     let library = sofi_core::package_dir(cache, name, version)
-        .ok_or_else(|| format!("{name}@{version} is not a plain path"))?;
+        .filter(|library| sofi_core::is_verified(library, integrity))
+        .ok_or_else(|| format!("{name}@{version} is not in the cache; run `sofi fetch`"))?;
     let text = std::fs::read_to_string(library.join("package.json"))
         .map_err(|error| format!("{name}@{version}: {error}"))?;
     crate::dependencies::package_field(Some(&text), &["customElements"])
-        .map(|field| library.join(field.trim_start_matches("./")))
+        .and_then(|field| sofi_core::package_file(&library, &field))
         .ok_or_else(|| format!("{name}@{version} has no customElements"))
 }
 
@@ -95,17 +100,17 @@ fn manifest(cache: &Path, name: &str, version: &str) -> Result<PathBuf, String> 
 fn element_lines(
     cache: &Path,
     dependencies: &[String],
-    old: &BTreeMap<String, String>,
+    old: &BTreeMap<String, Pin>,
     new: &BTreeMap<String, Pin>,
 ) -> Vec<String> {
     dependencies
         .iter()
-        .filter_map(|name| Some((name, old.get(name)?, &new.get(name)?.version)))
-        .filter(|(_, was, now)| was != now)
+        .filter_map(|name| Some((name, old.get(name)?, new.get(name)?)))
+        .filter(|(_, was, now)| was.version != now.version)
         .flat_map(|(name, was, now)| {
             manifest(cache, name, was)
                 .and_then(|before| Ok((before, manifest(cache, name, now)?)))
-                .and_then(|(before, after)| diff::changed_elements(&before, &after))
+                .and_then(|(before, after)| diff::changed_elements(&before, &after, cache))
                 .map_or_else(
                     |why| vec![format!("{name}: elements not compared: {why}")],
                     |changes| changes.iter().map(diff::change_text).collect(),
@@ -137,16 +142,18 @@ pub(crate) fn update(args: &Update, out: &mut impl Write) -> Result<(), Error> {
             .map(|(name, version)| (name.clone(), version.clone()))
             .collect()
     };
+    // The old pins' integrity, so the element diff reads only verified packages.
+    let old_pins = fetch::inputs(&args.config).map(|(_, pins)| pins).unwrap_or_default();
     let pins = add::pins_of(&resolve_held(&asked, &held, &npmrc)?);
+    let accepted = add::tarball_changes(&add::pins_in(&doc), &pins, args.accept_tarball_change)?;
     let cache = fetch::cache_dir(args.cache.as_ref())?;
     fetch::fetch_pins(&pins, &cache, &npmrc, out)?;
-    let lines = pin_lines(&old, &pins);
+    let lines: Vec<String> = pin_lines(&old, &pins).into_iter().chain(accepted).collect();
     let said = if lines.is_empty() {
         vec!["everything is current".to_owned()]
     } else {
-        std::fs::write(&args.config, add::with_pins(doc, &pins).to_string())
-            .map_err(|error| add::config_error(&args.config, &error))?;
-        lines.into_iter().chain(element_lines(&cache, &dependencies, &old, &pins)).collect()
+        add::write_file(&args.config, &add::with_pins(doc, &pins).to_string())?;
+        lines.into_iter().chain(element_lines(&cache, &dependencies, &old_pins, &pins)).collect()
     };
     // A closed stream only loses the notes, not the run.
     drop(said.iter().try_for_each(|line| writeln!(out, "{line}")));

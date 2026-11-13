@@ -54,14 +54,20 @@ pub(crate) fn change_text(change: &sofi_core::Change) -> String {
     format!("{} <{}> {}", impact_name(change.impact), change.tag, change.what)
 }
 
-/// The changes from the elements of manifest `old` to those of `new`.
-pub(crate) fn changed_elements(old: &Path, new: &Path) -> Result<Vec<sofi_core::Change>, String> {
-    let module = |manifest: &Path| sofi_core::html::Elements::new(manifest).generate();
+/// The changes from the elements of manifest `old` to those of `new`, with
+/// dependency types read from `cache`.
+pub(crate) fn changed_elements(
+    old: &Path,
+    new: &Path,
+    cache: &Path,
+) -> Result<Vec<sofi_core::Change>, String> {
+    let module = |manifest: &Path| sofi_core::html::Elements::new(manifest).cache(cache).generate();
     side(module(old)).and_then(|old| Ok(sofi_core::diff(old.as_ref(), side(module(new))?.as_ref())))
 }
 
 /// Prints the changes from `args.old` to `args.new` on stdout; failure when
-/// one is breaking or a manifest cannot be read.
+/// one is breaking, a manifest cannot be read or neither side keeps an
+/// element.
 pub(crate) fn diff(args: &Diff, stderr: &mut impl std::io::Write) -> Outcome {
     use std::io::Write as _;
     let module = |manifest: &Path| {
@@ -70,7 +76,15 @@ pub(crate) fn diff(args: &Diff, stderr: &mut impl std::io::Write) -> Outcome {
         args.types.iter().fold(elements, sofi_core::Elements::types).generate()
     };
     let changes = side(module(&args.old))
-        .and_then(|old| Ok(sofi_core::diff(old.as_ref(), side(module(&args.new))?.as_ref())));
+        .and_then(|old| Ok((old, side(module(&args.new))?)))
+        .and_then(|sides| match sides {
+            (None, None) => Err(format!(
+                "no element of {} or {} is kept; check --only and --except",
+                args.old.display(),
+                args.new.display()
+            )),
+            (old, new) => Ok(sofi_core::diff(old.as_ref(), new.as_ref())),
+        });
     let changes = match changes {
         Ok(changes) => changes,
         Err(error) => {

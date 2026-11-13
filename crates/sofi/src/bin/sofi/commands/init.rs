@@ -2,7 +2,7 @@
 
 use std::{
     io::{IsTerminal as _, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use clacky::{
@@ -12,7 +12,6 @@ use clacky::{
 
 use super::{
     add::{self, Add, Spec},
-    fetch,
     generate::job::BackendChoice,
 };
 use crate::dependencies::{config_file, npmrc, registry, resolve};
@@ -29,7 +28,7 @@ pub(crate) struct Init {
     #[arg(long, value_enum)]
     backend: Option<BackendChoice>,
     /// A `.rs` file, or a directory; default: `src/<package name>.rs`.
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", conflicts_with = "build_rs")]
     output: Option<PathBuf>,
     /// Appends `@scope:registry=URL` to the `.npmrc` next to the config file.
     #[arg(long, value_name = "URL")]
@@ -57,6 +56,15 @@ pub(crate) enum Use {
     Commit,
 }
 
+/// Where the generated code goes.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    /// `build.rs` writes it into `OUT_DIR` from the library folder `library`.
+    BuildRs { library: PathBuf },
+    /// `sofi gen` writes it to `output`, which is committed.
+    Commit { output: PathBuf },
+}
+
 /// Everything `sofi init` asked, ready for `sofi add`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Answers {
@@ -64,8 +72,7 @@ pub(crate) struct Answers {
     /// The registry URL of the package's scope, when it was asked or flagged.
     registry: Option<String>,
     backend: BackendChoice,
-    output: PathBuf,
-    usage: Use,
+    target: Target,
 }
 
 /// Why `sofi init` stopped.
@@ -73,6 +80,10 @@ pub(crate) struct Answers {
 pub(crate) enum InitError {
     #[error(transparent)]
     Add(#[from] add::Error),
+    // build.rs names its manifest by path, and a registry package has one only
+    // in this machine's cache.
+    #[error("build.rs can only generate from a library folder: run `sofi init {0} --commit`")]
+    BuildRsRegistry(String),
     #[error("cancelled")]
     Cancelled,
     #[error("no package or folder given: run `sofi init <package>`, or run it in a terminal")]
@@ -106,7 +117,7 @@ impl InitError {
     pub(crate) fn help(&self) -> Option<String> {
         match self {
             Self::Add(error) => error.help(),
-            Self::Cancelled | Self::NoSpec | Self::Terminal(_) => None,
+            Self::BuildRsRegistry(_) | Self::Cancelled | Self::NoSpec | Self::Terminal(_) => None,
         }
     }
 }
@@ -140,10 +151,11 @@ pub(crate) fn ask(
         None => ask_spec(args, ui, probe)?,
     };
     let name = match &spec {
-        Spec::Registry(name, _) => name.clone(),
+        Spec::Registry(name, _) if args.build_rs => Err(InitError::BuildRsRegistry(name.clone())),
+        Spec::Registry(name, _) => Ok(name.clone()),
         Spec::Path(path) => config_file::library_name(&add::config_dir(&args.config).join(path))
-            .map_err(add::Error::Library)?,
-    };
+            .map_err(|error| add::Error::Library(error).into()),
+    }?;
     let backend = ui.ask(
         select("Generate for")
             .item(BackendChoice::Html, "html")
@@ -153,26 +165,40 @@ pub(crate) fn ask(
             .default_at(0)
             .given(args.backend),
     )?;
-    let output = ui.ask(
-        text("Where to put the code").default(add::default_output(&name)).given(
-            args.output
-                .as_ref()
-                .map(|path| {
-                    path.to_str()
-                        .map(str::to_owned)
-                        .ok_or_else(|| add::Error::NotUtf8(path.clone()))
-                })
-                .transpose()?,
-        ),
-    )?;
-    let usage = ui.ask(
+    let commit = || ask_output(args, ui, &name).map(|output| Target::Commit { output });
+    let target = match &spec {
+        Spec::Registry(..) => commit(),
+        Spec::Path(library) => match ask_use(args, ui)? {
+            Use::BuildRs => Ok(Target::BuildRs { library: library.clone() }),
+            Use::Commit => commit(),
+        },
+    }?;
+    Ok(Answers { spec, registry, backend, target })
+}
+
+/// Whether `build.rs` regenerates the code or the file is committed.
+fn ask_use(args: &Init, ui: &Session<impl Terminal>) -> Result<Use, InitError> {
+    Ok(ui.ask(
         select("How does the project use it?")
             .item(Use::BuildRs, "build.rs regenerates it")
             .item(Use::Commit, "Commit the generated file")
             .default_at(1)
             .given(args.usage()),
-    )?;
-    Ok(Answers { spec, registry, backend, output: output.into(), usage })
+    )?)
+}
+
+/// Where `sofi gen` writes the code of the package `name`.
+fn ask_output(args: &Init, ui: &Session<impl Terminal>, name: &str) -> Result<PathBuf, InitError> {
+    let given = args
+        .output
+        .as_ref()
+        .map(|path| {
+            path.to_str().map(str::to_owned).ok_or_else(|| add::Error::NotUtf8(path.clone()))
+        })
+        .transpose()?;
+    Ok(ui
+        .ask(text("Where to put the code").default(add::default_output(name)).given(given))?
+        .into())
 }
 
 /// The library to add, and the registry URL of its scope when one was asked.
@@ -257,30 +283,49 @@ pub(crate) fn run(args: &Init, out: &mut impl Write) -> Result<(), InitError> {
     let ui = Session::detect()?;
     let ui = if std::io::stdin().is_terminal() { ui } else { ui.defaults(Defaults::Take) };
     let answers = ask(args, &ui, &|name, url| probe(args, name, url))?;
+    let committed = match &answers.target {
+        Target::Commit { output } => Some(output.clone()),
+        Target::BuildRs { .. } => None,
+    };
     add::add(
         &Add {
             spec: answers.spec.clone(),
             backend: Some(answers.backend),
-            output: Some(answers.output.clone()),
+            output: committed,
             registry: answers.registry.clone(),
             config: args.config.clone(),
+            accept_tarball_change: false,
             cache: args.cache.clone(),
         },
         out,
     )?;
-    let lines = match answers.usage {
-        Use::BuildRs => build_rs(args, &answers)?,
-        Use::Commit => Vec::new(),
-    };
     let call = match answers.backend {
         BackendChoice::Maud => "importmap_markup()",
         BackendChoice::Html | BackendChoice::Dioxus | BackendChoice::Leptos => "importmap()",
     };
+    let head = format!("Put `{call}` in the page head, before the module scripts.");
+    let vendor =
+        "Run `sofi vendor <dir>` to copy the scripts it names where the server serves them.";
+    // init prints `sofi gen` instead of running it: gen's own flags and errors stay its own.
+    let lines: Vec<String> = match &answers.target {
+        Target::BuildRs { library } => build_rs(args, answers.backend, library)?
+            .into_iter()
+            .chain([
+                r#"Put `include!(concat!(env!("OUT_DIR"), "/elements.rs"));` in the module that uses the elements."#
+                    .to_owned(),
+                head,
+            ])
+            .collect(),
+        Target::Commit { output } => {
+            vec![format!("Run `sofi gen` to write {}.", output.display()), head]
+        }
+    };
     // A closed stream only loses the notes, not the run.
     drop(
         lines
-            .into_iter()
-            .chain([format!("Put `{call}` in the page head, before the module scripts.")])
+            .iter()
+            .map(String::as_str)
+            .chain([vendor])
             .try_for_each(|line| writeln!(out, "{line}")),
     );
     Ok(())
@@ -288,15 +333,15 @@ pub(crate) fn run(args: &Init, out: &mut impl Write) -> Result<(), InitError> {
 
 /// Writes `build.rs` when the project has none, else the lines to add to it;
 /// then the line for Cargo.toml.
-fn build_rs(args: &Init, answers: &Answers) -> Result<Vec<String>, InitError> {
-    let module = answers.backend.name();
+fn build_rs(args: &Init, backend: BackendChoice, library: &Path) -> Result<Vec<String>, InitError> {
+    let module = backend.name();
     let snippet = format!(
         "fn main() -> Result<(), sofi::Errors> {{\n    sofi::{module}::build({:?})\n}}\n",
-        manifest_path(args, &answers.spec)?.display().to_string()
+        manifest_path(args, library).display().to_string()
     );
     let path = add::config_dir(&args.config).join("build.rs");
     let shown = path.display().to_string().trim_start_matches("./").to_owned();
-    let features = if answers.backend == BackendChoice::Html {
+    let features = if backend == BackendChoice::Html {
         String::new()
     } else {
         format!(", features = [\"{module}\"]")
@@ -319,35 +364,19 @@ fn build_rs(args: &Init, answers: &Answers) -> Result<Vec<String>, InitError> {
     Ok(build.into_iter().chain([cargo]).collect())
 }
 
-/// The library's custom-elements.json as `build.rs` names it: in the folder as
-/// written, or in the cache at the pinned version.
-fn manifest_path(args: &Init, spec: &Spec) -> Result<PathBuf, InitError> {
-    let library = match spec {
-        Spec::Path(path) => path.clone(),
-        Spec::Registry(name, _) => {
-            let version = add::old_pins(&add::read_doc(&args.config)?)
-                .get(name)
-                .cloned()
-                .ok_or_else(|| add::Error::Unresolved(name.clone()))?;
-            fetch::cache_dir(args.cache.as_ref())
-                .map_err(add::Error::from)?
-                .join("npm")
-                .join(format!("{name}@{version}"))
-        }
-    };
+/// The custom-elements.json of the folder `library` as `build.rs` names it: in
+/// the folder as written.
+fn manifest_path(args: &Init, library: &Path) -> PathBuf {
     let package_json =
-        std::fs::read_to_string(add::config_dir(&args.config).join(&library).join("package.json"))
+        std::fs::read_to_string(add::config_dir(&args.config).join(library).join("package.json"))
             .ok();
-    Ok(library.join(
-        crate::dependencies::package_field(package_json.as_deref(), &["customElements"])
-            .unwrap_or_else(|| "custom-elements.json".to_owned()),
-    ))
+    let manifest = crate::dependencies::package_field(package_json.as_deref(), &["customElements"])
+        .and_then(|field| sofi_core::package_file(library, &field));
+    manifest.unwrap_or_else(|| library.join("custom-elements.json"))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use clacky::{
         core::settings::Settings, fake::Script, prelude::Key, render::color::ColorChoice,
         terminal::TerminalKind,
@@ -391,31 +420,76 @@ mod tests {
     }
 
     #[test]
-    fn a_registry_package_is_asked_for_by_name_then_backend_output_and_use() -> TestResult {
+    fn a_registry_package_is_asked_for_by_name_then_backend_and_output() -> TestResult {
         // given a project and a registry that knows every package
         let dir = tempfile::tempdir()?;
-        let keys = [Key::Enter].into_iter().chain(typed("lit")).chain([
-            Key::Down,
-            Key::Enter,
-            Key::Enter,
-            Key::Up,
-            Key::Enter,
-        ]);
+        let keys =
+            [Key::Enter].into_iter().chain(typed("lit")).chain([Key::Down, Key::Enter, Key::Enter]);
 
-        // when init asks: registry, lit, the second backend, the default
-        // output, and build.rs
+        // when init asks: registry, lit, the second backend and the default
+        // output
         let asked = ask(&args(dir.path(), None), &session(keys), &|_, _| Ok(()));
 
-        // then the answers say so, with the default output of the package
+        // then the answers say so, committed at the default output of the
+        // package
         assert_eq!(
             asked.ok(),
             Some(Answers {
                 spec: Spec::Registry("lit".into(), None),
                 registry: None,
                 backend: BackendChoice::Maud,
-                output: "src/lit.rs".into(),
-                usage: Use::BuildRs,
+                target: Target::Commit { output: "src/lit.rs".into() },
             })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_for_build_rs_is_not_asked_for_an_output() -> TestResult {
+        // given a library folder `kit`
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir(dir.path().join("kit"))?;
+        std::fs::write(
+            dir.path().join("kit/package.json"),
+            r#"{ "name": "@acme/kit", "customElements": "cem.json" }"#,
+        )?;
+        let keys = [Key::Down, Key::Enter].into_iter().chain(typed("kit")).chain([
+            Key::Enter,
+            Key::Up,
+            Key::Enter,
+        ]);
+
+        // when init asks: folder, kit, the first backend and build.rs
+        let asked = ask(&args(dir.path(), None), &session(keys), &|_, _| Ok(()));
+
+        // then build.rs reads the folder, and no output was asked
+        assert_eq!(
+            asked.ok(),
+            Some(Answers {
+                spec: Spec::Path("kit".into()),
+                registry: None,
+                backend: BackendChoice::Html,
+                target: Target::BuildRs { library: "kit".into() },
+            })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn build_rs_for_a_registry_package_is_refused() -> TestResult {
+        // given a registry package flagged for build.rs
+        let dir = tempfile::tempdir()?;
+        let flags =
+            Init { build_rs: true, ..args(dir.path(), Some(Spec::Registry("lit".into(), None))) };
+
+        // when init runs
+        let asked = ask(&flags, &session([Key::Enter]), &|_, _| Ok(()));
+
+        // then it says to commit the code instead
+        assert_eq!(
+            asked.map(drop).map_err(|error| error.to_string()),
+            Err("build.rs can only generate from a library folder: run `sofi init lit --commit`"
+                .to_owned())
         );
         Ok(())
     }
@@ -446,8 +520,7 @@ mod tests {
                 spec: Spec::Path("kit".into()),
                 registry: None,
                 backend: BackendChoice::Html,
-                output: "src/kit.rs".into(),
-                usage: Use::Commit,
+                target: Target::Commit { output: "src/kit.rs".into() },
             })
         );
         Ok(())
@@ -461,7 +534,7 @@ mod tests {
             .into_iter()
             .chain(typed("@acme/ui-kit"))
             .chain(typed("https://npm.acme.dev/"))
-            .chain([Key::Enter, Key::Enter, Key::Enter]);
+            .chain([Key::Enter, Key::Enter]);
 
         // when init asks for the registry of @acme
         let asked = ask(&args(dir.path(), None), &session(keys), &private);
@@ -474,8 +547,7 @@ mod tests {
                 spec: Spec::Registry("@acme/ui-kit".into(), None),
                 registry: Some("https://npm.acme.dev/".into()),
                 backend: BackendChoice::Html,
-                output: "src/ui_kit.rs".into(),
-                usage: Use::Commit,
+                target: Target::Commit { output: "src/ui_kit.rs".into() },
             })
         );
         assert!(!dir.path().join(".npmrc").exists());
@@ -504,7 +576,7 @@ mod tests {
         let flags = Init {
             backend: Some(BackendChoice::Leptos),
             output: Some("src/ui.rs".into()),
-            build_rs: true,
+            commit: true,
             ..args(dir.path(), Some(Spec::Registry("lit".into(), Some("^3".into()))))
         };
 
@@ -518,8 +590,7 @@ mod tests {
                 spec: Spec::Registry("lit".into(), Some("^3".into())),
                 registry: None,
                 backend: BackendChoice::Leptos,
-                output: "src/ui.rs".into(),
-                usage: Use::BuildRs,
+                target: Target::Commit { output: "src/ui.rs".into() },
             })
         );
         Ok(())

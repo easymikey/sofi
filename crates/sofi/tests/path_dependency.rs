@@ -30,6 +30,7 @@ fn cache_lit(dir: &Path) -> TestResult {
     let package = dir.join("cache/npm/lit@3.3.1");
     std::fs::create_dir_all(&package)?;
     std::fs::write(package.join("package.json"), r#"{ "name": "lit" }"#)?;
+    std::fs::write(package.join(".sofi-integrity"), "sha512-x")?;
     Ok(())
 }
 
@@ -168,5 +169,56 @@ fn vendor_copies_the_path_library_and_its_pinned_packages() -> TestResult {
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(project.path().join("out/@acme/ui@1.0.0/index.js").is_file());
     assert!(project.path().join("out/lit@3.3.1/index.js").is_file());
+    Ok(())
+}
+
+/// `sofi vendor` into `dir` from the project `project`.
+fn vendor(project: &Path, dir: &str) -> io::Result<Output> {
+    Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .args(["vendor", dir, "--cache"])
+        .arg(project.join("cache"))
+        .current_dir(project)
+        .output()
+}
+
+#[test]
+fn vendor_refuses_a_pin_the_cache_lacks() -> TestResult {
+    // given a pinned lit that was never fetched
+    let project = project(&format!("[dependencies]\n{LIT_PIN}"))?;
+
+    // when sofi vendor runs
+    let output = vendor(project.path(), "out")?;
+
+    // then it fails and says to fetch
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("lit@3.3.1: not in the cache; run `sofi fetch`"),
+        "{}",
+        stderr(&output)
+    );
+    Ok(())
+}
+
+#[test]
+fn vendor_into_the_path_library_leaves_its_own_output_out() -> TestResult {
+    // given a path library whose demo serves from a directory inside it
+    let project = project(
+        "[dependencies]\n\"@acme/ui\" = { path = \"ui\", output = \"src/ui.rs\" }\n[pins]\n",
+    )?;
+    std::fs::create_dir(project.path().join("ui"))?;
+    std::fs::write(
+        project.path().join("ui/package.json"),
+        r#"{ "name": "@acme/ui", "version": "1.0.0", "customElements": "c.json" }"#,
+    )?;
+    std::fs::write(project.path().join("ui/index.js"), "export {}")?;
+
+    // when sofi vendor runs into it twice
+    vendor(project.path(), "ui/public")?;
+    let second = vendor(project.path(), "ui/public")?;
+
+    // then the second run writes nothing and nothing nests
+    assert!(second.status.success(), "{}", stderr(&second));
+    assert!(String::from_utf8(second.stdout)?.contains("0 files written"));
+    assert!(!project.path().join("ui/public/@acme/ui@1.0.0/public").exists());
     Ok(())
 }

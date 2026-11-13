@@ -1,10 +1,7 @@
 //! What `sofi gen` is asked to do: command-line flags and `sofi.toml` entries
 //! become [`Job`]s, and a job becomes a [`Plan`]. Pure: reading files,
 //! writing and printing are `commands/generate.rs`.
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use sofi_core::{Backend, Elements, Plan};
 
@@ -119,9 +116,10 @@ pub(crate) struct Entry {
     pub except: Vec<String>,
     /// Rename rules written `FROM=TO`, the first match wins.
     pub rename: Vec<RenameRule>,
-    /// The exact version of every pinned package, by name, which stand in for
-    /// the library's package-lock.json; none for a manifest given as a flag.
-    pub pins: Option<BTreeMap<String, String>>,
+    /// The (name, exact version, integrity) of every pinned package, which
+    /// stand in for the library's package-lock.json; none for a manifest given
+    /// as a flag.
+    pub pins: Option<Vec<(String, String, String)>>,
 }
 
 /// Which module directory layout a [`Target::Dir`] has.
@@ -229,7 +227,7 @@ pub(crate) struct Job {
     rename: Vec<RenameRule>,
     types: Option<PathBuf>,
     cache: Option<PathBuf>,
-    pins: Option<BTreeMap<String, String>>,
+    pins: Option<Vec<(String, String, String)>>,
     target: Target,
 }
 
@@ -243,12 +241,20 @@ impl TryFrom<Entry> for Job {
                 Ok(target) => (Some(target), Vec::new()),
                 Err(problems) => (None, problems),
             };
+        // A file of a directory output is named after its manifest's stem.
+        let unnamed = entry
+            .manifests
+            .iter()
+            .filter(|_| matches!(target, Some(Target::Each { .. })))
+            .filter(|manifest| manifest.file_stem().is_some_and(|stem| stem.to_str().is_none()))
+            .map(|manifest| Problem::NotUtf8Stem { manifest: manifest.clone() });
         let problems: Vec<Problem> = entry
             .manifests
             .is_empty()
             .then_some(Problem::NoManifests)
             .into_iter()
             .chain(target_problems)
+            .chain(unnamed)
             .collect();
         target
             .filter(|_| problems.is_empty())
@@ -281,6 +287,20 @@ impl Job {
     /// Where the modules go.
     pub(crate) const fn target(&self) -> &Target {
         &self.target
+    }
+
+    /// The paths the job writes, each a file or a module directory; `module`
+    /// names the file of a manifest in a directory of files.
+    pub(crate) fn outputs(&self, module: impl Fn(&Path) -> String) -> Vec<PathBuf> {
+        match &self.target {
+            Target::File { root, name } => vec![root.join(name)],
+            Target::Each { root } => self
+                .manifests
+                .iter()
+                .map(|manifest| root.join(format!("{}.rs", module(manifest))))
+                .collect(),
+            Target::Dir { root, dir, .. } => vec![root.join(dir)],
+        }
     }
 
     /// Where every manifest of the job lands, as a plan; `module` names the
@@ -427,5 +447,16 @@ mod tests {
             Job::try_from(entry(&[], "x", Layout::File)).err().unwrap_or_default(),
             [Problem::NoManifests]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_stem_that_is_not_utf8_cannot_name_a_file_of_a_directory() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let manifest = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"ui-\xffkit.json"));
+        let each =
+            Entry { manifests: vec![manifest.clone()], ..entry(&[], "src/gen", Layout::File) };
+        assert_eq!(Job::try_from(each).err(), Some(vec![Problem::NotUtf8Stem { manifest }]));
     }
 }

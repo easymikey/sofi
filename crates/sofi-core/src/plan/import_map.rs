@@ -1,7 +1,7 @@
 //! The import map a browser needs to load the library's modules and the
 //! packages they import, without a bundler.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use serde_json::Value;
 
@@ -60,29 +60,36 @@ impl ImportMap {
 pub(crate) struct Imports {
     pub(crate) base: ImportBase,
     pub(crate) dependencies: ImportMap,
+    /// The files the map was built from: the lock and the cached package.json
+    /// files, so a build script reruns when one changes.
+    pub(crate) read_files: Vec<PathBuf>,
 }
 
 impl Imports {
     /// The entries of every package `lock` names and `read` finds the
-    /// package.json of (self-hosted); the prefix entry covers subpaths such as
-    /// `lit/decorators.js`.
+    /// package.json of, with its path (self-hosted); the prefix entry covers
+    /// subpaths such as `lit/decorators.js`.
     // shortcut: only top-level `node_modules/<name>` entries count, never a
     // nested one; upgrade when a library needs two versions of one package.
     pub(crate) fn of_lock(
         lock: &Value,
-        read: impl Fn(&str, &str) -> Option<Value>,
+        read: impl Fn(&str, &str) -> Option<(PathBuf, Value)>,
         base: ImportBase,
     ) -> Self {
-        let dependencies = lock
+        let (read_files, entries): (Vec<_>, Vec<_>) = lock
             .get("packages")
             .and_then(Value::as_object)
             .into_iter()
             .flatten()
             .filter(|(_, entry)| entry.get("dev") != Some(&Value::Bool(true)))
             .filter_map(top_level)
-            .flat_map(|(name, version)| package_entries(&base, &read, name, version))
-            .collect();
-        Self { base, dependencies: ImportMap(dependencies) }
+            .map(|(name, version)| package_entries(&base, read(name, version), name, version))
+            .unzip();
+        Self {
+            base,
+            dependencies: ImportMap(entries.into_iter().flatten().collect()),
+            read_files: read_files.into_iter().flatten().collect(),
+        }
     }
 
     /// The dependencies and the library itself: its name at its entry and
@@ -116,20 +123,23 @@ fn top_level<'a>((key, entry): (&'a String, &'a Value)) -> Option<(&'a str, &'a 
     Some((name, entry.get("version")?.as_str()?))
 }
 
-/// The entries of the package `name` at `version`: its bare name at its
-/// entry when `read` finds its package.json, and its `name/` prefix.
+/// The path of the package.json of `name` at `version` when it was `found`,
+/// and the package's entries: its bare name at its entry when found, and its
+/// `name/` prefix.
 fn package_entries(
     base: &ImportBase,
-    read: impl Fn(&str, &str) -> Option<Value>,
+    found: Option<(PathBuf, Value)>,
     name: &str,
     version: &str,
-) -> Vec<(String, String)> {
+) -> (Option<PathBuf>, Vec<(String, String)>) {
     let package = base.package(name, version);
-    read(name, version)
+    let (path, json) = found.unzip();
+    let entries = json
         .map(|json| (name.to_owned(), format!("{package}/{}", entry(&json))))
         .into_iter()
         .chain([(format!("{name}/"), format!("{package}/"))])
-        .collect()
+        .collect();
+    (path, entries)
 }
 
 /// The entries of the library `name` at `version`: each of `specifiers`
@@ -144,7 +154,11 @@ fn library_entries<'a>(
     let url = |file: &str| format!("{package}/{}", file.trim_start_matches("./"));
     let file = |subpath: &str| url(&export_file(subpath, package_json));
     specifiers
-        .filter_map(|s| s.strip_prefix(name).map(|subpath| (s.to_owned(), file(subpath))))
+        .filter_map(|s| {
+            let subpath =
+                s.strip_prefix(name).filter(|rest| rest.is_empty() || rest.starts_with('/'))?;
+            Some((s.to_owned(), file(subpath)))
+        })
         .chain([(name.to_owned(), url(&entry(package_json)))])
         .collect()
 }
@@ -181,7 +195,7 @@ mod tests {
 
     use super::*;
 
-    fn read(name: &str, _version: &str) -> Option<Value> {
+    fn read(name: &str, _version: &str) -> Option<(PathBuf, Value)> {
         [
             (
                 "lit",
@@ -191,7 +205,7 @@ mod tests {
         ]
         .into_iter()
         .find(|(known, _)| *known == name)
-        .map(|(_, package)| package)
+        .map(|(known, package)| (PathBuf::from(known).join("package.json"), package))
     }
 
     fn lock() -> Value {
@@ -248,6 +262,29 @@ mod tests {
             [
                 ("@ui/kit", "/vendor/@ui/kit@0.0.0/dist/index.js"),
                 ("@ui/kit/button.js", "/vendor/@ui/kit@0.0.0/dist/src/button.js"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_map_names_the_package_json_files_it_read() {
+        let imports = Imports::of_lock(&lock(), read, ImportBase::default());
+        assert_eq!(
+            imports.read_files,
+            [PathBuf::from("lit/package.json"), PathBuf::from("@lit/shim/package.json")]
+        );
+    }
+
+    #[test]
+    fn a_sibling_package_with_a_longer_name_is_not_a_library_module() {
+        let imports = Imports::of_lock(&json!({}), read, ImportBase::default());
+        let library = json!({ "name": "@acme/ui", "version": "1.0.0", "main": "index.js" });
+        let specifiers = ["@acme/ui-icons/icon.js", "@acme/ui/button.js"];
+        assert_eq!(
+            pairs(&imports.with_library(&library, specifiers.into_iter()).0),
+            [
+                ("@acme/ui", "/vendor/@acme/ui@1.0.0/index.js"),
+                ("@acme/ui/button.js", "/vendor/@acme/ui@1.0.0/button.js"),
             ]
         );
     }

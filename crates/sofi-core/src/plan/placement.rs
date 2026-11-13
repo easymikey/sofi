@@ -133,6 +133,25 @@ impl Plan {
         Self { placements: vec![Placement { path, shape, elements: Arc::new(elements) }] }
     }
 
+    /// For a build script: writes the plan into `OUT_DIR` and tells cargo
+    /// what to watch. Prints `cargo::rerun-if-changed=` for every manifest,
+    /// also of a placement that failed, so cargo runs the script again once
+    /// the manifest is fixed, and for the package.json and `.d.ts` files that
+    /// were read; then, when nothing failed, `cargo::warning=` for every
+    /// diagnostic.
+    ///
+    /// # Errors
+    ///
+    /// As [`write_to`](Self::write_to), and [`Error::OutDir`] when `OUT_DIR`
+    /// is not set, as outside a build script, together with the rest.
+    pub fn run(&self) -> Result<(), Errors> {
+        super::build_script::run_in(
+            self,
+            crate::files::read::out_dir(),
+            &mut std::io::stdout().lock(),
+        )
+    }
+
     /// Writes into `root` the files that differ from what is there, removes
     /// the stale files of module directories and returns what it did. Nothing
     /// is written when any placement or generation fails. Files that do not
@@ -181,8 +200,8 @@ impl Plan {
 }
 
 impl FromIterator<Plan> for Plan {
-    fn from_iter<I: IntoIterator<Item = Self>>(plans: I) -> Self {
-        Self { placements: plans.into_iter().flat_map(|plan| plan.placements).collect() }
+    fn from_iter<I: IntoIterator<Item = Self>>(iter: I) -> Self {
+        Self { placements: iter.into_iter().flat_map(|plan| plan.placements).collect() }
     }
 }
 
@@ -370,8 +389,8 @@ impl Placed {
         self.files.iter().map(|(path, _)| root.join(path))
     }
 
-    /// The files generation read besides the manifest: the package.json and
-    /// the `.d.ts` files.
+    /// The files generation read besides the manifest: the package.json, the
+    /// `.d.ts` files, the lock and the cached package.json files.
     fn read(&self) -> impl Iterator<Item = &Path> {
         self.generated
             .parts
@@ -441,8 +460,8 @@ fn leftover((path, old): (&PathBuf, &String)) -> Effect {
 pub(crate) struct OnDisk(pub(crate) BTreeMap<PathBuf, String>);
 
 impl FromIterator<(PathBuf, String)> for OnDisk {
-    fn from_iter<I: IntoIterator<Item = (PathBuf, String)>>(files: I) -> Self {
-        Self(files.into_iter().collect())
+    fn from_iter<I: IntoIterator<Item = (PathBuf, String)>>(iter: I) -> Self {
+        Self(iter.into_iter().collect())
     }
 }
 
@@ -590,6 +609,25 @@ impl Parts {
 }
 
 impl Generated {
+    /// `self`, or [`Error::NothingSelected`] when the module emits no
+    /// element; `manifest` is the manifest as given.
+    pub(crate) fn nonempty(self, manifest: &str) -> Result<Self, Errors> {
+        let hint = self.diagnostics.iter().find_map(closest_glob);
+        let selected = !self.elements().is_empty();
+        let nothing = Error::NothingSelected { manifest: PathBuf::from(manifest), hint };
+        selected.then_some(self).ok_or_else(|| nothing.into())
+    }
+
+    /// The elements the module emits, under their renamed tags.
+    pub(crate) fn elements(&self) -> &[model::Element] {
+        &self.parts.elements
+    }
+
+    /// What went wrong without stopping generation.
+    pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.diagnostics.iter()
+    }
+
     /// This module with `diagnostics` after its own.
     pub(crate) fn also(self, diagnostics: Vec<Diagnostic>) -> Self {
         Self { diagnostics: self.diagnostics.into_iter().chain(diagnostics).collect(), ..self }
@@ -628,4 +666,12 @@ impl Generated {
         let parts = &self.parts;
         Ok(FeatureTable(codegen::features(&parts.printed, &parts.elements, &parts.idents()?)?))
     }
+}
+
+/// The closest tag an unused glob was meant to match, for a hint.
+fn closest_glob(diagnostic: &Diagnostic) -> Option<String> {
+    let Diagnostic::UnusedGlob { closest, .. } = diagnostic else {
+        return None;
+    };
+    closest.as_ref().map(ToString::to_string)
 }

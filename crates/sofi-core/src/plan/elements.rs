@@ -140,11 +140,11 @@ impl<B: Backend + Default> Elements<B> {
         Self { cache: Some(dir.into()), ..self }
     }
 
-    /// The exact `(name, version)` of every package of the library's tree,
-    /// read instead of a package-lock.json when looking for the `.d.ts` files
-    /// and import map entries of its dependencies.
+    /// The `(name, exact version, sha512 integrity)` of every package of the
+    /// library's tree, read instead of a package-lock.json when looking for
+    /// the `.d.ts` files and import map entries of its dependencies.
     #[doc(hidden)]
-    pub fn pins(self, pins: impl IntoIterator<Item = (String, String)>) -> Self {
+    pub fn pins(self, pins: impl IntoIterator<Item = (String, String, String)>) -> Self {
         let packages: serde_json::Map<String, serde_json::Value> =
             pins.into_iter().map(lock_entry).collect();
         Self { pins: Some(serde_json::json!({ "packages": packages })), ..self }
@@ -184,9 +184,13 @@ impl<B: Backend + Default> Elements<B> {
     }
 }
 
-/// The package-lock.json entry of the package `name` pinned at `version`.
-fn lock_entry((name, version): (String, String)) -> (String, serde_json::Value) {
-    (format!("node_modules/{name}"), serde_json::json!({ "version": version }))
+/// The package-lock.json entry of the package `name` pinned at `version`
+/// with the tarball digest `integrity`.
+fn lock_entry((name, version, integrity): (String, String, String)) -> (String, serde_json::Value) {
+    (
+        format!("node_modules/{name}"),
+        serde_json::json!({ "version": version, "integrity": integrity }),
+    )
 }
 
 /// The error `read` of reading the inputs, after the errors of the
@@ -596,7 +600,12 @@ fn generate_core(inputs: &read::Inputs, generation: &Generation<'_>) -> Result<G
     let (printed, structs) =
         codegen::file(&elements, &dependencies.iter().collect::<Vec<_>>(), backend, origin)?;
     let code = printed.code();
-    let read_files = package.map(Declarations::read_files).unwrap_or_default();
+    let read_files = package
+        .map(Declarations::read_files)
+        .unwrap_or_default()
+        .into_iter()
+        .chain(package_json.into_iter().flat_map(|found| found.imports.read_files.clone()))
+        .collect();
     Ok(Generated { code, diagnostics, read_files, parts: Parts::new(printed, elements, &structs) })
 }
 

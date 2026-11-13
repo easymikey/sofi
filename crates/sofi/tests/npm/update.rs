@@ -146,3 +146,33 @@ fn updating_an_unknown_name_is_an_error_that_writes_nothing() -> TestResult {
     assert_eq!(std::fs::read_to_string(dir.join("sofi.toml"))?, before);
     Ok(())
 }
+
+#[test]
+fn a_tarball_the_registry_changed_under_a_pinned_version_stops_the_update() -> TestResult {
+    // given the kit added, and lit pinned with a digest the registry no longer
+    // serves for 3.3.1
+    let registry = MiniRegistry::start(None)?;
+    let added = added(&registry, &[KIT])?;
+    let dir = added.project.path();
+    let served = value(dir, "/pins/lit/integrity")?.ok_or("lit is not pinned")?;
+    let config = std::fs::read_to_string(dir.join("sofi.toml"))?;
+    std::fs::write(dir.join("sofi.toml"), config.replace(&served, "sha512-pinned"))?;
+    let before = std::fs::read_to_string(dir.join("sofi.toml"))?;
+
+    // when the icons are updated, then again accepting the change
+    let refused = update(dir, &["@acme/icons"])?;
+    let kept = std::fs::read_to_string(dir.join("sofi.toml"))?;
+    let accepted = update(dir, &["@acme/icons", "--accept-tarball-change"])?;
+
+    // then the first run fails naming lit and writes nothing, the second pins
+    // the served digest and says so
+    let text = stderr(&refused);
+    assert!(!refused.status.success(), "{text}");
+    assert!(text.contains("registry changed the tarball of lit@3.3.1"), "{text}");
+    assert_eq!(kept, before);
+    assert!(accepted.status.success(), "{}", stderr(&accepted));
+    assert_eq!(value(dir, "/pins/lit/integrity")?, Some(served));
+    let said = stdout(&accepted);
+    assert!(said.contains("lit@3.3.1 tarball changed"), "{said}");
+    Ok(())
+}
