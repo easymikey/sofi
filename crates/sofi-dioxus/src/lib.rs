@@ -1,4 +1,3 @@
-// style: legacy
 //! The dioxus backend of sofi: [`Dioxus`] adds Dioxus components
 //! wrapping the custom elements (web renderer).
 //!
@@ -124,28 +123,35 @@ impl Backend for Dioxus {
 
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
         let events = module.elements.iter().any(|code| !code.element.events.is_empty());
-        let properties = module.elements.iter().any(|code| {
-            code.element.properties.iter().any(|property| property.access == Access::ReadWrite)
-        });
+        let properties = module
+            .elements
+            .iter()
+            .flat_map(|code| &code.element.properties)
+            .any(|property| property.access == Access::ReadWrite);
         let items = module
             .elements
             .iter()
             .map(component)
             .fold(BackendOutput::default(), BackendOutput::merge);
-        // Only these kinds put a type or a helper of the parent module in a component.
-        let from_super =
-            module.elements.iter().flat_map(|code| &code.element.attributes).any(|a| {
-                !matches!(
-                    a.ty.kind,
-                    AttributeKind::Boolean
-                        | AttributeKind::String
-                        | AttributeKind::JsOnly(_)
-                        | AttributeKind::Unknown(_)
-                )
-            });
+        let from_super = module
+            .elements
+            .iter()
+            .flat_map(|code| &code.element.attributes)
+            .any(|attribute| names_parent(&attribute.ty.kind));
         let tokens = components_module(&items.tokens, events, properties, from_super);
         BackendOutput { tokens, ..items }
     }
+}
+
+/// Whether an attribute of `kind` puts a type or a helper of the parent module in a component.
+fn names_parent(kind: &AttributeKind) -> bool {
+    !matches!(
+        kind,
+        AttributeKind::Boolean
+            | AttributeKind::String
+            | AttributeKind::JsOnly(_)
+            | AttributeKind::Unknown(_)
+    )
 }
 
 /// The `components` module holding the element components; their props
@@ -266,24 +272,18 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     let children = code.children == Children::Default;
     // Props are named in a copy of the struct's names, so they never rename a
     // slot or a global.
-    let mut taken = code.field_names.clone();
     let doc = docs(element.description.as_deref());
-    let properties = element
-        .properties
-        .iter()
-        .filter(|property| property.access == Access::ReadWrite)
-        .map(|property| (field_ident(&taken.fresh(&field_base(&property.name))), property))
-        .collect::<Vec<_>>();
-    let (slot_props, slot_renders): (Vec<_>, Vec<_>) =
-        slots(element, &mut taken).into_iter().unzip();
-    let events = element
-        .events
-        .iter()
-        .map(|event| {
-            let prop = format!("on_{}", field_base(&event.name));
-            (field_ident(&taken.fresh(&prop)), event)
-        })
-        .collect::<Vec<_>>();
+    let (taken, properties) = thread(
+        code.field_names.clone(),
+        element.properties.iter().filter(|property| property.access == Access::ReadWrite),
+        |taken, property| (field_ident(&taken.fresh(&field_base(&property.name))), property),
+    );
+    let (taken, slots) = slots(element, taken);
+    let (slot_props, slot_renders): (Vec<_>, Vec<_>) = slots.into_iter().unzip();
+    let (_, events) = thread(taken, element.events.iter(), |taken, event| {
+        let prop = format!("on_{}", field_base(&event.name));
+        (field_ident(&taken.fresh(&prop)), event)
+    });
     let field_props = code.fields.iter().map(|field| {
         let (ident, ty) = (field.ident, field.ty);
         quote! { #ident: Option<#ty>, }
@@ -347,15 +347,14 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
 
 /// The prop and the `rsx!` child of each named slot of `element`; a prop named
 /// like another one gets `_slot`.
-fn slots(element: &Element, taken: &mut Names) -> Vec<(TokenStream, String)> {
-    element
-        .slots
-        .iter()
-        .filter_map(|slot| match slot {
+fn slots(element: &Element, taken: Names) -> (Names, Vec<(TokenStream, String)>) {
+    thread(
+        taken,
+        element.slots.iter().filter_map(|slot| match slot {
             Slot::Named { name, description } => Some((name, description)),
             Slot::Default => None,
-        })
-        .map(|(slot, description)| {
+        }),
+        |taken, (slot, description)| {
             let prop = field_ident(&taken.fresh(&slot_base(taken, slot)));
             let slot_doc = docs(description.as_deref());
             let note = format!(" Rendered into slot=\"{slot}\".");
@@ -371,8 +370,21 @@ fn slots(element: &Element, taken: &mut Names) -> Vec<(TokenStream, String)> {
                      {{{prop}}},\n    }}\n}}"
                 ),
             )
-        })
-        .collect()
+        },
+    )
+}
+
+/// Runs `each` over `items` with one set of names carried through; returns
+/// the set and the results.
+fn thread<T, R>(
+    taken: Names,
+    items: impl IntoIterator<Item = T>,
+    mut each: impl FnMut(&mut Names, T) -> R,
+) -> (Names, Vec<R>) {
+    items.into_iter().fold((taken, Vec::new()), |(mut taken, done), item| {
+        let made = each(&mut taken, item);
+        (taken, done.into_iter().chain([made]).collect())
+    })
 }
 
 /// The statements that create the sent-property store and set the values (in

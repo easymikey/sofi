@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
 };
 
-use crate::tag::TagName;
+use crate::manifest::tag::TagName;
 
 /// Everything that can stop a `sofi gen` run.
 #[derive(Debug, thiserror::Error)]
@@ -265,12 +265,18 @@ impl IntoIterator for Errors {
 
 impl fmt::Display for Errors {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.rest.is_empty() {
-            write!(f, "{}", self.0.first)
-        } else {
-            write!(f, "{} errors:", self.0.rest.len() + 1)?;
-            self.0.iter().try_for_each(|error| write!(f, "\n  {error}"))
-        }
+        write_errors(self, f)
+    }
+}
+
+/// `errors` as one line for a single error, else as a count and an indented
+/// line per error.
+fn write_errors(errors: &Errors, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    if errors.0.rest.is_empty() {
+        write!(f, "{}", errors.0.first)
+    } else {
+        write!(f, "{} errors:", errors.0.rest.len() + 1)?;
+        errors.0.iter().try_for_each(|error| write!(f, "\n  {error}"))
     }
 }
 
@@ -396,52 +402,51 @@ pub enum Unsupported {
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidPackageJson { path, problem } => {
-                write!(f, "{}: {problem}", path.display())
-            }
-            Self::MissingDependency { name, version } => {
-                write!(f, "dependency {name}@{version} is not in the cache; run sofi fetch")
-            }
-            Self::UnusedRename { from } => {
-                write!(f, "rename {from:?} renames no kept tag")
-            }
-            Self::UnusedGlob { glob, closest } => {
-                write!(f, "tag glob {glob:?} matches no tag")?;
-                closest
-                    .as_ref()
-                    .map_or(Ok(()), |tag| write!(f, "; did you mean {:?}?", tag.as_str()))
-            }
-            Self::DuplicateTag { tag, module } => {
-                write!(f, "duplicate tag <{tag}> in {module:?}, keeping the first")
-            }
-            Self::InvalidTag { tag, module } => {
-                write!(f, "tag {tag:?} in {module:?} is not a custom element name, skipping it")
-            }
-            Self::InvalidName { tag, name } => {
-                write!(f, "<{tag}> name {name:?} is not a markup name, skipping it")
-            }
-            Self::Unsupported { backend, tag, what: Unsupported::Name(name) } => {
-                write!(f, "<{tag}> {name:?} is not a {backend} markup name, no prop")
-            }
-            Self::Unsupported { backend, tag, what: Unsupported::Tag } => {
-                write!(
-                    f,
-                    "<{tag}> is not a valid {} tag, no component markup",
-                    capitalised(backend)
-                )
-            }
-            Self::InvalidDependency { tag, dependency } => {
-                write!(f, "<{tag}> depends on {dependency:?}, which is not a custom element name")
-            }
-            Self::UnknownDependency { tag, dependency } => {
-                write!(f, "<{tag}> depends on <{dependency}>, which the manifest does not declare")
-            }
-            Self::Unresolved { tag, names } => {
-                let names: Vec<String> =
-                    names.iter().map(|name| name.escape_debug().to_string()).collect();
-                write!(f, "<{tag}> {} typed Unknown", names.join(", "))
-            }
+        write_diagnostic(self, f)
+    }
+}
+
+/// The one-line message of `diagnostic`.
+fn write_diagnostic(diagnostic: &Diagnostic, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match diagnostic {
+        Diagnostic::InvalidPackageJson { path, problem } => {
+            write!(f, "{}: {problem}", path.display())
+        }
+        Diagnostic::MissingDependency { name, version } => {
+            write!(f, "dependency {name}@{version} is not in the cache; run sofi fetch")
+        }
+        Diagnostic::UnusedRename { from } => {
+            write!(f, "rename {from:?} renames no kept tag")
+        }
+        Diagnostic::UnusedGlob { glob, closest } => {
+            write!(f, "tag glob {glob:?} matches no tag")?;
+            closest.as_ref().map_or(Ok(()), |tag| write!(f, "; did you mean {:?}?", tag.as_str()))
+        }
+        Diagnostic::DuplicateTag { tag, module } => {
+            write!(f, "duplicate tag <{tag}> in {module:?}, keeping the first")
+        }
+        Diagnostic::InvalidTag { tag, module } => {
+            write!(f, "tag {tag:?} in {module:?} is not a custom element name, skipping it")
+        }
+        Diagnostic::InvalidName { tag, name } => {
+            write!(f, "<{tag}> name {name:?} is not a markup name, skipping it")
+        }
+        Diagnostic::Unsupported { backend, tag, what: Unsupported::Name(name) } => {
+            write!(f, "<{tag}> {name:?} is not a {backend} markup name, no prop")
+        }
+        Diagnostic::Unsupported { backend, tag, what: Unsupported::Tag } => {
+            write!(f, "<{tag}> is not a valid {} tag, no component markup", capitalised(backend))
+        }
+        Diagnostic::InvalidDependency { tag, dependency } => {
+            write!(f, "<{tag}> depends on {dependency:?}, which is not a custom element name")
+        }
+        Diagnostic::UnknownDependency { tag, dependency } => {
+            write!(f, "<{tag}> depends on <{dependency}>, which the manifest does not declare")
+        }
+        Diagnostic::Unresolved { tag, names } => {
+            let names: Vec<String> =
+                names.iter().map(|name| name.escape_debug().to_string()).collect();
+            write!(f, "<{tag}> {} typed Unknown", names.join(", "))
         }
     }
 }
@@ -465,15 +470,13 @@ mod tests {
     }
 
     fn bad(text: &str) -> Result<(), Errors> {
-        "x-a".parse::<TagName>().map_or(Ok(()), |tag| {
-            Err(Error::RenamedTag {
-                tag,
-                from: "x-*".to_owned(),
-                to: "y-*".to_owned(),
-                renamed: text.to_owned(),
-            }
-            .into())
-        })
+        let renamed = |tag| Error::RenamedTag {
+            tag,
+            from: "x-*".to_owned(),
+            to: "y-*".to_owned(),
+            renamed: text.to_owned(),
+        };
+        "x-a".parse::<TagName>().map_or(Ok(()), |tag| Err(renamed(tag).into()))
     }
 
     #[test]

@@ -2,11 +2,17 @@
 
 ## Tutorial
 
-Nothing yet; pages start from [`_template.md`](tutorial/_template.md).
+- [From a web components library to maud markup](tutorial/web-components-to-maud.md): init, generate, vendor and render a page with the import map.
 
 ## How-to
 
-Nothing yet; pages start from [`_template.md`](how-to/_template.md).
+- [Use a library from a private registry](how-to/private-registry.md): `--registry` and the `.npmrc` token line.
+- [Use your own library from a folder](how-to/library-from-a-folder.md): a path dependency.
+- [Update a library and see what changed](how-to/update-a-library.md): `sofi update` and `sofi diff`.
+- [Regenerate from build.rs](how-to/regenerate-from-build-rs.md): `sofi init --build-rs` and `OUT_DIR`.
+- [Silence dead-code warnings](how-to/silence-dead-code-warnings.md): `#[allow(dead_code)]`, `[lints.rust]` or the `features` layout.
+
+New pages start from the `_template.md` of their section.
 
 ## Reference
 

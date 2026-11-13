@@ -1,12 +1,12 @@
 //! Backend-neutral model of the elements in a manifest.
 
-use crate::{manifest, tag::TagName};
-mod attr_type;
-mod lower;
-mod type_text;
+use crate::manifest::{Deprecated, tag::TagName};
+mod attribute_type;
+mod from_manifest;
+mod typescript;
 
-pub(crate) use lower::elements;
-pub(crate) use type_text::{TypeLookup, parse_in};
+pub(crate) use from_manifest::elements;
+pub(crate) use typescript::{TypeLookup, parse_in};
 
 /// One custom element, with the names it exposes to markup and CSS.
 #[derive(Debug)]
@@ -22,7 +22,7 @@ pub struct Element {
     /// The full description.
     pub description: Option<String>,
     /// The manifest's deprecation, when it has one.
-    pub deprecated: Option<manifest::Deprecated>,
+    pub deprecated: Option<Deprecated>,
     /// Public instance methods, own and inherited.
     pub methods: Vec<Named>,
     /// Own and inherited attributes.
@@ -110,7 +110,7 @@ pub struct Named {
     /// The first line of the description, empty when absent.
     pub description: String,
     /// The manifest's deprecation, when it has one.
-    pub deprecated: Option<manifest::Deprecated>,
+    pub deprecated: Option<Deprecated>,
 }
 
 /// A CSS custom property of an element.
@@ -191,7 +191,7 @@ pub struct Attribute {
     /// The manifest default as JS text; `None` for `undefined`/`null`.
     pub default: Option<String>,
     /// The manifest's deprecation, when it has one.
-    pub deprecated: Option<manifest::Deprecated>,
+    pub deprecated: Option<Deprecated>,
 }
 
 /// Whether the attribute may be absent (`| undefined` or `| null` in the type).

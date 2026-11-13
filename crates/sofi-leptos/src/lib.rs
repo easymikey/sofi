@@ -1,4 +1,3 @@
-// style: legacy
 //! The leptos backend of sofi: [`Leptos`] adds a `components` module with
 //! one `#[component]` per element, wrapping the custom element for client-side
 //! rendering. Named slots are `ViewFn` props, so a closure can be passed.
@@ -180,18 +179,29 @@ fn markup_name(name: &str, extra: char) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == extra)
 }
 
+/// Runs `each` over `items` with one set of names carried through; returns
+/// the set and the results.
+fn thread<T, R>(
+    taken: Names,
+    items: impl IntoIterator<Item = T>,
+    mut each: impl FnMut(&mut Names, T) -> R,
+) -> (Names, Vec<R>) {
+    items.into_iter().fold((taken, Vec::new()), |(mut taken, done), item| {
+        let made = each(&mut taken, item);
+        (taken, done.into_iter().chain([made]).collect())
+    })
+}
+
 fn component(code: &ElementCode<'_>) -> BackendOutput {
     let (element, name) = (code.element, code.struct_name);
-    let mut taken = Names::default();
     let has_children = code.children == Children::Default;
-    if has_children {
-        taken.fresh("children");
-    }
-    let parts: Vec<(TokenStream, (String, TokenStream), BTreeSet<Helper>)> = code
-        .fields
-        .iter()
-        .filter(|field| markup_name(&field.attribute.name, '-'))
-        .map(|field| {
+    let (taken, _) = thread(Names::default(), has_children.then_some("children"), |taken, base| {
+        taken.fresh(base)
+    });
+    let (taken, parts) = thread(
+        taken,
+        code.fields.iter().filter(|field| markup_name(&field.attribute.name, '-')),
+        |taken, field| {
             let (attribute, ty) = (field.attribute, field.ty);
             let prop = field_ident(&taken.fresh(&field_base(&attribute.name)));
             let doc = docs(attribute.description.as_deref());
@@ -208,14 +218,14 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
                 ),
                 called,
             )
-        })
-        .collect();
+        },
+    );
     let helpers: BTreeSet<Helper> =
         parts.iter().flat_map(|(_, _, called)| called.iter().copied()).collect();
     let (part_props, part_markup): (Vec<_>, Vec<_>) =
         parts.into_iter().map(|(prop, entry, _)| (prop, entry)).unzip();
-    let (property_props, property_markup): (Vec<_>, Vec<_>) =
-        properties(element, &mut taken).into_iter().unzip();
+    let (taken, properties) = properties(element, taken);
+    let (property_props, property_markup): (Vec<_>, Vec<_>) = properties.into_iter().unzip();
     let children = has_children.then(|| {
         (
             quote! {
@@ -226,9 +236,9 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
             "{children.map(|children| children())}".to_owned(),
         )
     });
-    let (slot_props, slot_texts) = named_slots(element, &mut taken);
-    let (event_props, event_markup): (Vec<_>, Vec<_>) =
-        events(element, &mut taken).into_iter().unzip();
+    let (taken, (slot_props, slot_texts)) = named_slots(element, taken);
+    let (_, events) = events(element, taken);
+    let (event_props, event_markup): (Vec<_>, Vec<_>) = events.into_iter().unzip();
     let (children_prop, children_slot) = children.unzip();
     let props: Vec<TokenStream> = part_props
         .into_iter()
@@ -263,18 +273,18 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
 }
 
 /// Props and `slot` markup texts for the named slots of `element`.
-fn named_slots(element: &Element, taken: &mut Names) -> (Vec<TokenStream>, Vec<String>) {
-    element
-        .slots
-        .iter()
-        .filter_map(|slot| {
-            let Slot::Named { name: slot, description } = slot else {
-                return None;
-            };
+fn named_slots(element: &Element, taken: Names) -> (Names, (Vec<TokenStream>, Vec<String>)) {
+    let (taken, slots) = thread(
+        taken,
+        element.slots.iter().filter_map(|slot| match slot {
+            Slot::Named { name, description } => Some((name, description)),
+            Slot::Default => None,
+        }),
+        |taken, (slot, description)| {
             let prop = field_ident(&taken.fresh(&slot_base(taken, slot)));
             let doc = docs(description.as_deref());
             let note = format!(" Rendered into slot=\"{slot}\".");
-            Some((
+            (
                 quote! {
                     #doc
                     #[doc = #note]
@@ -285,29 +295,27 @@ fn named_slots(element: &Element, taken: &mut Names) -> (Vec<TokenStream>, Vec<S
                     "{{{prop}.map(|content| view! {{\n    <span slot={slot:?} \
                      style=\"display:contents\">{{content.run()}}</span>\n}})}}"
                 ),
-            ))
-        })
-        .unzip()
+            )
+        },
+    );
+    (taken, slots.into_iter().unzip())
 }
 
 /// Props and markup for the read-write JS properties of `element`.
-fn properties(element: &Element, taken: &mut Names) -> Vec<Entry> {
-    element
-        .properties
-        .iter()
-        .filter(|property| property.access == Access::ReadWrite && markup_name(&property.name, '_'))
-        .map(|property| {
+fn properties(element: &Element, taken: Names) -> (Names, Vec<Entry>) {
+    thread(
+        taken,
+        element.properties.iter().filter(|property| {
+            property.access == Access::ReadWrite && markup_name(&property.name, '_')
+        }),
+        |taken, property| {
             let prop = field_ident(&taken.fresh(&field_base(&property.name)));
             let (ty, storage) = property_type(&property.kind);
             let storage = match storage {
                 PropertyStorage::Send => None,
                 PropertyStorage::JsOnly => Some(quote! { , leptos::prelude::LocalStorage }),
             };
-            let value = if ty.to_string() == "wasm_bindgen :: JsValue" {
-                quote! { signal.get() }
-            } else {
-                quote! { wasm_bindgen::JsValue::from(signal.get()) }
-            };
+            let value = signal_value(&ty);
             let note = format!(" Sets the JS property `{}`.", property.name);
             let key = key("prop", &property.name);
             (
@@ -318,20 +326,28 @@ fn properties(element: &Element, taken: &mut Names) -> Vec<Entry> {
                 },
                 (key, quote! { move || #prop.map(|signal| #value) }),
             )
-        })
-        .collect()
+        },
+    )
+}
+
+/// Reads `signal` as a `JsValue`, converting unless it already is one.
+fn signal_value(ty: &TokenStream) -> TokenStream {
+    if ty.to_string() == "wasm_bindgen :: JsValue" {
+        quote! { signal.get() }
+    } else {
+        quote! { wasm_bindgen::JsValue::from(signal.get()) }
+    }
 }
 
 /// A prop and the markup entry that reads it.
 type Entry = (TokenStream, (String, TokenStream));
 
 /// Callback props and listeners for the events of `element`.
-fn events(element: &Element, taken: &mut Names) -> Vec<Entry> {
-    element
-        .events
-        .iter()
-        .filter(|event| markup_name(&event.name, '-'))
-        .map(|event| {
+fn events(element: &Element, taken: Names) -> (Names, Vec<Entry>) {
+    thread(
+        taken,
+        element.events.iter().filter(|event| markup_name(&event.name, '-')),
+        |taken, event| {
             let prop = field_ident(&taken.fresh(&format!("on_{}", field_base(&event.name))));
             let note = format!(" Called on `{}`.", event.name);
             let key = key("on", &event.name);
@@ -352,8 +368,8 @@ fn events(element: &Element, taken: &mut Names) -> Vec<Entry> {
                     },
                 ),
             )
-        })
-        .collect()
+        },
+    )
 }
 
 /// The expression turning `value: T` into `Option<String>`, `None` for an

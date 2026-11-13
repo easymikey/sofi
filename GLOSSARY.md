@@ -97,6 +97,9 @@ A description of what to generate from one manifest: the manifest path with `onl
 **Plan**:
 Where generated modules go: `Plan::file`, `Plan::modules` or `Plan::features` place an `Elements` description under an output root. Plans combine.
 
+**Job**:
+One generation of `sofi gen`: the manifests of the flags or of one dependency, with their selection, rename, backend and output, ready to become a plan.
+
 **Effect**:
 One thing a run of a plan did or would do: a file read (`input`), a file written (`write`), a stale file removed (`remove`), a foreign file kept (`keep`), a warning (`warn`) or the feature table (`features`). `check` reports effects without writing.
 _Avoid_: action, operation

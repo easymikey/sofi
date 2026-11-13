@@ -24,12 +24,7 @@ impl MiniRegistry {
         let url = format!("http://{}", listener.local_addr()?);
         let (base, token) = (url.clone(), token.map(str::to_owned));
         let (sender, seen) = mpsc::channel();
-        std::thread::spawn(move || {
-            listener.incoming().flatten().for_each(|stream| {
-                // A client that hangs up early only loses its own answer.
-                drop(serve(stream, &base, token.as_deref(), &sender));
-            });
-        });
+        std::thread::spawn(move || serve_all(&listener, &base, token.as_deref(), &sender));
         Ok(Self { url, seen })
     }
 
@@ -99,6 +94,19 @@ pub(crate) fn add(
         })?
         .ok_or(io::ErrorKind::InvalidInput)?;
     Ok(Added { output, project: project_dir })
+}
+
+/// Answers every connection to `listener` until the process ends.
+fn serve_all(
+    listener: &TcpListener,
+    base: &str,
+    token: Option<&str>,
+    seen: &Sender<Option<String>>,
+) {
+    listener.incoming().flatten().for_each(|stream| {
+        // A client that hangs up early only loses its own answer.
+        drop(serve(stream, base, token, seen));
+    });
 }
 
 fn serve(

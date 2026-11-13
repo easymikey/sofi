@@ -1,0 +1,307 @@
+//! `sofi gen`: write or check the Rust modules of each job, and the editor
+//! custom data.
+
+pub(crate) mod job;
+pub(crate) mod report;
+
+use std::path::{Path, PathBuf};
+
+use job::{BackendChoice, Entry, Job, Layout, RenameRule};
+use report::{Format, Mode, Report, View};
+use sofi_core::{CustomDataData, Effect, Error, Errors};
+
+use crate::{
+    Outcome,
+    dependencies::{
+        config_file::{self, Problem},
+        package_field,
+    },
+};
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct Gen {
+    /// Paths to custom-elements.json files; none runs every `[dependencies]`
+    /// entry of the config file instead.
+    #[arg(requires = "output")]
+    manifests: Vec<PathBuf>,
+    /// Output directory, or a `.rs` file when there is one manifest.
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// The config file read when no manifests are given: one `[dependencies]`
+    /// entry per run, keyed by the npm package name, with the keys `path`
+    /// (the library directory), `output` (required path), `types` (path),
+    /// `backend` (`html`, `maud`, `dioxus`, `leptos`), `layout` (`file`,
+    /// `modules`, `features`), `only` and `except` (lists of tag globs) and
+    /// `rename` (list of `FROM=TO`).
+    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
+    config: PathBuf,
+    /// Directory of the `.d.ts` files the manifest's module paths map onto;
+    /// default: `types` in package.json next to the manifest, else the
+    /// manifest's directory.
+    #[arg(long)]
+    types: Option<PathBuf>,
+    /// Only elements whose tag matches one of these `*` globs.
+    #[arg(long, value_delimiter = ',')]
+    only: Vec<String>,
+    /// Skip elements whose tag matches one of these `*` globs.
+    #[arg(long, value_delimiter = ',')]
+    except: Vec<String>,
+    /// Rename tags: `FROM=TO`, patterns with the same count of `*`, none (one
+    /// exact tag) or one (the rest of the tag); repeatable, the first rule
+    /// that matches a tag renames it. Rust names keep the original tag.
+    #[arg(long, value_name = "FROM=TO")]
+    rename: Vec<RenameRule>,
+    /// Write nothing; exit 1 with a diff for outputs that differ from the
+    /// generated code.
+    #[arg(long)]
+    check: bool,
+    /// `file`: a file per manifest; `modules`: `-o` is a directory with
+    /// `mod.rs` and a file per element; `features`: as `modules`, each
+    /// element module behind the cargo feature named after its tag.
+    #[arg(long, value_enum, default_value_t = Layout::File)]
+    layout: Layout,
+    /// With `--layout features`, print the `[features]` table for Cargo.toml.
+    #[arg(long)]
+    print_features: bool,
+    /// What the generated code plugs into: `maud` adds `maud::Render`,
+    /// `dioxus` a component per element, `leptos` a module of leptos
+    /// components.
+    #[arg(long, value_enum, default_value_t = BackendChoice::Html)]
+    backend: BackendChoice,
+    /// How diagnostics and drift are printed on stderr: `json` is one
+    /// object per line.
+    #[arg(long, value_enum, default_value_t = Format::Text)]
+    format: Format,
+    /// Print no diagnostics.
+    #[arg(short, long)]
+    quiet: bool,
+    /// The package cache to read dependency types from; for tests.
+    #[arg(long, hide = true)]
+    cache: Option<PathBuf>,
+    /// Also write VS Code `html.customData` JSON for the elements here.
+    #[arg(long, value_name = "PATH")]
+    vscode_data: Option<PathBuf>,
+    /// Also write VS Code `css.customData` JSON (custom properties, parts as
+    /// pseudo-elements) here.
+    #[arg(long, value_name = "PATH")]
+    css_data: Option<PathBuf>,
+}
+
+/// What a run of `sofi gen` produced.
+pub(crate) struct Run {
+    pub(crate) report: Report,
+    /// The worst of its jobs.
+    pub(crate) outcome: Outcome,
+}
+
+/// Every job of the flags or the config file, each planned, written or
+/// checked, with what it says.
+pub(crate) fn run(args: &Gen) -> Run {
+    let view = View {
+        mode: if args.check { Mode::Check } else { Mode::Write },
+        format: args.format,
+        quiet: args.quiet,
+        features: args.print_features,
+    };
+    match jobs(args) {
+        Err(problems) => Run {
+            report: report::errors(problems.iter().map(ToString::to_string), view.format),
+            outcome: Outcome::Failed,
+        },
+        Ok(jobs) => {
+            let runs: Vec<Run> = jobs.iter().map(|job| run_job(job, args, view)).collect();
+            Run {
+                outcome: runs.iter().map(|run| run.outcome).max().unwrap_or(Outcome::Clean),
+                report: runs.into_iter().map(|run| run.report).collect(),
+            }
+        }
+    }
+}
+
+/// The job given by flags, else every entry of the config file.
+fn jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
+    args.output
+        .as_ref()
+        .filter(|_| !args.manifests.is_empty())
+        .map_or_else(|| configured_jobs(args), |output| flag_job(args, output))
+        .map(|jobs| jobs.into_iter().map(|job| job.cache(args.cache.clone())).collect())
+}
+
+/// Every entry of the config file, as jobs.
+fn configured_jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
+    std::fs::read_to_string(&args.config)
+        .map_err(|error| {
+            vec![Problem::Config {
+                path: args.config.clone(),
+                message: format!("cannot read: {error}"),
+            }]
+        })
+        .and_then(|text| {
+            config_file::parse_config(
+                &args.config,
+                &text,
+                args.print_features,
+                args.cache.clone().or_else(sofi_core::cache_root).as_deref(),
+            )
+        })
+}
+
+/// The one job the flags give, writing to `output`.
+fn flag_job(args: &Gen, output: &Path) -> Result<Vec<Job>, Vec<Problem>> {
+    if args.print_features && args.layout != Layout::Features {
+        return Err(vec![Problem::PrintFeatures { layout: args.layout.name() }]);
+    }
+    Job::try_from(Entry {
+        manifests: args.manifests.clone(),
+        output: output.to_path_buf(),
+        types: args.types.clone(),
+        backend: args.backend,
+        layout: args.layout,
+        only: args.only.clone(),
+        except: args.except.clone(),
+        rename: args.rename.clone(),
+        pins: None,
+    })
+    .map(|job| vec![job])
+}
+
+/// Writes or checks the plan of `job`, then the custom data when asked for.
+fn run_job(job: &Job, flags: &Gen, view: View) -> Run {
+    let plan = job.plan(|manifest| {
+        module_name(
+            manifest,
+            std::fs::read_to_string(sibling_package_json(manifest)).ok().as_deref(),
+        )
+    });
+    let root = job.target().root();
+    let result = match view.mode {
+        Mode::Check => plan.check(root),
+        Mode::Write => plan.write_to(root),
+    };
+    let (said, outcome) = match result {
+        Ok(effects) => {
+            let editor = match view.mode {
+                Mode::Write => write_editor_data(flags, job),
+                Mode::Check => Ok(()),
+            };
+            let drift = view.mode == Mode::Check && effects.iter().any(Effect::changes_disk);
+            let failure = editor
+                .as_ref()
+                .err()
+                .map(|error| report::errors([error.to_string()], view.format))
+                .unwrap_or_default();
+            (
+                [report::effects(&effects, view), failure].into_iter().collect::<Report>(),
+                match (editor.is_ok(), drift) {
+                    (false, _) => Outcome::Failed,
+                    (true, true) => Outcome::Drift,
+                    (true, false) => Outcome::Clean,
+                },
+            )
+        }
+        Err(errors) => (
+            report::errors(errors.into_iter().map(|error| error.to_string()), view.format),
+            Outcome::Failed,
+        ),
+    };
+    Run { report: said, outcome }
+}
+
+/// Writes the `--vscode-data` and `--css-data` files that were asked for,
+/// from the elements of every manifest of `job` under their renamed tags.
+fn write_editor_data(flags: &Gen, job: &Job) -> Result<(), Errors> {
+    if flags.vscode_data.is_none() && flags.css_data.is_none() {
+        return Ok(());
+    }
+    let editor: Vec<sofi_core::CustomDataElement> = job
+        .manifests()
+        .iter()
+        .map(|manifest| job.editor_elements(manifest).generate())
+        .collect::<Result<Vec<_>, Errors>>()?
+        .iter()
+        .flat_map(|generated| CustomDataData::from(generated).0)
+        .collect();
+    [(&flags.vscode_data, html_data(&editor)), (&flags.css_data, css_data(&editor))]
+        .into_iter()
+        .filter_map(|(path, value)| path.as_ref().map(|path| (path, value)))
+        .try_for_each(|(path, value)| {
+            std::fs::write(path, format!("{value:#}\n"))
+                .map_err(|source| Errors::from(Error::Write { path: path.clone(), source }))
+        })
+}
+
+/// VS Code `html.customData`: tags with their attributes and literal values.
+fn html_data(elements: &[sofi_core::CustomDataElement]) -> serde_json::Value {
+    let tags: Vec<serde_json::Value> = elements
+        .iter()
+        .map(|element| {
+            let attributes: Vec<serde_json::Value> =
+                element.attributes.iter().map(attribute_data).collect();
+            serde_json::json!({
+                "name": element.tag,
+                "description": element.description.as_deref().unwrap_or_default(),
+                "attributes": attributes,
+            })
+        })
+        .collect();
+    serde_json::json!({ "version": 1.1, "tags": tags })
+}
+
+/// One attribute of `html.customData` with its literal values.
+fn attribute_data(attribute: &sofi_core::EditorAttribute) -> serde_json::Value {
+    let values: Vec<serde_json::Value> =
+        attribute.values.iter().map(|value| serde_json::json!({ "name": value })).collect();
+    serde_json::json!({
+        "name": attribute.name,
+        "description": attribute.description.as_deref().unwrap_or_default(),
+        "values": values,
+    })
+}
+
+/// The `::part()` pseudo-elements of `element` for `css.customData`.
+fn part_data(
+    element: &sofi_core::CustomDataElement,
+) -> impl Iterator<Item = serde_json::Value> + '_ {
+    element.parts.iter().map(move |item| {
+        serde_json::json!({
+            "name": format!("::part({})", item.name),
+            "description": format!("{}: {}", element.tag, item.description),
+        })
+    })
+}
+
+/// VS Code `css.customData`: custom properties and `::part()` pseudo-elements.
+fn css_data(elements: &[sofi_core::CustomDataElement]) -> serde_json::Value {
+    let properties: Vec<serde_json::Value> = elements
+        .iter()
+        .flat_map(|element| &element.css_properties)
+        .map(|item| serde_json::json!({ "name": item.name, "description": item.description }))
+        .collect();
+    let parts: Vec<serde_json::Value> = elements.iter().flat_map(part_data).collect();
+    serde_json::json!({ "version": 1.1, "properties": properties, "pseudoElements": parts })
+}
+
+fn manifest_dir(manifest: &Path) -> PathBuf {
+    manifest.parent().map_or_else(PathBuf::new, Path::to_path_buf)
+}
+
+fn sibling_package_json(manifest: &Path) -> PathBuf {
+    manifest_dir(manifest).join("package.json")
+}
+
+/// The output file stem: package.json `name` without its scope, else the
+/// manifest's file stem, as a Rust module name.
+fn module_name(manifest: &Path, package_json: Option<&str>) -> String {
+    let name = package_field(package_json, &["name"])
+        .and_then(|name| name.rsplit('/').next().map(str::to_owned))
+        .or_else(|| manifest.file_stem().and_then(|stem| stem.to_str()).map(str::to_owned))
+        .unwrap_or_default();
+    rust_name(&name)
+}
+
+/// `name` as a Rust module name.
+pub(crate) fn rust_name(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+        .collect()
+}

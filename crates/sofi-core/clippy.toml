@@ -6,6 +6,9 @@
 # keep ".." first, then add project words
 doc-valid-idents = [".."]
 
+excessive-nesting-threshold = 2
+too-many-arguments-threshold = 4
+
 disallowed-methods = [
   { path = "std::env::set_current_dir", reason = "the core never changes the process state" },
   { path = "std::process::exit", reason = "the core returns errors" },

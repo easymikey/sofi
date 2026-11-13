@@ -1,7 +1,7 @@
 #!/bin/sh
 # Style gate: no imperative constructs in crate sources. See sofi-briefs/STYLE.md.
 cd "$(dirname "$0")/.." || exit 2
-# Exempt: files starting with `// style: legacy`, lines ending with `// style: <reason>`, and the `mut` of a Dioxus `use_signal` binding (the README example is verbatim).
+# Exempt: the `mut` of a Dioxus `use_signal` binding (the README example is verbatim).
 # Text inside `quote! { ... }` is generated code, not a call: skipped by brace depth (strings and chars blanked first).
 hits=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |
   awk '
@@ -9,7 +9,7 @@ hits=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |
       split($0, p, ":")
       file = p[1]; num = p[2]
       text = substr($0, length(file) + length(num) + 3)
-      if (file != cur) { cur = file; depth = 0; getline first < file; close(file); legacy = (first == "// style: legacy") }
+      if (file != cur) { cur = file; depth = 0 }
       code = text
       gsub(/"([^"\\]|\\.)*"/, "\"\"", code)
       gsub(/\x27([^\x27\\]|\\.)\x27/, "c", code)
@@ -22,7 +22,7 @@ hits=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |
         if (depth < 0) depth = 0
         next
       }
-      if (legacy || text ~ /\/\/ style: .+$/ || code ~ /use_signal\(/) next
+      if (code ~ /use_signal\(/) next
       rule = ""
       if (code ~ /(^|[^A-Za-z0-9_])let mut /) rule = "let mut"
       else if (code ~ /\.push\(/) rule = ".push("
@@ -76,11 +76,11 @@ asserts=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' --glob '!crates/gener
       sub(/\/\/.*/, "", text)
       if (text ~ /(^|[^A-Za-z0-9_])(debug_)?assert(_eq|_ne)?!/) print file ":" num ": assert in a source"
     }')
-# The functional core does no IO (decision 0002): only the shell files of sofi-core may.
+# The functional core does no IO: only files/ and packages/ of sofi-core touch the disk, environment or processes.
 io=$(rg -n --no-heading --glob 'crates/{sofi-core,sofi-maud,sofi-dioxus,sofi-leptos}/src/**/*.rs' \
-  --glob '!crates/sofi-core/src/{disk,inputs,resolution,cargo}.rs' --glob '!crates/sofi-core/src/resolution/*.rs' \
+  --glob '!crates/sofi-core/src/{files,packages}.rs' --glob '!crates/sofi-core/src/{files,packages}/*.rs' \
   -e 'std::fs::|\bfs::[a-z_]+\(|File::(open|create)|\.(exists|try_exists|is_file|is_dir|read_dir|canonicalize)\(\)|env::(var|vars|var_os|current_dir|temp_dir)\b|Command::new|Resolver(Generic)?::new' crates |
-  sed 's/^\([^:]*:[0-9]*\):.*/\1: IO outside the shell files/')
+  sed 's/^\([^:]*:[0-9]*\):.*/\1: IO outside the files and packages modules/')
 # Size: no hand-written source file above 1600 lines.
 long=$(find crates/*/src crates/*/tests -name '*.rs' -not -path '*/tests/generated/*' -exec wc -l {} + |
   awk '$2 != "total" && $1 > 1600 { print $2 ": " $1 " lines, over 1600" }')

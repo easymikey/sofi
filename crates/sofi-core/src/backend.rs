@@ -8,7 +8,7 @@ use proc_macro2::{Ident, TokenStream};
 
 pub use crate::{
     Diagnostic,
-    emit::{
+    codegen::{
         Bodies, Names, PropertyStorage, dioxus_markup, docs as doc_attributes, field_base,
         field_ident, leptos_markup, property_type, slot_base,
     },
@@ -142,13 +142,7 @@ impl<B: Backend> Erased for B {
     fn diagnostics(&self, elements: &[Element]) -> Vec<Diagnostic> {
         elements
             .iter()
-            .flat_map(|element| {
-                B::unsupported(self, element).into_iter().map(|what| Diagnostic::Unsupported {
-                    backend: B::NAME,
-                    tag: element.tag.clone(),
-                    what,
-                })
-            })
+            .flat_map(|e| unsupported_diagnostics(B::NAME, e, B::unsupported(self, e)))
             .collect()
     }
 
@@ -159,6 +153,19 @@ impl<B: Backend> Erased for B {
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
         B::module_items(self, module)
     }
+}
+
+/// A [`Diagnostic::Unsupported`] for each of `what` the backend cannot express.
+fn unsupported_diagnostics(
+    backend: &'static str,
+    element: &Element,
+    what: Vec<Unsupported>,
+) -> impl Iterator<Item = Diagnostic> {
+    what.into_iter().map(move |what| Diagnostic::Unsupported {
+        backend,
+        tag: element.tag.clone(),
+        what,
+    })
 }
 
 impl fmt::Debug for dyn Erased + Send + '_ {
@@ -326,7 +333,7 @@ pub fn invalid_markup_tag(element: &Element) -> Option<Unsupported> {
 /// `out: &mut String` in scope. The helpers they call are in the result.
 #[must_use]
 pub fn json_value_expression(shape: &JsonShape, value: &Ident) -> BackendOutput {
-    let (tokens, writes_str) = crate::emit::json_written(shape, value);
+    let (tokens, writes_str) = crate::codegen::json_written(shape, value);
     BackendOutput {
         tokens,
         helpers: writes_str.then_some(Helper::WriteJsonStr).into_iter().collect(),
