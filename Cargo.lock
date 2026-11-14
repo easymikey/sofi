@@ -3623,6 +3623,7 @@ dependencies = [
 name = "sofi-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "deunicode",
  "generated-core",
  "heck",
@@ -3633,6 +3634,7 @@ dependencies = [
  "rstest",
  "serde",
  "serde_json",
+ "sha2",
  "strsim",
  "swc_common",
  "swc_ecma_ast",

@@ -2,7 +2,7 @@
 
 use super::{
     CssProperty, Event, Html, Part, Property, Renders, SlCarouselOrientation, Slot,
-    js_number, write_escaped, write_pairs, write_texts,
+    Slottable, Slotted, js_number, write_escaped, write_pairs, write_texts,
 };
 impl Renders for SlCarousel {}
 /// Carousels display an arbitrary number of content slides along a horizontal or vertical axis.
@@ -87,11 +87,11 @@ pub struct SlCarousel {
     pub mouse_dragging: bool,
     pub children: Html,
     /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="next-icon" style="display:contents">`.
-    pub next_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="next-icon"` on its root tag, or free content inside `<span slot="next-icon" style="display:contents">`.
+    pub next_icon: Option<Slotted<Html>>,
     /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="previous-icon" style="display:contents">`.
-    pub previous_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="previous-icon"` on its root tag, or free content inside `<span slot="previous-icon" style="display:contents">`.
+    pub previous_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -114,6 +114,9 @@ pub struct SlCarousel {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlCarousel {
+    const OPEN: usize = 12usize;
 }
 impl core::fmt::Display for SlCarousel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -178,15 +181,23 @@ impl core::fmt::Display for SlCarousel {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.next_icon {
-            f.write_str("<span slot=\"next-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.next_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"next-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.previous_icon {
-            f.write_str("<span slot=\"previous-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.previous_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"previous-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-carousel>")
     }

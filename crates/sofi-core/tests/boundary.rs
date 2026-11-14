@@ -2,14 +2,14 @@
 //! `.d.ts` file that points outside it reads nothing there.
 
 use rstest::rstest;
-use sofi_core::{Diagnostic, html::Elements};
+use sofi_core::{Cache, Diagnostic, html::Elements};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
 /// The diagnostics of the fixture `boundary/{dir}`.
 fn diagnostics(dir: &str) -> Result<Vec<Diagnostic>, Box<dyn std::error::Error>> {
     Ok(Elements::new(format!("tests/fixtures/boundary/{dir}/custom-elements.json"))
-        .cache("tests/fixtures/cache")
+        .cache(Cache::new("tests/fixtures/cache"))
         .generate()?
         .diagnostics()
         .cloned()
@@ -46,7 +46,7 @@ fn a_locked_dependency_missing_from_the_cache_is_reported() -> Test {
     // when it is generated
     let found: Vec<Diagnostic> =
         Elements::new("tests/fixtures/boundary/inside-ok/custom-elements.json")
-            .cache(empty.path())
+            .cache(Cache::new(empty.path()))
             .generate()?
             .diagnostics()
             .cloned()

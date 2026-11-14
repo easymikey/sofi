@@ -3,8 +3,8 @@
 use super::{
     Html, Renders, SlFormatDateDay, SlFormatDateEra, SlFormatDateHour,
     SlFormatDateHourFormat, SlFormatDateMinute, SlFormatDateMonth, SlFormatDateSecond,
-    SlFormatDateTimeZoneName, SlFormatDateWeekday, SlFormatDateYear, write_escaped,
-    write_pairs, write_texts,
+    SlFormatDateTimeZoneName, SlFormatDateWeekday, SlFormatDateYear, Slottable,
+    write_escaped, write_pairs, write_texts,
 };
 impl Renders for SlFormatDate {}
 /// Formats a date/time using the specified locale and options.
@@ -65,6 +65,9 @@ pub struct SlFormatDate {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlFormatDate {
+    const OPEN: usize = 15usize;
 }
 impl core::fmt::Display for SlFormatDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

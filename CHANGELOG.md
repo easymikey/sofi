@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- Script dependencies: `sofi add` of a package without `customElements` (htmx, Alpine) writes a bare `name = "^range"` entry with no `output`, pins it for `sofi vendor` and generates no Rust; `sofi gen` and `gen --check` skip such entries, and `--backend` or `--output` on one is an error.
 - How-to page `docs/how-to/use-a-library-bundle.md`: load a library through its own bundle or autoloader instead of the import map.
 - `sofi remove <name>` deletes a `[dependencies]` entry and the pins nothing needs any more (`- name version` per pin dropped), keeping the rest of `sofi.toml`; the generated file is left alone and named. `sofi update [<name>...]` moves pins to the newest versions their ranges allow (never rewriting a range), prints `~ name old -> new` per pin moved and the element changes `sofi diff` would print for the dependencies that moved.
 - Added: `sofi add <name>[@range] [--backend B] [--output PATH] [--registry URL]` resolves a library from an npm registry with its whole tree, fetches it, writes the `[dependencies]` entry (`^<version>` unless a range is given) and replaces `[pins]`, keeping the rest of `sofi.toml` as written, and prints `+ name version` or `~ name old -> new` per changed pin; `--registry` appends the `@scope:registry=` line to `.npmrc`.
@@ -29,6 +30,13 @@
 - `sofi gen --check` lists each file to be written or removed.
 
 ### Changed
+- Breaking: a registry URL must be `https://`; plain `http://` is accepted only for `localhost`, `127.0.0.1` and `[::1]`, as for tarballs, because the token and the packument (with the integrity that gets pinned) would travel unencrypted. `sofi vendor` refuses a library whose package.json name or version is not a valid one, fails on a source file it cannot read, and URL errors no longer print a user name or password.
+- Help and errors follow `gh`: `sofi --help` groups the commands by job (get a library, generate, ship, check) with examples and a link to the docs; every command has a one-line summary, grouped flags with defaults, and `$ sofi ...` examples; errors print `error: <message>` and `help: <next step>` (they were `sofi: <message>`), warnings `warning: <message>`. `sofi gen --help` names the `version` key and the `?` glob. A `sofi.toml` without `[dependencies]`, an entry with neither or both of `path` and `version`, a TOML error (now with its line) and an invalid `--registry` URL say what to do.
+- Breaking, all backends: a named-slot setter takes a generated element, not free content: `SlCard::new().footer(SlButton::new())` renders `<sl-button slot="footer"></sl-button>` (the element carries `slot` on its root tag, no wrapper, so `::slotted(sl-button)` and `assignedElements()` see it). Free content moves to the new `<slot>_markup` setter (`footer_markup("Total")`), which keeps the `<span slot="footer" style="display:contents">` wrapper; the field holds a generated `Slotted` (`Element` or `Markup`). Leptos and dioxus have no setters: their struct field holds the same `Slotted` (`icon.in_slot("prefix")` or `Slotted::Markup("+".into())`), and their components take the element in the `prefix` prop unwrapped, with the slot given by the caller (leptos `attr:slot="prefix"`, dioxus the new `slot` prop), and free content in a new `prefix_markup` prop, which keeps the span.
+||||||| parent of 2e670a4 (refactor: one Cache type and inputs without paths)
+- `sofi_core::Cache` (`Cache::new`, `Cache::user`, `Cache::package`) and `PackageDir` (`verified`, `install`) replace the hidden `cache_root`, `package_dir`, `is_verified` and `INTEGRITY_FILE`; `Elements::cache` takes a `Cache`.
+- `Elements::pins` is documented and takes `sofi_core::Pin` values instead of `(name, version, integrity)` tuples.
+- `Effect::Input { file }` and `Generated::read_files` hold `sofi_core::Input`: a file of the project relative to the manifest's directory as the manifest path was given, a file of a cached package as `Input::Cached { name, version }`, never an absolute home or cache path. `Diagnostic::InvalidPackageJson` names a package.json above the manifest the same way. A build script no longer reruns on cached files, which do not change under their version.
 - The `typed Unknown` warning no longer names readonly properties, which markup cannot set.
 - A `[pins]` entry whose name, version or integrity (sha512) does not parse is an error of `sofi.toml` for `sofi gen`, `fetch` and `vendor`, instead of failing later at that package.
 - `sofi update <name>` moves a pin outside the named trees when it no longer fits, and prints it with `~`, instead of failing with a conflict.
@@ -115,6 +123,11 @@
 - `sofi gen` reports every problem together and writes nothing when any failed; `sofi.toml` problems name the entry (`sofi.toml [[gen]] #2: ..`) and say `output` and `layout`.
 
 ### Fixed
+- `sofi add`, `update` and `remove` refuse a `[pins]` entry whose version or integrity does not parse (for example a legacy `sha1-` integrity) instead of dropping it from the rewritten file; a library `package.json` that is not valid JSON is an error naming the file, not "no dependencies" that prunes pins; re-adding a library whose new version has no `customElements` while its entry has `output` is an error with a `help:` line, not a script entry that `sofi gen` then rejects.
+- A package with no JavaScript (`@types/*`, `types`-only) gets no import map entry and is not copied by `sofi vendor`, which prints `skipped N type-only packages` once; the pin stays.
+||||||| parent of 3d131a4 (fix: chain each parent's mixins in lineage)
+- An `exports` target with a percent-encoded `node_modules` segment, a `%2F` or a `%5C` is refused, as Node does.
+- A class whose parent uses a mixin now has that mixin's members, not only those of its own mixins.
 - Generated impls that use a deprecated element, attribute or name carry `#[allow(deprecated)]`, so a crate warns only where its own code uses the deprecated item.
 - The browser demo server sends each vendored file with the content type of its extension, so Chrome loads the library's CSS.
 - The dioxus and leptos `components` module imports `super::*` only when a component uses a type or helper of the parent module, so a manifest without typed props no longer gets an `unused_imports` warning.

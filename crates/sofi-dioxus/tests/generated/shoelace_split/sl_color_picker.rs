@@ -2,8 +2,8 @@
 
 use super::{
     CssProperty, Event, Html, Part, Property, Renders, SlColorPickerFormat,
-    SlColorPickerSize, SlColorPickerSwatches, Slot, write_escaped, write_pairs,
-    write_texts,
+    SlColorPickerSize, SlColorPickerSwatches, Slot, Slottable, Slotted, write_escaped,
+    write_pairs, write_texts,
 };
 impl Renders for SlColorPicker {}
 /// Color pickers allow the user to select a color.
@@ -140,8 +140,8 @@ pub struct SlColorPicker {
     /// Default: false.
     pub required: bool,
     /// The color picker's form label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -164,6 +164,9 @@ pub struct SlColorPicker {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlColorPicker {
+    const OPEN: usize = 16usize;
 }
 impl core::fmt::Display for SlColorPicker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -247,10 +250,14 @@ impl core::fmt::Display for SlColorPicker {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-color-picker>")
     }

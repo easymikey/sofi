@@ -10,7 +10,7 @@
       "dependencies": {},
       "dist": {
         "tarball": "{registry}/tarballs/lit/lit-2.8.0.tgz",
-        "integrity": "sha512-qqEWPLhUulPdHmS+/CYqkXJPygBNjpf/j0+Ou8zNmJ1MVlWj2lZhFnZSth4WWsTGPKfpHz8MIhgDdQozJYZFXw=="
+        "integrity": "sha512-pl3/XMsI+Vlna+VcrtSdd2xwzpU9VrNaRtLiPDZD5pTu18q2jrBCl3BTe1uy+jM8+SfKCSjsGpSAFdVrsT0Z4Q=="
       }
     },
     "3.0.0": {
@@ -19,7 +19,7 @@
       "dependencies": {},
       "dist": {
         "tarball": "{registry}/tarballs/lit/lit-3.0.0.tgz",
-        "integrity": "sha512-EDmxD7VYz1Pr0SWIDzAOpytO0JC5jDXaHfu0TlrFw58wbPt5Ox7ceQF/BZfi2FHRU6V4rggNVf3YG+kKxdcaaA=="
+        "integrity": "sha512-c4OkEpkaD+mJmGsGRp8PfrNnUKuFMCwc0Bfr2QK9cqJapGiNpBoHa081vhVD3sWi+kv94nxMDP/o5yK+sE+2VQ=="
       }
     },
     "3.1.0": {
@@ -28,7 +28,7 @@
       "dependencies": {},
       "dist": {
         "tarball": "{registry}/tarballs/lit/lit-3.1.0.tgz",
-        "integrity": "sha512-iVgxK5siCYLeTo8P1CXH8YobjeFun/Qs5GUQooAfO2qL6VYHjfVNdsqY/soBM4NM6x5Tnlshvlh3iVx5QKaAeA=="
+        "integrity": "sha512-oAppmvESMDtR3Pu0i7ffD/kIOQd52IAlAmquaCTY5rZMk5XZYh2eMKsbEi54SGPiQY82c+1PaT+WQsBuDxVPXw=="
       }
     },
     "3.3.1": {
@@ -37,7 +37,7 @@
       "dependencies": {},
       "dist": {
         "tarball": "{registry}/tarballs/lit/lit-3.3.1.tgz",
-        "integrity": "sha512-8TDMWCi20rYCA1oq7wjmMD3BmzBKEHjx2oZ1d3ubYuR1BDm7RIMEwZgVYu0haBnLGFdr7dLG0HdsOKy2hiIrWw=="
+        "integrity": "sha512-RH8URD15aboikXyE9ua468rbg5v1RSecCMC8sS9rqdFk/PIJjD0MwJU5V4Du8b+5gweSXx9xUKufVofNzxP4vg=="
       }
     }
   }

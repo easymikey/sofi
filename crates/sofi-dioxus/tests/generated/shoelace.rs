@@ -121,6 +121,31 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
         parts.into_iter().collect()
     }
 }
+/// What a named slot holds: a generated element, written with `slot`
+/// on its root tag, or free content inside a `<span>`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Slotted<C> {
+    /// The element's markup, `slot` already on its root tag.
+    Element(String),
+    /// Free content, written inside `<span slot style="display:contents">`.
+    Markup(C),
+}
+/// Implemented by the element structs of this file, which a named slot
+/// takes as itself.
+pub trait Slottable: core::fmt::Display {
+    /// Length of the start tag up to the end of its name, `<` included.
+    const OPEN: usize;
+    /// The element in the slot `slot`: its markup with `slot` after the
+    /// tag name.
+    fn in_slot<C>(self, slot: &str) -> Slotted<C>
+    where
+        Self: Sized,
+    {
+        let mut html = self.to_string();
+        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        Slotted::Element(html)
+    }
+}
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -681,8 +706,8 @@ pub struct SlAlert {
     pub countdown: Option<SlAlertCountdown>,
     pub children: Html,
     /// An icon to show in the alert. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub icon: Option<Html>,
+    /// Holds a generated element, written with `slot="icon"` on its root tag, or free content inside `<span slot="icon" style="display:contents">`.
+    pub icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -705,6 +730,9 @@ pub struct SlAlert {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlAlert {
+    const OPEN: usize = 9usize;
 }
 impl core::fmt::Display for SlAlert {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -755,10 +783,14 @@ impl core::fmt::Display for SlAlert {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.icon {
-            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-alert>")
     }
@@ -879,11 +911,11 @@ pub struct SlAnimatedImage {
     /// Plays the animation. When this attribute is remove, the animation will pause.
     pub play: bool,
     /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="play-icon" style="display:contents">`.
-    pub play_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="play-icon"` on its root tag, or free content inside `<span slot="play-icon" style="display:contents">`.
+    pub play_icon: Option<Slotted<Html>>,
     /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="pause-icon" style="display:contents">`.
-    pub pause_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="pause-icon"` on its root tag, or free content inside `<span slot="pause-icon" style="display:contents">`.
+    pub pause_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -906,6 +938,9 @@ pub struct SlAnimatedImage {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlAnimatedImage {
+    const OPEN: usize = 18usize;
 }
 impl core::fmt::Display for SlAnimatedImage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -944,15 +979,23 @@ impl core::fmt::Display for SlAnimatedImage {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.play_icon {
-            f.write_str("<span slot=\"play-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.play_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"play-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.pause_icon {
-            f.write_str("<span slot=\"pause-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.pause_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"pause-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-animated-image>")
     }
@@ -1207,6 +1250,9 @@ pub struct SlAnimation {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl Slottable for SlAnimation {
+    const OPEN: usize = 13usize;
+}
 impl core::fmt::Display for SlAnimation {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-animation")?;
@@ -1413,8 +1459,8 @@ pub struct SlAvatar {
     /// Default: "circle".
     pub shape: Option<SlAvatarShape>,
     /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub icon: Option<Html>,
+    /// Holds a generated element, written with `slot="icon"` on its root tag, or free content inside `<span slot="icon" style="display:contents">`.
+    pub icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1437,6 +1483,9 @@ pub struct SlAvatar {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlAvatar {
+    const OPEN: usize = 10usize;
 }
 impl core::fmt::Display for SlAvatar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1487,10 +1536,14 @@ impl core::fmt::Display for SlAvatar {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.icon {
-            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-avatar>")
     }
@@ -1689,6 +1742,9 @@ pub struct SlBadge {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl Slottable for SlBadge {
+    const OPEN: usize = 9usize;
+}
 impl core::fmt::Display for SlBadge {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-badge")?;
@@ -1789,8 +1845,8 @@ pub struct SlBreadcrumb {
     pub label: Option<String>,
     pub children: Html,
     /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="separator" style="display:contents">`.
-    pub separator: Option<Html>,
+    /// Holds a generated element, written with `slot="separator"` on its root tag, or free content inside `<span slot="separator" style="display:contents">`.
+    pub separator: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1813,6 +1869,9 @@ pub struct SlBreadcrumb {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlBreadcrumb {
+    const OPEN: usize = 14usize;
 }
 impl core::fmt::Display for SlBreadcrumb {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1847,10 +1906,14 @@ impl core::fmt::Display for SlBreadcrumb {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.separator {
-            f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.separator {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-breadcrumb>")
     }
@@ -2197,11 +2260,11 @@ pub struct SlButton {
     pub formtarget: Option<SlButtonFormtarget>,
     pub children: Html,
     /// A presentational prefix icon or similar element.
-    /// Rendered inside `<span slot="prefix" style="display:contents">`.
-    pub prefix: Option<Html>,
+    /// Holds a generated element, written with `slot="prefix"` on its root tag, or free content inside `<span slot="prefix" style="display:contents">`.
+    pub prefix: Option<Slotted<Html>>,
     /// A presentational suffix icon or similar element.
-    /// Rendered inside `<span slot="suffix" style="display:contents">`.
-    pub suffix: Option<Html>,
+    /// Holds a generated element, written with `slot="suffix"` on its root tag, or free content inside `<span slot="suffix" style="display:contents">`.
+    pub suffix: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2222,6 +2285,9 @@ pub struct SlButton {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlButton {
+    const OPEN: usize = 10usize;
 }
 impl core::fmt::Display for SlButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2346,15 +2412,23 @@ impl core::fmt::Display for SlButton {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.prefix {
-            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.prefix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.suffix {
-            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.suffix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-button>")
     }
@@ -2520,14 +2594,14 @@ pub struct SlBreadcrumbItem {
     pub rel: Option<String>,
     pub children: Html,
     /// An optional prefix, usually an icon or icon button.
-    /// Rendered inside `<span slot="prefix" style="display:contents">`.
-    pub prefix: Option<Html>,
+    /// Holds a generated element, written with `slot="prefix"` on its root tag, or free content inside `<span slot="prefix" style="display:contents">`.
+    pub prefix: Option<Slotted<Html>>,
     /// An optional suffix, usually an icon or icon button.
-    /// Rendered inside `<span slot="suffix" style="display:contents">`.
-    pub suffix: Option<Html>,
+    /// Holds a generated element, written with `slot="suffix"` on its root tag, or free content inside `<span slot="suffix" style="display:contents">`.
+    pub suffix: Option<Slotted<Html>>,
     /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
-    /// Rendered inside `<span slot="separator" style="display:contents">`.
-    pub separator: Option<Html>,
+    /// Holds a generated element, written with `slot="separator"` on its root tag, or free content inside `<span slot="separator" style="display:contents">`.
+    pub separator: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2550,6 +2624,9 @@ pub struct SlBreadcrumbItem {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlBreadcrumbItem {
+    const OPEN: usize = 19usize;
 }
 impl core::fmt::Display for SlBreadcrumbItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2594,20 +2671,32 @@ impl core::fmt::Display for SlBreadcrumbItem {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.prefix {
-            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.prefix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.suffix {
-            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.suffix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.separator {
-            f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.separator {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-breadcrumb-item>")
     }
@@ -2737,6 +2826,9 @@ pub struct SlButtonGroup {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl Slottable for SlButtonGroup {
+    const OPEN: usize = 16usize;
+}
 impl core::fmt::Display for SlButtonGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-button-group")?;
@@ -2854,14 +2946,14 @@ impl SlButtonGroupPart {
 pub struct SlCard {
     pub children: Html,
     /// An optional header for the card.
-    /// Rendered inside `<span slot="header" style="display:contents">`.
-    pub header: Option<Html>,
+    /// Holds a generated element, written with `slot="header"` on its root tag, or free content inside `<span slot="header" style="display:contents">`.
+    pub header: Option<Slotted<Html>>,
     /// An optional footer for the card.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub footer: Option<Html>,
+    /// Holds a generated element, written with `slot="footer"` on its root tag, or free content inside `<span slot="footer" style="display:contents">`.
+    pub footer: Option<Slotted<Html>>,
     /// An optional image to render at the start of the card.
-    /// Rendered inside `<span slot="image" style="display:contents">`.
-    pub image: Option<Html>,
+    /// Holds a generated element, written with `slot="image"` on its root tag, or free content inside `<span slot="image" style="display:contents">`.
+    pub image: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2884,6 +2976,9 @@ pub struct SlCard {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlCard {
+    const OPEN: usize = 8usize;
 }
 impl core::fmt::Display for SlCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2913,20 +3008,32 @@ impl core::fmt::Display for SlCard {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.header {
-            f.write_str("<span slot=\"header\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.header {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"header\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.footer {
-            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.footer {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.image {
-            f.write_str("<span slot=\"image\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.image {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"image\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-card>")
     }
@@ -3254,11 +3361,11 @@ pub struct SlCarousel {
     pub mouse_dragging: bool,
     pub children: Html,
     /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="next-icon" style="display:contents">`.
-    pub next_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="next-icon"` on its root tag, or free content inside `<span slot="next-icon" style="display:contents">`.
+    pub next_icon: Option<Slotted<Html>>,
     /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="previous-icon" style="display:contents">`.
-    pub previous_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="previous-icon"` on its root tag, or free content inside `<span slot="previous-icon" style="display:contents">`.
+    pub previous_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3281,6 +3388,9 @@ pub struct SlCarousel {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlCarousel {
+    const OPEN: usize = 12usize;
 }
 impl core::fmt::Display for SlCarousel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -3345,15 +3455,23 @@ impl core::fmt::Display for SlCarousel {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.next_icon {
-            f.write_str("<span slot=\"next-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.next_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"next-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.previous_icon {
-            f.write_str("<span slot=\"previous-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.previous_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"previous-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-carousel>")
     }
@@ -3639,6 +3757,9 @@ pub struct SlCarouselItem {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl Slottable for SlCarouselItem {
+    const OPEN: usize = 17usize;
+}
 impl core::fmt::Display for SlCarouselItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-carousel-item")?;
@@ -3847,8 +3968,8 @@ pub struct SlCheckbox {
     pub help_text: Option<String>,
     pub children: Html,
     /// Text that describes how to use the checkbox. Alternatively, you can use the `help-text` attribute.
-    /// Rendered inside `<span slot="help-text" style="display:contents">`.
-    pub help_text_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="help-text"` on its root tag, or free content inside `<span slot="help-text" style="display:contents">`.
+    pub help_text_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3869,6 +3990,9 @@ pub struct SlCheckbox {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlCheckbox {
+    const OPEN: usize = 12usize;
 }
 impl core::fmt::Display for SlCheckbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -3939,10 +4063,14 @@ impl core::fmt::Display for SlCheckbox {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.help_text_slot {
-            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.help_text_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-checkbox>")
     }
@@ -4238,8 +4366,8 @@ pub struct SlColorPicker {
     /// Default: false.
     pub required: bool,
     /// The color picker's form label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4262,6 +4390,9 @@ pub struct SlColorPicker {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlColorPicker {
+    const OPEN: usize = 16usize;
 }
 impl core::fmt::Display for SlColorPicker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -4345,10 +4476,14 @@ impl core::fmt::Display for SlColorPicker {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-color-picker>")
     }
@@ -4887,14 +5022,14 @@ pub struct SlCopyButton {
     /// Default: false.
     pub hoist: bool,
     /// The icon to show in the default copy state. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="copy-icon" style="display:contents">`.
-    pub copy_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="copy-icon"` on its root tag, or free content inside `<span slot="copy-icon" style="display:contents">`.
+    pub copy_icon: Option<Slotted<Html>>,
     /// The icon to show when the content is copied. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="success-icon" style="display:contents">`.
-    pub success_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="success-icon"` on its root tag, or free content inside `<span slot="success-icon" style="display:contents">`.
+    pub success_icon: Option<Slotted<Html>>,
     /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="error-icon" style="display:contents">`.
-    pub error_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="error-icon"` on its root tag, or free content inside `<span slot="error-icon" style="display:contents">`.
+    pub error_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4917,6 +5052,9 @@ pub struct SlCopyButton {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlCopyButton {
+    const OPEN: usize = 15usize;
 }
 impl core::fmt::Display for SlCopyButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -4983,20 +5121,32 @@ impl core::fmt::Display for SlCopyButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.copy_icon {
-            f.write_str("<span slot=\"copy-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.copy_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"copy-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.success_icon {
-            f.write_str("<span slot=\"success-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.success_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"success-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.error_icon {
-            f.write_str("<span slot=\"error-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.error_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"error-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-copy-button>")
     }
@@ -5260,14 +5410,14 @@ pub struct SlDetails {
     pub disabled: bool,
     pub children: Html,
     /// The details' summary. Alternatively, you can use the `summary` attribute.
-    /// Rendered inside `<span slot="summary" style="display:contents">`.
-    pub summary_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="summary"` on its root tag, or free content inside `<span slot="summary" style="display:contents">`.
+    pub summary_slot: Option<Slotted<Html>>,
     /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
-    pub expand_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="expand-icon"` on its root tag, or free content inside `<span slot="expand-icon" style="display:contents">`.
+    pub expand_icon: Option<Slotted<Html>>,
     /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
-    pub collapse_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="collapse-icon"` on its root tag, or free content inside `<span slot="collapse-icon" style="display:contents">`.
+    pub collapse_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5290,6 +5440,9 @@ pub struct SlDetails {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlDetails {
+    const OPEN: usize = 11usize;
 }
 impl core::fmt::Display for SlDetails {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -5330,20 +5483,32 @@ impl core::fmt::Display for SlDetails {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.summary_slot {
-            f.write_str("<span slot=\"summary\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.summary_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"summary\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.expand_icon {
-            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.expand_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.collapse_icon {
-            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.collapse_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-details>")
     }
@@ -5515,14 +5680,14 @@ pub struct SlDialog {
     pub no_header: bool,
     pub children: Html,
     /// The dialog's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
-    pub header_actions: Option<Html>,
+    /// Holds a generated element, written with `slot="header-actions"` on its root tag, or free content inside `<span slot="header-actions" style="display:contents">`.
+    pub header_actions: Option<Slotted<Html>>,
     /// The dialog's footer, usually one or more buttons representing various options.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub footer: Option<Html>,
+    /// Holds a generated element, written with `slot="footer"` on its root tag, or free content inside `<span slot="footer" style="display:contents">`.
+    pub footer: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5545,6 +5710,9 @@ pub struct SlDialog {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlDialog {
+    const OPEN: usize = 10usize;
 }
 impl core::fmt::Display for SlDialog {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -5585,20 +5753,34 @@ impl core::fmt::Display for SlDialog {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.header_actions {
-            f.write_str("<span slot=\"header-actions\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.header_actions {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"header-actions\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.footer {
-            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.footer {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-dialog>")
     }
@@ -5921,6 +6103,9 @@ pub struct SlDivider {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl Slottable for SlDivider {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for SlDivider {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-divider")?;
@@ -6175,14 +6360,14 @@ pub struct SlDrawer {
     pub no_header: bool,
     pub children: Html,
     /// The drawer's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
-    pub header_actions: Option<Html>,
+    /// Holds a generated element, written with `slot="header-actions"` on its root tag, or free content inside `<span slot="header-actions" style="display:contents">`.
+    pub header_actions: Option<Slotted<Html>>,
     /// The drawer's footer, usually one or more buttons representing various options.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub footer: Option<Html>,
+    /// Holds a generated element, written with `slot="footer"` on its root tag, or free content inside `<span slot="footer" style="display:contents">`.
+    pub footer: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6205,6 +6390,9 @@ pub struct SlDrawer {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlDrawer {
+    const OPEN: usize = 10usize;
 }
 impl core::fmt::Display for SlDrawer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -6253,20 +6441,34 @@ impl core::fmt::Display for SlDrawer {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.header_actions {
-            f.write_str("<span slot=\"header-actions\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.header_actions {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"header-actions\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.footer {
-            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.footer {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-drawer>")
     }
@@ -6687,8 +6889,8 @@ pub struct SlDropdown {
     pub sync: Option<SlDropdownSync>,
     pub children: Html,
     /// The dropdown's trigger, usually a `<sl-button>` element.
-    /// Rendered inside `<span slot="trigger" style="display:contents">`.
-    pub trigger: Option<Html>,
+    /// Holds a generated element, written with `slot="trigger"` on its root tag, or free content inside `<span slot="trigger" style="display:contents">`.
+    pub trigger: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6711,6 +6913,9 @@ pub struct SlDropdown {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlDropdown {
+    const OPEN: usize = 12usize;
 }
 impl core::fmt::Display for SlDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -6772,10 +6977,14 @@ impl core::fmt::Display for SlDropdown {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.trigger {
-            f.write_str("<span slot=\"trigger\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.trigger {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"trigger\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-dropdown>")
     }
@@ -6947,6 +7156,9 @@ pub struct SlFormatBytes {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlFormatBytes {
+    const OPEN: usize = 16usize;
 }
 impl core::fmt::Display for SlFormatBytes {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -7275,6 +7487,9 @@ pub struct SlFormatDate {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl Slottable for SlFormatDate {
+    const OPEN: usize = 15usize;
+}
 impl core::fmt::Display for SlFormatDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-format-date")?;
@@ -7472,6 +7687,9 @@ pub struct SlFormatNumber {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl Slottable for SlFormatNumber {
+    const OPEN: usize = 17usize;
+}
 impl core::fmt::Display for SlFormatNumber {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-format-number")?;
@@ -7608,6 +7826,9 @@ pub struct SlIcon {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlIcon {
+    const OPEN: usize = 8usize;
 }
 impl core::fmt::Display for SlIcon {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -7769,6 +7990,9 @@ pub struct SlInclude {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl Slottable for SlInclude {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for SlInclude {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-include")?;
@@ -7903,6 +8127,9 @@ pub struct SlIconButton {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlIconButton {
+    const OPEN: usize = 15usize;
 }
 impl core::fmt::Display for SlIconButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -8050,14 +8277,14 @@ pub struct SlImageComparer {
     /// Default: 50.
     pub position: Option<f64>,
     /// The before image, an `<img>` or `<svg>` element.
-    /// Rendered inside `<span slot="before" style="display:contents">`.
-    pub before: Option<Html>,
+    /// Holds a generated element, written with `slot="before"` on its root tag, or free content inside `<span slot="before" style="display:contents">`.
+    pub before: Option<Slotted<Html>>,
     /// The after image, an `<img>` or `<svg>` element.
-    /// Rendered inside `<span slot="after" style="display:contents">`.
-    pub after: Option<Html>,
+    /// Holds a generated element, written with `slot="after"` on its root tag, or free content inside `<span slot="after" style="display:contents">`.
+    pub after: Option<Slotted<Html>>,
     /// The icon used inside the handle.
-    /// Rendered inside `<span slot="handle" style="display:contents">`.
-    pub handle: Option<Html>,
+    /// Holds a generated element, written with `slot="handle"` on its root tag, or free content inside `<span slot="handle" style="display:contents">`.
+    pub handle: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -8080,6 +8307,9 @@ pub struct SlImageComparer {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlImageComparer {
+    const OPEN: usize = 18usize;
 }
 impl core::fmt::Display for SlImageComparer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -8110,20 +8340,32 @@ impl core::fmt::Display for SlImageComparer {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.before {
-            f.write_str("<span slot=\"before\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.before {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"before\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.after {
-            f.write_str("<span slot=\"after\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.after {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"after\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.handle {
-            f.write_str("<span slot=\"handle\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.handle {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"handle\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-image-comparer>")
     }
@@ -8700,26 +8942,26 @@ pub struct SlInput {
     /// keyboard on supportive devices.
     pub inputmode: Option<SlInputInputmode>,
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Used to prepend a presentational icon or similar element to the input.
-    /// Rendered inside `<span slot="prefix" style="display:contents">`.
-    pub prefix: Option<Html>,
+    /// Holds a generated element, written with `slot="prefix"` on its root tag, or free content inside `<span slot="prefix" style="display:contents">`.
+    pub prefix: Option<Slotted<Html>>,
     /// Used to append a presentational icon or similar element to the input.
-    /// Rendered inside `<span slot="suffix" style="display:contents">`.
-    pub suffix: Option<Html>,
+    /// Holds a generated element, written with `slot="suffix"` on its root tag, or free content inside `<span slot="suffix" style="display:contents">`.
+    pub suffix: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default clear icon.
-    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
-    pub clear_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="clear-icon"` on its root tag, or free content inside `<span slot="clear-icon" style="display:contents">`.
+    pub clear_icon: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default show password icon.
-    /// Rendered inside `<span slot="show-password-icon" style="display:contents">`.
-    pub show_password_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="show-password-icon"` on its root tag, or free content inside `<span slot="show-password-icon" style="display:contents">`.
+    pub show_password_icon: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default hide password icon.
-    /// Rendered inside `<span slot="hide-password-icon" style="display:contents">`.
-    pub hide_password_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="hide-password-icon"` on its root tag, or free content inside `<span slot="hide-password-icon" style="display:contents">`.
+    pub hide_password_icon: Option<Slotted<Html>>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Rendered inside `<span slot="help-text" style="display:contents">`.
-    pub help_text_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="help-text"` on its root tag, or free content inside `<span slot="help-text" style="display:contents">`.
+    pub help_text_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -8740,6 +8982,9 @@ pub struct SlInput {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlInput {
+    const OPEN: usize = 9usize;
 }
 impl core::fmt::Display for SlInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -8897,44 +9142,72 @@ impl core::fmt::Display for SlInput {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.prefix {
-            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.prefix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.suffix {
-            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.suffix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.clear_icon {
-            f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.clear_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.show_password_icon {
-            f.write_str(
-                "<span slot=\"show-password-icon\" style=\"display:contents\">",
-            )?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.show_password_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"show-password-icon\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hide_password_icon {
-            f.write_str(
-                "<span slot=\"hide-password-icon\" style=\"display:contents\">",
-            )?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hide_password_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"hide-password-icon\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.help_text_slot {
-            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.help_text_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-input>")
     }
@@ -9126,6 +9399,9 @@ pub struct SlMenu {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl Slottable for SlMenu {
+    const OPEN: usize = 8usize;
+}
 impl core::fmt::Display for SlMenu {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-menu")?;
@@ -9212,6 +9488,9 @@ pub struct SlMenuLabel {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlMenuLabel {
+    const OPEN: usize = 14usize;
 }
 impl core::fmt::Display for SlMenuLabel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -9345,6 +9624,9 @@ pub struct SlMutationObserver {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlMutationObserver {
+    const OPEN: usize = 21usize;
 }
 impl core::fmt::Display for SlMutationObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -9484,14 +9766,14 @@ pub struct SlMenuItem {
     pub disabled: bool,
     pub children: Html,
     /// Used to prepend an icon or similar element to the menu item.
-    /// Rendered inside `<span slot="prefix" style="display:contents">`.
-    pub prefix: Option<Html>,
+    /// Holds a generated element, written with `slot="prefix"` on its root tag, or free content inside `<span slot="prefix" style="display:contents">`.
+    pub prefix: Option<Slotted<Html>>,
     /// Used to append an icon or similar element to the menu item.
-    /// Rendered inside `<span slot="suffix" style="display:contents">`.
-    pub suffix: Option<Html>,
+    /// Holds a generated element, written with `slot="suffix"` on its root tag, or free content inside `<span slot="suffix" style="display:contents">`.
+    pub suffix: Option<Slotted<Html>>,
     /// Used to denote a nested menu.
-    /// Rendered inside `<span slot="submenu" style="display:contents">`.
-    pub submenu: Option<Html>,
+    /// Holds a generated element, written with `slot="submenu"` on its root tag, or free content inside `<span slot="submenu" style="display:contents">`.
+    pub submenu: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -9514,6 +9796,9 @@ pub struct SlMenuItem {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlMenuItem {
+    const OPEN: usize = 13usize;
 }
 impl core::fmt::Display for SlMenuItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -9562,20 +9847,32 @@ impl core::fmt::Display for SlMenuItem {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.prefix {
-            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.prefix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.suffix {
-            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.suffix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.submenu {
-            f.write_str("<span slot=\"submenu\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.submenu {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"submenu\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-menu-item>")
     }
@@ -9789,11 +10086,11 @@ pub struct SlOption {
     pub disabled: bool,
     pub children: Html,
     /// Used to prepend an icon or similar element to the menu item.
-    /// Rendered inside `<span slot="prefix" style="display:contents">`.
-    pub prefix: Option<Html>,
+    /// Holds a generated element, written with `slot="prefix"` on its root tag, or free content inside `<span slot="prefix" style="display:contents">`.
+    pub prefix: Option<Slotted<Html>>,
     /// Used to append an icon or similar element to the menu item.
-    /// Rendered inside `<span slot="suffix" style="display:contents">`.
-    pub suffix: Option<Html>,
+    /// Holds a generated element, written with `slot="suffix"` on its root tag, or free content inside `<span slot="suffix" style="display:contents">`.
+    pub suffix: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -9816,6 +10113,9 @@ pub struct SlOption {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlOption {
+    const OPEN: usize = 10usize;
 }
 impl core::fmt::Display for SlOption {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -9853,15 +10153,23 @@ impl core::fmt::Display for SlOption {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.prefix {
-            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.prefix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.suffix {
-            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.suffix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-option>")
     }
@@ -10257,8 +10565,8 @@ pub struct SlPopup {
     pub hover_bridge: bool,
     pub children: Html,
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
-    /// Rendered inside `<span slot="anchor" style="display:contents">`.
-    pub anchor_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="anchor"` on its root tag, or free content inside `<span slot="anchor" style="display:contents">`.
+    pub anchor_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -10281,6 +10589,9 @@ pub struct SlPopup {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlPopup {
+    const OPEN: usize = 9usize;
 }
 impl core::fmt::Display for SlPopup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -10410,10 +10721,14 @@ impl core::fmt::Display for SlPopup {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.anchor_slot {
-            f.write_str("<span slot=\"anchor\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.anchor_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"anchor\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-popup>")
     }
@@ -10695,6 +11010,9 @@ pub struct SlProgressBar {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlProgressBar {
+    const OPEN: usize = 16usize;
 }
 impl core::fmt::Display for SlProgressBar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -10990,6 +11308,9 @@ pub struct SlProgressRing {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlProgressRing {
+    const OPEN: usize = 17usize;
 }
 impl core::fmt::Display for SlProgressRing {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -11382,6 +11703,9 @@ pub struct SlRadio {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl Slottable for SlRadio {
+    const OPEN: usize = 9usize;
+}
 impl core::fmt::Display for SlRadio {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-radio")?;
@@ -11587,6 +11911,9 @@ pub struct SlQrCode {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl Slottable for SlQrCode {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for SlQrCode {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-qr-code")?;
@@ -11765,11 +12092,11 @@ pub struct SlRadioButton {
     pub pill: bool,
     pub children: Html,
     /// A presentational prefix icon or similar element.
-    /// Rendered inside `<span slot="prefix" style="display:contents">`.
-    pub prefix: Option<Html>,
+    /// Holds a generated element, written with `slot="prefix"` on its root tag, or free content inside `<span slot="prefix" style="display:contents">`.
+    pub prefix: Option<Slotted<Html>>,
     /// A presentational suffix icon or similar element.
-    /// Rendered inside `<span slot="suffix" style="display:contents">`.
-    pub suffix: Option<Html>,
+    /// Holds a generated element, written with `slot="suffix"` on its root tag, or free content inside `<span slot="suffix" style="display:contents">`.
+    pub suffix: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -11792,6 +12119,9 @@ pub struct SlRadioButton {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlRadioButton {
+    const OPEN: usize = 16usize;
 }
 impl core::fmt::Display for SlRadioButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -11837,15 +12167,23 @@ impl core::fmt::Display for SlRadioButton {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.prefix {
-            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.prefix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.suffix {
-            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.suffix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-radio-button>")
     }
@@ -12032,11 +12370,11 @@ pub struct SlRadioGroup {
     pub required: bool,
     pub children: Html,
     /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Text that describes how to use the radio group. Alternatively, you can use the `help-text` attribute.
-    /// Rendered inside `<span slot="help-text" style="display:contents">`.
-    pub help_text_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="help-text"` on its root tag, or free content inside `<span slot="help-text" style="display:contents">`.
+    pub help_text_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -12059,6 +12397,9 @@ pub struct SlRadioGroup {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlRadioGroup {
+    const OPEN: usize = 15usize;
 }
 impl core::fmt::Display for SlRadioGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -12121,15 +12462,23 @@ impl core::fmt::Display for SlRadioGroup {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.help_text_slot {
-            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.help_text_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-radio-group>")
     }
@@ -12358,11 +12707,11 @@ pub struct SlRange {
     /// Default: "".
     pub form: Option<String>,
     /// The range's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Rendered inside `<span slot="help-text" style="display:contents">`.
-    pub help_text_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="help-text"` on its root tag, or free content inside `<span slot="help-text" style="display:contents">`.
+    pub help_text_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -12383,6 +12732,9 @@ pub struct SlRange {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlRange {
+    const OPEN: usize = 9usize;
 }
 impl core::fmt::Display for SlRange {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -12460,15 +12812,23 @@ impl core::fmt::Display for SlRange {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.help_text_slot {
-            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.help_text_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-range>")
     }
@@ -12870,6 +13230,9 @@ pub struct SlRating {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl Slottable for SlRating {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for SlRating {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-rating")?;
@@ -13212,6 +13575,9 @@ pub struct SlRelativeTime {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl Slottable for SlRelativeTime {
+    const OPEN: usize = 17usize;
+}
 impl core::fmt::Display for SlRelativeTime {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-relative-time")?;
@@ -13305,6 +13671,9 @@ pub struct SlResizeObserver {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlResizeObserver {
+    const OPEN: usize = 19usize;
 }
 impl core::fmt::Display for SlResizeObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -13415,6 +13784,9 @@ pub struct SlSkeleton {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlSkeleton {
+    const OPEN: usize = 12usize;
 }
 impl core::fmt::Display for SlSkeleton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -13796,23 +14168,23 @@ pub struct SlSelect {
     pub get_tag: Option<String>,
     pub children: Html,
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Used to prepend a presentational icon or similar element to the combobox.
-    /// Rendered inside `<span slot="prefix" style="display:contents">`.
-    pub prefix: Option<Html>,
+    /// Holds a generated element, written with `slot="prefix"` on its root tag, or free content inside `<span slot="prefix" style="display:contents">`.
+    pub prefix: Option<Slotted<Html>>,
     /// Used to append a presentational icon or similar element to the combobox.
-    /// Rendered inside `<span slot="suffix" style="display:contents">`.
-    pub suffix: Option<Html>,
+    /// Holds a generated element, written with `slot="suffix"` on its root tag, or free content inside `<span slot="suffix" style="display:contents">`.
+    pub suffix: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default clear icon.
-    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
-    pub clear_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="clear-icon"` on its root tag, or free content inside `<span slot="clear-icon" style="display:contents">`.
+    pub clear_icon: Option<Slotted<Html>>,
     /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
-    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
-    pub expand_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="expand-icon"` on its root tag, or free content inside `<span slot="expand-icon" style="display:contents">`.
+    pub expand_icon: Option<Slotted<Html>>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Rendered inside `<span slot="help-text" style="display:contents">`.
-    pub help_text_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="help-text"` on its root tag, or free content inside `<span slot="help-text" style="display:contents">`.
+    pub help_text_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -13835,6 +14207,9 @@ pub struct SlSelect {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlSelect {
+    const OPEN: usize = 10usize;
 }
 impl core::fmt::Display for SlSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -13940,35 +14315,59 @@ impl core::fmt::Display for SlSelect {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.prefix {
-            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.prefix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.suffix {
-            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.suffix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.clear_icon {
-            f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.clear_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.expand_icon {
-            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.expand_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.help_text_slot {
-            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.help_text_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-select>")
     }
@@ -14229,6 +14628,9 @@ pub struct SlSpinner {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlSpinner {
+    const OPEN: usize = 11usize;
 }
 impl core::fmt::Display for SlSpinner {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -14541,8 +14943,8 @@ pub struct SlSwitch {
     pub help_text: Option<String>,
     pub children: Html,
     /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
-    /// Rendered inside `<span slot="help-text" style="display:contents">`.
-    pub help_text_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="help-text"` on its root tag, or free content inside `<span slot="help-text" style="display:contents">`.
+    pub help_text_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -14563,6 +14965,9 @@ pub struct SlSwitch {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlSwitch {
+    const OPEN: usize = 10usize;
 }
 impl core::fmt::Display for SlSwitch {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -14630,10 +15035,14 @@ impl core::fmt::Display for SlSwitch {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.help_text_slot {
-            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.help_text_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-switch>")
     }
@@ -14933,14 +15342,14 @@ pub struct SlSplitPanel {
     /// Default: 12.
     pub snap_threshold: Option<f64>,
     /// Content to place in the start panel.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub start: Option<Html>,
+    /// Holds a generated element, written with `slot="start"` on its root tag, or free content inside `<span slot="start" style="display:contents">`.
+    pub start: Option<Slotted<Html>>,
     /// Content to place in the end panel.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub end: Option<Html>,
+    /// Holds a generated element, written with `slot="end"` on its root tag, or free content inside `<span slot="end" style="display:contents">`.
+    pub end: Option<Slotted<Html>>,
     /// The divider. Useful for slotting in a custom icon that renders as a handle.
-    /// Rendered inside `<span slot="divider" style="display:contents">`.
-    pub divider: Option<Html>,
+    /// Holds a generated element, written with `slot="divider"` on its root tag, or free content inside `<span slot="divider" style="display:contents">`.
+    pub divider: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -14963,6 +15372,9 @@ pub struct SlSplitPanel {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlSplitPanel {
+    const OPEN: usize = 15usize;
 }
 impl core::fmt::Display for SlSplitPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -15019,20 +15431,32 @@ impl core::fmt::Display for SlSplitPanel {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.start {
-            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.start {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.end {
-            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.end {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.divider {
-            f.write_str("<span slot=\"divider\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.divider {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"divider\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-split-panel>")
     }
@@ -15370,8 +15794,8 @@ pub struct SlTabGroup {
     pub fixed_scroll_controls: bool,
     pub children: Html,
     /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
-    /// Rendered inside `<span slot="nav" style="display:contents">`.
-    pub nav: Option<Html>,
+    /// Holds a generated element, written with `slot="nav"` on its root tag, or free content inside `<span slot="nav" style="display:contents">`.
+    pub nav: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -15394,6 +15818,9 @@ pub struct SlTabGroup {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlTabGroup {
+    const OPEN: usize = 13usize;
 }
 impl core::fmt::Display for SlTabGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -15439,10 +15866,14 @@ impl core::fmt::Display for SlTabGroup {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.nav {
-            f.write_str("<span slot=\"nav\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.nav {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"nav\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-tab-group>")
     }
@@ -15744,6 +16175,9 @@ pub struct SlTab {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+impl Slottable for SlTab {
+    const OPEN: usize = 7usize;
+}
 impl core::fmt::Display for SlTab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-tab")?;
@@ -15900,6 +16334,9 @@ pub struct SlTabPanel {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlTabPanel {
+    const OPEN: usize = 13usize;
 }
 impl core::fmt::Display for SlTabPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -16302,11 +16739,11 @@ pub struct SlTextarea {
     /// keyboard on supportive devices.
     pub inputmode: Option<SlTextareaInputmode>,
     /// The textarea's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Rendered inside `<span slot="help-text" style="display:contents">`.
-    pub help_text_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="help-text"` on its root tag, or free content inside `<span slot="help-text" style="display:contents">`.
+    pub help_text_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -16327,6 +16764,9 @@ pub struct SlTextarea {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlTextarea {
+    const OPEN: usize = 12usize;
 }
 impl core::fmt::Display for SlTextarea {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -16454,15 +16894,23 @@ impl core::fmt::Display for SlTextarea {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.help_text_slot {
-            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.help_text_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-textarea>")
     }
@@ -16679,6 +17127,9 @@ pub struct SlTag {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlTag {
+    const OPEN: usize = 7usize;
 }
 impl core::fmt::Display for SlTag {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -16901,8 +17352,8 @@ pub struct SlTooltip {
     pub hoist: bool,
     pub children: Html,
     /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
-    /// Rendered inside `<span slot="content" style="display:contents">`.
-    pub content_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="content"` on its root tag, or free content inside `<span slot="content" style="display:contents">`.
+    pub content_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -16925,6 +17376,9 @@ pub struct SlTooltip {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlTooltip {
+    const OPEN: usize = 11usize;
 }
 impl core::fmt::Display for SlTooltip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -16988,10 +17442,14 @@ impl core::fmt::Display for SlTooltip {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.content_slot {
-            f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.content_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-tooltip>")
     }
@@ -17257,11 +17715,11 @@ pub struct SlTree {
     pub selection: Option<SlTreeSelection>,
     pub children: Html,
     /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
-    pub expand_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="expand-icon"` on its root tag, or free content inside `<span slot="expand-icon" style="display:contents">`.
+    pub expand_icon: Option<Slotted<Html>>,
     /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
-    pub collapse_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="collapse-icon"` on its root tag, or free content inside `<span slot="collapse-icon" style="display:contents">`.
+    pub collapse_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -17284,6 +17742,9 @@ pub struct SlTree {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlTree {
+    const OPEN: usize = 8usize;
 }
 impl core::fmt::Display for SlTree {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -17318,15 +17779,23 @@ impl core::fmt::Display for SlTree {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.expand_icon {
-            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.expand_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.collapse_icon {
-            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.collapse_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-tree>")
     }
@@ -17652,11 +18121,11 @@ pub struct SlTreeItem {
     pub lazy: bool,
     pub children: Html,
     /// The icon to show when the tree item is expanded.
-    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
-    pub expand_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="expand-icon"` on its root tag, or free content inside `<span slot="expand-icon" style="display:contents">`.
+    pub expand_icon: Option<Slotted<Html>>,
     /// The icon to show when the tree item is collapsed.
-    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
-    pub collapse_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="collapse-icon"` on its root tag, or free content inside `<span slot="collapse-icon" style="display:contents">`.
+    pub collapse_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -17679,6 +18148,9 @@ pub struct SlTreeItem {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlTreeItem {
+    const OPEN: usize = 13usize;
 }
 impl core::fmt::Display for SlTreeItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -17720,15 +18192,23 @@ impl core::fmt::Display for SlTreeItem {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.expand_icon {
-            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.expand_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.collapse_icon {
-            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.collapse_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-tree-item>")
     }
@@ -17974,6 +18454,9 @@ pub struct SlVisuallyHidden {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlVisuallyHidden {
+    const OPEN: usize = 19usize;
 }
 impl core::fmt::Display for SlVisuallyHidden {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -19536,13 +20019,19 @@ pub mod components {
         variant: Option<SlAlertVariant>,
         duration: Option<String>,
         countdown: Option<SlAlertCountdown>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `base`.
         base: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `countdownElement`.
         countdown_element: Option<wasm_bindgen::JsValue>,
         /// An icon to show in the alert. Works best with `<sl-icon>`.
-        /// Rendered into slot="icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "icon"`. Free content goes through `icon_markup`.
         icon: Option<Element>,
+        /// An icon to show in the alert. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon`.
+        icon_markup: Option<Element>,
         /// Called on `sl-show`.
         on_sl_show: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-after-show`.
@@ -19585,12 +20074,16 @@ pub mod components {
                 "variant": variant.as_ref().map(|value| value.as_str().to_owned()),
                 "duration": duration,
                 "countdown": countdown.as_ref().map(|value| value.as_str().to_owned()),
+                slot: slot,
                 {children}
                 if let Some(icon) = icon {
+                    {icon}
+                }
+                if let Some(icon_markup) = icon_markup {
                     span {
                         slot: "icon",
                         style: "display:contents",
-                        {icon},
+                        {icon_markup},
                     }
                 }
             }
@@ -19601,6 +20094,9 @@ pub mod components {
         src: Option<String>,
         alt: Option<String>,
         play: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `animatedImage`.
         animated_image: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `frozenFrame`.
@@ -19608,11 +20104,17 @@ pub mod components {
         /// Sets the JS property `isLoaded`.
         is_loaded: Option<bool>,
         /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Rendered into slot="play-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "play-icon"`. Free content goes through `play_icon_markup`.
         play_icon: Option<Element>,
+        /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="play-icon" style="display:contents">`. A generated element goes through `play_icon`.
+        play_icon_markup: Option<Element>,
         /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Rendered into slot="pause-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "pause-icon"`. Free content goes through `pause_icon_markup`.
         pause_icon: Option<Element>,
+        /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="pause-icon" style="display:contents">`. A generated element goes through `pause_icon`.
+        pause_icon_markup: Option<Element>,
         /// Called on `sl-load`.
         on_sl_load: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-error`.
@@ -19644,18 +20146,25 @@ pub mod components {
                 "src": src,
                 "alt": alt,
                 "play": play.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 if let Some(play_icon) = play_icon {
+                    {play_icon}
+                }
+                if let Some(play_icon_markup) = play_icon_markup {
                     span {
                         slot: "play-icon",
                         style: "display:contents",
-                        {play_icon},
+                        {play_icon_markup},
                     }
                 }
                 if let Some(pause_icon) = pause_icon {
+                    {pause_icon}
+                }
+                if let Some(pause_icon_markup) = pause_icon_markup {
                     span {
                         slot: "pause-icon",
                         style: "display:contents",
-                        {pause_icon},
+                        {pause_icon_markup},
                     }
                 }
             }
@@ -19674,6 +20183,9 @@ pub mod components {
         iterations: Option<String>,
         iteration_start: Option<f64>,
         playback_rate: Option<f64>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `defaultSlot`.
         default_slot: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `keyframes`.
@@ -19723,6 +20235,7 @@ pub mod components {
                 "iterations": iterations,
                 "iteration-start": iteration_start.map(js_number),
                 "playback-rate": playback_rate.map(js_number),
+                slot: slot,
                 {children}
             }
         }
@@ -19734,9 +20247,15 @@ pub mod components {
         initials: Option<String>,
         loading: Option<SlAvatarLoading>,
         shape: Option<SlAvatarShape>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
-        /// Rendered into slot="icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "icon"`. Free content goes through `icon_markup`.
         icon: Option<Element>,
+        /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon`.
+        icon_markup: Option<Element>,
         /// Called on `sl-error`.
         on_sl_error: Option<EventHandler<web_sys::CustomEvent>>,
     ) -> Element {
@@ -19753,11 +20272,15 @@ pub mod components {
                 "initials": initials,
                 "loading": loading.as_ref().map(|value| value.as_str().to_owned()),
                 "shape": shape.as_ref().map(|value| value.as_str().to_owned()),
+                slot: slot,
                 if let Some(icon) = icon {
+                    {icon}
+                }
+                if let Some(icon_markup) = icon_markup {
                     span {
                         slot: "icon",
                         style: "display:contents",
-                        {icon},
+                        {icon_markup},
                     }
                 }
             }
@@ -19768,6 +20291,9 @@ pub mod components {
         variant: Option<SlBadgeVariant>,
         pill: Option<bool>,
         pulse: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         children: Element,
     ) -> Element {
         rsx! {
@@ -19775,6 +20301,7 @@ pub mod components {
                 "variant": variant.as_ref().map(|value| value.as_str().to_owned()),
                 "pill": pill.filter(|on| *on).map(|_| ""),
                 "pulse": pulse.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
             }
         }
@@ -19782,13 +20309,19 @@ pub mod components {
     #[component]
     pub fn SlBreadcrumb(
         label: Option<String>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `defaultSlot`.
         default_slot: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `separatorSlot`.
         separator_slot: Option<wasm_bindgen::JsValue>,
         /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
-        /// Rendered into slot="separator".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "separator"`. Free content goes through `separator_markup`.
         separator: Option<Element>,
+        /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="separator" style="display:contents">`. A generated element goes through `separator`.
+        separator_markup: Option<Element>,
         children: Element,
     ) -> Element {
         let sofi_sent = use_hook(|| std::rc::Rc::new(
@@ -19811,12 +20344,16 @@ pub mod components {
                     }
                 },
                 "label": label,
+                slot: slot,
                 {children}
                 if let Some(separator) = separator {
+                    {separator}
+                }
+                if let Some(separator_markup) = separator_markup {
                     span {
                         slot: "separator",
                         style: "display:contents",
-                        {separator},
+                        {separator_markup},
                     }
                 }
             }
@@ -19846,16 +20383,25 @@ pub mod components {
         formmethod: Option<SlButtonFormmethod>,
         formnovalidate: Option<bool>,
         formtarget: Option<SlButtonFormtarget>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `button`.
         button: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `invalid`.
         invalid: Option<bool>,
         /// A presentational prefix icon or similar element.
-        /// Rendered into slot="prefix".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
         prefix: Option<Element>,
+        /// A presentational prefix icon or similar element.
+        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        prefix_markup: Option<Element>,
         /// A presentational suffix icon or similar element.
-        /// Rendered into slot="suffix".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "suffix"`. Free content goes through `suffix_markup`.
         suffix: Option<Element>,
+        /// A presentational suffix icon or similar element.
+        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        suffix_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-focus`.
@@ -19909,19 +20455,26 @@ pub mod components {
                 "formmethod": formmethod.as_ref().map(|value| value.as_str().to_owned()),
                 "formnovalidate": formnovalidate.filter(|on| *on).map(|_| ""),
                 "formtarget": formtarget.as_ref().map(ToString::to_string),
+                slot: slot,
                 {children}
                 if let Some(prefix) = prefix {
+                    {prefix}
+                }
+                if let Some(prefix_markup) = prefix_markup {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix},
+                        {prefix_markup},
                     }
                 }
                 if let Some(suffix) = suffix {
+                    {suffix}
+                }
+                if let Some(suffix_markup) = suffix_markup {
                     span {
                         slot: "suffix",
                         style: "display:contents",
-                        {suffix},
+                        {suffix_markup},
                     }
                 }
             }
@@ -19932,17 +20485,29 @@ pub mod components {
         href: Option<String>,
         target: Option<SlBreadcrumbItemTarget>,
         rel: Option<String>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `defaultSlot`.
         default_slot: Option<wasm_bindgen::JsValue>,
         /// An optional prefix, usually an icon or icon button.
-        /// Rendered into slot="prefix".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
         prefix: Option<Element>,
+        /// An optional prefix, usually an icon or icon button.
+        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        prefix_markup: Option<Element>,
         /// An optional suffix, usually an icon or icon button.
-        /// Rendered into slot="suffix".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "suffix"`. Free content goes through `suffix_markup`.
         suffix: Option<Element>,
+        /// An optional suffix, usually an icon or icon button.
+        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        suffix_markup: Option<Element>,
         /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
-        /// Rendered into slot="separator".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "separator"`. Free content goes through `separator_markup`.
         separator: Option<Element>,
+        /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
+        /// Takes free content, rendered inside `<span slot="separator" style="display:contents">`. A generated element goes through `separator`.
+        separator_markup: Option<Element>,
         children: Element,
     ) -> Element {
         let sofi_sent = use_hook(|| std::rc::Rc::new(
@@ -19966,26 +20531,36 @@ pub mod components {
                 "href": href,
                 "target": target.as_ref().map(|value| value.as_str().to_owned()),
                 "rel": rel,
+                slot: slot,
                 {children}
                 if let Some(prefix) = prefix {
+                    {prefix}
+                }
+                if let Some(prefix_markup) = prefix_markup {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix},
+                        {prefix_markup},
                     }
                 }
                 if let Some(suffix) = suffix {
+                    {suffix}
+                }
+                if let Some(suffix_markup) = suffix_markup {
                     span {
                         slot: "suffix",
                         style: "display:contents",
-                        {suffix},
+                        {suffix_markup},
                     }
                 }
                 if let Some(separator) = separator {
+                    {separator}
+                }
+                if let Some(separator_markup) = separator_markup {
                     span {
                         slot: "separator",
                         style: "display:contents",
-                        {separator},
+                        {separator_markup},
                     }
                 }
             }
@@ -19994,6 +20569,9 @@ pub mod components {
     #[component]
     pub fn SlButtonGroup(
         label: Option<String>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `defaultSlot`.
         default_slot: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `disableRole`.
@@ -20020,45 +20598,68 @@ pub mod components {
                     }
                 },
                 "label": label,
+                slot: slot,
                 {children}
             }
         }
     }
     #[component]
     pub fn SlCard(
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// An optional header for the card.
-        /// Rendered into slot="header".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "header"`. Free content goes through `header_markup`.
         header: Option<Element>,
+        /// An optional header for the card.
+        /// Takes free content, rendered inside `<span slot="header" style="display:contents">`. A generated element goes through `header`.
+        header_markup: Option<Element>,
         /// An optional footer for the card.
-        /// Rendered into slot="footer".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "footer"`. Free content goes through `footer_markup`.
         footer: Option<Element>,
+        /// An optional footer for the card.
+        /// Takes free content, rendered inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer`.
+        footer_markup: Option<Element>,
         /// An optional image to render at the start of the card.
-        /// Rendered into slot="image".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "image"`. Free content goes through `image_markup`.
         image: Option<Element>,
+        /// An optional image to render at the start of the card.
+        /// Takes free content, rendered inside `<span slot="image" style="display:contents">`. A generated element goes through `image`.
+        image_markup: Option<Element>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-card {
+                slot: slot,
                 {children}
                 if let Some(header) = header {
+                    {header}
+                }
+                if let Some(header_markup) = header_markup {
                     span {
                         slot: "header",
                         style: "display:contents",
-                        {header},
+                        {header_markup},
                     }
                 }
                 if let Some(footer) = footer {
+                    {footer}
+                }
+                if let Some(footer_markup) = footer_markup {
                     span {
                         slot: "footer",
                         style: "display:contents",
-                        {footer},
+                        {footer_markup},
                     }
                 }
                 if let Some(image) = image {
+                    {image}
+                }
+                if let Some(image_markup) = image_markup {
                     span {
                         slot: "image",
                         style: "display:contents",
-                        {image},
+                        {image_markup},
                     }
                 }
             }
@@ -20075,6 +20676,9 @@ pub mod components {
         slides_per_move: Option<f64>,
         orientation: Option<SlCarouselOrientation>,
         mouse_dragging: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `scrollContainer`.
         scroll_container: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `paginationContainer`.
@@ -20086,11 +20690,17 @@ pub mod components {
         /// Sets the JS property `dragging`.
         dragging: Option<bool>,
         /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Rendered into slot="next-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "next-icon"`. Free content goes through `next_icon_markup`.
         next_icon: Option<Element>,
+        /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="next-icon" style="display:contents">`. A generated element goes through `next_icon`.
+        next_icon_markup: Option<Element>,
         /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Rendered into slot="previous-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "previous-icon"`. Free content goes through `previous_icon_markup`.
         previous_icon: Option<Element>,
+        /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="previous-icon" style="display:contents">`. A generated element goes through `previous_icon`.
+        previous_icon_markup: Option<Element>,
         /// Called on `sl-slide-change`.
         on_sl_slide_change: Option<EventHandler<web_sys::CustomEvent>>,
         children: Element,
@@ -20134,28 +20744,41 @@ pub mod components {
                 "slides-per-move": slides_per_move.map(js_number),
                 "orientation": orientation.as_ref().map(|value| value.as_str().to_owned()),
                 "mouse-dragging": mouse_dragging.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
                 if let Some(next_icon) = next_icon {
+                    {next_icon}
+                }
+                if let Some(next_icon_markup) = next_icon_markup {
                     span {
                         slot: "next-icon",
                         style: "display:contents",
-                        {next_icon},
+                        {next_icon_markup},
                     }
                 }
                 if let Some(previous_icon) = previous_icon {
+                    {previous_icon}
+                }
+                if let Some(previous_icon_markup) = previous_icon_markup {
                     span {
                         slot: "previous-icon",
                         style: "display:contents",
-                        {previous_icon},
+                        {previous_icon_markup},
                     }
                 }
             }
         }
     }
     #[component]
-    pub fn SlCarouselItem(children: Element) -> Element {
+    pub fn SlCarouselItem(
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
+        children: Element,
+    ) -> Element {
         rsx! {
             sl-carousel-item {
+                slot: slot,
                 {children}
             }
         }
@@ -20172,13 +20795,19 @@ pub mod components {
         form: Option<String>,
         required: Option<bool>,
         help_text: Option<String>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `input`.
         input: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `defaultChecked`.
         default_checked: Option<bool>,
         /// Text that describes how to use the checkbox. Alternatively, you can use the `help-text` attribute.
-        /// Rendered into slot="help-text".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "help-text"`. Free content goes through `help_text_slot_markup`.
         help_text_slot: Option<Element>,
+        /// Text that describes how to use the checkbox. Alternatively, you can use the `help-text` attribute.
+        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        help_text_slot_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-change`.
@@ -20226,12 +20855,16 @@ pub mod components {
                 "form": form,
                 "required": required.filter(|on| *on).map(|_| ""),
                 "help-text": help_text,
+                slot: slot,
                 {children}
                 if let Some(help_text_slot) = help_text_slot {
+                    {help_text_slot}
+                }
+                if let Some(help_text_slot_markup) = help_text_slot_markup {
                     span {
                         slot: "help-text",
                         style: "display:contents",
-                        {help_text_slot},
+                        {help_text_slot_markup},
                     }
                 }
             }
@@ -20253,6 +20886,9 @@ pub mod components {
         swatches: Option<SlColorPickerSwatches>,
         form: Option<String>,
         required: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `base`.
         base: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `input`.
@@ -20266,8 +20902,11 @@ pub mod components {
         /// Sets the JS property `defaultValue`.
         default_value: Option<String>,
         /// The color picker's form label. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
         label_slot: Option<Element>,
+        /// The color picker's form label. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        label_slot_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-change`.
@@ -20331,11 +20970,15 @@ pub mod components {
                     }),
                 "form": form,
                 "required": required.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 if let Some(label_slot) = label_slot {
+                    {label_slot}
+                }
+                if let Some(label_slot_markup) = label_slot_markup {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot},
+                        {label_slot_markup},
                     }
                 }
             }
@@ -20352,6 +20995,9 @@ pub mod components {
         feedback_duration: Option<f64>,
         tooltip_placement: Option<SlCopyButtonTooltipPlacement>,
         hoist: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `copyIcon`.
         copy_icon: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `successIcon`.
@@ -20365,14 +21011,23 @@ pub mod components {
         /// Sets the JS property `status`.
         status: Option<wasm_bindgen::JsValue>,
         /// The icon to show in the default copy state. Works best with `<sl-icon>`.
-        /// Rendered into slot="copy-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "copy-icon"`. Free content goes through `copy_icon_slot_markup`.
         copy_icon_slot: Option<Element>,
+        /// The icon to show in the default copy state. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="copy-icon" style="display:contents">`. A generated element goes through `copy_icon_slot`.
+        copy_icon_slot_markup: Option<Element>,
         /// The icon to show when the content is copied. Works best with `<sl-icon>`.
-        /// Rendered into slot="success-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "success-icon"`. Free content goes through `success_icon_slot_markup`.
         success_icon_slot: Option<Element>,
+        /// The icon to show when the content is copied. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="success-icon" style="display:contents">`. A generated element goes through `success_icon_slot`.
+        success_icon_slot_markup: Option<Element>,
         /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
-        /// Rendered into slot="error-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "error-icon"`. Free content goes through `error_icon_slot_markup`.
         error_icon_slot: Option<Element>,
+        /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="error-icon" style="display:contents">`. A generated element goes through `error_icon_slot`.
+        error_icon_slot_markup: Option<Element>,
         /// Called on `sl-copy`.
         on_sl_copy: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-error`.
@@ -20413,25 +21068,35 @@ pub mod components {
                 "feedback-duration": feedback_duration.map(js_number),
                 "tooltip-placement": tooltip_placement.as_ref().map(|value| value.as_str().to_owned()),
                 "hoist": hoist.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 if let Some(copy_icon_slot) = copy_icon_slot {
+                    {copy_icon_slot}
+                }
+                if let Some(copy_icon_slot_markup) = copy_icon_slot_markup {
                     span {
                         slot: "copy-icon",
                         style: "display:contents",
-                        {copy_icon_slot},
+                        {copy_icon_slot_markup},
                     }
                 }
                 if let Some(success_icon_slot) = success_icon_slot {
+                    {success_icon_slot}
+                }
+                if let Some(success_icon_slot_markup) = success_icon_slot_markup {
                     span {
                         slot: "success-icon",
                         style: "display:contents",
-                        {success_icon_slot},
+                        {success_icon_slot_markup},
                     }
                 }
                 if let Some(error_icon_slot) = error_icon_slot {
+                    {error_icon_slot}
+                }
+                if let Some(error_icon_slot_markup) = error_icon_slot_markup {
                     span {
                         slot: "error-icon",
                         style: "display:contents",
-                        {error_icon_slot},
+                        {error_icon_slot_markup},
                     }
                 }
             }
@@ -20442,6 +21107,9 @@ pub mod components {
         open: Option<bool>,
         summary: Option<String>,
         disabled: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `details`.
         details: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `header`.
@@ -20453,14 +21121,23 @@ pub mod components {
         /// Sets the JS property `detailsObserver`.
         details_observer: Option<wasm_bindgen::JsValue>,
         /// The details' summary. Alternatively, you can use the `summary` attribute.
-        /// Rendered into slot="summary".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "summary"`. Free content goes through `summary_slot_markup`.
         summary_slot: Option<Element>,
+        /// The details' summary. Alternatively, you can use the `summary` attribute.
+        /// Takes free content, rendered inside `<span slot="summary" style="display:contents">`. A generated element goes through `summary_slot`.
+        summary_slot_markup: Option<Element>,
         /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Rendered into slot="expand-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "expand-icon"`. Free content goes through `expand_icon_markup`.
         expand_icon: Option<Element>,
+        /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon`.
+        expand_icon_markup: Option<Element>,
         /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Rendered into slot="collapse-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "collapse-icon"`. Free content goes through `collapse_icon_markup`.
         collapse_icon: Option<Element>,
+        /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon`.
+        collapse_icon_markup: Option<Element>,
         /// Called on `sl-show`.
         on_sl_show: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-after-show`.
@@ -20507,26 +21184,36 @@ pub mod components {
                 "open": open.filter(|on| *on).map(|_| ""),
                 "summary": summary,
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
                 if let Some(summary_slot) = summary_slot {
+                    {summary_slot}
+                }
+                if let Some(summary_slot_markup) = summary_slot_markup {
                     span {
                         slot: "summary",
                         style: "display:contents",
-                        {summary_slot},
+                        {summary_slot_markup},
                     }
                 }
                 if let Some(expand_icon) = expand_icon {
+                    {expand_icon}
+                }
+                if let Some(expand_icon_markup) = expand_icon_markup {
                     span {
                         slot: "expand-icon",
                         style: "display:contents",
-                        {expand_icon},
+                        {expand_icon_markup},
                     }
                 }
                 if let Some(collapse_icon) = collapse_icon {
+                    {collapse_icon}
+                }
+                if let Some(collapse_icon_markup) = collapse_icon_markup {
                     span {
                         slot: "collapse-icon",
                         style: "display:contents",
-                        {collapse_icon},
+                        {collapse_icon_markup},
                     }
                 }
             }
@@ -20537,6 +21224,9 @@ pub mod components {
         open: Option<bool>,
         label: Option<String>,
         no_header: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `modal`.
         modal: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `dialog`.
@@ -20546,14 +21236,23 @@ pub mod components {
         /// Sets the JS property `overlay`.
         overlay: Option<wasm_bindgen::JsValue>,
         /// The dialog's label. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
         label_slot: Option<Element>,
+        /// The dialog's label. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        label_slot_markup: Option<Element>,
         /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-        /// Rendered into slot="header-actions".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "header-actions"`. Free content goes through `header_actions_markup`.
         header_actions: Option<Element>,
+        /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
+        /// Takes free content, rendered inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions`.
+        header_actions_markup: Option<Element>,
         /// The dialog's footer, usually one or more buttons representing various options.
-        /// Rendered into slot="footer".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "footer"`. Free content goes through `footer_markup`.
         footer: Option<Element>,
+        /// The dialog's footer, usually one or more buttons representing various options.
+        /// Takes free content, rendered inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer`.
+        footer_markup: Option<Element>,
         /// Called on `sl-show`.
         on_sl_show: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-after-show`.
@@ -20609,36 +21308,53 @@ pub mod components {
                 "open": open.filter(|on| *on).map(|_| ""),
                 "label": label,
                 "no-header": no_header.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
                 if let Some(label_slot) = label_slot {
+                    {label_slot}
+                }
+                if let Some(label_slot_markup) = label_slot_markup {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot},
+                        {label_slot_markup},
                     }
                 }
                 if let Some(header_actions) = header_actions {
+                    {header_actions}
+                }
+                if let Some(header_actions_markup) = header_actions_markup {
                     span {
                         slot: "header-actions",
                         style: "display:contents",
-                        {header_actions},
+                        {header_actions_markup},
                     }
                 }
                 if let Some(footer) = footer {
+                    {footer}
+                }
+                if let Some(footer_markup) = footer_markup {
                     span {
                         slot: "footer",
                         style: "display:contents",
-                        {footer},
+                        {footer_markup},
                     }
                 }
             }
         }
     }
     #[component]
-    pub fn SlDivider(vertical: Option<bool>, children: Element) -> Element {
+    pub fn SlDivider(
+        vertical: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
+        children: Element,
+    ) -> Element {
         rsx! {
             sl-divider {
                 "vertical": vertical.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
             }
         }
@@ -20650,6 +21366,9 @@ pub mod components {
         placement: Option<SlDrawerPlacement>,
         contained: Option<bool>,
         no_header: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `modal`.
         modal: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `drawer`.
@@ -20659,14 +21378,23 @@ pub mod components {
         /// Sets the JS property `overlay`.
         overlay: Option<wasm_bindgen::JsValue>,
         /// The drawer's label. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
         label_slot: Option<Element>,
+        /// The drawer's label. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        label_slot_markup: Option<Element>,
         /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-        /// Rendered into slot="header-actions".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "header-actions"`. Free content goes through `header_actions_markup`.
         header_actions: Option<Element>,
+        /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
+        /// Takes free content, rendered inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions`.
+        header_actions_markup: Option<Element>,
         /// The drawer's footer, usually one or more buttons representing various options.
-        /// Rendered into slot="footer".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "footer"`. Free content goes through `footer_markup`.
         footer: Option<Element>,
+        /// The drawer's footer, usually one or more buttons representing various options.
+        /// Takes free content, rendered inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer`.
+        footer_markup: Option<Element>,
         /// Called on `sl-show`.
         on_sl_show: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-after-show`.
@@ -20724,26 +21452,36 @@ pub mod components {
                 "placement": placement.as_ref().map(|value| value.as_str().to_owned()),
                 "contained": contained.filter(|on| *on).map(|_| ""),
                 "no-header": no_header.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
                 if let Some(label_slot) = label_slot {
+                    {label_slot}
+                }
+                if let Some(label_slot_markup) = label_slot_markup {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot},
+                        {label_slot_markup},
                     }
                 }
                 if let Some(header_actions) = header_actions {
+                    {header_actions}
+                }
+                if let Some(header_actions_markup) = header_actions_markup {
                     span {
                         slot: "header-actions",
                         style: "display:contents",
-                        {header_actions},
+                        {header_actions_markup},
                     }
                 }
                 if let Some(footer) = footer {
+                    {footer}
+                }
+                if let Some(footer_markup) = footer_markup {
                     span {
                         slot: "footer",
                         style: "display:contents",
-                        {footer},
+                        {footer_markup},
                     }
                 }
             }
@@ -20759,6 +21497,9 @@ pub mod components {
         skidding: Option<f64>,
         hoist: Option<bool>,
         sync: Option<SlDropdownSync>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `popup`.
         popup: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `trigger`.
@@ -20768,8 +21509,11 @@ pub mod components {
         /// Sets the JS property `containingElement`.
         containing_element: Option<wasm_bindgen::JsValue>,
         /// The dropdown's trigger, usually a `<sl-button>` element.
-        /// Rendered into slot="trigger".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "trigger"`. Free content goes through `trigger_slot_markup`.
         trigger_slot: Option<Element>,
+        /// The dropdown's trigger, usually a `<sl-button>` element.
+        /// Takes free content, rendered inside `<span slot="trigger" style="display:contents">`. A generated element goes through `trigger_slot`.
+        trigger_slot_markup: Option<Element>,
         /// Called on `sl-show`.
         on_sl_show: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-after-show`.
@@ -20817,12 +21561,16 @@ pub mod components {
                 "skidding": skidding.map(js_number),
                 "hoist": hoist.filter(|on| *on).map(|_| ""),
                 "sync": sync.as_ref().map(|value| value.as_str().to_owned()),
+                slot: slot,
                 {children}
                 if let Some(trigger_slot) = trigger_slot {
+                    {trigger_slot}
+                }
+                if let Some(trigger_slot_markup) = trigger_slot_markup {
                     span {
                         slot: "trigger",
                         style: "display:contents",
-                        {trigger_slot},
+                        {trigger_slot_markup},
                     }
                 }
             }
@@ -20833,6 +21581,9 @@ pub mod components {
         value: Option<f64>,
         unit: Option<SlFormatBytesUnit>,
         display: Option<SlFormatBytesDisplay>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         children: Element,
     ) -> Element {
         rsx! {
@@ -20840,6 +21591,7 @@ pub mod components {
                 "value": value.map(js_number),
                 "unit": unit.as_ref().map(|value| value.as_str().to_owned()),
                 "display": display.as_ref().map(|value| value.as_str().to_owned()),
+                slot: slot,
                 {children}
             }
         }
@@ -20858,6 +21610,9 @@ pub mod components {
         time_zone_name: Option<SlFormatDateTimeZoneName>,
         time_zone: Option<String>,
         hour_format: Option<SlFormatDateHourFormat>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         children: Element,
     ) -> Element {
         rsx! {
@@ -20874,6 +21629,7 @@ pub mod components {
                 "time-zone-name": time_zone_name.as_ref().map(|value| value.as_str().to_owned()),
                 "time-zone": time_zone,
                 "hour-format": hour_format.as_ref().map(|value| value.as_str().to_owned()),
+                slot: slot,
                 {children}
             }
         }
@@ -20890,6 +21646,9 @@ pub mod components {
         maximum_fraction_digits: Option<f64>,
         minimum_significant_digits: Option<f64>,
         maximum_significant_digits: Option<f64>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         children: Element,
     ) -> Element {
         rsx! {
@@ -20904,6 +21663,7 @@ pub mod components {
                 "maximum-fraction-digits": maximum_fraction_digits.map(js_number),
                 "minimum-significant-digits": minimum_significant_digits.map(js_number),
                 "maximum-significant-digits": maximum_significant_digits.map(js_number),
+                slot: slot,
                 {children}
             }
         }
@@ -20914,6 +21674,9 @@ pub mod components {
         src: Option<String>,
         label: Option<String>,
         library: Option<String>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Called on `sl-load`.
         on_sl_load: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-error`.
@@ -20933,6 +21696,7 @@ pub mod components {
                 "src": src,
                 "label": label,
                 "library": library,
+                slot: slot,
                 {children}
             }
         }
@@ -20942,6 +21706,9 @@ pub mod components {
         src: Option<String>,
         mode: Option<SlIncludeMode>,
         allow_scripts: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Called on `sl-load`.
         on_sl_load: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-error`.
@@ -20960,6 +21727,7 @@ pub mod components {
                 "src": src,
                 "mode": mode.as_ref().map(|value| value.as_str().to_owned()),
                 "allow-scripts": allow_scripts.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
             }
         }
@@ -20974,6 +21742,9 @@ pub mod components {
         download: Option<String>,
         label: Option<String>,
         disabled: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `button`.
         button: Option<wasm_bindgen::JsValue>,
         /// Called on `sl-blur`.
@@ -21011,6 +21782,7 @@ pub mod components {
                 "download": download,
                 "label": label,
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
             }
         }
@@ -21018,19 +21790,31 @@ pub mod components {
     #[component]
     pub fn SlImageComparer(
         position: Option<f64>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `base`.
         base: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `handle`.
         handle: Option<wasm_bindgen::JsValue>,
         /// The before image, an `<img>` or `<svg>` element.
-        /// Rendered into slot="before".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "before"`. Free content goes through `before_markup`.
         before: Option<Element>,
+        /// The before image, an `<img>` or `<svg>` element.
+        /// Takes free content, rendered inside `<span slot="before" style="display:contents">`. A generated element goes through `before`.
+        before_markup: Option<Element>,
         /// The after image, an `<img>` or `<svg>` element.
-        /// Rendered into slot="after".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "after"`. Free content goes through `after_markup`.
         after: Option<Element>,
+        /// The after image, an `<img>` or `<svg>` element.
+        /// Takes free content, rendered inside `<span slot="after" style="display:contents">`. A generated element goes through `after`.
+        after_markup: Option<Element>,
         /// The icon used inside the handle.
-        /// Rendered into slot="handle".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "handle"`. Free content goes through `handle_slot_markup`.
         handle_slot: Option<Element>,
+        /// The icon used inside the handle.
+        /// Takes free content, rendered inside `<span slot="handle" style="display:contents">`. A generated element goes through `handle_slot`.
+        handle_slot_markup: Option<Element>,
         /// Called on `sl-change`.
         on_sl_change: Option<EventHandler<web_sys::CustomEvent>>,
     ) -> Element {
@@ -21056,25 +21840,35 @@ pub mod components {
                     }
                 },
                 "position": position.map(js_number),
+                slot: slot,
                 if let Some(before) = before {
+                    {before}
+                }
+                if let Some(before_markup) = before_markup {
                     span {
                         slot: "before",
                         style: "display:contents",
-                        {before},
+                        {before_markup},
                     }
                 }
                 if let Some(after) = after {
+                    {after}
+                }
+                if let Some(after_markup) = after_markup {
                     span {
                         slot: "after",
                         style: "display:contents",
-                        {after},
+                        {after_markup},
                     }
                 }
                 if let Some(handle_slot) = handle_slot {
+                    {handle_slot}
+                }
+                if let Some(handle_slot_markup) = handle_slot_markup {
                     span {
                         slot: "handle",
                         style: "display:contents",
-                        {handle_slot},
+                        {handle_slot_markup},
                     }
                 }
             }
@@ -21113,6 +21907,9 @@ pub mod components {
         enterkeyhint: Option<SlInputEnterkeyhint>,
         spellcheck: Option<bool>,
         inputmode: Option<SlInputInputmode>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `input`.
         input: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `defaultValue`.
@@ -21122,26 +21919,47 @@ pub mod components {
         /// Sets the JS property `valueAsNumber`.
         value_as_number: Option<wasm_bindgen::JsValue>,
         /// The input's label. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
         label_slot: Option<Element>,
+        /// The input's label. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        label_slot_markup: Option<Element>,
         /// Used to prepend a presentational icon or similar element to the input.
-        /// Rendered into slot="prefix".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
         prefix: Option<Element>,
+        /// Used to prepend a presentational icon or similar element to the input.
+        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        prefix_markup: Option<Element>,
         /// Used to append a presentational icon or similar element to the input.
-        /// Rendered into slot="suffix".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "suffix"`. Free content goes through `suffix_markup`.
         suffix: Option<Element>,
+        /// Used to append a presentational icon or similar element to the input.
+        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        suffix_markup: Option<Element>,
         /// An icon to use in lieu of the default clear icon.
-        /// Rendered into slot="clear-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "clear-icon"`. Free content goes through `clear_icon_markup`.
         clear_icon: Option<Element>,
+        /// An icon to use in lieu of the default clear icon.
+        /// Takes free content, rendered inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon`.
+        clear_icon_markup: Option<Element>,
         /// An icon to use in lieu of the default show password icon.
-        /// Rendered into slot="show-password-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "show-password-icon"`. Free content goes through `show_password_icon_markup`.
         show_password_icon: Option<Element>,
+        /// An icon to use in lieu of the default show password icon.
+        /// Takes free content, rendered inside `<span slot="show-password-icon" style="display:contents">`. A generated element goes through `show_password_icon`.
+        show_password_icon_markup: Option<Element>,
         /// An icon to use in lieu of the default hide password icon.
-        /// Rendered into slot="hide-password-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "hide-password-icon"`. Free content goes through `hide_password_icon_markup`.
         hide_password_icon: Option<Element>,
+        /// An icon to use in lieu of the default hide password icon.
+        /// Takes free content, rendered inside `<span slot="hide-password-icon" style="display:contents">`. A generated element goes through `hide_password_icon`.
+        hide_password_icon_markup: Option<Element>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Rendered into slot="help-text".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "help-text"`. Free content goes through `help_text_slot_markup`.
         help_text_slot: Option<Element>,
+        /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        help_text_slot_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-change`.
@@ -21214,53 +22032,75 @@ pub mod components {
                 "enterkeyhint": enterkeyhint.as_ref().map(|value| value.as_str().to_owned()),
                 "spellcheck": spellcheck.filter(|on| *on).map(|_| ""),
                 "inputmode": inputmode.as_ref().map(|value| value.as_str().to_owned()),
+                slot: slot,
                 if let Some(label_slot) = label_slot {
+                    {label_slot}
+                }
+                if let Some(label_slot_markup) = label_slot_markup {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot},
+                        {label_slot_markup},
                     }
                 }
                 if let Some(prefix) = prefix {
+                    {prefix}
+                }
+                if let Some(prefix_markup) = prefix_markup {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix},
+                        {prefix_markup},
                     }
                 }
                 if let Some(suffix) = suffix {
+                    {suffix}
+                }
+                if let Some(suffix_markup) = suffix_markup {
                     span {
                         slot: "suffix",
                         style: "display:contents",
-                        {suffix},
+                        {suffix_markup},
                     }
                 }
                 if let Some(clear_icon) = clear_icon {
+                    {clear_icon}
+                }
+                if let Some(clear_icon_markup) = clear_icon_markup {
                     span {
                         slot: "clear-icon",
                         style: "display:contents",
-                        {clear_icon},
+                        {clear_icon_markup},
                     }
                 }
                 if let Some(show_password_icon) = show_password_icon {
+                    {show_password_icon}
+                }
+                if let Some(show_password_icon_markup) = show_password_icon_markup {
                     span {
                         slot: "show-password-icon",
                         style: "display:contents",
-                        {show_password_icon},
+                        {show_password_icon_markup},
                     }
                 }
                 if let Some(hide_password_icon) = hide_password_icon {
+                    {hide_password_icon}
+                }
+                if let Some(hide_password_icon_markup) = hide_password_icon_markup {
                     span {
                         slot: "hide-password-icon",
                         style: "display:contents",
-                        {hide_password_icon},
+                        {hide_password_icon_markup},
                     }
                 }
                 if let Some(help_text_slot) = help_text_slot {
+                    {help_text_slot}
+                }
+                if let Some(help_text_slot_markup) = help_text_slot_markup {
                     span {
                         slot: "help-text",
                         style: "display:contents",
-                        {help_text_slot},
+                        {help_text_slot_markup},
                     }
                 }
             }
@@ -21268,6 +22108,9 @@ pub mod components {
     }
     #[component]
     pub fn SlMenu(
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `defaultSlot`.
         default_slot: Option<wasm_bindgen::JsValue>,
         /// Called on `sl-select`.
@@ -21294,14 +22137,21 @@ pub mod components {
                         listen(&sofi_listeners, sofi_element, "sl-select", on_sl_select);
                     }
                 },
+                slot: slot,
                 {children}
             }
         }
     }
     #[component]
-    pub fn SlMenuLabel(children: Element) -> Element {
+    pub fn SlMenuLabel(
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
+        children: Element,
+    ) -> Element {
         rsx! {
             sl-menu-label {
+                slot: slot,
                 {children}
             }
         }
@@ -21314,6 +22164,9 @@ pub mod components {
         char_data_old_value: Option<bool>,
         child_list: Option<bool>,
         disabled: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Called on `sl-mutation`.
         on_sl_mutation: Option<EventHandler<web_sys::CustomEvent>>,
         children: Element,
@@ -21332,6 +22185,7 @@ pub mod components {
                 "char-data-old-value": char_data_old_value.filter(|on| *on).map(|_| ""),
                 "child-list": child_list.filter(|on| *on).map(|_| ""),
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
             }
         }
@@ -21343,19 +22197,31 @@ pub mod components {
         value: Option<String>,
         loading: Option<bool>,
         disabled: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `defaultSlot`.
         default_slot: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `menuItem`.
         menu_item: Option<wasm_bindgen::JsValue>,
         /// Used to prepend an icon or similar element to the menu item.
-        /// Rendered into slot="prefix".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
         prefix: Option<Element>,
+        /// Used to prepend an icon or similar element to the menu item.
+        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        prefix_markup: Option<Element>,
         /// Used to append an icon or similar element to the menu item.
-        /// Rendered into slot="suffix".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "suffix"`. Free content goes through `suffix_markup`.
         suffix: Option<Element>,
+        /// Used to append an icon or similar element to the menu item.
+        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        suffix_markup: Option<Element>,
         /// Used to denote a nested menu.
-        /// Rendered into slot="submenu".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "submenu"`. Free content goes through `submenu_markup`.
         submenu: Option<Element>,
+        /// Used to denote a nested menu.
+        /// Takes free content, rendered inside `<span slot="submenu" style="display:contents">`. A generated element goes through `submenu`.
+        submenu_markup: Option<Element>,
         children: Element,
     ) -> Element {
         let sofi_sent = use_hook(|| std::rc::Rc::new(
@@ -21382,26 +22248,36 @@ pub mod components {
                 "value": value,
                 "loading": loading.filter(|on| *on).map(|_| ""),
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
                 if let Some(prefix) = prefix {
+                    {prefix}
+                }
+                if let Some(prefix_markup) = prefix_markup {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix},
+                        {prefix_markup},
                     }
                 }
                 if let Some(suffix) = suffix {
+                    {suffix}
+                }
+                if let Some(suffix_markup) = suffix_markup {
                     span {
                         slot: "suffix",
                         style: "display:contents",
-                        {suffix},
+                        {suffix_markup},
                     }
                 }
                 if let Some(submenu) = submenu {
+                    {submenu}
+                }
+                if let Some(submenu_markup) = submenu_markup {
                     span {
                         slot: "submenu",
                         style: "display:contents",
-                        {submenu},
+                        {submenu_markup},
                     }
                 }
             }
@@ -21411,6 +22287,9 @@ pub mod components {
     pub fn SlOption(
         value: Option<String>,
         disabled: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `defaultSlot`.
         default_slot: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `current`.
@@ -21420,11 +22299,17 @@ pub mod components {
         /// Sets the JS property `hasHover`.
         has_hover: Option<bool>,
         /// Used to prepend an icon or similar element to the menu item.
-        /// Rendered into slot="prefix".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
         prefix: Option<Element>,
+        /// Used to prepend an icon or similar element to the menu item.
+        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        prefix_markup: Option<Element>,
         /// Used to append an icon or similar element to the menu item.
-        /// Rendered into slot="suffix".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "suffix"`. Free content goes through `suffix_markup`.
         suffix: Option<Element>,
+        /// Used to append an icon or similar element to the menu item.
+        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        suffix_markup: Option<Element>,
         children: Element,
     ) -> Element {
         let sofi_sent = use_hook(|| std::rc::Rc::new(
@@ -21450,19 +22335,26 @@ pub mod components {
                 },
                 "value": value,
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
                 if let Some(prefix) = prefix {
+                    {prefix}
+                }
+                if let Some(prefix_markup) = prefix_markup {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix},
+                        {prefix_markup},
                     }
                 }
                 if let Some(suffix) = suffix {
+                    {suffix}
+                }
+                if let Some(suffix_markup) = suffix_markup {
                     span {
                         slot: "suffix",
                         style: "display:contents",
-                        {suffix},
+                        {suffix_markup},
                     }
                 }
             }
@@ -21492,11 +22384,17 @@ pub mod components {
         auto_size_boundary: Option<String>,
         auto_size_padding: Option<f64>,
         hover_bridge: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `popup`.
         popup: Option<wasm_bindgen::JsValue>,
         /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
-        /// Rendered into slot="anchor".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "anchor"`. Free content goes through `anchor_slot_markup`.
         anchor_slot: Option<Element>,
+        /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
+        /// Takes free content, rendered inside `<span slot="anchor" style="display:contents">`. A generated element goes through `anchor_slot`.
+        anchor_slot_markup: Option<Element>,
         /// Called on `sl-reposition`.
         on_sl_reposition: Option<EventHandler<web_sys::CustomEvent>>,
         children: Element,
@@ -21543,12 +22441,16 @@ pub mod components {
                 "autoSizeBoundary": auto_size_boundary,
                 "auto-size-padding": auto_size_padding.map(js_number),
                 "hover-bridge": hover_bridge.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
                 if let Some(anchor_slot) = anchor_slot {
+                    {anchor_slot}
+                }
+                if let Some(anchor_slot_markup) = anchor_slot_markup {
                     span {
                         slot: "anchor",
                         style: "display:contents",
-                        {anchor_slot},
+                        {anchor_slot_markup},
                     }
                 }
             }
@@ -21559,6 +22461,9 @@ pub mod components {
         value: Option<f64>,
         indeterminate: Option<bool>,
         label: Option<String>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         children: Element,
     ) -> Element {
         rsx! {
@@ -21566,6 +22471,7 @@ pub mod components {
                 "value": value.map(js_number),
                 "indeterminate": indeterminate.filter(|on| *on).map(|_| ""),
                 "label": label,
+                slot: slot,
                 {children}
             }
         }
@@ -21574,6 +22480,9 @@ pub mod components {
     pub fn SlProgressRing(
         value: Option<f64>,
         label: Option<String>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `indicator`.
         indicator: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `indicatorOffset`.
@@ -21604,6 +22513,7 @@ pub mod components {
                 },
                 "value": value.map(js_number),
                 "label": label,
+                slot: slot,
                 {children}
             }
         }
@@ -21613,6 +22523,9 @@ pub mod components {
         value: Option<String>,
         size: Option<SlRadioSize>,
         disabled: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `checked`.
         checked: Option<bool>,
         /// Called on `sl-blur`.
@@ -21645,6 +22558,7 @@ pub mod components {
                 "value": value,
                 "size": size.as_ref().map(|value| value.as_str().to_owned()),
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
             }
         }
@@ -21658,6 +22572,9 @@ pub mod components {
         background: Option<String>,
         radius: Option<f64>,
         error_correction: Option<SlQrCodeErrorCorrection>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `canvas`.
         canvas: Option<wasm_bindgen::JsValue>,
         children: Element,
@@ -21687,6 +22604,7 @@ pub mod components {
                 "background": background,
                 "radius": radius.map(js_number),
                 "error-correction": error_correction.as_ref().map(|value| value.as_str().to_owned()),
+                slot: slot,
                 {children}
             }
         }
@@ -21697,16 +22615,25 @@ pub mod components {
         disabled: Option<bool>,
         size: Option<SlRadioButtonSize>,
         pill: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `input`.
         input: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `hiddenInput`.
         hidden_input: Option<wasm_bindgen::JsValue>,
         /// A presentational prefix icon or similar element.
-        /// Rendered into slot="prefix".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
         prefix: Option<Element>,
+        /// A presentational prefix icon or similar element.
+        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        prefix_markup: Option<Element>,
         /// A presentational suffix icon or similar element.
-        /// Rendered into slot="suffix".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "suffix"`. Free content goes through `suffix_markup`.
         suffix: Option<Element>,
+        /// A presentational suffix icon or similar element.
+        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        suffix_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-focus`.
@@ -21739,19 +22666,26 @@ pub mod components {
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
                 "size": size.as_ref().map(|value| value.as_str().to_owned()),
                 "pill": pill.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
                 if let Some(prefix) = prefix {
+                    {prefix}
+                }
+                if let Some(prefix_markup) = prefix_markup {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix},
+                        {prefix_markup},
                     }
                 }
                 if let Some(suffix) = suffix {
+                    {suffix}
+                }
+                if let Some(suffix_markup) = suffix_markup {
                     span {
                         slot: "suffix",
                         style: "display:contents",
-                        {suffix},
+                        {suffix_markup},
                     }
                 }
             }
@@ -21766,6 +22700,9 @@ pub mod components {
         size: Option<SlRadioGroupSize>,
         form: Option<String>,
         required: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `defaultSlot`.
         default_slot: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `validationInput`.
@@ -21773,11 +22710,17 @@ pub mod components {
         /// Sets the JS property `defaultValue`.
         default_value: Option<String>,
         /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
         label_slot: Option<Element>,
+        /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        label_slot_markup: Option<Element>,
         /// Text that describes how to use the radio group. Alternatively, you can use the `help-text` attribute.
-        /// Rendered into slot="help-text".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "help-text"`. Free content goes through `help_text_slot_markup`.
         help_text_slot: Option<Element>,
+        /// Text that describes how to use the radio group. Alternatively, you can use the `help-text` attribute.
+        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        help_text_slot_markup: Option<Element>,
         /// Called on `sl-change`.
         on_sl_change: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-input`.
@@ -21820,19 +22763,26 @@ pub mod components {
                 "size": size.as_ref().map(|value| value.as_str().to_owned()),
                 "form": form,
                 "required": required.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
                 if let Some(label_slot) = label_slot {
+                    {label_slot}
+                }
+                if let Some(label_slot_markup) = label_slot_markup {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot},
+                        {label_slot_markup},
                     }
                 }
                 if let Some(help_text_slot) = help_text_slot {
+                    {help_text_slot}
+                }
+                if let Some(help_text_slot_markup) = help_text_slot_markup {
                     span {
                         slot: "help-text",
                         style: "display:contents",
-                        {help_text_slot},
+                        {help_text_slot_markup},
                     }
                 }
             }
@@ -21851,6 +22801,9 @@ pub mod components {
         step: Option<f64>,
         tooltip: Option<SlRangeTooltip>,
         form: Option<String>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `input`.
         input: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `output`.
@@ -21860,11 +22813,17 @@ pub mod components {
         /// Sets the JS property `defaultValue`.
         default_value: Option<f64>,
         /// The range's label. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
         label_slot: Option<Element>,
+        /// The range's label. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        label_slot_markup: Option<Element>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Rendered into slot="help-text".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "help-text"`. Free content goes through `help_text_slot_markup`.
         help_text_slot: Option<Element>,
+        /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        help_text_slot_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-change`.
@@ -21917,18 +22876,25 @@ pub mod components {
                 "step": step.map(js_number),
                 "tooltip": tooltip.as_ref().map(|value| value.as_str().to_owned()),
                 "form": form,
+                slot: slot,
                 if let Some(label_slot) = label_slot {
+                    {label_slot}
+                }
+                if let Some(label_slot_markup) = label_slot_markup {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot},
+                        {label_slot_markup},
                     }
                 }
                 if let Some(help_text_slot) = help_text_slot {
+                    {help_text_slot}
+                }
+                if let Some(help_text_slot_markup) = help_text_slot_markup {
                     span {
                         slot: "help-text",
                         style: "display:contents",
-                        {help_text_slot},
+                        {help_text_slot_markup},
                     }
                 }
             }
@@ -21943,6 +22909,9 @@ pub mod components {
         readonly: Option<bool>,
         disabled: Option<bool>,
         get_symbol: Option<String>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `rating`.
         rating: Option<wasm_bindgen::JsValue>,
         /// Called on `sl-change`.
@@ -21979,6 +22948,7 @@ pub mod components {
                 "readonly": readonly.filter(|on| *on).map(|_| ""),
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
                 "getSymbol": get_symbol,
+                slot: slot,
                 {children}
             }
         }
@@ -21989,6 +22959,9 @@ pub mod components {
         format: Option<SlRelativeTimeFormat>,
         numeric: Option<SlRelativeTimeNumeric>,
         sync: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         children: Element,
     ) -> Element {
         rsx! {
@@ -21997,6 +22970,7 @@ pub mod components {
                 "format": format.as_ref().map(|value| value.as_str().to_owned()),
                 "numeric": numeric.as_ref().map(|value| value.as_str().to_owned()),
                 "sync": sync.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
             }
         }
@@ -22004,6 +22978,9 @@ pub mod components {
     #[component]
     pub fn SlResizeObserver(
         disabled: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Called on `sl-resize`.
         on_sl_resize: Option<EventHandler<web_sys::CustomEvent>>,
         children: Element,
@@ -22017,15 +22994,23 @@ pub mod components {
                     }
                 },
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
             }
         }
     }
     #[component]
-    pub fn SlSkeleton(effect: Option<SlSkeletonEffect>, children: Element) -> Element {
+    pub fn SlSkeleton(
+        effect: Option<SlSkeletonEffect>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
+        children: Element,
+    ) -> Element {
         rsx! {
             sl-skeleton {
                 "effect": effect.as_ref().map(|value| value.as_str().to_owned()),
+                slot: slot,
                 {children}
             }
         }
@@ -22050,6 +23035,9 @@ pub mod components {
         form: Option<String>,
         required: Option<bool>,
         get_tag: Option<String>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `popup`.
         popup: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `combobox`.
@@ -22069,23 +23057,41 @@ pub mod components {
         /// Sets the JS property `value`.
         value_2: Option<wasm_bindgen::JsValue>,
         /// The input's label. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
         label_slot: Option<Element>,
+        /// The input's label. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        label_slot_markup: Option<Element>,
         /// Used to prepend a presentational icon or similar element to the combobox.
-        /// Rendered into slot="prefix".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
         prefix: Option<Element>,
+        /// Used to prepend a presentational icon or similar element to the combobox.
+        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        prefix_markup: Option<Element>,
         /// Used to append a presentational icon or similar element to the combobox.
-        /// Rendered into slot="suffix".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "suffix"`. Free content goes through `suffix_markup`.
         suffix: Option<Element>,
+        /// Used to append a presentational icon or similar element to the combobox.
+        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        suffix_markup: Option<Element>,
         /// An icon to use in lieu of the default clear icon.
-        /// Rendered into slot="clear-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "clear-icon"`. Free content goes through `clear_icon_markup`.
         clear_icon: Option<Element>,
+        /// An icon to use in lieu of the default clear icon.
+        /// Takes free content, rendered inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon`.
+        clear_icon_markup: Option<Element>,
         /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
-        /// Rendered into slot="expand-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "expand-icon"`. Free content goes through `expand_icon_markup`.
         expand_icon: Option<Element>,
+        /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
+        /// Takes free content, rendered inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon`.
+        expand_icon_markup: Option<Element>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Rendered into slot="help-text".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "help-text"`. Free content goes through `help_text_slot_markup`.
         help_text_slot: Option<Element>,
+        /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        help_text_slot_markup: Option<Element>,
         /// Called on `sl-change`.
         on_sl_change: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-clear`.
@@ -22175,56 +23181,81 @@ pub mod components {
                 "form": form,
                 "required": required.filter(|on| *on).map(|_| ""),
                 "getTag": get_tag,
+                slot: slot,
                 {children}
                 if let Some(label_slot) = label_slot {
+                    {label_slot}
+                }
+                if let Some(label_slot_markup) = label_slot_markup {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot},
+                        {label_slot_markup},
                     }
                 }
                 if let Some(prefix) = prefix {
+                    {prefix}
+                }
+                if let Some(prefix_markup) = prefix_markup {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix},
+                        {prefix_markup},
                     }
                 }
                 if let Some(suffix) = suffix {
+                    {suffix}
+                }
+                if let Some(suffix_markup) = suffix_markup {
                     span {
                         slot: "suffix",
                         style: "display:contents",
-                        {suffix},
+                        {suffix_markup},
                     }
                 }
                 if let Some(clear_icon) = clear_icon {
+                    {clear_icon}
+                }
+                if let Some(clear_icon_markup) = clear_icon_markup {
                     span {
                         slot: "clear-icon",
                         style: "display:contents",
-                        {clear_icon},
+                        {clear_icon_markup},
                     }
                 }
                 if let Some(expand_icon) = expand_icon {
+                    {expand_icon}
+                }
+                if let Some(expand_icon_markup) = expand_icon_markup {
                     span {
                         slot: "expand-icon",
                         style: "display:contents",
-                        {expand_icon},
+                        {expand_icon_markup},
                     }
                 }
                 if let Some(help_text_slot) = help_text_slot {
+                    {help_text_slot}
+                }
+                if let Some(help_text_slot_markup) = help_text_slot_markup {
                     span {
                         slot: "help-text",
                         style: "display:contents",
-                        {help_text_slot},
+                        {help_text_slot_markup},
                     }
                 }
             }
         }
     }
     #[component]
-    pub fn SlSpinner(children: Element) -> Element {
+    pub fn SlSpinner(
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
+        children: Element,
+    ) -> Element {
         rsx! {
             sl-spinner {
+                slot: slot,
                 {children}
             }
         }
@@ -22240,13 +23271,19 @@ pub mod components {
         form: Option<String>,
         required: Option<bool>,
         help_text: Option<String>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `input`.
         input: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `defaultChecked`.
         default_checked: Option<bool>,
         /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
-        /// Rendered into slot="help-text".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "help-text"`. Free content goes through `help_text_slot_markup`.
         help_text_slot: Option<Element>,
+        /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
+        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        help_text_slot_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-change`.
@@ -22293,12 +23330,16 @@ pub mod components {
                 "form": form,
                 "required": required.filter(|on| *on).map(|_| ""),
                 "help-text": help_text,
+                slot: slot,
                 {children}
                 if let Some(help_text_slot) = help_text_slot {
+                    {help_text_slot}
+                }
+                if let Some(help_text_slot_markup) = help_text_slot_markup {
                     span {
                         slot: "help-text",
                         style: "display:contents",
-                        {help_text_slot},
+                        {help_text_slot_markup},
                     }
                 }
             }
@@ -22313,17 +23354,29 @@ pub mod components {
         primary: Option<SlSplitPanelPrimary>,
         snap: Option<String>,
         snap_threshold: Option<f64>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `divider`.
         divider: Option<wasm_bindgen::JsValue>,
         /// Content to place in the start panel.
-        /// Rendered into slot="start".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "start"`. Free content goes through `start_markup`.
         start: Option<Element>,
+        /// Content to place in the start panel.
+        /// Takes free content, rendered inside `<span slot="start" style="display:contents">`. A generated element goes through `start`.
+        start_markup: Option<Element>,
         /// Content to place in the end panel.
-        /// Rendered into slot="end".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "end"`. Free content goes through `end_markup`.
         end: Option<Element>,
+        /// Content to place in the end panel.
+        /// Takes free content, rendered inside `<span slot="end" style="display:contents">`. A generated element goes through `end`.
+        end_markup: Option<Element>,
         /// The divider. Useful for slotting in a custom icon that renders as a handle.
-        /// Rendered into slot="divider".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "divider"`. Free content goes through `divider_slot_markup`.
         divider_slot: Option<Element>,
+        /// The divider. Useful for slotting in a custom icon that renders as a handle.
+        /// Takes free content, rendered inside `<span slot="divider" style="display:contents">`. A generated element goes through `divider_slot`.
+        divider_slot_markup: Option<Element>,
         /// Called on `sl-reposition`.
         on_sl_reposition: Option<EventHandler<web_sys::CustomEvent>>,
     ) -> Element {
@@ -22354,25 +23407,35 @@ pub mod components {
                 "primary": primary.as_ref().map(|value| value.as_str().to_owned()),
                 "snap": snap,
                 "snap-threshold": snap_threshold.map(js_number),
+                slot: slot,
                 if let Some(start) = start {
+                    {start}
+                }
+                if let Some(start_markup) = start_markup {
                     span {
                         slot: "start",
                         style: "display:contents",
-                        {start},
+                        {start_markup},
                     }
                 }
                 if let Some(end) = end {
+                    {end}
+                }
+                if let Some(end_markup) = end_markup {
                     span {
                         slot: "end",
                         style: "display:contents",
-                        {end},
+                        {end_markup},
                     }
                 }
                 if let Some(divider_slot) = divider_slot {
+                    {divider_slot}
+                }
+                if let Some(divider_slot_markup) = divider_slot_markup {
                     span {
                         slot: "divider",
                         style: "display:contents",
-                        {divider_slot},
+                        {divider_slot_markup},
                     }
                 }
             }
@@ -22384,6 +23447,9 @@ pub mod components {
         activation: Option<SlTabGroupActivation>,
         no_scroll_controls: Option<bool>,
         fixed_scroll_controls: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `tabGroup`.
         tab_group: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `body`.
@@ -22393,8 +23459,11 @@ pub mod components {
         /// Sets the JS property `indicator`.
         indicator: Option<wasm_bindgen::JsValue>,
         /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
-        /// Rendered into slot="nav".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "nav"`. Free content goes through `nav_slot_markup`.
         nav_slot: Option<Element>,
+        /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
+        /// Takes free content, rendered inside `<span slot="nav" style="display:contents">`. A generated element goes through `nav_slot`.
+        nav_slot_markup: Option<Element>,
         /// Called on `sl-tab-show`.
         on_sl_tab_show: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-tab-hide`.
@@ -22429,12 +23498,16 @@ pub mod components {
                 "activation": activation.as_ref().map(|value| value.as_str().to_owned()),
                 "no-scroll-controls": no_scroll_controls.filter(|on| *on).map(|_| ""),
                 "fixed-scroll-controls": fixed_scroll_controls.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
                 if let Some(nav_slot) = nav_slot {
+                    {nav_slot}
+                }
+                if let Some(nav_slot_markup) = nav_slot_markup {
                     span {
                         slot: "nav",
                         style: "display:contents",
-                        {nav_slot},
+                        {nav_slot_markup},
                     }
                 }
             }
@@ -22446,6 +23519,9 @@ pub mod components {
         active: Option<bool>,
         closable: Option<bool>,
         disabled: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `tab`.
         tab: Option<wasm_bindgen::JsValue>,
         /// Called on `sl-close`.
@@ -22474,6 +23550,7 @@ pub mod components {
                 "active": active.filter(|on| *on).map(|_| ""),
                 "closable": closable.filter(|on| *on).map(|_| ""),
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
             }
         }
@@ -22482,12 +23559,16 @@ pub mod components {
     pub fn SlTabPanel(
         name: Option<String>,
         active: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-tab-panel {
                 "name": name,
                 "active": active.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
             }
         }
@@ -22517,6 +23598,9 @@ pub mod components {
         enterkeyhint: Option<SlTextareaEnterkeyhint>,
         spellcheck: Option<bool>,
         inputmode: Option<SlTextareaInputmode>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `input`.
         input: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `sizeAdjuster`.
@@ -22524,11 +23608,17 @@ pub mod components {
         /// Sets the JS property `defaultValue`.
         default_value: Option<String>,
         /// The textarea's label. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
         label_slot: Option<Element>,
+        /// The textarea's label. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        label_slot_markup: Option<Element>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Rendered into slot="help-text".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "help-text"`. Free content goes through `help_text_slot_markup`.
         help_text_slot: Option<Element>,
+        /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        help_text_slot_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-change`.
@@ -22589,18 +23679,25 @@ pub mod components {
                 "enterkeyhint": enterkeyhint.as_ref().map(|value| value.as_str().to_owned()),
                 "spellcheck": spellcheck.filter(|on| *on).map(|_| ""),
                 "inputmode": inputmode.as_ref().map(|value| value.as_str().to_owned()),
+                slot: slot,
                 if let Some(label_slot) = label_slot {
+                    {label_slot}
+                }
+                if let Some(label_slot_markup) = label_slot_markup {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot},
+                        {label_slot_markup},
                     }
                 }
                 if let Some(help_text_slot) = help_text_slot {
+                    {help_text_slot}
+                }
+                if let Some(help_text_slot_markup) = help_text_slot_markup {
                     span {
                         slot: "help-text",
                         style: "display:contents",
-                        {help_text_slot},
+                        {help_text_slot_markup},
                     }
                 }
             }
@@ -22612,6 +23709,9 @@ pub mod components {
         size: Option<SlTagSize>,
         pill: Option<bool>,
         removable: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Called on `sl-remove`.
         on_sl_remove: Option<EventHandler<web_sys::CustomEvent>>,
         children: Element,
@@ -22628,6 +23728,7 @@ pub mod components {
                 "size": size.as_ref().map(|value| value.as_str().to_owned()),
                 "pill": pill.filter(|on| *on).map(|_| ""),
                 "removable": removable.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
             }
         }
@@ -22642,6 +23743,9 @@ pub mod components {
         skidding: Option<f64>,
         trigger: Option<String>,
         hoist: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `defaultSlot`.
         default_slot: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `body`.
@@ -22649,8 +23753,11 @@ pub mod components {
         /// Sets the JS property `popup`.
         popup: Option<wasm_bindgen::JsValue>,
         /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
-        /// Rendered into slot="content".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "content"`. Free content goes through `content_slot_markup`.
         content_slot: Option<Element>,
+        /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
+        /// Takes free content, rendered inside `<span slot="content" style="display:contents">`. A generated element goes through `content_slot`.
+        content_slot_markup: Option<Element>,
         /// Called on `sl-show`.
         on_sl_show: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-after-show`.
@@ -22694,12 +23801,16 @@ pub mod components {
                 "skidding": skidding.map(js_number),
                 "trigger": trigger,
                 "hoist": hoist.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
                 if let Some(content_slot) = content_slot {
+                    {content_slot}
+                }
+                if let Some(content_slot_markup) = content_slot_markup {
                     span {
                         slot: "content",
                         style: "display:contents",
-                        {content_slot},
+                        {content_slot_markup},
                     }
                 }
             }
@@ -22708,6 +23819,9 @@ pub mod components {
     #[component]
     pub fn SlTree(
         selection: Option<SlTreeSelection>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `defaultSlot`.
         default_slot: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `expandedIconSlot`.
@@ -22715,11 +23829,17 @@ pub mod components {
         /// Sets the JS property `collapsedIconSlot`.
         collapsed_icon_slot: Option<wasm_bindgen::JsValue>,
         /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
-        /// Rendered into slot="expand-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "expand-icon"`. Free content goes through `expand_icon_markup`.
         expand_icon: Option<Element>,
+        /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon`.
+        expand_icon_markup: Option<Element>,
         /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
-        /// Rendered into slot="collapse-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "collapse-icon"`. Free content goes through `collapse_icon_markup`.
         collapse_icon: Option<Element>,
+        /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon`.
+        collapse_icon_markup: Option<Element>,
         /// Called on `sl-selection-change`.
         on_sl_selection_change: Option<EventHandler<web_sys::CustomEvent>>,
         children: Element,
@@ -22758,19 +23878,26 @@ pub mod components {
                     }
                 },
                 "selection": selection.as_ref().map(|value| value.as_str().to_owned()),
+                slot: slot,
                 {children}
                 if let Some(expand_icon) = expand_icon {
+                    {expand_icon}
+                }
+                if let Some(expand_icon_markup) = expand_icon_markup {
                     span {
                         slot: "expand-icon",
                         style: "display:contents",
-                        {expand_icon},
+                        {expand_icon_markup},
                     }
                 }
                 if let Some(collapse_icon) = collapse_icon {
+                    {collapse_icon}
+                }
+                if let Some(collapse_icon_markup) = collapse_icon_markup {
                     span {
                         slot: "collapse-icon",
                         style: "display:contents",
-                        {collapse_icon},
+                        {collapse_icon_markup},
                     }
                 }
             }
@@ -22782,6 +23909,9 @@ pub mod components {
         selected: Option<bool>,
         disabled: Option<bool>,
         lazy: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `indeterminate`.
         indeterminate: Option<bool>,
         /// Sets the JS property `isLeaf`.
@@ -22801,11 +23931,17 @@ pub mod components {
         /// Sets the JS property `expandButtonSlot`.
         expand_button_slot: Option<wasm_bindgen::JsValue>,
         /// The icon to show when the tree item is expanded.
-        /// Rendered into slot="expand-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "expand-icon"`. Free content goes through `expand_icon_markup`.
         expand_icon: Option<Element>,
+        /// The icon to show when the tree item is expanded.
+        /// Takes free content, rendered inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon`.
+        expand_icon_markup: Option<Element>,
         /// The icon to show when the tree item is collapsed.
-        /// Rendered into slot="collapse-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "collapse-icon"`. Free content goes through `collapse_icon_markup`.
         collapse_icon: Option<Element>,
+        /// The icon to show when the tree item is collapsed.
+        /// Takes free content, rendered inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon`.
+        collapse_icon_markup: Option<Element>,
         /// Called on `sl-expand`.
         on_sl_expand: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-after-expand`.
@@ -22868,28 +24004,41 @@ pub mod components {
                 "selected": selected.filter(|on| *on).map(|_| ""),
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
                 "lazy": lazy.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
                 if let Some(expand_icon) = expand_icon {
+                    {expand_icon}
+                }
+                if let Some(expand_icon_markup) = expand_icon_markup {
                     span {
                         slot: "expand-icon",
                         style: "display:contents",
-                        {expand_icon},
+                        {expand_icon_markup},
                     }
                 }
                 if let Some(collapse_icon) = collapse_icon {
+                    {collapse_icon}
+                }
+                if let Some(collapse_icon_markup) = collapse_icon_markup {
                     span {
                         slot: "collapse-icon",
                         style: "display:contents",
-                        {collapse_icon},
+                        {collapse_icon_markup},
                     }
                 }
             }
         }
     }
     #[component]
-    pub fn SlVisuallyHidden(children: Element) -> Element {
+    pub fn SlVisuallyHidden(
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
+        children: Element,
+    ) -> Element {
         rsx! {
             sl-visually-hidden {
+                slot: slot,
                 {children}
             }
         }

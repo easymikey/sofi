@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use job::{BackendChoice, Entry, Job, Layout, RenameRule};
 use report::{Format, Mode, Report, View};
-use sofi_core::{CustomDataData, Effect, Error, Errors};
+use sofi_core::{Cache, CustomDataData, Effect, Error, Errors};
 
 use crate::{
     Outcome,
@@ -20,72 +20,54 @@ use crate::{
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct Gen {
-    /// Paths to custom-elements.json files; none runs every `[dependencies]`
-    /// entry of the config file instead.
+    /// Paths to custom-elements.json files; none generates every `[dependencies]` entry of the config file
     #[arg(requires = "output")]
     manifests: Vec<PathBuf>,
-    /// Output directory, or a `.rs` file when there is one manifest.
-    #[arg(short, long)]
+    /// Output directory, or a `.rs` file when there is one manifest
+    #[arg(short, long, help_heading = "Output")]
     output: Option<PathBuf>,
-    /// The config file read when no manifests are given: one `[dependencies]`
-    /// entry per run, keyed by the npm package name, with the keys `path`
-    /// (the library directory), `output` (required path), `types` (path),
-    /// `backend` (`html`, `maud`, `dioxus`, `leptos`), `layout` (`file`,
-    /// `modules`, `features`), `only` and `except` (lists of tag globs) and
-    /// `rename` (list of `FROM=TO`).
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
-    config: PathBuf,
-    /// Directory of the `.d.ts` files the manifest's module paths map onto;
-    /// default: `types` in package.json next to the manifest, else the
-    /// manifest's directory.
-    #[arg(long)]
-    types: Option<PathBuf>,
-    /// Only elements whose tag matches one of these `*` globs.
-    #[arg(long, value_delimiter = ',')]
-    only: Vec<String>,
-    /// Skip elements whose tag matches one of these `*` globs.
-    #[arg(long, value_delimiter = ',')]
-    except: Vec<String>,
-    /// Rename tags: `FROM=TO`, patterns with the same count of `*`, none (one
-    /// exact tag) or one (the rest of the tag); repeatable, the first rule
-    /// that matches a tag renames it. Rust names keep the original tag.
-    #[arg(long, value_name = "FROM=TO")]
-    rename: Vec<RenameRule>,
-    /// Write nothing; exit 1 with a diff for outputs that differ from the
-    /// generated code.
-    #[arg(long)]
-    check: bool,
-    /// `file`: a file per manifest; `modules`: `-o` is a directory with
-    /// `mod.rs` and a file per element; `features`: as `modules`, each
-    /// element module behind the cargo feature named after its tag; default:
-    /// `file`.
-    #[arg(long, value_enum)]
-    layout: Option<Layout>,
-    /// With `--layout features`, print the `[features]` table for Cargo.toml.
-    #[arg(long)]
-    print_features: bool,
-    /// What the generated code plugs into: `maud` adds `maud::Render`,
-    /// `dioxus` a component per element, `leptos` a module of leptos
-    /// components; default: `html`.
-    #[arg(long, value_enum)]
+    /// What the generated code plugs into: `html` (plain markup strings), `maud` (`maud::Render`), `dioxus` (a component per element) or `leptos` (a module of leptos components) [default: html]
+    #[arg(long, value_enum, help_heading = "Output")]
     backend: Option<BackendChoice>,
-    /// How diagnostics and drift are printed on stderr: `json` is one
-    /// object per line.
-    #[arg(long, value_enum, default_value_t = Format::Text)]
+    /// How the code is split: `file` (a file per manifest), `modules` (`-o` is a directory with `mod.rs` and a file per element) or `features` (as `modules`, each element behind the cargo feature named after its tag) [default: file]
+    #[arg(long, value_enum, help_heading = "Output")]
+    layout: Option<Layout>,
+    /// With `--layout features`, print the `[features]` table for Cargo.toml
+    #[arg(long, help_heading = "Output")]
+    print_features: bool,
+    /// Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
+    #[arg(long, help_heading = "Output")]
+    types: Option<PathBuf>,
+    /// Only elements whose tag matches one of these comma-separated globs (`*` any text, `?` one character)
+    #[arg(long, value_delimiter = ',', value_name = "GLOBS", help_heading = "Select elements")]
+    only: Vec<String>,
+    /// Skip elements whose tag matches one of these comma-separated globs (`*` any text, `?` one character)
+    #[arg(long, value_delimiter = ',', value_name = "GLOBS", help_heading = "Select elements")]
+    except: Vec<String>,
+    /// Rename tags, for example `sl-*=acme-*`; patterns have the same number of `*`, none (one exact tag) or one (the rest of the tag). Repeatable, the first rule that matches renames the tag; Rust names keep the original tag
+    #[arg(long, value_name = "FROM=TO", help_heading = "Select elements")]
+    rename: Vec<RenameRule>,
+    /// The config file read when no manifests are given. Each `[dependencies]` entry is keyed by its npm package name and takes the keys `path` (the library folder) or `version` (an npm range, for a registry package), `output` (required), `types`, `backend`, `layout` (as the flags), `only` and `except` (lists of globs) and `rename` (a list of `FROM=TO`)
+    #[arg(long, value_name = "PATH", default_value = "sofi.toml", help_heading = "Config")]
+    config: PathBuf,
+    /// Write nothing; exit 1 with a diff for each output that differs from the generated code
+    #[arg(long, help_heading = "Report")]
+    check: bool,
+    /// How diagnostics and drift are printed on stderr: `text`, or `json` for one object per line
+    #[arg(long, value_enum, default_value_t = Format::Text, help_heading = "Report")]
     format: Format,
-    /// Print no diagnostics.
-    #[arg(short, long)]
+    /// Print no diagnostics
+    #[arg(short, long, help_heading = "Report")]
     quiet: bool,
-    /// The package cache to read dependency types from; for tests.
+    /// Also write VS Code `html.customData` JSON for the elements to this file
+    #[arg(long, value_name = "PATH", help_heading = "Editor data")]
+    vscode_data: Option<PathBuf>,
+    /// Also write VS Code `css.customData` JSON (custom properties, parts as pseudo-elements) to this file
+    #[arg(long, value_name = "PATH", help_heading = "Editor data")]
+    css_data: Option<PathBuf>,
+    /// The package cache to read dependency types from; for tests
     #[arg(long, hide = true)]
     cache: Option<PathBuf>,
-    /// Also write VS Code `html.customData` JSON for the elements here.
-    #[arg(long, value_name = "PATH")]
-    vscode_data: Option<PathBuf>,
-    /// Also write VS Code `css.customData` JSON (custom properties, parts as
-    /// pseudo-elements) here.
-    #[arg(long, value_name = "PATH")]
-    css_data: Option<PathBuf>,
 }
 
 /// What a run of `sofi gen` produced.
@@ -176,7 +158,9 @@ fn jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
         .as_ref()
         .filter(|_| !args.manifests.is_empty())
         .map_or_else(|| configured_jobs(args), |output| flag_job(args, output))
-        .map(|jobs| jobs.into_iter().map(|job| job.cache(args.cache.clone())).collect())
+        .map(|jobs| {
+            jobs.into_iter().map(|job| job.cache(args.cache.clone().map(Cache::new))).collect()
+        })
 }
 
 /// Every entry of the config file, as jobs; a generation flag, which only
@@ -210,7 +194,7 @@ fn configured_jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
                 &args.config,
                 &text,
                 args.print_features,
-                args.cache.clone().or_else(sofi_core::cache_root).as_deref(),
+                args.cache.clone().map(Cache::new).or_else(Cache::user).as_ref(),
             )
         })
 }

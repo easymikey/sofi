@@ -88,6 +88,31 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
         parts.into_iter().collect()
     }
 }
+/// What a named slot holds: a generated element, written with `slot`
+/// on its root tag, or free content inside a `<span>`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Slotted<C> {
+    /// The element's markup, `slot` already on its root tag.
+    Element(String),
+    /// Free content, written inside `<span slot style="display:contents">`.
+    Markup(C),
+}
+/// Implemented by the element structs of this file, which a named slot
+/// takes as itself.
+pub trait Slottable: core::fmt::Display {
+    /// Length of the start tag up to the end of its name, `<` included.
+    const OPEN: usize;
+    /// The element in the slot `slot`: its markup with `slot` after the
+    /// tag name.
+    fn in_slot<C>(self, slot: &str) -> Slotted<C>
+    where
+        Self: Sized,
+    {
+        let mut html = self.to_string();
+        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        Slotted::Element(html)
+    }
+}
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -282,6 +307,9 @@ __sofi_globals!(
     UiBadge; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for UiBadge {
+    const OPEN: usize = 9usize;
+}
 impl core::fmt::Display for UiBadge {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<ui-badge")?;
@@ -489,8 +517,8 @@ pub struct UiButton {
     pub busy: bool,
     pub children: Html,
     /// An icon before the label.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub icon: Option<Html>,
+    /// Holds a generated element, written with `slot="icon"` on its root tag, or free content inside `<span slot="icon" style="display:contents">`.
+    pub icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -563,10 +591,18 @@ impl UiButton {
         }
     }
     /// An icon before the label.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub fn icon(self, icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="icon"` on its root tag and no wrapper. Free content goes through `icon_markup`.
+    pub fn icon(self, icon: impl Slottable) -> Self {
         Self {
-            icon: Some(icon.into()),
+            icon: Some(icon.in_slot("icon")),
+            ..self
+        }
+    }
+    /// An icon before the label.
+    /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
+    pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
+        Self {
+            icon: Some(Slotted::Markup(icon_markup.into())),
             ..self
         }
     }
@@ -575,6 +611,9 @@ __sofi_globals!(
     UiButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for UiButton {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for UiButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<ui-button")?;
@@ -629,10 +668,14 @@ impl core::fmt::Display for UiButton {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.icon {
-            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</ui-button>")
     }
@@ -769,8 +812,8 @@ pub struct UiCard {
     pub busy: bool,
     pub children: Html,
     /// Content below the body.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub footer: Option<Html>,
+    /// Holds a generated element, written with `slot="footer"` on its root tag, or free content inside `<span slot="footer" style="display:contents">`.
+    pub footer: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -818,10 +861,18 @@ impl UiCard {
         }
     }
     /// Content below the body.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub fn footer(self, footer: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="footer"` on its root tag and no wrapper. Free content goes through `footer_markup`.
+    pub fn footer(self, footer: impl Slottable) -> Self {
         Self {
-            footer: Some(footer.into()),
+            footer: Some(footer.in_slot("footer")),
+            ..self
+        }
+    }
+    /// Content below the body.
+    /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
+    pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
+        Self {
+            footer: Some(Slotted::Markup(footer_markup.into())),
             ..self
         }
     }
@@ -830,6 +881,9 @@ __sofi_globals!(
     UiCard; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for UiCard {
+    const OPEN: usize = 8usize;
+}
 impl core::fmt::Display for UiCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<ui-card")?;
@@ -866,10 +920,14 @@ impl core::fmt::Display for UiCard {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.footer {
-            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.footer {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</ui-card>")
     }
@@ -1083,6 +1141,9 @@ __sofi_globals!(
     UiList; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for UiList {
+    const OPEN: usize = 8usize;
+}
 impl core::fmt::Display for UiList {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<ui-list")?;

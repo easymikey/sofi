@@ -218,6 +218,31 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
         parts.into_iter().collect()
     }
 }
+/// What a named slot holds: a generated element, written with `slot`
+/// on its root tag, or free content inside a `<span>`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Slotted<C> {
+    /// The element's markup, `slot` already on its root tag.
+    Element(String),
+    /// Free content, written inside `<span slot style="display:contents">`.
+    Markup(C),
+}
+/// Implemented by the element structs of this file, which a named slot
+/// takes as itself.
+pub trait Slottable: core::fmt::Display {
+    /// Length of the start tag up to the end of its name, `<` included.
+    const OPEN: usize;
+    /// The element in the slot `slot`: its markup with `slot` after the
+    /// tag name.
+    fn in_slot<C>(self, slot: &str) -> Slotted<C>
+    where
+        Self: Sized,
+    {
+        let mut html = self.to_string();
+        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        Slotted::Element(html)
+    }
+}
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -2274,9 +2299,13 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// An icon to show in the alert. Works best with `<sl-icon>`.
-        /// Rendered into slot="icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="icon"`. Free content goes through `icon_markup`.
         #[prop(optional, into)]
         icon: Option<leptos::prelude::ViewFn>,
+        /// An icon to show in the alert. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon`.
+        #[prop(optional, into)]
+        icon_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-show`.
         #[prop(optional, into)]
         on_sl_show: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -2352,7 +2381,8 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {icon.map(|content| view! {
+                {icon.map(|content| content.run())}
+                {icon_markup.map(|content| view! {
                     <span slot="icon" style="display:contents">{content.run()}</span>
                 })}
             </sl-alert>
@@ -2381,13 +2411,21 @@ pub mod components {
         #[prop(optional, into)]
         is_loaded: Option<leptos::prelude::Signal<bool>>,
         /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Rendered into slot="play-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="play-icon"`. Free content goes through `play_icon_markup`.
         #[prop(optional, into)]
         play_icon: Option<leptos::prelude::ViewFn>,
+        /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="play-icon" style="display:contents">`. A generated element goes through `play_icon`.
+        #[prop(optional, into)]
+        play_icon_markup: Option<leptos::prelude::ViewFn>,
         /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Rendered into slot="pause-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="pause-icon"`. Free content goes through `pause_icon_markup`.
         #[prop(optional, into)]
         pause_icon: Option<leptos::prelude::ViewFn>,
+        /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="pause-icon" style="display:contents">`. A generated element goes through `pause_icon`.
+        #[prop(optional, into)]
+        pause_icon_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-load`.
         #[prop(optional, into)]
         on_sl_load: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -2433,10 +2471,12 @@ pub mod components {
                     }
                 }
             >
-                {play_icon.map(|content| view! {
+                {play_icon.map(|content| content.run())}
+                {play_icon_markup.map(|content| view! {
                     <span slot="play-icon" style="display:contents">{content.run()}</span>
                 })}
-                {pause_icon.map(|content| view! {
+                {pause_icon.map(|content| content.run())}
+                {pause_icon_markup.map(|content| view! {
                     <span slot="pause-icon" style="display:contents">{content.run()}</span>
                 })}
             </sl-animated-image>
@@ -2631,9 +2671,13 @@ pub mod components {
         #[prop(optional, into)]
         shape: Option<leptos::prelude::Signal<SlAvatarShape>>,
         /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
-        /// Rendered into slot="icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="icon"`. Free content goes through `icon_markup`.
         #[prop(optional, into)]
         icon: Option<leptos::prelude::ViewFn>,
+        /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon`.
+        #[prop(optional, into)]
+        icon_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-error`.
         #[prop(optional, into)]
         on_sl_error: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -2682,7 +2726,8 @@ pub mod components {
                     }
                 }
             >
-                {icon.map(|content| view! {
+                {icon.map(|content| content.run())}
+                {icon_markup.map(|content| view! {
                     <span slot="icon" style="display:contents">{content.run()}</span>
                 })}
             </sl-avatar>
@@ -2752,9 +2797,13 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
-        /// Rendered into slot="separator".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="separator"`. Free content goes through `separator_markup`.
         #[prop(optional, into)]
         separator: Option<leptos::prelude::ViewFn>,
+        /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="separator" style="display:contents">`. A generated element goes through `separator`.
+        #[prop(optional, into)]
+        separator_markup: Option<leptos::prelude::ViewFn>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -2770,7 +2819,8 @@ pub mod components {
                 prop:separatorSlot=move || separator_slot.map(|signal| signal.get())
             >
                 {children.map(|children| children())}
-                {separator.map(|content| view! {
+                {separator.map(|content| content.run())}
+                {separator_markup.map(|content| view! {
                     <span slot="separator" style="display:contents">{content.run()}</span>
                 })}
             </sl-breadcrumb>
@@ -2863,13 +2913,21 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// A presentational prefix icon or similar element.
-        /// Rendered into slot="prefix".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="prefix"`. Free content goes through `prefix_markup`.
         #[prop(optional, into)]
         prefix: Option<leptos::prelude::ViewFn>,
+        /// A presentational prefix icon or similar element.
+        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        #[prop(optional, into)]
+        prefix_markup: Option<leptos::prelude::ViewFn>,
         /// A presentational suffix icon or similar element.
-        /// Rendered into slot="suffix".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="suffix"`. Free content goes through `suffix_markup`.
         #[prop(optional, into)]
         suffix: Option<leptos::prelude::ViewFn>,
+        /// A presentational suffix icon or similar element.
+        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        #[prop(optional, into)]
+        suffix_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-blur`.
         #[prop(optional, into)]
         on_sl_blur: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -3056,10 +3114,12 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {prefix.map(|content| view! {
+                {prefix.map(|content| content.run())}
+                {prefix_markup.map(|content| view! {
                     <span slot="prefix" style="display:contents">{content.run()}</span>
                 })}
-                {suffix.map(|content| view! {
+                {suffix.map(|content| content.run())}
+                {suffix_markup.map(|content| view! {
                     <span slot="suffix" style="display:contents">{content.run()}</span>
                 })}
             </sl-button>
@@ -3086,17 +3146,29 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// An optional prefix, usually an icon or icon button.
-        /// Rendered into slot="prefix".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="prefix"`. Free content goes through `prefix_markup`.
         #[prop(optional, into)]
         prefix: Option<leptos::prelude::ViewFn>,
+        /// An optional prefix, usually an icon or icon button.
+        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        #[prop(optional, into)]
+        prefix_markup: Option<leptos::prelude::ViewFn>,
         /// An optional suffix, usually an icon or icon button.
-        /// Rendered into slot="suffix".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="suffix"`. Free content goes through `suffix_markup`.
         #[prop(optional, into)]
         suffix: Option<leptos::prelude::ViewFn>,
+        /// An optional suffix, usually an icon or icon button.
+        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        #[prop(optional, into)]
+        suffix_markup: Option<leptos::prelude::ViewFn>,
         /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
-        /// Rendered into slot="separator".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="separator"`. Free content goes through `separator_markup`.
         #[prop(optional, into)]
         separator: Option<leptos::prelude::ViewFn>,
+        /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
+        /// Takes free content, rendered inside `<span slot="separator" style="display:contents">`. A generated element goes through `separator`.
+        #[prop(optional, into)]
+        separator_markup: Option<leptos::prelude::ViewFn>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -3125,13 +3197,16 @@ pub mod components {
                 prop:defaultSlot=move || default_slot.map(|signal| signal.get())
             >
                 {children.map(|children| children())}
-                {prefix.map(|content| view! {
+                {prefix.map(|content| content.run())}
+                {prefix_markup.map(|content| view! {
                     <span slot="prefix" style="display:contents">{content.run()}</span>
                 })}
-                {suffix.map(|content| view! {
+                {suffix.map(|content| content.run())}
+                {suffix_markup.map(|content| view! {
                     <span slot="suffix" style="display:contents">{content.run()}</span>
                 })}
-                {separator.map(|content| view! {
+                {separator.map(|content| content.run())}
+                {separator_markup.map(|content| view! {
                     <span slot="separator" style="display:contents">{content.run()}</span>
                 })}
             </sl-breadcrumb-item>
@@ -3178,29 +3253,44 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// An optional header for the card.
-        /// Rendered into slot="header".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="header"`. Free content goes through `header_markup`.
         #[prop(optional, into)]
         header: Option<leptos::prelude::ViewFn>,
+        /// An optional header for the card.
+        /// Takes free content, rendered inside `<span slot="header" style="display:contents">`. A generated element goes through `header`.
+        #[prop(optional, into)]
+        header_markup: Option<leptos::prelude::ViewFn>,
         /// An optional footer for the card.
-        /// Rendered into slot="footer".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="footer"`. Free content goes through `footer_markup`.
         #[prop(optional, into)]
         footer: Option<leptos::prelude::ViewFn>,
+        /// An optional footer for the card.
+        /// Takes free content, rendered inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer`.
+        #[prop(optional, into)]
+        footer_markup: Option<leptos::prelude::ViewFn>,
         /// An optional image to render at the start of the card.
-        /// Rendered into slot="image".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="image"`. Free content goes through `image_markup`.
         #[prop(optional, into)]
         image: Option<leptos::prelude::ViewFn>,
+        /// An optional image to render at the start of the card.
+        /// Takes free content, rendered inside `<span slot="image" style="display:contents">`. A generated element goes through `image`.
+        #[prop(optional, into)]
+        image_markup: Option<leptos::prelude::ViewFn>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
             <sl-card>
                 {children.map(|children| children())}
-                {header.map(|content| view! {
+                {header.map(|content| content.run())}
+                {header_markup.map(|content| view! {
                     <span slot="header" style="display:contents">{content.run()}</span>
                 })}
-                {footer.map(|content| view! {
+                {footer.map(|content| content.run())}
+                {footer_markup.map(|content| view! {
                     <span slot="footer" style="display:contents">{content.run()}</span>
                 })}
-                {image.map(|content| view! {
+                {image.map(|content| content.run())}
+                {image_markup.map(|content| view! {
                     <span slot="image" style="display:contents">{content.run()}</span>
                 })}
             </sl-card>
@@ -3259,13 +3349,21 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Rendered into slot="next-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="next-icon"`. Free content goes through `next_icon_markup`.
         #[prop(optional, into)]
         next_icon: Option<leptos::prelude::ViewFn>,
+        /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="next-icon" style="display:contents">`. A generated element goes through `next_icon`.
+        #[prop(optional, into)]
+        next_icon_markup: Option<leptos::prelude::ViewFn>,
         /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Rendered into slot="previous-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="previous-icon"`. Free content goes through `previous_icon_markup`.
         #[prop(optional, into)]
         previous_icon: Option<leptos::prelude::ViewFn>,
+        /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="previous-icon" style="display:contents">`. A generated element goes through `previous_icon`.
+        #[prop(optional, into)]
+        previous_icon_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-slide-change`.
         #[prop(optional, into)]
         on_sl_slide_change: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -3348,10 +3446,12 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {next_icon.map(|content| view! {
+                {next_icon.map(|content| content.run())}
+                {next_icon_markup.map(|content| view! {
                     <span slot="next-icon" style="display:contents">{content.run()}</span>
                 })}
-                {previous_icon.map(|content| view! {
+                {previous_icon.map(|content| content.run())}
+                {previous_icon_markup.map(|content| view! {
                     <span slot="previous-icon" style="display:contents">{content.run()}</span>
                 })}
             </sl-carousel>
@@ -3416,9 +3516,13 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// Text that describes how to use the checkbox. Alternatively, you can use the `help-text` attribute.
-        /// Rendered into slot="help-text".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="help-text"`. Free content goes through `help_text_slot_markup`.
         #[prop(optional, into)]
         help_text_slot: Option<leptos::prelude::ViewFn>,
+        /// Text that describes how to use the checkbox. Alternatively, you can use the `help-text` attribute.
+        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        #[prop(optional, into)]
+        help_text_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-blur`.
         #[prop(optional, into)]
         on_sl_blur: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -3537,7 +3641,8 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {help_text_slot.map(|content| view! {
+                {help_text_slot.map(|content| content.run())}
+                {help_text_slot_markup.map(|content| view! {
                     <span slot="help-text" style="display:contents">{content.run()}</span>
                 })}
             </sl-checkbox>
@@ -3625,9 +3730,13 @@ pub mod components {
         #[prop(optional, into)]
         default_value: Option<leptos::prelude::Signal<String>>,
         /// The color picker's form label. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="label"`. Free content goes through `label_slot_markup`.
         #[prop(optional, into)]
         label_slot: Option<leptos::prelude::ViewFn>,
+        /// The color picker's form label. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        #[prop(optional, into)]
+        label_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-blur`.
         #[prop(optional, into)]
         on_sl_blur: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -3780,7 +3889,8 @@ pub mod components {
                     }
                 }
             >
-                {label_slot.map(|content| view! {
+                {label_slot.map(|content| content.run())}
+                {label_slot_markup.map(|content| view! {
                     <span slot="label" style="display:contents">{content.run()}</span>
                 })}
             </sl-color-picker>
@@ -3849,17 +3959,29 @@ pub mod components {
             leptos::prelude::Signal<wasm_bindgen::JsValue, leptos::prelude::LocalStorage>,
         >,
         /// The icon to show in the default copy state. Works best with `<sl-icon>`.
-        /// Rendered into slot="copy-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="copy-icon"`. Free content goes through `copy_icon_slot_markup`.
         #[prop(optional, into)]
         copy_icon_slot: Option<leptos::prelude::ViewFn>,
+        /// The icon to show in the default copy state. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="copy-icon" style="display:contents">`. A generated element goes through `copy_icon_slot`.
+        #[prop(optional, into)]
+        copy_icon_slot_markup: Option<leptos::prelude::ViewFn>,
         /// The icon to show when the content is copied. Works best with `<sl-icon>`.
-        /// Rendered into slot="success-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="success-icon"`. Free content goes through `success_icon_slot_markup`.
         #[prop(optional, into)]
         success_icon_slot: Option<leptos::prelude::ViewFn>,
+        /// The icon to show when the content is copied. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="success-icon" style="display:contents">`. A generated element goes through `success_icon_slot`.
+        #[prop(optional, into)]
+        success_icon_slot_markup: Option<leptos::prelude::ViewFn>,
         /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
-        /// Rendered into slot="error-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="error-icon"`. Free content goes through `error_icon_slot_markup`.
         #[prop(optional, into)]
         error_icon_slot: Option<leptos::prelude::ViewFn>,
+        /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="error-icon" style="display:contents">`. A generated element goes through `error_icon_slot`.
+        #[prop(optional, into)]
+        error_icon_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-copy`.
         #[prop(optional, into)]
         on_sl_copy: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -3950,13 +4072,16 @@ pub mod components {
                     }
                 }
             >
-                {copy_icon_slot.map(|content| view! {
+                {copy_icon_slot.map(|content| content.run())}
+                {copy_icon_slot_markup.map(|content| view! {
                     <span slot="copy-icon" style="display:contents">{content.run()}</span>
                 })}
-                {success_icon_slot.map(|content| view! {
+                {success_icon_slot.map(|content| content.run())}
+                {success_icon_slot_markup.map(|content| view! {
                     <span slot="success-icon" style="display:contents">{content.run()}</span>
                 })}
-                {error_icon_slot.map(|content| view! {
+                {error_icon_slot.map(|content| content.run())}
+                {error_icon_slot_markup.map(|content| view! {
                     <span slot="error-icon" style="display:contents">{content.run()}</span>
                 })}
             </sl-copy-button>
@@ -4003,17 +4128,29 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// The details' summary. Alternatively, you can use the `summary` attribute.
-        /// Rendered into slot="summary".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="summary"`. Free content goes through `summary_slot_markup`.
         #[prop(optional, into)]
         summary_slot: Option<leptos::prelude::ViewFn>,
+        /// The details' summary. Alternatively, you can use the `summary` attribute.
+        /// Takes free content, rendered inside `<span slot="summary" style="display:contents">`. A generated element goes through `summary_slot`.
+        #[prop(optional, into)]
+        summary_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Rendered into slot="expand-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="expand-icon"`. Free content goes through `expand_icon_markup`.
         #[prop(optional, into)]
         expand_icon: Option<leptos::prelude::ViewFn>,
+        /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon`.
+        #[prop(optional, into)]
+        expand_icon_markup: Option<leptos::prelude::ViewFn>,
         /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Rendered into slot="collapse-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="collapse-icon"`. Free content goes through `collapse_icon_markup`.
         #[prop(optional, into)]
         collapse_icon: Option<leptos::prelude::ViewFn>,
+        /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon`.
+        #[prop(optional, into)]
+        collapse_icon_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-show`.
         #[prop(optional, into)]
         on_sl_show: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -4078,13 +4215,16 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {summary_slot.map(|content| view! {
+                {summary_slot.map(|content| content.run())}
+                {summary_slot_markup.map(|content| view! {
                     <span slot="summary" style="display:contents">{content.run()}</span>
                 })}
-                {expand_icon.map(|content| view! {
+                {expand_icon.map(|content| content.run())}
+                {expand_icon_markup.map(|content| view! {
                     <span slot="expand-icon" style="display:contents">{content.run()}</span>
                 })}
-                {collapse_icon.map(|content| view! {
+                {collapse_icon.map(|content| content.run())}
+                {collapse_icon_markup.map(|content| view! {
                     <span slot="collapse-icon" style="display:contents">{content.run()}</span>
                 })}
             </sl-details>
@@ -4128,17 +4268,29 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// The dialog's label. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="label"`. Free content goes through `label_slot_markup`.
         #[prop(optional, into)]
         label_slot: Option<leptos::prelude::ViewFn>,
+        /// The dialog's label. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        #[prop(optional, into)]
+        label_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-        /// Rendered into slot="header-actions".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="header-actions"`. Free content goes through `header_actions_markup`.
         #[prop(optional, into)]
         header_actions: Option<leptos::prelude::ViewFn>,
+        /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
+        /// Takes free content, rendered inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions`.
+        #[prop(optional, into)]
+        header_actions_markup: Option<leptos::prelude::ViewFn>,
         /// The dialog's footer, usually one or more buttons representing various options.
-        /// Rendered into slot="footer".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="footer"`. Free content goes through `footer_markup`.
         #[prop(optional, into)]
         footer: Option<leptos::prelude::ViewFn>,
+        /// The dialog's footer, usually one or more buttons representing various options.
+        /// Takes free content, rendered inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer`.
+        #[prop(optional, into)]
+        footer_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-show`.
         #[prop(optional, into)]
         on_sl_show: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -4218,13 +4370,16 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {label_slot.map(|content| view! {
+                {label_slot.map(|content| content.run())}
+                {label_slot_markup.map(|content| view! {
                     <span slot="label" style="display:contents">{content.run()}</span>
                 })}
-                {header_actions.map(|content| view! {
+                {header_actions.map(|content| content.run())}
+                {header_actions_markup.map(|content| view! {
                     <span slot="header-actions" style="display:contents">{content.run()}</span>
                 })}
-                {footer.map(|content| view! {
+                {footer.map(|content| content.run())}
+                {footer_markup.map(|content| view! {
                     <span slot="footer" style="display:contents">{content.run()}</span>
                 })}
             </sl-dialog>
@@ -4299,17 +4454,29 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// The drawer's label. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="label"`. Free content goes through `label_slot_markup`.
         #[prop(optional, into)]
         label_slot: Option<leptos::prelude::ViewFn>,
+        /// The drawer's label. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        #[prop(optional, into)]
+        label_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-        /// Rendered into slot="header-actions".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="header-actions"`. Free content goes through `header_actions_markup`.
         #[prop(optional, into)]
         header_actions: Option<leptos::prelude::ViewFn>,
+        /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
+        /// Takes free content, rendered inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions`.
+        #[prop(optional, into)]
+        header_actions_markup: Option<leptos::prelude::ViewFn>,
         /// The drawer's footer, usually one or more buttons representing various options.
-        /// Rendered into slot="footer".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="footer"`. Free content goes through `footer_markup`.
         #[prop(optional, into)]
         footer: Option<leptos::prelude::ViewFn>,
+        /// The drawer's footer, usually one or more buttons representing various options.
+        /// Takes free content, rendered inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer`.
+        #[prop(optional, into)]
+        footer_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-show`.
         #[prop(optional, into)]
         on_sl_show: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -4403,13 +4570,16 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {label_slot.map(|content| view! {
+                {label_slot.map(|content| content.run())}
+                {label_slot_markup.map(|content| view! {
                     <span slot="label" style="display:contents">{content.run()}</span>
                 })}
-                {header_actions.map(|content| view! {
+                {header_actions.map(|content| content.run())}
+                {header_actions_markup.map(|content| view! {
                     <span slot="header-actions" style="display:contents">{content.run()}</span>
                 })}
-                {footer.map(|content| view! {
+                {footer.map(|content| content.run())}
+                {footer_markup.map(|content| view! {
                     <span slot="footer" style="display:contents">{content.run()}</span>
                 })}
             </sl-drawer>
@@ -4469,9 +4639,13 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// The dropdown's trigger, usually a `<sl-button>` element.
-        /// Rendered into slot="trigger".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="trigger"`. Free content goes through `trigger_slot_markup`.
         #[prop(optional, into)]
         trigger_slot: Option<leptos::prelude::ViewFn>,
+        /// The dropdown's trigger, usually a `<sl-button>` element.
+        /// Takes free content, rendered inside `<span slot="trigger" style="display:contents">`. A generated element goes through `trigger_slot`.
+        #[prop(optional, into)]
+        trigger_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-show`.
         #[prop(optional, into)]
         on_sl_show: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -4570,7 +4744,8 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {trigger_slot.map(|content| view! {
+                {trigger_slot.map(|content| content.run())}
+                {trigger_slot_markup.map(|content| view! {
                     <span slot="trigger" style="display:contents">{content.run()}</span>
                 })}
             </sl-dropdown>
@@ -5138,17 +5313,29 @@ pub mod components {
             leptos::prelude::Signal<wasm_bindgen::JsValue, leptos::prelude::LocalStorage>,
         >,
         /// The before image, an `<img>` or `<svg>` element.
-        /// Rendered into slot="before".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="before"`. Free content goes through `before_markup`.
         #[prop(optional, into)]
         before: Option<leptos::prelude::ViewFn>,
+        /// The before image, an `<img>` or `<svg>` element.
+        /// Takes free content, rendered inside `<span slot="before" style="display:contents">`. A generated element goes through `before`.
+        #[prop(optional, into)]
+        before_markup: Option<leptos::prelude::ViewFn>,
         /// The after image, an `<img>` or `<svg>` element.
-        /// Rendered into slot="after".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="after"`. Free content goes through `after_markup`.
         #[prop(optional, into)]
         after: Option<leptos::prelude::ViewFn>,
+        /// The after image, an `<img>` or `<svg>` element.
+        /// Takes free content, rendered inside `<span slot="after" style="display:contents">`. A generated element goes through `after`.
+        #[prop(optional, into)]
+        after_markup: Option<leptos::prelude::ViewFn>,
         /// The icon used inside the handle.
-        /// Rendered into slot="handle".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="handle"`. Free content goes through `handle_slot_markup`.
         #[prop(optional, into)]
         handle_slot: Option<leptos::prelude::ViewFn>,
+        /// The icon used inside the handle.
+        /// Takes free content, rendered inside `<span slot="handle" style="display:contents">`. A generated element goes through `handle_slot`.
+        #[prop(optional, into)]
+        handle_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-change`.
         #[prop(optional, into)]
         on_sl_change: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -5171,13 +5358,16 @@ pub mod components {
                     }
                 }
             >
-                {before.map(|content| view! {
+                {before.map(|content| content.run())}
+                {before_markup.map(|content| view! {
                     <span slot="before" style="display:contents">{content.run()}</span>
                 })}
-                {after.map(|content| view! {
+                {after.map(|content| content.run())}
+                {after_markup.map(|content| view! {
                     <span slot="after" style="display:contents">{content.run()}</span>
                 })}
-                {handle_slot.map(|content| view! {
+                {handle_slot.map(|content| content.run())}
+                {handle_slot_markup.map(|content| view! {
                     <span slot="handle" style="display:contents">{content.run()}</span>
                 })}
             </sl-image-comparer>
@@ -5302,33 +5492,61 @@ pub mod components {
             leptos::prelude::Signal<wasm_bindgen::JsValue, leptos::prelude::LocalStorage>,
         >,
         /// The input's label. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="label"`. Free content goes through `label_slot_markup`.
         #[prop(optional, into)]
         label_slot: Option<leptos::prelude::ViewFn>,
+        /// The input's label. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        #[prop(optional, into)]
+        label_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Used to prepend a presentational icon or similar element to the input.
-        /// Rendered into slot="prefix".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="prefix"`. Free content goes through `prefix_markup`.
         #[prop(optional, into)]
         prefix: Option<leptos::prelude::ViewFn>,
+        /// Used to prepend a presentational icon or similar element to the input.
+        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        #[prop(optional, into)]
+        prefix_markup: Option<leptos::prelude::ViewFn>,
         /// Used to append a presentational icon or similar element to the input.
-        /// Rendered into slot="suffix".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="suffix"`. Free content goes through `suffix_markup`.
         #[prop(optional, into)]
         suffix: Option<leptos::prelude::ViewFn>,
+        /// Used to append a presentational icon or similar element to the input.
+        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        #[prop(optional, into)]
+        suffix_markup: Option<leptos::prelude::ViewFn>,
         /// An icon to use in lieu of the default clear icon.
-        /// Rendered into slot="clear-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="clear-icon"`. Free content goes through `clear_icon_markup`.
         #[prop(optional, into)]
         clear_icon: Option<leptos::prelude::ViewFn>,
+        /// An icon to use in lieu of the default clear icon.
+        /// Takes free content, rendered inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon`.
+        #[prop(optional, into)]
+        clear_icon_markup: Option<leptos::prelude::ViewFn>,
         /// An icon to use in lieu of the default show password icon.
-        /// Rendered into slot="show-password-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="show-password-icon"`. Free content goes through `show_password_icon_markup`.
         #[prop(optional, into)]
         show_password_icon: Option<leptos::prelude::ViewFn>,
+        /// An icon to use in lieu of the default show password icon.
+        /// Takes free content, rendered inside `<span slot="show-password-icon" style="display:contents">`. A generated element goes through `show_password_icon`.
+        #[prop(optional, into)]
+        show_password_icon_markup: Option<leptos::prelude::ViewFn>,
         /// An icon to use in lieu of the default hide password icon.
-        /// Rendered into slot="hide-password-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="hide-password-icon"`. Free content goes through `hide_password_icon_markup`.
         #[prop(optional, into)]
         hide_password_icon: Option<leptos::prelude::ViewFn>,
+        /// An icon to use in lieu of the default hide password icon.
+        /// Takes free content, rendered inside `<span slot="hide-password-icon" style="display:contents">`. A generated element goes through `hide_password_icon`.
+        #[prop(optional, into)]
+        hide_password_icon_markup: Option<leptos::prelude::ViewFn>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Rendered into slot="help-text".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="help-text"`. Free content goes through `help_text_slot_markup`.
         #[prop(optional, into)]
         help_text_slot: Option<leptos::prelude::ViewFn>,
+        /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        #[prop(optional, into)]
+        help_text_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-blur`.
         #[prop(optional, into)]
         on_sl_blur: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -5603,25 +5821,32 @@ pub mod components {
                     }
                 }
             >
-                {label_slot.map(|content| view! {
+                {label_slot.map(|content| content.run())}
+                {label_slot_markup.map(|content| view! {
                     <span slot="label" style="display:contents">{content.run()}</span>
                 })}
-                {prefix.map(|content| view! {
+                {prefix.map(|content| content.run())}
+                {prefix_markup.map(|content| view! {
                     <span slot="prefix" style="display:contents">{content.run()}</span>
                 })}
-                {suffix.map(|content| view! {
+                {suffix.map(|content| content.run())}
+                {suffix_markup.map(|content| view! {
                     <span slot="suffix" style="display:contents">{content.run()}</span>
                 })}
-                {clear_icon.map(|content| view! {
+                {clear_icon.map(|content| content.run())}
+                {clear_icon_markup.map(|content| view! {
                     <span slot="clear-icon" style="display:contents">{content.run()}</span>
                 })}
-                {show_password_icon.map(|content| view! {
+                {show_password_icon.map(|content| content.run())}
+                {show_password_icon_markup.map(|content| view! {
                     <span slot="show-password-icon" style="display:contents">{content.run()}</span>
                 })}
-                {hide_password_icon.map(|content| view! {
+                {hide_password_icon.map(|content| content.run())}
+                {hide_password_icon_markup.map(|content| view! {
                     <span slot="hide-password-icon" style="display:contents">{content.run()}</span>
                 })}
-                {help_text_slot.map(|content| view! {
+                {help_text_slot.map(|content| content.run())}
+                {help_text_slot_markup.map(|content| view! {
                     <span slot="help-text" style="display:contents">{content.run()}</span>
                 })}
             </sl-input>
@@ -5782,17 +6007,29 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// Used to prepend an icon or similar element to the menu item.
-        /// Rendered into slot="prefix".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="prefix"`. Free content goes through `prefix_markup`.
         #[prop(optional, into)]
         prefix: Option<leptos::prelude::ViewFn>,
+        /// Used to prepend an icon or similar element to the menu item.
+        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        #[prop(optional, into)]
+        prefix_markup: Option<leptos::prelude::ViewFn>,
         /// Used to append an icon or similar element to the menu item.
-        /// Rendered into slot="suffix".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="suffix"`. Free content goes through `suffix_markup`.
         #[prop(optional, into)]
         suffix: Option<leptos::prelude::ViewFn>,
+        /// Used to append an icon or similar element to the menu item.
+        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        #[prop(optional, into)]
+        suffix_markup: Option<leptos::prelude::ViewFn>,
         /// Used to denote a nested menu.
-        /// Rendered into slot="submenu".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="submenu"`. Free content goes through `submenu_markup`.
         #[prop(optional, into)]
         submenu: Option<leptos::prelude::ViewFn>,
+        /// Used to denote a nested menu.
+        /// Takes free content, rendered inside `<span slot="submenu" style="display:contents">`. A generated element goes through `submenu`.
+        #[prop(optional, into)]
+        submenu_markup: Option<leptos::prelude::ViewFn>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -5836,13 +6073,16 @@ pub mod components {
                 prop:menuItem=move || menu_item.map(|signal| signal.get())
             >
                 {children.map(|children| children())}
-                {prefix.map(|content| view! {
+                {prefix.map(|content| content.run())}
+                {prefix_markup.map(|content| view! {
                     <span slot="prefix" style="display:contents">{content.run()}</span>
                 })}
-                {suffix.map(|content| view! {
+                {suffix.map(|content| content.run())}
+                {suffix_markup.map(|content| view! {
                     <span slot="suffix" style="display:contents">{content.run()}</span>
                 })}
-                {submenu.map(|content| view! {
+                {submenu.map(|content| content.run())}
+                {submenu_markup.map(|content| view! {
                     <span slot="submenu" style="display:contents">{content.run()}</span>
                 })}
             </sl-menu-item>
@@ -5876,13 +6116,21 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// Used to prepend an icon or similar element to the menu item.
-        /// Rendered into slot="prefix".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="prefix"`. Free content goes through `prefix_markup`.
         #[prop(optional, into)]
         prefix: Option<leptos::prelude::ViewFn>,
+        /// Used to prepend an icon or similar element to the menu item.
+        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        #[prop(optional, into)]
+        prefix_markup: Option<leptos::prelude::ViewFn>,
         /// Used to append an icon or similar element to the menu item.
-        /// Rendered into slot="suffix".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="suffix"`. Free content goes through `suffix_markup`.
         #[prop(optional, into)]
         suffix: Option<leptos::prelude::ViewFn>,
+        /// Used to append an icon or similar element to the menu item.
+        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        #[prop(optional, into)]
+        suffix_markup: Option<leptos::prelude::ViewFn>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -5907,10 +6155,12 @@ pub mod components {
                 prop:hasHover=move || has_hover.map(|signal| wasm_bindgen::JsValue::from(signal.get()))
             >
                 {children.map(|children| children())}
-                {prefix.map(|content| view! {
+                {prefix.map(|content| content.run())}
+                {prefix_markup.map(|content| view! {
                     <span slot="prefix" style="display:contents">{content.run()}</span>
                 })}
-                {suffix.map(|content| view! {
+                {suffix.map(|content| content.run())}
+                {suffix_markup.map(|content| view! {
                     <span slot="suffix" style="display:contents">{content.run()}</span>
                 })}
             </sl-option>
@@ -6019,9 +6269,13 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
-        /// Rendered into slot="anchor".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="anchor"`. Free content goes through `anchor_slot_markup`.
         #[prop(optional, into)]
         anchor_slot: Option<leptos::prelude::ViewFn>,
+        /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
+        /// Takes free content, rendered inside `<span slot="anchor" style="display:contents">`. A generated element goes through `anchor_slot`.
+        #[prop(optional, into)]
+        anchor_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-reposition`.
         #[prop(optional, into)]
         on_sl_reposition: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -6191,7 +6445,8 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {anchor_slot.map(|content| view! {
+                {anchor_slot.map(|content| content.run())}
+                {anchor_slot_markup.map(|content| view! {
                     <span slot="anchor" style="display:contents">{content.run()}</span>
                 })}
             </sl-popup>
@@ -6469,13 +6724,21 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// A presentational prefix icon or similar element.
-        /// Rendered into slot="prefix".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="prefix"`. Free content goes through `prefix_markup`.
         #[prop(optional, into)]
         prefix: Option<leptos::prelude::ViewFn>,
+        /// A presentational prefix icon or similar element.
+        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        #[prop(optional, into)]
+        prefix_markup: Option<leptos::prelude::ViewFn>,
         /// A presentational suffix icon or similar element.
-        /// Rendered into slot="suffix".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="suffix"`. Free content goes through `suffix_markup`.
         #[prop(optional, into)]
         suffix: Option<leptos::prelude::ViewFn>,
+        /// A presentational suffix icon or similar element.
+        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        #[prop(optional, into)]
+        suffix_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-blur`.
         #[prop(optional, into)]
         on_sl_blur: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -6528,10 +6791,12 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {prefix.map(|content| view! {
+                {prefix.map(|content| content.run())}
+                {prefix_markup.map(|content| view! {
                     <span slot="prefix" style="display:contents">{content.run()}</span>
                 })}
-                {suffix.map(|content| view! {
+                {suffix.map(|content| content.run())}
+                {suffix_markup.map(|content| view! {
                     <span slot="suffix" style="display:contents">{content.run()}</span>
                 })}
             </sl-radio-button>
@@ -6580,13 +6845,21 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="label"`. Free content goes through `label_slot_markup`.
         #[prop(optional, into)]
         label_slot: Option<leptos::prelude::ViewFn>,
+        /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        #[prop(optional, into)]
+        label_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Text that describes how to use the radio group. Alternatively, you can use the `help-text` attribute.
-        /// Rendered into slot="help-text".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="help-text"`. Free content goes through `help_text_slot_markup`.
         #[prop(optional, into)]
         help_text_slot: Option<leptos::prelude::ViewFn>,
+        /// Text that describes how to use the radio group. Alternatively, you can use the `help-text` attribute.
+        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        #[prop(optional, into)]
+        help_text_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-change`.
         #[prop(optional, into)]
         on_sl_change: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -6669,10 +6942,12 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {label_slot.map(|content| view! {
+                {label_slot.map(|content| content.run())}
+                {label_slot_markup.map(|content| view! {
                     <span slot="label" style="display:contents">{content.run()}</span>
                 })}
-                {help_text_slot.map(|content| view! {
+                {help_text_slot.map(|content| content.run())}
+                {help_text_slot_markup.map(|content| view! {
                     <span slot="help-text" style="display:contents">{content.run()}</span>
                 })}
             </sl-radio-group>
@@ -6733,13 +7008,21 @@ pub mod components {
         #[prop(optional, into)]
         default_value: Option<leptos::prelude::Signal<f64>>,
         /// The range's label. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="label"`. Free content goes through `label_slot_markup`.
         #[prop(optional, into)]
         label_slot: Option<leptos::prelude::ViewFn>,
+        /// The range's label. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        #[prop(optional, into)]
+        label_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Rendered into slot="help-text".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="help-text"`. Free content goes through `help_text_slot_markup`.
         #[prop(optional, into)]
         help_text_slot: Option<leptos::prelude::ViewFn>,
+        /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        #[prop(optional, into)]
+        help_text_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-blur`.
         #[prop(optional, into)]
         on_sl_blur: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -6866,10 +7149,12 @@ pub mod components {
                     }
                 }
             >
-                {label_slot.map(|content| view! {
+                {label_slot.map(|content| content.run())}
+                {label_slot_markup.map(|content| view! {
                     <span slot="label" style="display:contents">{content.run()}</span>
                 })}
-                {help_text_slot.map(|content| view! {
+                {help_text_slot.map(|content| content.run())}
+                {help_text_slot_markup.map(|content| view! {
                     <span slot="help-text" style="display:contents">{content.run()}</span>
                 })}
             </sl-range>
@@ -7208,29 +7493,53 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// The input's label. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="label"`. Free content goes through `label_slot_markup`.
         #[prop(optional, into)]
         label_slot: Option<leptos::prelude::ViewFn>,
+        /// The input's label. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        #[prop(optional, into)]
+        label_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Used to prepend a presentational icon or similar element to the combobox.
-        /// Rendered into slot="prefix".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="prefix"`. Free content goes through `prefix_markup`.
         #[prop(optional, into)]
         prefix: Option<leptos::prelude::ViewFn>,
+        /// Used to prepend a presentational icon or similar element to the combobox.
+        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        #[prop(optional, into)]
+        prefix_markup: Option<leptos::prelude::ViewFn>,
         /// Used to append a presentational icon or similar element to the combobox.
-        /// Rendered into slot="suffix".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="suffix"`. Free content goes through `suffix_markup`.
         #[prop(optional, into)]
         suffix: Option<leptos::prelude::ViewFn>,
+        /// Used to append a presentational icon or similar element to the combobox.
+        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        #[prop(optional, into)]
+        suffix_markup: Option<leptos::prelude::ViewFn>,
         /// An icon to use in lieu of the default clear icon.
-        /// Rendered into slot="clear-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="clear-icon"`. Free content goes through `clear_icon_markup`.
         #[prop(optional, into)]
         clear_icon: Option<leptos::prelude::ViewFn>,
+        /// An icon to use in lieu of the default clear icon.
+        /// Takes free content, rendered inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon`.
+        #[prop(optional, into)]
+        clear_icon_markup: Option<leptos::prelude::ViewFn>,
         /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
-        /// Rendered into slot="expand-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="expand-icon"`. Free content goes through `expand_icon_markup`.
         #[prop(optional, into)]
         expand_icon: Option<leptos::prelude::ViewFn>,
+        /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
+        /// Takes free content, rendered inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon`.
+        #[prop(optional, into)]
+        expand_icon_markup: Option<leptos::prelude::ViewFn>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Rendered into slot="help-text".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="help-text"`. Free content goes through `help_text_slot_markup`.
         #[prop(optional, into)]
         help_text_slot: Option<leptos::prelude::ViewFn>,
+        /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        #[prop(optional, into)]
+        help_text_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-change`.
         #[prop(optional, into)]
         on_sl_change: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -7455,22 +7764,28 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {label_slot.map(|content| view! {
+                {label_slot.map(|content| content.run())}
+                {label_slot_markup.map(|content| view! {
                     <span slot="label" style="display:contents">{content.run()}</span>
                 })}
-                {prefix.map(|content| view! {
+                {prefix.map(|content| content.run())}
+                {prefix_markup.map(|content| view! {
                     <span slot="prefix" style="display:contents">{content.run()}</span>
                 })}
-                {suffix.map(|content| view! {
+                {suffix.map(|content| content.run())}
+                {suffix_markup.map(|content| view! {
                     <span slot="suffix" style="display:contents">{content.run()}</span>
                 })}
-                {clear_icon.map(|content| view! {
+                {clear_icon.map(|content| content.run())}
+                {clear_icon_markup.map(|content| view! {
                     <span slot="clear-icon" style="display:contents">{content.run()}</span>
                 })}
-                {expand_icon.map(|content| view! {
+                {expand_icon.map(|content| content.run())}
+                {expand_icon_markup.map(|content| view! {
                     <span slot="expand-icon" style="display:contents">{content.run()}</span>
                 })}
-                {help_text_slot.map(|content| view! {
+                {help_text_slot.map(|content| content.run())}
+                {help_text_slot_markup.map(|content| view! {
                     <span slot="help-text" style="display:contents">{content.run()}</span>
                 })}
             </sl-select>
@@ -7531,9 +7846,13 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
-        /// Rendered into slot="help-text".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="help-text"`. Free content goes through `help_text_slot_markup`.
         #[prop(optional, into)]
         help_text_slot: Option<leptos::prelude::ViewFn>,
+        /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
+        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        #[prop(optional, into)]
+        help_text_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-blur`.
         #[prop(optional, into)]
         on_sl_blur: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -7645,7 +7964,8 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {help_text_slot.map(|content| view! {
+                {help_text_slot.map(|content| content.run())}
+                {help_text_slot_markup.map(|content| view! {
                     <span slot="help-text" style="display:contents">{content.run()}</span>
                 })}
             </sl-switch>
@@ -7684,17 +8004,29 @@ pub mod components {
             leptos::prelude::Signal<wasm_bindgen::JsValue, leptos::prelude::LocalStorage>,
         >,
         /// Content to place in the start panel.
-        /// Rendered into slot="start".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="start"`. Free content goes through `start_markup`.
         #[prop(optional, into)]
         start: Option<leptos::prelude::ViewFn>,
+        /// Content to place in the start panel.
+        /// Takes free content, rendered inside `<span slot="start" style="display:contents">`. A generated element goes through `start`.
+        #[prop(optional, into)]
+        start_markup: Option<leptos::prelude::ViewFn>,
         /// Content to place in the end panel.
-        /// Rendered into slot="end".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="end"`. Free content goes through `end_markup`.
         #[prop(optional, into)]
         end: Option<leptos::prelude::ViewFn>,
+        /// Content to place in the end panel.
+        /// Takes free content, rendered inside `<span slot="end" style="display:contents">`. A generated element goes through `end`.
+        #[prop(optional, into)]
+        end_markup: Option<leptos::prelude::ViewFn>,
         /// The divider. Useful for slotting in a custom icon that renders as a handle.
-        /// Rendered into slot="divider".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="divider"`. Free content goes through `divider_slot_markup`.
         #[prop(optional, into)]
         divider_slot: Option<leptos::prelude::ViewFn>,
+        /// The divider. Useful for slotting in a custom icon that renders as a handle.
+        /// Takes free content, rendered inside `<span slot="divider" style="display:contents">`. A generated element goes through `divider_slot`.
+        #[prop(optional, into)]
+        divider_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-reposition`.
         #[prop(optional, into)]
         on_sl_reposition: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -7758,13 +8090,16 @@ pub mod components {
                     }
                 }
             >
-                {start.map(|content| view! {
+                {start.map(|content| content.run())}
+                {start_markup.map(|content| view! {
                     <span slot="start" style="display:contents">{content.run()}</span>
                 })}
-                {end.map(|content| view! {
+                {end.map(|content| content.run())}
+                {end_markup.map(|content| view! {
                     <span slot="end" style="display:contents">{content.run()}</span>
                 })}
-                {divider_slot.map(|content| view! {
+                {divider_slot.map(|content| content.run())}
+                {divider_slot_markup.map(|content| view! {
                     <span slot="divider" style="display:contents">{content.run()}</span>
                 })}
             </sl-split-panel>
@@ -7809,9 +8144,13 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
-        /// Rendered into slot="nav".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="nav"`. Free content goes through `nav_slot_markup`.
         #[prop(optional, into)]
         nav_slot: Option<leptos::prelude::ViewFn>,
+        /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
+        /// Takes free content, rendered inside `<span slot="nav" style="display:contents">`. A generated element goes through `nav_slot`.
+        #[prop(optional, into)]
+        nav_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-tab-show`.
         #[prop(optional, into)]
         on_sl_tab_show: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -7866,7 +8205,8 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {nav_slot.map(|content| view! {
+                {nav_slot.map(|content| content.run())}
+                {nav_slot_markup.map(|content| view! {
                     <span slot="nav" style="display:contents">{content.run()}</span>
                 })}
             </sl-tab-group>
@@ -8062,13 +8402,21 @@ pub mod components {
         #[prop(optional, into)]
         default_value: Option<leptos::prelude::Signal<String>>,
         /// The textarea's label. Alternatively, you can use the `label` attribute.
-        /// Rendered into slot="label".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="label"`. Free content goes through `label_slot_markup`.
         #[prop(optional, into)]
         label_slot: Option<leptos::prelude::ViewFn>,
+        /// The textarea's label. Alternatively, you can use the `label` attribute.
+        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        #[prop(optional, into)]
+        label_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Rendered into slot="help-text".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="help-text"`. Free content goes through `help_text_slot_markup`.
         #[prop(optional, into)]
         help_text_slot: Option<leptos::prelude::ViewFn>,
+        /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
+        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        #[prop(optional, into)]
+        help_text_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-blur`.
         #[prop(optional, into)]
         on_sl_blur: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -8278,10 +8626,12 @@ pub mod components {
                     }
                 }
             >
-                {label_slot.map(|content| view! {
+                {label_slot.map(|content| content.run())}
+                {label_slot_markup.map(|content| view! {
                     <span slot="label" style="display:contents">{content.run()}</span>
                 })}
-                {help_text_slot.map(|content| view! {
+                {help_text_slot.map(|content| content.run())}
+                {help_text_slot_markup.map(|content| view! {
                     <span slot="help-text" style="display:contents">{content.run()}</span>
                 })}
             </sl-textarea>
@@ -8399,9 +8749,13 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
-        /// Rendered into slot="content".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="content"`. Free content goes through `content_slot_markup`.
         #[prop(optional, into)]
         content_slot: Option<leptos::prelude::ViewFn>,
+        /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
+        /// Takes free content, rendered inside `<span slot="content" style="display:contents">`. A generated element goes through `content_slot`.
+        #[prop(optional, into)]
+        content_slot_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-show`.
         #[prop(optional, into)]
         on_sl_show: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -8499,7 +8853,8 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {content_slot.map(|content| view! {
+                {content_slot.map(|content| content.run())}
+                {content_slot_markup.map(|content| view! {
                     <span slot="content" style="display:contents">{content.run()}</span>
                 })}
             </sl-tooltip>
@@ -8530,13 +8885,21 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
-        /// Rendered into slot="expand-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="expand-icon"`. Free content goes through `expand_icon_markup`.
         #[prop(optional, into)]
         expand_icon: Option<leptos::prelude::ViewFn>,
+        /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon`.
+        #[prop(optional, into)]
+        expand_icon_markup: Option<leptos::prelude::ViewFn>,
         /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
-        /// Rendered into slot="collapse-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="collapse-icon"`. Free content goes through `collapse_icon_markup`.
         #[prop(optional, into)]
         collapse_icon: Option<leptos::prelude::ViewFn>,
+        /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
+        /// Takes free content, rendered inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon`.
+        #[prop(optional, into)]
+        collapse_icon_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-selection-change`.
         #[prop(optional, into)]
         on_sl_selection_change: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -8561,10 +8924,12 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {expand_icon.map(|content| view! {
+                {expand_icon.map(|content| content.run())}
+                {expand_icon_markup.map(|content| view! {
                     <span slot="expand-icon" style="display:contents">{content.run()}</span>
                 })}
-                {collapse_icon.map(|content| view! {
+                {collapse_icon.map(|content| content.run())}
+                {collapse_icon_markup.map(|content| view! {
                     <span slot="collapse-icon" style="display:contents">{content.run()}</span>
                 })}
             </sl-tree>
@@ -8625,13 +8990,21 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// The icon to show when the tree item is expanded.
-        /// Rendered into slot="expand-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="expand-icon"`. Free content goes through `expand_icon_markup`.
         #[prop(optional, into)]
         expand_icon: Option<leptos::prelude::ViewFn>,
+        /// The icon to show when the tree item is expanded.
+        /// Takes free content, rendered inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon`.
+        #[prop(optional, into)]
+        expand_icon_markup: Option<leptos::prelude::ViewFn>,
         /// The icon to show when the tree item is collapsed.
-        /// Rendered into slot="collapse-icon".
+        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="collapse-icon"`. Free content goes through `collapse_icon_markup`.
         #[prop(optional, into)]
         collapse_icon: Option<leptos::prelude::ViewFn>,
+        /// The icon to show when the tree item is collapsed.
+        /// Takes free content, rendered inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon`.
+        #[prop(optional, into)]
+        collapse_icon_markup: Option<leptos::prelude::ViewFn>,
         /// Called on `sl-expand`.
         #[prop(optional, into)]
         on_sl_expand: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
@@ -8723,10 +9096,12 @@ pub mod components {
                 }
             >
                 {children.map(|children| children())}
-                {expand_icon.map(|content| view! {
+                {expand_icon.map(|content| content.run())}
+                {expand_icon_markup.map(|content| view! {
                     <span slot="expand-icon" style="display:contents">{content.run()}</span>
                 })}
-                {collapse_icon.map(|content| view! {
+                {collapse_icon.map(|content| content.run())}
+                {collapse_icon_markup.map(|content| view! {
                     <span slot="collapse-icon" style="display:contents">{content.run()}</span>
                 })}
             </sl-tree-item>

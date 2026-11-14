@@ -2,7 +2,7 @@
 
 use super::{
     CssProperty, Event, Html, Part, Property, Renders, SlDrawerPlacement, Slot,
-    js_number, write_escaped, write_pairs, write_texts,
+    Slottable, Slotted, js_number, write_escaped, write_pairs, write_texts,
 };
 impl Renders for SlDrawer {}
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -152,14 +152,14 @@ pub struct SlDrawer {
     pub no_header: bool,
     pub children: Html,
     /// The drawer's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
-    pub header_actions: Option<Html>,
+    /// Holds a generated element, written with `slot="header-actions"` on its root tag, or free content inside `<span slot="header-actions" style="display:contents">`.
+    pub header_actions: Option<Slotted<Html>>,
     /// The drawer's footer, usually one or more buttons representing various options.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub footer: Option<Html>,
+    /// Holds a generated element, written with `slot="footer"` on its root tag, or free content inside `<span slot="footer" style="display:contents">`.
+    pub footer: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -182,6 +182,9 @@ pub struct SlDrawer {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlDrawer {
+    const OPEN: usize = 10usize;
 }
 impl core::fmt::Display for SlDrawer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -230,20 +233,34 @@ impl core::fmt::Display for SlDrawer {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.header_actions {
-            f.write_str("<span slot=\"header-actions\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.header_actions {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"header-actions\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.footer {
-            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.footer {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-drawer>")
     }

@@ -273,7 +273,9 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     // Props are named in a copy of the struct's names, so they never rename a
     // slot or a global.
     let doc = docs(element.description.as_deref());
-    let (taken, properties) = code.field_names.clone().thread(
+    let (names, slot_idents) =
+        code.field_names.clone().thread(["slot"], |taken, base| field_ident(&taken.fresh(base)));
+    let (taken, properties) = names.thread(
         element.properties.iter().filter(|property| property.access == Access::ReadWrite),
         |taken, property| (field_ident(&taken.fresh(&field_base(&property.name))), property),
     );
@@ -283,6 +285,12 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         let prop = format!("on_{}", field_base(&event.name));
         (field_ident(&taken.fresh(&prop)), event)
     });
+    let slot_prop = slot_idents.first();
+    let slot_attribute = quote! {
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        #slot_prop: Option<String>,
+    };
     let field_props = code.fields.iter().map(|field| {
         let (ident, ty) = (field.ident, field.ty);
         quote! { #ident: Option<#ty>, }
@@ -302,8 +310,12 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
             #prop: Option<EventHandler<web_sys::CustomEvent>>,
         }
     });
-    let props: Vec<TokenStream> =
-        field_props.chain(property_props).chain(slot_props).chain(event_props).collect();
+    let props: Vec<TokenStream> = field_props
+        .chain([slot_attribute])
+        .chain(property_props)
+        .chain(slot_props)
+        .chain(event_props)
+        .collect();
     let values: Vec<TokenStream> = properties
         .iter()
         .map(|(prop, property)| {
@@ -319,7 +331,7 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         quote! { listen(&sofi_listeners, sofi_element, #key, #prop); }
     });
     let mounted: Vec<TokenStream> = mount_properties.into_iter().chain(mount_events).collect();
-    let (attributes, helpers) = attributes(code, &mounted);
+    let (attributes, helpers) = attributes(code, &mounted, slot_prop);
     let children_prop = children.then(|| quote! { children: Element, });
     let children_render: Vec<String> =
         children.then(|| "{children}".to_owned()).into_iter().chain(slot_renders).collect();
@@ -344,8 +356,9 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     }
 }
 
-/// The prop and the `rsx!` child of each named slot of `element`; a prop named
-/// like another one gets `_slot`.
+/// The props and `rsx!` children of each named slot of `element`: a prop
+/// rendered as it is, whose element carries `slot` itself, and a `_markup`
+/// prop in a `<span>`. A prop named like another one gets `_slot`.
 fn slots(element: &Element, taken: Names) -> (Names, Vec<(TokenStream, String)>) {
     taken.thread(
         element.slots.iter().filter_map(|slot| match slot {
@@ -354,18 +367,29 @@ fn slots(element: &Element, taken: Names) -> (Names, Vec<(TokenStream, String)>)
         }),
         |taken, (slot, description)| {
             let prop = field_ident(&taken.fresh(&slot_base(taken, slot)));
+            let markup = field_ident(&taken.fresh(&format!("{prop}_markup")));
             let slot_doc = docs(description.as_deref());
-            let note = format!(" Rendered into slot=\"{slot}\".");
+            let note = format!(
+                " Takes a generated element, rendered with no wrapper: give it `slot: \"{slot}\"`. \
+                 Free content goes through `{markup}`."
+            );
+            let markup_note = format!(
+                " Takes free content, rendered inside `<span slot=\"{slot}\" \
+                 style=\"display:contents\">`. A generated element goes through `{prop}`."
+            );
             (
                 quote! {
                     #slot_doc
                     #[doc = #note]
                     #prop: Option<Element>,
+                    #slot_doc
+                    #[doc = #markup_note]
+                    #markup: Option<Element>,
                 },
                 format!(
-                    "if let Some({prop}) = {prop} {{\n    span {{\n        slot: \
-                     {slot:?},\n        style: \"display:contents\",\n        \
-                     {{{prop}}},\n    }}\n}}"
+                    "if let Some({prop}) = {prop} {{\n    {{{prop}}}\n}}\nif let Some({markup}) = \
+                     {markup} {{\n    span {{\n        slot: {slot:?},\n        style: \
+                     \"display:contents\",\n        {{{markup}}},\n    }}\n}}"
                 ),
             )
         },
@@ -413,10 +437,11 @@ fn property_statements(values: &[TokenStream]) -> (Option<TokenStream>, Option<T
 
 /// The `rsx!` attributes of the element and the helpers their values call:
 /// `onmounted` running `mounted` (none without statements), then one per
-/// field.
+/// field, then `slot` from the prop `slot_prop`.
 fn attributes(
     code: &ElementCode<'_>,
     mounted: &[TokenStream],
+    slot_prop: Option<&Ident>,
 ) -> (Vec<(String, TokenStream)>, BTreeSet<Helper>) {
     let onmounted = (!mounted.is_empty()).then(|| {
         (
@@ -440,8 +465,12 @@ fn attributes(
         })
         .collect();
     let helpers = fields.iter().flat_map(|(_, called)| called.iter().copied()).collect();
-    let attributes =
-        onmounted.into_iter().chain(fields.into_iter().map(|(attribute, _)| attribute)).collect();
+    let slot = slot_prop.map(|prop| ("slot".to_owned(), quote! { #prop }));
+    let attributes = onmounted
+        .into_iter()
+        .chain(fields.into_iter().map(|(attribute, _)| attribute))
+        .chain(slot)
+        .collect();
     (attributes, helpers)
 }
 

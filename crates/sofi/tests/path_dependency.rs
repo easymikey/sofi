@@ -7,6 +7,8 @@ use std::{
     process::{Command, Output},
 };
 
+mod support;
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn ui_kit() -> PathBuf {
@@ -30,11 +32,17 @@ fn cache_lit(dir: &Path) -> TestResult {
     let package = dir.join("cache/npm/lit@3.3.1");
     std::fs::create_dir_all(&package)?;
     std::fs::write(package.join("package.json"), r#"{ "name": "lit" }"#)?;
-    std::fs::write(package.join(".sofi-integrity"), "sha512-x")?;
+    std::fs::write(
+        package.join(".sofi-integrity"),
+        support::tarball_integrity("lit/lit-3.3.1.tgz")?,
+    )?;
     Ok(())
 }
 
-const LIT_PIN: &str = "\n[pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-x\" }\n";
+fn lit_pin() -> io::Result<String> {
+    let integrity = support::tarball_integrity("lit/lit-3.3.1.tgz")?;
+    Ok(format!("\n[pins]\nlit = {{ version = \"3.3.1\", integrity = \"{integrity}\" }}\n"))
+}
 
 fn stderr(output: &Output) -> String {
     String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
@@ -51,9 +59,10 @@ fn project(config: &str) -> TestResult<tempfile::TempDir> {
 fn a_path_dependency_generates_what_its_manifest_generates() -> TestResult {
     // given a library directory and a config naming it as a dependency
     let library = ui_kit();
+    let pin = lit_pin()?;
     let by_flag = tempfile::tempdir()?;
     let by_config = project(&format!(
-        "[dependencies]\n\"@sofi-fixtures/ui-kit\" = {{ path = {:?}, backend = \"maud\", output = \"src/ui.rs\" }}\n{LIT_PIN}",
+        "[dependencies]\n\"@sofi-fixtures/ui-kit\" = {{ path = {:?}, backend = \"maud\", output = \"src/ui.rs\" }}\n{pin}",
         library.display()
     ))?;
     cache_lit(by_config.path())?;
@@ -146,8 +155,9 @@ fn a_library_without_custom_elements_is_a_problem() -> TestResult {
 #[test]
 fn vendor_copies_the_path_library_and_its_pinned_packages() -> TestResult {
     // given a path library without a lock that depends on a cached, pinned lit
+    let pin = lit_pin()?;
     let project = project(&format!(
-        "[dependencies]\n\"@acme/ui\" = {{ path = \"ui\", output = \"src/ui.rs\" }}\n{LIT_PIN}"
+        "[dependencies]\n\"@acme/ui\" = {{ path = \"ui\", output = \"src/ui.rs\" }}\n{pin}"
     ))?;
     std::fs::create_dir(project.path().join("ui"))?;
     std::fs::write(
@@ -184,7 +194,7 @@ fn vendor(project: &Path, dir: &str) -> io::Result<Output> {
 #[test]
 fn vendor_refuses_a_pin_the_cache_lacks() -> TestResult {
     // given a pinned lit that was never fetched
-    let project = project(&format!("[dependencies]\n{LIT_PIN}"))?;
+    let project = project(&format!("[dependencies]\n{}", lit_pin()?))?;
 
     // when sofi vendor runs
     let output = vendor(project.path(), "out")?;
@@ -220,5 +230,55 @@ fn vendor_into_the_path_library_leaves_its_own_output_out() -> TestResult {
     assert!(second.status.success(), "{}", stderr(&second));
     assert!(String::from_utf8(second.stdout)?.contains("0 files written"));
     assert!(!project.path().join("ui/public/@acme/ui@1.0.0/public").exists());
+    Ok(())
+}
+
+/// A project whose path library `ui` has the package.json `package_json` and
+/// the file `index.js`.
+fn project_with_library(package_json: &str) -> TestResult<tempfile::TempDir> {
+    let project =
+        project("[dependencies]\n\"ui\" = { path = \"ui\", output = \"src/ui.rs\" }\n[pins]\n")?;
+    std::fs::create_dir(project.path().join("ui"))?;
+    std::fs::write(project.path().join("ui/package.json"), package_json)?;
+    std::fs::write(project.path().join("ui/index.js"), "export {}")?;
+    Ok(project)
+}
+
+#[test]
+fn vendor_refuses_a_library_version_that_leaves_the_directory() -> TestResult {
+    // given a library whose version climbs out of the vendor directory
+    let project = project_with_library(
+        r#"{ "name": "ui", "version": "1/../../escaped", "customElements": "c.json" }"#,
+    )?;
+
+    // when sofi vendor runs
+    let output = vendor(project.path(), "out")?;
+
+    // then it fails naming the package.json and writes nothing outside out
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("package.json"), "{}", stderr(&output));
+    assert!(!project.path().join("escaped").exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn vendor_fails_on_a_source_file_it_cannot_read() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+
+    // given a library file without read permission
+    let project = project_with_library(
+        r#"{ "name": "ui", "version": "1.0.0", "customElements": "c.json" }"#,
+    )?;
+    let file = project.path().join("ui/index.js");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000))?;
+
+    // when sofi vendor runs
+    let output = vendor(project.path(), "out")?;
+
+    // then it fails instead of reporting success
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))?;
+    assert!(!output.status.success(), "{}", stderr(&output));
+    assert!(stderr(&output).contains("index.js"), "{}", stderr(&output));
     Ok(())
 }

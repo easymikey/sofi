@@ -2,7 +2,7 @@
 
 use super::{
     Event, Html, Part, Property, Renders, SlDropdownPlacement, SlDropdownSync, Slot,
-    js_number, write_escaped, write_pairs, write_texts,
+    Slottable, Slotted, js_number, write_escaped, write_pairs, write_texts,
 };
 impl Renders for SlDropdown {}
 /// Dropdowns expose additional content that "drops down" in a panel.
@@ -81,8 +81,8 @@ pub struct SlDropdown {
     pub sync: Option<SlDropdownSync>,
     pub children: Html,
     /// The dropdown's trigger, usually a `<sl-button>` element.
-    /// Rendered inside `<span slot="trigger" style="display:contents">`.
-    pub trigger: Option<Html>,
+    /// Holds a generated element, written with `slot="trigger"` on its root tag, or free content inside `<span slot="trigger" style="display:contents">`.
+    pub trigger: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -105,6 +105,9 @@ pub struct SlDropdown {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlDropdown {
+    const OPEN: usize = 12usize;
 }
 impl core::fmt::Display for SlDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -166,10 +169,14 @@ impl core::fmt::Display for SlDropdown {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.trigger {
-            f.write_str("<span slot=\"trigger\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.trigger {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"trigger\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-dropdown>")
     }

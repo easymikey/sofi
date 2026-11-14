@@ -119,7 +119,7 @@ pub(crate) struct Entry {
     /// The (name, exact version, integrity) of every pinned package, which
     /// stand in for the library's package-lock.json; none for a manifest given
     /// as a flag.
-    pub pins: Option<Vec<(String, String, String)>>,
+    pub pins: Option<Vec<sofi_core::Pin>>,
 }
 
 /// Which module directory layout a [`Target::Dir`] has.
@@ -226,8 +226,8 @@ pub(crate) struct Job {
     except: Vec<String>,
     rename: Vec<RenameRule>,
     types: Option<PathBuf>,
-    cache: Option<PathBuf>,
-    pins: Option<Vec<(String, String, String)>>,
+    cache: Option<sofi_core::Cache>,
+    pins: Option<Vec<sofi_core::Pin>>,
     target: Target,
 }
 
@@ -280,7 +280,7 @@ impl Job {
     }
 
     /// This job reading dependency types from `cache` instead of the default.
-    pub(crate) fn cache(self, cache: Option<PathBuf>) -> Self {
+    pub(crate) fn cache(self, cache: Option<sofi_core::Cache>) -> Self {
         Self { cache, ..self }
     }
 
@@ -328,7 +328,7 @@ impl Job {
     fn described<B: Backend + Default>(&self, elements: Elements<B>) -> Elements<B> {
         let elements =
             self.types.iter().fold(elements.only(&self.only).except(&self.except), Elements::types);
-        let elements = self.cache.iter().fold(elements, Elements::cache);
+        let elements = self.cache.iter().cloned().fold(elements, Elements::cache);
         let elements =
             self.pins.iter().fold(elements, |elements, pins| elements.pins(pins.clone()));
         self.rename.iter().fold(elements, |elements, rule| elements.rename(&rule.from, &rule.to))

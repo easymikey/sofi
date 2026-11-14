@@ -17,6 +17,31 @@ macro_rules! __sofi_globals {
         ..self } })* }
     };
 }
+/// What a named slot holds: a generated element, written with `slot`
+/// on its root tag, or free content inside a `<span>`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Slotted<C> {
+    /// The element's markup, `slot` already on its root tag.
+    Element(String),
+    /// Free content, written inside `<span slot style="display:contents">`.
+    Markup(C),
+}
+/// Implemented by the element structs of this file, which a named slot
+/// takes as itself.
+pub trait Slottable: core::fmt::Display {
+    /// Length of the start tag up to the end of its name, `<` included.
+    const OPEN: usize;
+    /// The element in the slot `slot`: its markup with `slot` after the
+    /// tag name.
+    fn in_slot<C>(self, slot: &str) -> Slotted<C>
+    where
+        Self: Sized,
+    {
+        let mut html = self.to_string();
+        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        Slotted::Element(html)
+    }
+}
 /// A slot; `""` is the default one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slot {
@@ -150,8 +175,8 @@ pub struct SlButton {
     pub step: Option<SlButtonStep>,
     pub children: maud::Markup,
     /// Icon before the label.
-    /// Rendered inside `<span slot="prefix" style="display:contents">`.
-    pub prefix: Option<maud::Markup>,
+    /// Holds a generated element, written with `slot="prefix"` on its root tag, or free content inside `<span slot="prefix" style="display:contents">`.
+    pub prefix: Option<Slotted<maud::Markup>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -248,10 +273,18 @@ impl SlButton {
         }
     }
     /// Icon before the label.
-    /// Rendered inside `<span slot="prefix" style="display:contents">`.
-    pub fn prefix(self, prefix: impl Into<maud::Markup>) -> Self {
+    /// Takes a generated element, written with `slot="prefix"` on its root tag and no wrapper. Free content goes through `prefix_markup`.
+    pub fn prefix(self, prefix: impl Slottable) -> Self {
         Self {
-            prefix: Some(prefix.into()),
+            prefix: Some(prefix.in_slot("prefix")),
+            ..self
+        }
+    }
+    /// Icon before the label.
+    /// Takes free content, written inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix` and carries the slot itself.
+    pub fn prefix_markup(self, prefix_markup: impl Into<maud::Markup>) -> Self {
+        Self {
+            prefix: Some(Slotted::Markup(prefix_markup.into())),
             ..self
         }
     }
@@ -260,6 +293,9 @@ __sofi_globals!(
     SlButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for SlButton {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for SlButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-button")?;
@@ -336,10 +372,14 @@ impl core::fmt::Display for SlButton {
             let value = &self.children;
             f.write_str(&value.0)?;
         }
-        if let Some(value) = &self.prefix {
-            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
-            f.write_str(&value.0)?;
-            f.write_str("</span>")?;
+        match &self.prefix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
+                f.write_str(&value.0)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-button>")
     }

@@ -14,11 +14,10 @@ use crate::{
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct Fetch {
-    /// The library's custom-elements.json; its package-lock.json is the
-    /// nearest one above it. Default: the `[pins]` of the config file.
+    /// The library's custom-elements.json; its package-lock.json is the nearest one above it [default: the `[pins]` of the config file]
     #[arg(long)]
     manifest: Option<PathBuf>,
-    /// The config file read when there is no `--manifest`.
+    /// The config file read when there is no `--manifest`
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     config: PathBuf,
     /// The cache to fill; for tests.

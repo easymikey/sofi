@@ -1,7 +1,7 @@
 //! The cargo side: `OUT_DIR`, and what a build script tells cargo.
 use std::{collections::BTreeSet, io::Write, path::PathBuf};
 
-use crate::{Effect, Error, Errors, Plan, codegen::Link};
+use crate::{Effect, Error, Errors, Input, Plan, codegen::Link};
 
 /// [`Plan::run`] with the `OUT_DIR` result and the output given.
 /// Without an `OUT_DIR` nothing is printed: cargo would watch files of a
@@ -23,11 +23,13 @@ pub(super) fn run_in(
 }
 
 /// `cargo::rerun-if-changed=` for the manifests, also of a placement that
-/// failed, and every [`Effect::Input`], each file once.
+/// failed, and every [`Effect::Input`] of the project, each file once. A
+/// cached package does not change under its version, which the lock names.
 fn rerun_lines(manifests: &[PathBuf], effects: &[Effect]) -> String {
     let read = effects.iter().filter_map(|effect| match effect {
-        Effect::Input { path } => Some(path),
-        Effect::Write { .. }
+        Effect::Input { file: Input::Project { path } } => Some(path),
+        Effect::Input { file: Input::Cached { .. } }
+        | Effect::Write { .. }
         | Effect::Remove { .. }
         | Effect::Keep { .. }
         | Effect::Warn { .. }
@@ -122,10 +124,17 @@ mod tests {
 
     #[test]
     fn rerun_lines_name_each_manifest_and_input_once() {
-        let input = |path: &str| Effect::Input { path: PathBuf::from(path) };
+        let input =
+            |path: &str| Effect::Input { file: Input::Project { path: PathBuf::from(path) } };
+        let lit = Input::Cached { name: "lit".to_owned(), version: "3.3.1".to_owned() };
         let lines = rerun_lines(
             &[PathBuf::from("a.json"), PathBuf::from("bad.json")],
-            &[input("a.json"), input("a/package.json"), input("a/x.d.ts")],
+            &[
+                input("a.json"),
+                input("a/package.json"),
+                input("a/x.d.ts"),
+                Effect::Input { file: lit },
+            ],
         );
         assert_eq!(
             lines,

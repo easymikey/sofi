@@ -9,21 +9,20 @@ use crate::Outcome;
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct Diff {
-    /// The manifest before.
+    /// The custom-elements.json before the change
     old: PathBuf,
-    /// The manifest after.
+    /// The custom-elements.json after the change
     new: PathBuf,
-    /// Directory both manifests' module paths are relative to, searched for
-    /// `.d.ts` files; default: none.
+    /// Directory both manifests' module paths are relative to, searched for `.d.ts` files [default: none]
     #[arg(long)]
     types: Option<PathBuf>,
-    /// Only elements whose tag matches one of these `*` globs.
-    #[arg(long, value_delimiter = ',')]
+    /// Only elements whose tag matches one of these comma-separated globs (`*` any text, `?` one character)
+    #[arg(long, value_delimiter = ',', value_name = "GLOBS")]
     only: Vec<String>,
-    /// Skip elements whose tag matches one of these `*` globs.
-    #[arg(long, value_delimiter = ',')]
+    /// Skip elements whose tag matches one of these comma-separated globs (`*` any text, `?` one character)
+    #[arg(long, value_delimiter = ',', value_name = "GLOBS")]
     except: Vec<String>,
-    /// How changes are printed on stdout: `json` is one object per line.
+    /// How changes are printed on stdout: `text`, or `json` for one object per line
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
 }
@@ -59,9 +58,10 @@ pub(crate) fn change_text(change: &sofi_core::Change) -> String {
 pub(crate) fn changed_elements(
     old: &Path,
     new: &Path,
-    cache: &Path,
+    cache: &sofi_core::Cache,
 ) -> Result<Vec<sofi_core::Change>, String> {
-    let module = |manifest: &Path| sofi_core::html::Elements::new(manifest).cache(cache).generate();
+    let module =
+        |manifest: &Path| sofi_core::html::Elements::new(manifest).cache(cache.clone()).generate();
     side(module(old)).and_then(|old| Ok(sofi_core::diff(old.as_ref(), side(module(new))?.as_ref())))
 }
 

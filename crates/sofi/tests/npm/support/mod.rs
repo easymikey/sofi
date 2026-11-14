@@ -11,6 +11,12 @@ use std::{
     sync::mpsc::{self, Receiver, Sender},
 };
 
+/// The kit every npm test adds, as the registry fixtures name it.
+pub(crate) const KIT: &str = "@acme/ui-kit";
+
+/// The icon package remove tests add next to the kit.
+pub(crate) const ICONS: &str = "@acme/icons";
+
 pub(crate) struct MiniRegistry {
     pub(crate) url: String,
     seen: Receiver<Option<String>>,

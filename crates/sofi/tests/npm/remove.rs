@@ -7,12 +7,9 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::support::MiniRegistry;
+use crate::support::{ICONS, KIT, MiniRegistry};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-const KIT: &str = "@acme/ui-kit";
-const ICONS: &str = "@acme/icons";
 
 fn stdout(output: &Output) -> String {
     String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
@@ -66,7 +63,8 @@ fn removing_a_package_drops_its_entry_and_unused_pins_and_keeps_the_comments() -
     assert_eq!(at("/dependencies/@acme~1ui-kit/version")?, None);
     assert_eq!(at("/pins/@acme~1ui-kit/version")?, None);
     assert_eq!(at("/pins/lit/version")?, None);
-    assert_eq!(at("/dependencies/@acme~1icons/version")?.as_deref(), Some("^1.2.0"));
+    // the icons have no customElements: a bare range
+    assert_eq!(at("/dependencies/@acme~1icons")?.as_deref(), Some("^1.2.0"));
     assert_eq!(at("/pins/@acme~1icons/version")?.as_deref(), Some("1.2.0"));
     let said = stdout(&removed);
     assert!(said.contains("- @acme/ui-kit 1.1.0"), "{said}");

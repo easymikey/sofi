@@ -2,7 +2,7 @@
 
 use super::{
     CssProperty, Event, Html, Part, Property, Renders, SlTooltipPlacement, Slot,
-    js_number, write_escaped, write_pairs, write_texts,
+    Slottable, Slotted, js_number, write_escaped, write_pairs, write_texts,
 };
 impl Renders for SlTooltip {}
 /// Tooltips display additional information based on a specific action.
@@ -82,8 +82,8 @@ pub struct SlTooltip {
     pub hoist: bool,
     pub children: Html,
     /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
-    /// Rendered inside `<span slot="content" style="display:contents">`.
-    pub content_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="content"` on its root tag, or free content inside `<span slot="content" style="display:contents">`.
+    pub content_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -106,6 +106,9 @@ pub struct SlTooltip {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlTooltip {
+    const OPEN: usize = 11usize;
 }
 impl core::fmt::Display for SlTooltip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -169,10 +172,14 @@ impl core::fmt::Display for SlTooltip {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.content_slot {
-            f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.content_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-tooltip>")
     }

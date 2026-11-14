@@ -229,7 +229,9 @@ mod tests {
         let error = parse("", "@acme:registry=https://me:pw@npm.acme.dev/\n", &env).err();
         assert_eq!(
             error.map(|error| error.to_string()).as_deref(),
-            Some("@acme:registry: https://me:pw@npm.acme.dev/ carries a user name or password")
+            Some(
+                "@acme:registry: a registry URL carries a user name or password: remove it, and put a token in .npmrc"
+            )
         );
     }
 

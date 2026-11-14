@@ -39,7 +39,7 @@ You need Rust 1.88 or newer and `sofi` (`cargo install sofi`). The library here 
 
    `src/ui_kit.rs` now holds a struct per element (`UiButton`, `UiCard`, ...), an enum per literal union (`Variant`), the `Tag` enum and the import map helpers.
 
-4. Copy the JavaScript of the library and its dependencies into the directory your server serves:
+4. Copy the JavaScript and CSS of the library and its dependencies into the directory your server serves:
 
    ```sh
    sofi vendor static/vendor
@@ -77,6 +77,8 @@ You need Rust 1.88 or newer and `sofi` (`cargo install sofi`). The library here 
    ```
 
    `#[allow(dead_code)]` keeps the elements the page does not use quiet.
+
+   A library with a stylesheet, such as Web Awesome, adds `<link rel="stylesheet" href="/vendor/<package>@<version>/<path to the .css file>">` to the head, next to `importmap_markup()`.
 
 6. Run it:
 

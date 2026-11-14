@@ -45,7 +45,7 @@ The CLI SHALL drop control characters (ANSI, OSC) from text output.
 
 #### Scenario: Filter
 - **WHEN** text output contains control characters
-- **THEN** they are removed (crates/sofi-cli/src/report.rs, the `is_control` filter)
+- **THEN** they are removed (crates/sofi/src/bin/sofi/commands/generate/report.rs, the `is_control` filter)
 
 ### Requirement: No unsafe code
 The workspace lints SHALL set `unsafe_code = "forbid"`.

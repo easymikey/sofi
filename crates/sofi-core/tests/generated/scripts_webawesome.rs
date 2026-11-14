@@ -155,6 +155,31 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
         parts.into_iter().collect()
     }
 }
+/// What a named slot holds: a generated element, written with `slot`
+/// on its root tag, or free content inside a `<span>`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Slotted<C> {
+    /// The element's markup, `slot` already on its root tag.
+    Element(String),
+    /// Free content, written inside `<span slot style="display:contents">`.
+    Markup(C),
+}
+/// Implemented by the element structs of this file, which a named slot
+/// takes as itself.
+pub trait Slottable: core::fmt::Display {
+    /// Length of the start tag up to the end of its name, `<` included.
+    const OPEN: usize;
+    /// The element in the slot `slot`: its markup with `slot` after the
+    /// tag name.
+    fn in_slot<C>(self, slot: &str) -> Slotted<C>
+    where
+        Self: Sized,
+    {
+        let mut html = self.to_string();
+        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        Slotted::Element(html)
+    }
+}
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -596,6 +621,10 @@ __sofi_globals!(
     #[allow(deprecated)] WaIcon; text : id, class, style, slot, role, title; flag :
     hidden, inert; pairs : aria, data, extra
 );
+#[allow(deprecated)]
+impl Slottable for WaIcon {
+    const OPEN: usize = 8usize;
+}
 #[allow(deprecated)]
 impl core::fmt::Display for WaIcon {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1981,11 +2010,11 @@ pub struct WaAccordionItem {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// The accordion item's label. Alternatively, use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Optional expand/collapse icon. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub icon: Option<Html>,
+    /// Holds a generated element, written with `slot="icon"` on its root tag, or free content inside `<span slot="icon" style="display:contents">`.
+    pub icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -2055,18 +2084,34 @@ impl WaAccordionItem {
         }
     }
     /// The accordion item's label. Alternatively, use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The accordion item's label. Alternatively, use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// Optional expand/collapse icon. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub fn icon(self, icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="icon"` on its root tag and no wrapper. Free content goes through `icon_markup`.
+    pub fn icon(self, icon: impl Slottable) -> Self {
         Self {
-            icon: Some(icon.into()),
+            icon: Some(icon.in_slot("icon")),
+            ..self
+        }
+    }
+    /// Optional expand/collapse icon. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
+    pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
+        Self {
+            icon: Some(Slotted::Markup(icon_markup.into())),
             ..self
         }
     }
@@ -2075,6 +2120,9 @@ __sofi_globals!(
     WaAccordionItem; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaAccordionItem {
+    const OPEN: usize = 18usize;
+}
 impl core::fmt::Display for WaAccordionItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-accordion-item")?;
@@ -2129,15 +2177,23 @@ impl core::fmt::Display for WaAccordionItem {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.icon {
-            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-accordion-item>")
     }
@@ -2513,6 +2569,9 @@ __sofi_globals!(
     WaSpinner; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaSpinner {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for WaSpinner {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-spinner")?;
@@ -2895,11 +2954,11 @@ pub struct WaStep {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// Optional text shown under the label.
-    /// Rendered inside `<span slot="description" style="display:contents">`.
-    pub description: Option<Html>,
+    /// Holds a generated element, written with `slot="description"` on its root tag, or free content inside `<span slot="description" style="display:contents">`.
+    pub description: Option<Slotted<Html>>,
     /// An element, such as `<wa-icon>`, that replaces the step number, checkmark, or loading indicator.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub icon: Option<Html>,
+    /// Holds a generated element, written with `slot="icon"` on its root tag, or free content inside `<span slot="icon" style="display:contents">`.
+    pub icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3004,18 +3063,34 @@ impl WaStep {
         }
     }
     /// Optional text shown under the label.
-    /// Rendered inside `<span slot="description" style="display:contents">`.
-    pub fn description(self, description: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="description"` on its root tag and no wrapper. Free content goes through `description_markup`.
+    pub fn description(self, description: impl Slottable) -> Self {
         Self {
-            description: Some(description.into()),
+            description: Some(description.in_slot("description")),
+            ..self
+        }
+    }
+    /// Optional text shown under the label.
+    /// Takes free content, written inside `<span slot="description" style="display:contents">`. A generated element goes through `description` and carries the slot itself.
+    pub fn description_markup(self, description_markup: impl Into<Html>) -> Self {
+        Self {
+            description: Some(Slotted::Markup(description_markup.into())),
             ..self
         }
     }
     /// An element, such as `<wa-icon>`, that replaces the step number, checkmark, or loading indicator.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub fn icon(self, icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="icon"` on its root tag and no wrapper. Free content goes through `icon_markup`.
+    pub fn icon(self, icon: impl Slottable) -> Self {
         Self {
-            icon: Some(icon.into()),
+            icon: Some(icon.in_slot("icon")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, that replaces the step number, checkmark, or loading indicator.
+    /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
+    pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
+        Self {
+            icon: Some(Slotted::Markup(icon_markup.into())),
             ..self
         }
     }
@@ -3024,6 +3099,9 @@ __sofi_globals!(
     WaStep; text : id, class, style, slot, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for WaStep {
+    const OPEN: usize = 8usize;
+}
 impl core::fmt::Display for WaStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-step")?;
@@ -3101,15 +3179,23 @@ impl core::fmt::Display for WaStep {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.description {
-            f.write_str("<span slot=\"description\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.description {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"description\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.icon {
-            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-step>")
     }
@@ -3469,8 +3555,8 @@ pub struct WaCheckbox {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// Text that describes how to use the checkbox. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub hint_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="hint"` on its root tag, or free content inside `<span slot="hint" style="display:contents">`.
+    pub hint_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -3580,10 +3666,18 @@ impl WaCheckbox {
         }
     }
     /// Text that describes how to use the checkbox. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub fn hint_slot(self, hint_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hint"` on its root tag and no wrapper. Free content goes through `hint_slot_markup`.
+    pub fn hint_slot(self, hint_slot: impl Slottable) -> Self {
         Self {
-            hint_slot: Some(hint_slot.into()),
+            hint_slot: Some(hint_slot.in_slot("hint")),
+            ..self
+        }
+    }
+    /// Text that describes how to use the checkbox. Alternatively, you can use the `hint` attribute.
+    /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
+    pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            hint_slot: Some(Slotted::Markup(hint_slot_markup.into())),
             ..self
         }
     }
@@ -3592,6 +3686,9 @@ __sofi_globals!(
     WaCheckbox; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for WaCheckbox {
+    const OPEN: usize = 12usize;
+}
 impl core::fmt::Display for WaCheckbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-checkbox")?;
@@ -3676,10 +3773,14 @@ impl core::fmt::Display for WaCheckbox {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.hint_slot {
-            f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hint_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-checkbox>")
     }
@@ -4069,11 +4170,11 @@ pub struct WaTreeItem {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// The icon to show when the tree item is expanded.
-    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
-    pub expand_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="expand-icon"` on its root tag, or free content inside `<span slot="expand-icon" style="display:contents">`.
+    pub expand_icon: Option<Slotted<Html>>,
     /// The icon to show when the tree item is collapsed.
-    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
-    pub collapse_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="collapse-icon"` on its root tag, or free content inside `<span slot="collapse-icon" style="display:contents">`.
+    pub collapse_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4154,18 +4255,34 @@ impl WaTreeItem {
         }
     }
     /// The icon to show when the tree item is expanded.
-    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
-    pub fn expand_icon(self, expand_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="expand-icon"` on its root tag and no wrapper. Free content goes through `expand_icon_markup`.
+    pub fn expand_icon(self, expand_icon: impl Slottable) -> Self {
         Self {
-            expand_icon: Some(expand_icon.into()),
+            expand_icon: Some(expand_icon.in_slot("expand-icon")),
+            ..self
+        }
+    }
+    /// The icon to show when the tree item is expanded.
+    /// Takes free content, written inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon` and carries the slot itself.
+    pub fn expand_icon_markup(self, expand_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            expand_icon: Some(Slotted::Markup(expand_icon_markup.into())),
             ..self
         }
     }
     /// The icon to show when the tree item is collapsed.
-    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
-    pub fn collapse_icon(self, collapse_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="collapse-icon"` on its root tag and no wrapper. Free content goes through `collapse_icon_markup`.
+    pub fn collapse_icon(self, collapse_icon: impl Slottable) -> Self {
         Self {
-            collapse_icon: Some(collapse_icon.into()),
+            collapse_icon: Some(collapse_icon.in_slot("collapse-icon")),
+            ..self
+        }
+    }
+    /// The icon to show when the tree item is collapsed.
+    /// Takes free content, written inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon` and carries the slot itself.
+    pub fn collapse_icon_markup(self, collapse_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            collapse_icon: Some(Slotted::Markup(collapse_icon_markup.into())),
             ..self
         }
     }
@@ -4174,6 +4291,9 @@ __sofi_globals!(
     WaTreeItem; text : id, class, style, slot, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for WaTreeItem {
+    const OPEN: usize = 13usize;
+}
 impl core::fmt::Display for WaTreeItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tree-item")?;
@@ -4238,15 +4358,23 @@ impl core::fmt::Display for WaTreeItem {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.expand_icon {
-            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.expand_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.collapse_icon {
-            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.collapse_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-tree-item>")
     }
@@ -4672,6 +4800,9 @@ __sofi_globals!(
     WaCarouselItem; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaCarouselItem {
+    const OPEN: usize = 17usize;
+}
 impl core::fmt::Display for WaCarouselItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-carousel-item")?;
@@ -5017,6 +5148,9 @@ __sofi_globals!(
     WaAccordion; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for WaAccordion {
+    const OPEN: usize = 13usize;
+}
 impl core::fmt::Display for WaAccordion {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-accordion")?;
@@ -5148,11 +5282,11 @@ pub struct WaAnimatedImage {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// Optional play icon to use instead of the default. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="play-icon" style="display:contents">`.
-    pub play_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="play-icon"` on its root tag, or free content inside `<span slot="play-icon" style="display:contents">`.
+    pub play_icon: Option<Slotted<Html>>,
     /// Optional pause icon to use instead of the default. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="pause-icon" style="display:contents">`.
-    pub pause_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="pause-icon"` on its root tag, or free content inside `<span slot="pause-icon" style="display:contents">`.
+    pub pause_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -5218,18 +5352,34 @@ impl WaAnimatedImage {
         }
     }
     /// Optional play icon to use instead of the default. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="play-icon" style="display:contents">`.
-    pub fn play_icon(self, play_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="play-icon"` on its root tag and no wrapper. Free content goes through `play_icon_markup`.
+    pub fn play_icon(self, play_icon: impl Slottable) -> Self {
         Self {
-            play_icon: Some(play_icon.into()),
+            play_icon: Some(play_icon.in_slot("play-icon")),
+            ..self
+        }
+    }
+    /// Optional play icon to use instead of the default. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="play-icon" style="display:contents">`. A generated element goes through `play_icon` and carries the slot itself.
+    pub fn play_icon_markup(self, play_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            play_icon: Some(Slotted::Markup(play_icon_markup.into())),
             ..self
         }
     }
     /// Optional pause icon to use instead of the default. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="pause-icon" style="display:contents">`.
-    pub fn pause_icon(self, pause_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="pause-icon"` on its root tag and no wrapper. Free content goes through `pause_icon_markup`.
+    pub fn pause_icon(self, pause_icon: impl Slottable) -> Self {
         Self {
-            pause_icon: Some(pause_icon.into()),
+            pause_icon: Some(pause_icon.in_slot("pause-icon")),
+            ..self
+        }
+    }
+    /// Optional pause icon to use instead of the default. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="pause-icon" style="display:contents">`. A generated element goes through `pause_icon` and carries the slot itself.
+    pub fn pause_icon_markup(self, pause_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            pause_icon: Some(Slotted::Markup(pause_icon_markup.into())),
             ..self
         }
     }
@@ -5238,6 +5388,9 @@ __sofi_globals!(
     WaAnimatedImage; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaAnimatedImage {
+    const OPEN: usize = 18usize;
+}
 impl core::fmt::Display for WaAnimatedImage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-animated-image")?;
@@ -5290,15 +5443,23 @@ impl core::fmt::Display for WaAnimatedImage {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.play_icon {
-            f.write_str("<span slot=\"play-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.play_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"play-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.pause_icon {
-            f.write_str("<span slot=\"pause-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.pause_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"pause-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-animated-image>")
     }
@@ -5682,6 +5843,9 @@ __sofi_globals!(
     WaAnimation; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for WaAnimation {
+    const OPEN: usize = 13usize;
+}
 impl core::fmt::Display for WaAnimation {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-animation")?;
@@ -5917,8 +6081,8 @@ pub struct WaAvatar {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// The default icon to use when no image or initials are present. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub icon: Option<Html>,
+    /// Holds a generated element, written with `slot="icon"` on its root tag, or free content inside `<span slot="icon" style="display:contents">`.
+    pub icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6001,10 +6165,18 @@ impl WaAvatar {
         }
     }
     /// The default icon to use when no image or initials are present. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub fn icon(self, icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="icon"` on its root tag and no wrapper. Free content goes through `icon_markup`.
+    pub fn icon(self, icon: impl Slottable) -> Self {
         Self {
-            icon: Some(icon.into()),
+            icon: Some(icon.in_slot("icon")),
+            ..self
+        }
+    }
+    /// The default icon to use when no image or initials are present. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
+    pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
+        Self {
+            icon: Some(Slotted::Markup(icon_markup.into())),
             ..self
         }
     }
@@ -6013,6 +6185,9 @@ __sofi_globals!(
     WaAvatar; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaAvatar {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for WaAvatar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-avatar")?;
@@ -6077,10 +6252,14 @@ impl core::fmt::Display for WaAvatar {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.icon {
-            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-avatar>")
     }
@@ -6332,11 +6511,11 @@ pub struct WaBadge {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// An element, such as `<wa-icon>`, placed before the label.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub start: Option<Html>,
+    /// Holds a generated element, written with `slot="start"` on its root tag, or free content inside `<span slot="start" style="display:contents">`.
+    pub start: Option<Slotted<Html>>,
     /// An element, such as `<wa-icon>`, placed after the label.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub end: Option<Html>,
+    /// Holds a generated element, written with `slot="end"` on its root tag, or free content inside `<span slot="end" style="display:contents">`.
+    pub end: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6416,18 +6595,34 @@ impl WaBadge {
         }
     }
     /// An element, such as `<wa-icon>`, placed before the label.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub fn start(self, start: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="start"` on its root tag and no wrapper. Free content goes through `start_markup`.
+    pub fn start(self, start: impl Slottable) -> Self {
         Self {
-            start: Some(start.into()),
+            start: Some(start.in_slot("start")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed before the label.
+    /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
+    pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
+        Self {
+            start: Some(Slotted::Markup(start_markup.into())),
             ..self
         }
     }
     /// An element, such as `<wa-icon>`, placed after the label.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub fn end(self, end: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="end"` on its root tag and no wrapper. Free content goes through `end_markup`.
+    pub fn end(self, end: impl Slottable) -> Self {
         Self {
-            end: Some(end.into()),
+            end: Some(end.in_slot("end")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed after the label.
+    /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
+    pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
+        Self {
+            end: Some(Slotted::Markup(end_markup.into())),
             ..self
         }
     }
@@ -6436,6 +6631,9 @@ __sofi_globals!(
     WaBadge; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaBadge {
+    const OPEN: usize = 9usize;
+}
 impl core::fmt::Display for WaBadge {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-badge")?;
@@ -6497,15 +6695,23 @@ impl core::fmt::Display for WaBadge {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.start {
-            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.start {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.end {
-            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.end {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-badge>")
     }
@@ -6721,14 +6927,14 @@ pub struct WaBreadcrumbItem {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// An element, such as `<wa-icon>`, placed before the label.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub start: Option<Html>,
+    /// Holds a generated element, written with `slot="start"` on its root tag, or free content inside `<span slot="start" style="display:contents">`.
+    pub start: Option<Slotted<Html>>,
     /// An element, such as `<wa-icon>`, placed after the label.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub end: Option<Html>,
+    /// Holds a generated element, written with `slot="end"` on its root tag, or free content inside `<span slot="end" style="display:contents">`.
+    pub end: Option<Slotted<Html>>,
     /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<wa-breadcrumb>` instead.
-    /// Rendered inside `<span slot="separator" style="display:contents">`.
-    pub separator: Option<Html>,
+    /// Holds a generated element, written with `slot="separator"` on its root tag, or free content inside `<span slot="separator" style="display:contents">`.
+    pub separator: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -6805,26 +7011,50 @@ impl WaBreadcrumbItem {
         }
     }
     /// An element, such as `<wa-icon>`, placed before the label.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub fn start(self, start: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="start"` on its root tag and no wrapper. Free content goes through `start_markup`.
+    pub fn start(self, start: impl Slottable) -> Self {
         Self {
-            start: Some(start.into()),
+            start: Some(start.in_slot("start")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed before the label.
+    /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
+    pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
+        Self {
+            start: Some(Slotted::Markup(start_markup.into())),
             ..self
         }
     }
     /// An element, such as `<wa-icon>`, placed after the label.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub fn end(self, end: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="end"` on its root tag and no wrapper. Free content goes through `end_markup`.
+    pub fn end(self, end: impl Slottable) -> Self {
         Self {
-            end: Some(end.into()),
+            end: Some(end.in_slot("end")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed after the label.
+    /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
+    pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
+        Self {
+            end: Some(Slotted::Markup(end_markup.into())),
             ..self
         }
     }
     /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<wa-breadcrumb>` instead.
-    /// Rendered inside `<span slot="separator" style="display:contents">`.
-    pub fn separator(self, separator: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="separator"` on its root tag and no wrapper. Free content goes through `separator_markup`.
+    pub fn separator(self, separator: impl Slottable) -> Self {
         Self {
-            separator: Some(separator.into()),
+            separator: Some(separator.in_slot("separator")),
+            ..self
+        }
+    }
+    /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<wa-breadcrumb>` instead.
+    /// Takes free content, written inside `<span slot="separator" style="display:contents">`. A generated element goes through `separator` and carries the slot itself.
+    pub fn separator_markup(self, separator_markup: impl Into<Html>) -> Self {
+        Self {
+            separator: Some(Slotted::Markup(separator_markup.into())),
             ..self
         }
     }
@@ -6833,6 +7063,9 @@ __sofi_globals!(
     WaBreadcrumbItem; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaBreadcrumbItem {
+    const OPEN: usize = 19usize;
+}
 impl core::fmt::Display for WaBreadcrumbItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-breadcrumb-item")?;
@@ -6891,20 +7124,32 @@ impl core::fmt::Display for WaBreadcrumbItem {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.start {
-            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.start {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.end {
-            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.end {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.separator {
-            f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.separator {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-breadcrumb-item>")
     }
@@ -7023,8 +7268,8 @@ pub struct WaBreadcrumb {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// The separator to use between breadcrumb items. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="separator" style="display:contents">`.
-    pub separator: Option<Html>,
+    /// Holds a generated element, written with `slot="separator"` on its root tag, or free content inside `<span slot="separator" style="display:contents">`.
+    pub separator: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7087,10 +7332,18 @@ impl WaBreadcrumb {
         }
     }
     /// The separator to use between breadcrumb items. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="separator" style="display:contents">`.
-    pub fn separator(self, separator: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="separator"` on its root tag and no wrapper. Free content goes through `separator_markup`.
+    pub fn separator(self, separator: impl Slottable) -> Self {
         Self {
-            separator: Some(separator.into()),
+            separator: Some(separator.in_slot("separator")),
+            ..self
+        }
+    }
+    /// The separator to use between breadcrumb items. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="separator" style="display:contents">`. A generated element goes through `separator` and carries the slot itself.
+    pub fn separator_markup(self, separator_markup: impl Into<Html>) -> Self {
+        Self {
+            separator: Some(Slotted::Markup(separator_markup.into())),
             ..self
         }
     }
@@ -7099,6 +7352,9 @@ __sofi_globals!(
     WaBreadcrumb; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for WaBreadcrumb {
+    const OPEN: usize = 14usize;
+}
 impl core::fmt::Display for WaBreadcrumb {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-breadcrumb")?;
@@ -7147,10 +7403,14 @@ impl core::fmt::Display for WaBreadcrumb {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.separator {
-            f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.separator {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"separator\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-breadcrumb>")
     }
@@ -7560,11 +7820,11 @@ pub struct WaButton {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// An element, such as `<wa-icon>`, placed before the label.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub start: Option<Html>,
+    /// Holds a generated element, written with `slot="start"` on its root tag, or free content inside `<span slot="start" style="display:contents">`.
+    pub start: Option<Slotted<Html>>,
     /// An element, such as `<wa-icon>`, placed after the label.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub end: Option<Html>,
+    /// Holds a generated element, written with `slot="end"` on its root tag, or free content inside `<span slot="end" style="display:contents">`.
+    pub end: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -7760,18 +8020,34 @@ impl WaButton {
         }
     }
     /// An element, such as `<wa-icon>`, placed before the label.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub fn start(self, start: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="start"` on its root tag and no wrapper. Free content goes through `start_markup`.
+    pub fn start(self, start: impl Slottable) -> Self {
         Self {
-            start: Some(start.into()),
+            start: Some(start.in_slot("start")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed before the label.
+    /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
+    pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
+        Self {
+            start: Some(Slotted::Markup(start_markup.into())),
             ..self
         }
     }
     /// An element, such as `<wa-icon>`, placed after the label.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub fn end(self, end: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="end"` on its root tag and no wrapper. Free content goes through `end_markup`.
+    pub fn end(self, end: impl Slottable) -> Self {
         Self {
-            end: Some(end.into()),
+            end: Some(end.in_slot("end")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed after the label.
+    /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
+    pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
+        Self {
+            end: Some(Slotted::Markup(end_markup.into())),
             ..self
         }
     }
@@ -7780,6 +8056,9 @@ __sofi_globals!(
     WaButton; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for WaButton {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for WaButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-button")?;
@@ -7923,15 +8202,23 @@ impl core::fmt::Display for WaButton {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.start {
-            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.start {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.end {
-            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.end {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-button>")
     }
@@ -8295,6 +8582,9 @@ __sofi_globals!(
     WaButtonGroup; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaButtonGroup {
+    const OPEN: usize = 16usize;
+}
 impl core::fmt::Display for WaButtonGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-button-group")?;
@@ -8546,8 +8836,8 @@ pub struct WaCallout {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// An icon to show in the callout. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub icon: Option<Html>,
+    /// Holds a generated element, written with `slot="icon"` on its root tag, or free content inside `<span slot="icon" style="display:contents">`.
+    pub icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -8623,10 +8913,18 @@ impl WaCallout {
         }
     }
     /// An icon to show in the callout. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub fn icon(self, icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="icon"` on its root tag and no wrapper. Free content goes through `icon_markup`.
+    pub fn icon(self, icon: impl Slottable) -> Self {
         Self {
-            icon: Some(icon.into()),
+            icon: Some(icon.in_slot("icon")),
+            ..self
+        }
+    }
+    /// An icon to show in the callout. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
+    pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
+        Self {
+            icon: Some(Slotted::Markup(icon_markup.into())),
             ..self
         }
     }
@@ -8635,6 +8933,9 @@ __sofi_globals!(
     WaCallout; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaCallout {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for WaCallout {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-callout")?;
@@ -8693,10 +8994,14 @@ impl core::fmt::Display for WaCallout {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.icon {
-            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-callout>")
     }
@@ -8878,23 +9183,23 @@ pub struct WaCard {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// An optional header for the card.
-    /// Rendered inside `<span slot="header" style="display:contents">`.
-    pub header: Option<Html>,
+    /// Holds a generated element, written with `slot="header"` on its root tag, or free content inside `<span slot="header" style="display:contents">`.
+    pub header: Option<Slotted<Html>>,
     /// An optional footer for the card.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub footer: Option<Html>,
+    /// Holds a generated element, written with `slot="footer"` on its root tag, or free content inside `<span slot="footer" style="display:contents">`.
+    pub footer: Option<Slotted<Html>>,
     /// An optional media section to render at the start of the card.
-    /// Rendered inside `<span slot="media" style="display:contents">`.
-    pub media: Option<Html>,
+    /// Holds a generated element, written with `slot="media"` on its root tag, or free content inside `<span slot="media" style="display:contents">`.
+    pub media: Option<Slotted<Html>>,
     /// An optional actions section to render at the end for the horizontal card.
-    /// Rendered inside `<span slot="actions" style="display:contents">`.
-    pub actions: Option<Html>,
+    /// Holds a generated element, written with `slot="actions"` on its root tag, or free content inside `<span slot="actions" style="display:contents">`.
+    pub actions: Option<Slotted<Html>>,
     /// An optional actions section to render in the header of the vertical card.
-    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
-    pub header_actions: Option<Html>,
+    /// Holds a generated element, written with `slot="header-actions"` on its root tag, or free content inside `<span slot="header-actions" style="display:contents">`.
+    pub header_actions: Option<Slotted<Html>>,
     /// An optional actions section to render in the footer of the vertical card.
-    /// Rendered inside `<span slot="footer-actions" style="display:contents">`.
-    pub footer_actions: Option<Html>,
+    /// Holds a generated element, written with `slot="footer-actions"` on its root tag, or free content inside `<span slot="footer-actions" style="display:contents">`.
+    pub footer_actions: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -8994,50 +9299,98 @@ impl WaCard {
         }
     }
     /// An optional header for the card.
-    /// Rendered inside `<span slot="header" style="display:contents">`.
-    pub fn header(self, header: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="header"` on its root tag and no wrapper. Free content goes through `header_markup`.
+    pub fn header(self, header: impl Slottable) -> Self {
         Self {
-            header: Some(header.into()),
+            header: Some(header.in_slot("header")),
+            ..self
+        }
+    }
+    /// An optional header for the card.
+    /// Takes free content, written inside `<span slot="header" style="display:contents">`. A generated element goes through `header` and carries the slot itself.
+    pub fn header_markup(self, header_markup: impl Into<Html>) -> Self {
+        Self {
+            header: Some(Slotted::Markup(header_markup.into())),
             ..self
         }
     }
     /// An optional footer for the card.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub fn footer(self, footer: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="footer"` on its root tag and no wrapper. Free content goes through `footer_markup`.
+    pub fn footer(self, footer: impl Slottable) -> Self {
         Self {
-            footer: Some(footer.into()),
+            footer: Some(footer.in_slot("footer")),
+            ..self
+        }
+    }
+    /// An optional footer for the card.
+    /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
+    pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
+        Self {
+            footer: Some(Slotted::Markup(footer_markup.into())),
             ..self
         }
     }
     /// An optional media section to render at the start of the card.
-    /// Rendered inside `<span slot="media" style="display:contents">`.
-    pub fn media(self, media: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="media"` on its root tag and no wrapper. Free content goes through `media_markup`.
+    pub fn media(self, media: impl Slottable) -> Self {
         Self {
-            media: Some(media.into()),
+            media: Some(media.in_slot("media")),
+            ..self
+        }
+    }
+    /// An optional media section to render at the start of the card.
+    /// Takes free content, written inside `<span slot="media" style="display:contents">`. A generated element goes through `media` and carries the slot itself.
+    pub fn media_markup(self, media_markup: impl Into<Html>) -> Self {
+        Self {
+            media: Some(Slotted::Markup(media_markup.into())),
             ..self
         }
     }
     /// An optional actions section to render at the end for the horizontal card.
-    /// Rendered inside `<span slot="actions" style="display:contents">`.
-    pub fn actions(self, actions: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="actions"` on its root tag and no wrapper. Free content goes through `actions_markup`.
+    pub fn actions(self, actions: impl Slottable) -> Self {
         Self {
-            actions: Some(actions.into()),
+            actions: Some(actions.in_slot("actions")),
+            ..self
+        }
+    }
+    /// An optional actions section to render at the end for the horizontal card.
+    /// Takes free content, written inside `<span slot="actions" style="display:contents">`. A generated element goes through `actions` and carries the slot itself.
+    pub fn actions_markup(self, actions_markup: impl Into<Html>) -> Self {
+        Self {
+            actions: Some(Slotted::Markup(actions_markup.into())),
             ..self
         }
     }
     /// An optional actions section to render in the header of the vertical card.
-    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
-    pub fn header_actions(self, header_actions: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="header-actions"` on its root tag and no wrapper. Free content goes through `header_actions_markup`.
+    pub fn header_actions(self, header_actions: impl Slottable) -> Self {
         Self {
-            header_actions: Some(header_actions.into()),
+            header_actions: Some(header_actions.in_slot("header-actions")),
+            ..self
+        }
+    }
+    /// An optional actions section to render in the header of the vertical card.
+    /// Takes free content, written inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions` and carries the slot itself.
+    pub fn header_actions_markup(self, header_actions_markup: impl Into<Html>) -> Self {
+        Self {
+            header_actions: Some(Slotted::Markup(header_actions_markup.into())),
             ..self
         }
     }
     /// An optional actions section to render in the footer of the vertical card.
-    /// Rendered inside `<span slot="footer-actions" style="display:contents">`.
-    pub fn footer_actions(self, footer_actions: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="footer-actions"` on its root tag and no wrapper. Free content goes through `footer_actions_markup`.
+    pub fn footer_actions(self, footer_actions: impl Slottable) -> Self {
         Self {
-            footer_actions: Some(footer_actions.into()),
+            footer_actions: Some(footer_actions.in_slot("footer-actions")),
+            ..self
+        }
+    }
+    /// An optional actions section to render in the footer of the vertical card.
+    /// Takes free content, written inside `<span slot="footer-actions" style="display:contents">`. A generated element goes through `footer_actions` and carries the slot itself.
+    pub fn footer_actions_markup(self, footer_actions_markup: impl Into<Html>) -> Self {
+        Self {
+            footer_actions: Some(Slotted::Markup(footer_actions_markup.into())),
             ..self
         }
     }
@@ -9046,6 +9399,9 @@ __sofi_globals!(
     WaCard; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaCard {
+    const OPEN: usize = 8usize;
+}
 impl core::fmt::Display for WaCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-card")?;
@@ -9114,35 +9470,63 @@ impl core::fmt::Display for WaCard {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.header {
-            f.write_str("<span slot=\"header\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.header {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"header\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.footer {
-            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.footer {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.media {
-            f.write_str("<span slot=\"media\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.media {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"media\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.actions {
-            f.write_str("<span slot=\"actions\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.actions {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"actions\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.header_actions {
-            f.write_str("<span slot=\"header-actions\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.header_actions {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"header-actions\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.footer_actions {
-            f.write_str("<span slot=\"footer-actions\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.footer_actions {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"footer-actions\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-card>")
     }
@@ -9427,11 +9811,11 @@ pub struct WaCarousel {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// Optional next icon to use instead of the default. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="next-icon" style="display:contents">`.
-    pub next_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="next-icon"` on its root tag, or free content inside `<span slot="next-icon" style="display:contents">`.
+    pub next_icon: Option<Slotted<Html>>,
     /// Optional previous icon to use instead of the default. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="previous-icon" style="display:contents">`.
-    pub previous_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="previous-icon"` on its root tag, or free content inside `<span slot="previous-icon" style="display:contents">`.
+    pub previous_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -9547,18 +9931,34 @@ impl WaCarousel {
         }
     }
     /// Optional next icon to use instead of the default. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="next-icon" style="display:contents">`.
-    pub fn next_icon(self, next_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="next-icon"` on its root tag and no wrapper. Free content goes through `next_icon_markup`.
+    pub fn next_icon(self, next_icon: impl Slottable) -> Self {
         Self {
-            next_icon: Some(next_icon.into()),
+            next_icon: Some(next_icon.in_slot("next-icon")),
+            ..self
+        }
+    }
+    /// Optional next icon to use instead of the default. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="next-icon" style="display:contents">`. A generated element goes through `next_icon` and carries the slot itself.
+    pub fn next_icon_markup(self, next_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            next_icon: Some(Slotted::Markup(next_icon_markup.into())),
             ..self
         }
     }
     /// Optional previous icon to use instead of the default. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="previous-icon" style="display:contents">`.
-    pub fn previous_icon(self, previous_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="previous-icon"` on its root tag and no wrapper. Free content goes through `previous_icon_markup`.
+    pub fn previous_icon(self, previous_icon: impl Slottable) -> Self {
         Self {
-            previous_icon: Some(previous_icon.into()),
+            previous_icon: Some(previous_icon.in_slot("previous-icon")),
+            ..self
+        }
+    }
+    /// Optional previous icon to use instead of the default. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="previous-icon" style="display:contents">`. A generated element goes through `previous_icon` and carries the slot itself.
+    pub fn previous_icon_markup(self, previous_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            previous_icon: Some(Slotted::Markup(previous_icon_markup.into())),
             ..self
         }
     }
@@ -9567,6 +9967,9 @@ __sofi_globals!(
     WaCarousel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaCarousel {
+    const OPEN: usize = 12usize;
+}
 impl core::fmt::Display for WaCarousel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-carousel")?;
@@ -9655,15 +10058,23 @@ impl core::fmt::Display for WaCarousel {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.next_icon {
-            f.write_str("<span slot=\"next-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.next_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"next-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.previous_icon {
-            f.write_str("<span slot=\"previous-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.previous_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"previous-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-carousel>")
     }
@@ -10058,11 +10469,11 @@ pub struct WaCheckboxGroup {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// The checkbox group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Text that describes how to use the checkbox group. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub hint_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="hint"` on its root tag, or free content inside `<span slot="hint" style="display:contents">`.
+    pub hint_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -10165,18 +10576,34 @@ impl WaCheckboxGroup {
         }
     }
     /// The checkbox group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The checkbox group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// Text that describes how to use the checkbox group. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub fn hint_slot(self, hint_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hint"` on its root tag and no wrapper. Free content goes through `hint_slot_markup`.
+    pub fn hint_slot(self, hint_slot: impl Slottable) -> Self {
         Self {
-            hint_slot: Some(hint_slot.into()),
+            hint_slot: Some(hint_slot.in_slot("hint")),
+            ..self
+        }
+    }
+    /// Text that describes how to use the checkbox group. Alternatively, you can use the `hint` attribute.
+    /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
+    pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            hint_slot: Some(Slotted::Markup(hint_slot_markup.into())),
             ..self
         }
     }
@@ -10185,6 +10612,9 @@ __sofi_globals!(
     WaCheckboxGroup; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaCheckboxGroup {
+    const OPEN: usize = 18usize;
+}
 impl core::fmt::Display for WaCheckboxGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-checkbox-group")?;
@@ -10257,15 +10687,23 @@ impl core::fmt::Display for WaCheckboxGroup {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hint_slot {
-            f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hint_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-checkbox-group>")
     }
@@ -10836,26 +11274,26 @@ pub struct WaInput {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// An element, such as `<wa-icon>`, placed at the start of the input control.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub start: Option<Html>,
+    /// Holds a generated element, written with `slot="start"` on its root tag, or free content inside `<span slot="start" style="display:contents">`.
+    pub start: Option<Slotted<Html>>,
     /// An element, such as `<wa-icon>`, placed at the end of the input control.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub end: Option<Html>,
+    /// Holds a generated element, written with `slot="end"` on its root tag, or free content inside `<span slot="end" style="display:contents">`.
+    pub end: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default clear icon.
-    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
-    pub clear_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="clear-icon"` on its root tag, or free content inside `<span slot="clear-icon" style="display:contents">`.
+    pub clear_icon: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default show password icon.
-    /// Rendered inside `<span slot="show-password-icon" style="display:contents">`.
-    pub show_password_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="show-password-icon"` on its root tag, or free content inside `<span slot="show-password-icon" style="display:contents">`.
+    pub show_password_icon: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default hide password icon.
-    /// Rendered inside `<span slot="hide-password-icon" style="display:contents">`.
-    pub hide_password_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="hide-password-icon"` on its root tag, or free content inside `<span slot="hide-password-icon" style="display:contents">`.
+    pub hide_password_icon: Option<Slotted<Html>>,
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub hint_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="hint"` on its root tag, or free content inside `<span slot="hint" style="display:contents">`.
+    pub hint_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -11104,58 +11542,120 @@ impl WaInput {
         }
     }
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The input's label. Alternatively, you can use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// An element, such as `<wa-icon>`, placed at the start of the input control.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub fn start(self, start: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="start"` on its root tag and no wrapper. Free content goes through `start_markup`.
+    pub fn start(self, start: impl Slottable) -> Self {
         Self {
-            start: Some(start.into()),
+            start: Some(start.in_slot("start")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed at the start of the input control.
+    /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
+    pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
+        Self {
+            start: Some(Slotted::Markup(start_markup.into())),
             ..self
         }
     }
     /// An element, such as `<wa-icon>`, placed at the end of the input control.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub fn end(self, end: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="end"` on its root tag and no wrapper. Free content goes through `end_markup`.
+    pub fn end(self, end: impl Slottable) -> Self {
         Self {
-            end: Some(end.into()),
+            end: Some(end.in_slot("end")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed at the end of the input control.
+    /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
+    pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
+        Self {
+            end: Some(Slotted::Markup(end_markup.into())),
             ..self
         }
     }
     /// An icon to use in lieu of the default clear icon.
-    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
-    pub fn clear_icon(self, clear_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="clear-icon"` on its root tag and no wrapper. Free content goes through `clear_icon_markup`.
+    pub fn clear_icon(self, clear_icon: impl Slottable) -> Self {
         Self {
-            clear_icon: Some(clear_icon.into()),
+            clear_icon: Some(clear_icon.in_slot("clear-icon")),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default clear icon.
+    /// Takes free content, written inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon` and carries the slot itself.
+    pub fn clear_icon_markup(self, clear_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            clear_icon: Some(Slotted::Markup(clear_icon_markup.into())),
             ..self
         }
     }
     /// An icon to use in lieu of the default show password icon.
-    /// Rendered inside `<span slot="show-password-icon" style="display:contents">`.
-    pub fn show_password_icon(self, show_password_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="show-password-icon"` on its root tag and no wrapper. Free content goes through `show_password_icon_markup`.
+    pub fn show_password_icon(self, show_password_icon: impl Slottable) -> Self {
         Self {
-            show_password_icon: Some(show_password_icon.into()),
+            show_password_icon: Some(show_password_icon.in_slot("show-password-icon")),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default show password icon.
+    /// Takes free content, written inside `<span slot="show-password-icon" style="display:contents">`. A generated element goes through `show_password_icon` and carries the slot itself.
+    pub fn show_password_icon_markup(
+        self,
+        show_password_icon_markup: impl Into<Html>,
+    ) -> Self {
+        Self {
+            show_password_icon: Some(Slotted::Markup(show_password_icon_markup.into())),
             ..self
         }
     }
     /// An icon to use in lieu of the default hide password icon.
-    /// Rendered inside `<span slot="hide-password-icon" style="display:contents">`.
-    pub fn hide_password_icon(self, hide_password_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hide-password-icon"` on its root tag and no wrapper. Free content goes through `hide_password_icon_markup`.
+    pub fn hide_password_icon(self, hide_password_icon: impl Slottable) -> Self {
         Self {
-            hide_password_icon: Some(hide_password_icon.into()),
+            hide_password_icon: Some(hide_password_icon.in_slot("hide-password-icon")),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default hide password icon.
+    /// Takes free content, written inside `<span slot="hide-password-icon" style="display:contents">`. A generated element goes through `hide_password_icon` and carries the slot itself.
+    pub fn hide_password_icon_markup(
+        self,
+        hide_password_icon_markup: impl Into<Html>,
+    ) -> Self {
+        Self {
+            hide_password_icon: Some(Slotted::Markup(hide_password_icon_markup.into())),
             ..self
         }
     }
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub fn hint_slot(self, hint_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hint"` on its root tag and no wrapper. Free content goes through `hint_slot_markup`.
+    pub fn hint_slot(self, hint_slot: impl Slottable) -> Self {
         Self {
-            hint_slot: Some(hint_slot.into()),
+            hint_slot: Some(hint_slot.in_slot("hint")),
+            ..self
+        }
+    }
+    /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
+    /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
+    pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            hint_slot: Some(Slotted::Markup(hint_slot_markup.into())),
             ..self
         }
     }
@@ -11164,6 +11664,9 @@ __sofi_globals!(
     WaInput; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for WaInput {
+    const OPEN: usize = 9usize;
+}
 impl core::fmt::Display for WaInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-input")?;
@@ -11341,44 +11844,72 @@ impl core::fmt::Display for WaInput {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.start {
-            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.start {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.end {
-            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.end {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.clear_icon {
-            f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.clear_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.show_password_icon {
-            f.write_str(
-                "<span slot=\"show-password-icon\" style=\"display:contents\">",
-            )?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.show_password_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"show-password-icon\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hide_password_icon {
-            f.write_str(
-                "<span slot=\"hide-password-icon\" style=\"display:contents\">",
-            )?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hide_password_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"hide-password-icon\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hint_slot {
-            f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hint_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-input>")
     }
@@ -11922,8 +12453,8 @@ pub struct WaPopup {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
-    /// Rendered inside `<span slot="anchor" style="display:contents">`.
-    pub anchor_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="anchor"` on its root tag, or free content inside `<span slot="anchor" style="display:contents">`.
+    pub anchor_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -12149,10 +12680,18 @@ impl WaPopup {
         }
     }
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
-    /// Rendered inside `<span slot="anchor" style="display:contents">`.
-    pub fn anchor_slot(self, anchor_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="anchor"` on its root tag and no wrapper. Free content goes through `anchor_slot_markup`.
+    pub fn anchor_slot(self, anchor_slot: impl Slottable) -> Self {
         Self {
-            anchor_slot: Some(anchor_slot.into()),
+            anchor_slot: Some(anchor_slot.in_slot("anchor")),
+            ..self
+        }
+    }
+    /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
+    /// Takes free content, written inside `<span slot="anchor" style="display:contents">`. A generated element goes through `anchor_slot` and carries the slot itself.
+    pub fn anchor_slot_markup(self, anchor_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            anchor_slot: Some(Slotted::Markup(anchor_slot_markup.into())),
             ..self
         }
     }
@@ -12161,6 +12700,9 @@ __sofi_globals!(
     WaPopup; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaPopup {
+    const OPEN: usize = 9usize;
+}
 impl core::fmt::Display for WaPopup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-popup")?;
@@ -12304,10 +12846,14 @@ impl core::fmt::Display for WaPopup {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.anchor_slot {
-            f.write_str("<span slot=\"anchor\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.anchor_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"anchor\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-popup>")
     }
@@ -12906,11 +13452,11 @@ pub struct WaColorPicker {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// The color picker's form label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// The color picker's form hint. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub hint_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="hint"` on its root tag, or free content inside `<span slot="hint" style="display:contents">`.
+    pub hint_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -13065,18 +13611,34 @@ impl WaColorPicker {
         }
     }
     /// The color picker's form label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The color picker's form label. Alternatively, you can use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// The color picker's form hint. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub fn hint_slot(self, hint_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hint"` on its root tag and no wrapper. Free content goes through `hint_slot_markup`.
+    pub fn hint_slot(self, hint_slot: impl Slottable) -> Self {
         Self {
-            hint_slot: Some(hint_slot.into()),
+            hint_slot: Some(hint_slot.in_slot("hint")),
+            ..self
+        }
+    }
+    /// The color picker's form hint. Alternatively, you can use the `hint` attribute.
+    /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
+    pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            hint_slot: Some(Slotted::Markup(hint_slot_markup.into())),
             ..self
         }
     }
@@ -13085,6 +13647,9 @@ __sofi_globals!(
     WaColorPicker; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaColorPicker {
+    const OPEN: usize = 16usize;
+}
 impl core::fmt::Display for WaColorPicker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-color-picker")?;
@@ -13193,15 +13758,23 @@ impl core::fmt::Display for WaColorPicker {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hint_slot {
-            f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hint_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-color-picker>")
     }
@@ -13771,14 +14344,14 @@ pub struct WaComparison {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// The before content, often an `<img>` or `<svg>` element.
-    /// Rendered inside `<span slot="before" style="display:contents">`.
-    pub before: Option<Html>,
+    /// Holds a generated element, written with `slot="before"` on its root tag, or free content inside `<span slot="before" style="display:contents">`.
+    pub before: Option<Slotted<Html>>,
     /// The after content, often an `<img>` or `<svg>` element.
-    /// Rendered inside `<span slot="after" style="display:contents">`.
-    pub after: Option<Html>,
+    /// Holds a generated element, written with `slot="after"` on its root tag, or free content inside `<span slot="after" style="display:contents">`.
+    pub after: Option<Slotted<Html>>,
     /// The icon used inside the handle.
-    /// Rendered inside `<span slot="handle" style="display:contents">`.
-    pub handle: Option<Html>,
+    /// Holds a generated element, written with `slot="handle"` on its root tag, or free content inside `<span slot="handle" style="display:contents">`.
+    pub handle: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -13833,26 +14406,50 @@ impl WaComparison {
         }
     }
     /// The before content, often an `<img>` or `<svg>` element.
-    /// Rendered inside `<span slot="before" style="display:contents">`.
-    pub fn before(self, before: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="before"` on its root tag and no wrapper. Free content goes through `before_markup`.
+    pub fn before(self, before: impl Slottable) -> Self {
         Self {
-            before: Some(before.into()),
+            before: Some(before.in_slot("before")),
+            ..self
+        }
+    }
+    /// The before content, often an `<img>` or `<svg>` element.
+    /// Takes free content, written inside `<span slot="before" style="display:contents">`. A generated element goes through `before` and carries the slot itself.
+    pub fn before_markup(self, before_markup: impl Into<Html>) -> Self {
+        Self {
+            before: Some(Slotted::Markup(before_markup.into())),
             ..self
         }
     }
     /// The after content, often an `<img>` or `<svg>` element.
-    /// Rendered inside `<span slot="after" style="display:contents">`.
-    pub fn after(self, after: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="after"` on its root tag and no wrapper. Free content goes through `after_markup`.
+    pub fn after(self, after: impl Slottable) -> Self {
         Self {
-            after: Some(after.into()),
+            after: Some(after.in_slot("after")),
+            ..self
+        }
+    }
+    /// The after content, often an `<img>` or `<svg>` element.
+    /// Takes free content, written inside `<span slot="after" style="display:contents">`. A generated element goes through `after` and carries the slot itself.
+    pub fn after_markup(self, after_markup: impl Into<Html>) -> Self {
+        Self {
+            after: Some(Slotted::Markup(after_markup.into())),
             ..self
         }
     }
     /// The icon used inside the handle.
-    /// Rendered inside `<span slot="handle" style="display:contents">`.
-    pub fn handle(self, handle: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="handle"` on its root tag and no wrapper. Free content goes through `handle_markup`.
+    pub fn handle(self, handle: impl Slottable) -> Self {
         Self {
-            handle: Some(handle.into()),
+            handle: Some(handle.in_slot("handle")),
+            ..self
+        }
+    }
+    /// The icon used inside the handle.
+    /// Takes free content, written inside `<span slot="handle" style="display:contents">`. A generated element goes through `handle` and carries the slot itself.
+    pub fn handle_markup(self, handle_markup: impl Into<Html>) -> Self {
+        Self {
+            handle: Some(Slotted::Markup(handle_markup.into())),
             ..self
         }
     }
@@ -13861,6 +14458,9 @@ __sofi_globals!(
     WaComparison; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for WaComparison {
+    const OPEN: usize = 14usize;
+}
 impl core::fmt::Display for WaComparison {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-comparison")?;
@@ -13905,20 +14505,32 @@ impl core::fmt::Display for WaComparison {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.before {
-            f.write_str("<span slot=\"before\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.before {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"before\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.after {
-            f.write_str("<span slot=\"after\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.after {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"after\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.handle {
-            f.write_str("<span slot=\"handle\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.handle {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"handle\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-comparison>")
     }
@@ -14387,6 +14999,9 @@ __sofi_globals!(
     WaTooltip; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaTooltip {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for WaTooltip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tooltip")?;
@@ -14771,14 +15386,14 @@ pub struct WaCopyButton {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// The icon to show in the default copy state. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="copy-icon" style="display:contents">`.
-    pub copy_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="copy-icon"` on its root tag, or free content inside `<span slot="copy-icon" style="display:contents">`.
+    pub copy_icon: Option<Slotted<Html>>,
     /// The icon to show when the content is copied. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="success-icon" style="display:contents">`.
-    pub success_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="success-icon"` on its root tag, or free content inside `<span slot="success-icon" style="display:contents">`.
+    pub success_icon: Option<Slotted<Html>>,
     /// The icon to show when a copy error occurs. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="error-icon" style="display:contents">`.
-    pub error_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="error-icon"` on its root tag, or free content inside `<span slot="error-icon" style="display:contents">`.
+    pub error_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -14901,26 +15516,50 @@ impl WaCopyButton {
         }
     }
     /// The icon to show in the default copy state. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="copy-icon" style="display:contents">`.
-    pub fn copy_icon(self, copy_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="copy-icon"` on its root tag and no wrapper. Free content goes through `copy_icon_markup`.
+    pub fn copy_icon(self, copy_icon: impl Slottable) -> Self {
         Self {
-            copy_icon: Some(copy_icon.into()),
+            copy_icon: Some(copy_icon.in_slot("copy-icon")),
+            ..self
+        }
+    }
+    /// The icon to show in the default copy state. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="copy-icon" style="display:contents">`. A generated element goes through `copy_icon` and carries the slot itself.
+    pub fn copy_icon_markup(self, copy_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            copy_icon: Some(Slotted::Markup(copy_icon_markup.into())),
             ..self
         }
     }
     /// The icon to show when the content is copied. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="success-icon" style="display:contents">`.
-    pub fn success_icon(self, success_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="success-icon"` on its root tag and no wrapper. Free content goes through `success_icon_markup`.
+    pub fn success_icon(self, success_icon: impl Slottable) -> Self {
         Self {
-            success_icon: Some(success_icon.into()),
+            success_icon: Some(success_icon.in_slot("success-icon")),
+            ..self
+        }
+    }
+    /// The icon to show when the content is copied. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="success-icon" style="display:contents">`. A generated element goes through `success_icon` and carries the slot itself.
+    pub fn success_icon_markup(self, success_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            success_icon: Some(Slotted::Markup(success_icon_markup.into())),
             ..self
         }
     }
     /// The icon to show when a copy error occurs. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="error-icon" style="display:contents">`.
-    pub fn error_icon(self, error_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="error-icon"` on its root tag and no wrapper. Free content goes through `error_icon_markup`.
+    pub fn error_icon(self, error_icon: impl Slottable) -> Self {
         Self {
-            error_icon: Some(error_icon.into()),
+            error_icon: Some(error_icon.in_slot("error-icon")),
+            ..self
+        }
+    }
+    /// The icon to show when a copy error occurs. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="error-icon" style="display:contents">`. A generated element goes through `error_icon` and carries the slot itself.
+    pub fn error_icon_markup(self, error_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            error_icon: Some(Slotted::Markup(error_icon_markup.into())),
             ..self
         }
     }
@@ -14929,6 +15568,9 @@ __sofi_globals!(
     WaCopyButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for WaCopyButton {
+    const OPEN: usize = 15usize;
+}
 impl core::fmt::Display for WaCopyButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-copy-button")?;
@@ -15015,20 +15657,32 @@ impl core::fmt::Display for WaCopyButton {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.copy_icon {
-            f.write_str("<span slot=\"copy-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.copy_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"copy-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.success_icon {
-            f.write_str("<span slot=\"success-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.success_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"success-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.error_icon {
-            f.write_str("<span slot=\"error-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.error_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"error-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-copy-button>")
     }
@@ -15309,14 +15963,14 @@ pub struct WaDetails {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// The details' summary. Alternatively, you can use the `summary` attribute.
-    /// Rendered inside `<span slot="summary" style="display:contents">`.
-    pub summary_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="summary"` on its root tag, or free content inside `<span slot="summary" style="display:contents">`.
+    pub summary_slot: Option<Slotted<Html>>,
     /// Optional expand icon to use instead of the default. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
-    pub expand_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="expand-icon"` on its root tag, or free content inside `<span slot="expand-icon" style="display:contents">`.
+    pub expand_icon: Option<Slotted<Html>>,
     /// Optional collapse icon to use instead of the default. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
-    pub collapse_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="collapse-icon"` on its root tag, or free content inside `<span slot="collapse-icon" style="display:contents">`.
+    pub collapse_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -15411,26 +16065,50 @@ impl WaDetails {
         }
     }
     /// The details' summary. Alternatively, you can use the `summary` attribute.
-    /// Rendered inside `<span slot="summary" style="display:contents">`.
-    pub fn summary_slot(self, summary_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="summary"` on its root tag and no wrapper. Free content goes through `summary_slot_markup`.
+    pub fn summary_slot(self, summary_slot: impl Slottable) -> Self {
         Self {
-            summary_slot: Some(summary_slot.into()),
+            summary_slot: Some(summary_slot.in_slot("summary")),
+            ..self
+        }
+    }
+    /// The details' summary. Alternatively, you can use the `summary` attribute.
+    /// Takes free content, written inside `<span slot="summary" style="display:contents">`. A generated element goes through `summary_slot` and carries the slot itself.
+    pub fn summary_slot_markup(self, summary_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            summary_slot: Some(Slotted::Markup(summary_slot_markup.into())),
             ..self
         }
     }
     /// Optional expand icon to use instead of the default. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
-    pub fn expand_icon(self, expand_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="expand-icon"` on its root tag and no wrapper. Free content goes through `expand_icon_markup`.
+    pub fn expand_icon(self, expand_icon: impl Slottable) -> Self {
         Self {
-            expand_icon: Some(expand_icon.into()),
+            expand_icon: Some(expand_icon.in_slot("expand-icon")),
+            ..self
+        }
+    }
+    /// Optional expand icon to use instead of the default. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon` and carries the slot itself.
+    pub fn expand_icon_markup(self, expand_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            expand_icon: Some(Slotted::Markup(expand_icon_markup.into())),
             ..self
         }
     }
     /// Optional collapse icon to use instead of the default. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
-    pub fn collapse_icon(self, collapse_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="collapse-icon"` on its root tag and no wrapper. Free content goes through `collapse_icon_markup`.
+    pub fn collapse_icon(self, collapse_icon: impl Slottable) -> Self {
         Self {
-            collapse_icon: Some(collapse_icon.into()),
+            collapse_icon: Some(collapse_icon.in_slot("collapse-icon")),
+            ..self
+        }
+    }
+    /// Optional collapse icon to use instead of the default. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon` and carries the slot itself.
+    pub fn collapse_icon_markup(self, collapse_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            collapse_icon: Some(Slotted::Markup(collapse_icon_markup.into())),
             ..self
         }
     }
@@ -15439,6 +16117,9 @@ __sofi_globals!(
     WaDetails; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaDetails {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for WaDetails {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-details")?;
@@ -15508,20 +16189,32 @@ impl core::fmt::Display for WaDetails {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.summary_slot {
-            f.write_str("<span slot=\"summary\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.summary_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"summary\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.expand_icon {
-            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.expand_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.collapse_icon {
-            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.collapse_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-details>")
     }
@@ -15878,14 +16571,14 @@ pub struct WaDialog {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// The dialog's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Optional actions to add to the header. Works best with `<wa-button>`.
-    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
-    pub header_actions: Option<Html>,
+    /// Holds a generated element, written with `slot="header-actions"` on its root tag, or free content inside `<span slot="header-actions" style="display:contents">`.
+    pub header_actions: Option<Slotted<Html>>,
     /// The dialog's footer, usually one or more buttons representing various options.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub footer: Option<Html>,
+    /// Holds a generated element, written with `slot="footer"` on its root tag, or free content inside `<span slot="footer" style="display:contents">`.
+    pub footer: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -15971,26 +16664,50 @@ impl WaDialog {
         }
     }
     /// The dialog's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The dialog's label. Alternatively, you can use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// Optional actions to add to the header. Works best with `<wa-button>`.
-    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
-    pub fn header_actions(self, header_actions: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="header-actions"` on its root tag and no wrapper. Free content goes through `header_actions_markup`.
+    pub fn header_actions(self, header_actions: impl Slottable) -> Self {
         Self {
-            header_actions: Some(header_actions.into()),
+            header_actions: Some(header_actions.in_slot("header-actions")),
+            ..self
+        }
+    }
+    /// Optional actions to add to the header. Works best with `<wa-button>`.
+    /// Takes free content, written inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions` and carries the slot itself.
+    pub fn header_actions_markup(self, header_actions_markup: impl Into<Html>) -> Self {
+        Self {
+            header_actions: Some(Slotted::Markup(header_actions_markup.into())),
             ..self
         }
     }
     /// The dialog's footer, usually one or more buttons representing various options.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub fn footer(self, footer: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="footer"` on its root tag and no wrapper. Free content goes through `footer_markup`.
+    pub fn footer(self, footer: impl Slottable) -> Self {
         Self {
-            footer: Some(footer.into()),
+            footer: Some(footer.in_slot("footer")),
+            ..self
+        }
+    }
+    /// The dialog's footer, usually one or more buttons representing various options.
+    /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
+    pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
+        Self {
+            footer: Some(Slotted::Markup(footer_markup.into())),
             ..self
         }
     }
@@ -15999,6 +16716,9 @@ __sofi_globals!(
     WaDialog; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaDialog {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for WaDialog {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-dialog")?;
@@ -16062,20 +16782,34 @@ impl core::fmt::Display for WaDialog {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.header_actions {
-            f.write_str("<span slot=\"header-actions\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.header_actions {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"header-actions\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.footer {
-            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.footer {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-dialog>")
     }
@@ -16540,6 +17274,9 @@ __sofi_globals!(
     WaDivider; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaDivider {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for WaDivider {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-divider")?;
@@ -16932,14 +17669,14 @@ pub struct WaDrawer {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// The drawer's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Optional actions to add to the header. Works best with `<wa-button>`.
-    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
-    pub header_actions: Option<Html>,
+    /// Holds a generated element, written with `slot="header-actions"` on its root tag, or free content inside `<span slot="header-actions" style="display:contents">`.
+    pub header_actions: Option<Slotted<Html>>,
     /// The drawer's footer, usually one or more buttons representing various options.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub footer: Option<Html>,
+    /// Holds a generated element, written with `slot="footer"` on its root tag, or free content inside `<span slot="footer" style="display:contents">`.
+    pub footer: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -17032,26 +17769,50 @@ impl WaDrawer {
         }
     }
     /// The drawer's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The drawer's label. Alternatively, you can use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// Optional actions to add to the header. Works best with `<wa-button>`.
-    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
-    pub fn header_actions(self, header_actions: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="header-actions"` on its root tag and no wrapper. Free content goes through `header_actions_markup`.
+    pub fn header_actions(self, header_actions: impl Slottable) -> Self {
         Self {
-            header_actions: Some(header_actions.into()),
+            header_actions: Some(header_actions.in_slot("header-actions")),
+            ..self
+        }
+    }
+    /// Optional actions to add to the header. Works best with `<wa-button>`.
+    /// Takes free content, written inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions` and carries the slot itself.
+    pub fn header_actions_markup(self, header_actions_markup: impl Into<Html>) -> Self {
+        Self {
+            header_actions: Some(Slotted::Markup(header_actions_markup.into())),
             ..self
         }
     }
     /// The drawer's footer, usually one or more buttons representing various options.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub fn footer(self, footer: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="footer"` on its root tag and no wrapper. Free content goes through `footer_markup`.
+    pub fn footer(self, footer: impl Slottable) -> Self {
         Self {
-            footer: Some(footer.into()),
+            footer: Some(footer.in_slot("footer")),
+            ..self
+        }
+    }
+    /// The drawer's footer, usually one or more buttons representing various options.
+    /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
+    pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
+        Self {
+            footer: Some(Slotted::Markup(footer_markup.into())),
             ..self
         }
     }
@@ -17060,6 +17821,9 @@ __sofi_globals!(
     WaDrawer; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaDrawer {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for WaDrawer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-drawer")?;
@@ -17128,20 +17892,34 @@ impl core::fmt::Display for WaDrawer {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.header_actions {
-            f.write_str("<span slot=\"header-actions\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.header_actions {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"header-actions\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.footer {
-            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.footer {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-drawer>")
     }
@@ -17581,14 +18359,14 @@ pub struct WaDropdownItem {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// An optional icon to display before the label.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub icon: Option<Html>,
+    /// Holds a generated element, written with `slot="icon"` on its root tag, or free content inside `<span slot="icon" style="display:contents">`.
+    pub icon: Option<Slotted<Html>>,
     /// Additional content or details to display after the label.
-    /// Rendered inside `<span slot="details" style="display:contents">`.
-    pub details: Option<Html>,
+    /// Holds a generated element, written with `slot="details"` on its root tag, or free content inside `<span slot="details" style="display:contents">`.
+    pub details: Option<Slotted<Html>>,
     /// Submenu items, typically `<wa-dropdown-item>` elements, to create a nested menu.
-    /// Rendered inside `<span slot="submenu" style="display:contents">`.
-    pub submenu: Option<Html>,
+    /// Holds a generated element, written with `slot="submenu"` on its root tag, or free content inside `<span slot="submenu" style="display:contents">`.
+    pub submenu: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -17706,26 +18484,50 @@ impl WaDropdownItem {
         }
     }
     /// An optional icon to display before the label.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub fn icon(self, icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="icon"` on its root tag and no wrapper. Free content goes through `icon_markup`.
+    pub fn icon(self, icon: impl Slottable) -> Self {
         Self {
-            icon: Some(icon.into()),
+            icon: Some(icon.in_slot("icon")),
+            ..self
+        }
+    }
+    /// An optional icon to display before the label.
+    /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
+    pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
+        Self {
+            icon: Some(Slotted::Markup(icon_markup.into())),
             ..self
         }
     }
     /// Additional content or details to display after the label.
-    /// Rendered inside `<span slot="details" style="display:contents">`.
-    pub fn details(self, details: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="details"` on its root tag and no wrapper. Free content goes through `details_markup`.
+    pub fn details(self, details: impl Slottable) -> Self {
         Self {
-            details: Some(details.into()),
+            details: Some(details.in_slot("details")),
+            ..self
+        }
+    }
+    /// Additional content or details to display after the label.
+    /// Takes free content, written inside `<span slot="details" style="display:contents">`. A generated element goes through `details` and carries the slot itself.
+    pub fn details_markup(self, details_markup: impl Into<Html>) -> Self {
+        Self {
+            details: Some(Slotted::Markup(details_markup.into())),
             ..self
         }
     }
     /// Submenu items, typically `<wa-dropdown-item>` elements, to create a nested menu.
-    /// Rendered inside `<span slot="submenu" style="display:contents">`.
-    pub fn submenu(self, submenu: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="submenu"` on its root tag and no wrapper. Free content goes through `submenu_markup`.
+    pub fn submenu(self, submenu: impl Slottable) -> Self {
         Self {
-            submenu: Some(submenu.into()),
+            submenu: Some(submenu.in_slot("submenu")),
+            ..self
+        }
+    }
+    /// Submenu items, typically `<wa-dropdown-item>` elements, to create a nested menu.
+    /// Takes free content, written inside `<span slot="submenu" style="display:contents">`. A generated element goes through `submenu` and carries the slot itself.
+    pub fn submenu_markup(self, submenu_markup: impl Into<Html>) -> Self {
+        Self {
+            submenu: Some(Slotted::Markup(submenu_markup.into())),
             ..self
         }
     }
@@ -17734,6 +18536,9 @@ __sofi_globals!(
     WaDropdownItem; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaDropdownItem {
+    const OPEN: usize = 17usize;
+}
 impl core::fmt::Display for WaDropdownItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-dropdown-item")?;
@@ -17821,20 +18626,32 @@ impl core::fmt::Display for WaDropdownItem {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.icon {
-            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.details {
-            f.write_str("<span slot=\"details\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.details {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"details\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.submenu {
-            f.write_str("<span slot=\"submenu\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.submenu {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"submenu\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-dropdown-item>")
     }
@@ -18131,8 +18948,8 @@ pub struct WaDropdown {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// The element that triggers the dropdown, such as a `<wa-button>` or `<button>`.
-    /// Rendered inside `<span slot="trigger" style="display:contents">`.
-    pub trigger: Option<Html>,
+    /// Holds a generated element, written with `slot="trigger"` on its root tag, or free content inside `<span slot="trigger" style="display:contents">`.
+    pub trigger: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -18220,10 +19037,18 @@ impl WaDropdown {
         }
     }
     /// The element that triggers the dropdown, such as a `<wa-button>` or `<button>`.
-    /// Rendered inside `<span slot="trigger" style="display:contents">`.
-    pub fn trigger(self, trigger: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="trigger"` on its root tag and no wrapper. Free content goes through `trigger_markup`.
+    pub fn trigger(self, trigger: impl Slottable) -> Self {
         Self {
-            trigger: Some(trigger.into()),
+            trigger: Some(trigger.in_slot("trigger")),
+            ..self
+        }
+    }
+    /// The element that triggers the dropdown, such as a `<wa-button>` or `<button>`.
+    /// Takes free content, written inside `<span slot="trigger" style="display:contents">`. A generated element goes through `trigger` and carries the slot itself.
+    pub fn trigger_markup(self, trigger_markup: impl Into<Html>) -> Self {
+        Self {
+            trigger: Some(Slotted::Markup(trigger_markup.into())),
             ..self
         }
     }
@@ -18232,6 +19057,9 @@ __sofi_globals!(
     WaDropdown; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaDropdown {
+    const OPEN: usize = 12usize;
+}
 impl core::fmt::Display for WaDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-dropdown")?;
@@ -18298,10 +19126,14 @@ impl core::fmt::Display for WaDropdown {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.trigger {
-            f.write_str("<span slot=\"trigger\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.trigger {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"trigger\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-dropdown>")
     }
@@ -18614,6 +19446,9 @@ __sofi_globals!(
     WaFormatBytes; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaFormatBytes {
+    const OPEN: usize = 16usize;
+}
 impl core::fmt::Display for WaFormatBytes {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-format-bytes")?;
@@ -19100,6 +19935,9 @@ __sofi_globals!(
     WaFormatDate; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for WaFormatDate {
+    const OPEN: usize = 15usize;
+}
 impl core::fmt::Display for WaFormatDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-format-date")?;
@@ -19449,6 +20287,9 @@ __sofi_globals!(
     WaFormatNumber; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaFormatNumber {
+    const OPEN: usize = 17usize;
+}
 impl core::fmt::Display for WaFormatNumber {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-format-number")?;
@@ -19697,6 +20538,9 @@ __sofi_globals!(
     WaInclude; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaInclude {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for WaInclude {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-include")?;
@@ -19913,6 +20757,9 @@ __sofi_globals!(
     WaIntersectionObserver; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+impl Slottable for WaIntersectionObserver {
+    const OPEN: usize = 25usize;
+}
 impl core::fmt::Display for WaIntersectionObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-intersection-observer")?;
@@ -20191,11 +21038,11 @@ pub struct WaKnownDate {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// The known date's group label. Alternatively, use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Text that describes how to use the known date. Alternatively, use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub hint_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="hint"` on its root tag, or free content inside `<span slot="hint" style="display:contents">`.
+    pub hint_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -20345,18 +21192,34 @@ impl WaKnownDate {
         }
     }
     /// The known date's group label. Alternatively, use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The known date's group label. Alternatively, use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// Text that describes how to use the known date. Alternatively, use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub fn hint_slot(self, hint_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hint"` on its root tag and no wrapper. Free content goes through `hint_slot_markup`.
+    pub fn hint_slot(self, hint_slot: impl Slottable) -> Self {
         Self {
-            hint_slot: Some(hint_slot.into()),
+            hint_slot: Some(hint_slot.in_slot("hint")),
+            ..self
+        }
+    }
+    /// Text that describes how to use the known date. Alternatively, use the `hint` attribute.
+    /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
+    pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            hint_slot: Some(Slotted::Markup(hint_slot_markup.into())),
             ..self
         }
     }
@@ -20365,6 +21228,9 @@ __sofi_globals!(
     WaKnownDate; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for WaKnownDate {
+    const OPEN: usize = 14usize;
+}
 impl core::fmt::Display for WaKnownDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-known-date")?;
@@ -20477,15 +21343,23 @@ impl core::fmt::Display for WaKnownDate {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hint_slot {
-            f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hint_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-known-date>")
     }
@@ -20852,6 +21726,9 @@ __sofi_globals!(
     WaMarkdown; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaMarkdown {
+    const OPEN: usize = 12usize;
+}
 impl core::fmt::Display for WaMarkdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-markdown")?;
@@ -21059,6 +21936,9 @@ __sofi_globals!(
     WaMutationObserver; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaMutationObserver {
+    const OPEN: usize = 21usize;
+}
 impl core::fmt::Display for WaMutationObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-mutation-observer")?;
@@ -21422,23 +22302,23 @@ pub struct WaNumberInput {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// An element, such as `<wa-icon>`, placed at the start of the input control.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub start: Option<Html>,
+    /// Holds a generated element, written with `slot="start"` on its root tag, or free content inside `<span slot="start" style="display:contents">`.
+    pub start: Option<Slotted<Html>>,
     /// An element, such as `<wa-icon>`, placed at the end of the input control (before steppers).
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub end: Option<Html>,
+    /// Holds a generated element, written with `slot="end"` on its root tag, or free content inside `<span slot="end" style="display:contents">`.
+    pub end: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default increment icon.
-    /// Rendered inside `<span slot="increment-icon" style="display:contents">`.
-    pub increment_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="increment-icon"` on its root tag, or free content inside `<span slot="increment-icon" style="display:contents">`.
+    pub increment_icon: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default decrement icon.
-    /// Rendered inside `<span slot="decrement-icon" style="display:contents">`.
-    pub decrement_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="decrement-icon"` on its root tag, or free content inside `<span slot="decrement-icon" style="display:contents">`.
+    pub decrement_icon: Option<Slotted<Html>>,
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub hint_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="hint"` on its root tag, or free content inside `<span slot="hint" style="display:contents">`.
+    pub hint_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -21627,50 +22507,98 @@ impl WaNumberInput {
         }
     }
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The input's label. Alternatively, you can use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// An element, such as `<wa-icon>`, placed at the start of the input control.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub fn start(self, start: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="start"` on its root tag and no wrapper. Free content goes through `start_markup`.
+    pub fn start(self, start: impl Slottable) -> Self {
         Self {
-            start: Some(start.into()),
+            start: Some(start.in_slot("start")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed at the start of the input control.
+    /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
+    pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
+        Self {
+            start: Some(Slotted::Markup(start_markup.into())),
             ..self
         }
     }
     /// An element, such as `<wa-icon>`, placed at the end of the input control (before steppers).
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub fn end(self, end: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="end"` on its root tag and no wrapper. Free content goes through `end_markup`.
+    pub fn end(self, end: impl Slottable) -> Self {
         Self {
-            end: Some(end.into()),
+            end: Some(end.in_slot("end")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed at the end of the input control (before steppers).
+    /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
+    pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
+        Self {
+            end: Some(Slotted::Markup(end_markup.into())),
             ..self
         }
     }
     /// An icon to use in lieu of the default increment icon.
-    /// Rendered inside `<span slot="increment-icon" style="display:contents">`.
-    pub fn increment_icon(self, increment_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="increment-icon"` on its root tag and no wrapper. Free content goes through `increment_icon_markup`.
+    pub fn increment_icon(self, increment_icon: impl Slottable) -> Self {
         Self {
-            increment_icon: Some(increment_icon.into()),
+            increment_icon: Some(increment_icon.in_slot("increment-icon")),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default increment icon.
+    /// Takes free content, written inside `<span slot="increment-icon" style="display:contents">`. A generated element goes through `increment_icon` and carries the slot itself.
+    pub fn increment_icon_markup(self, increment_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            increment_icon: Some(Slotted::Markup(increment_icon_markup.into())),
             ..self
         }
     }
     /// An icon to use in lieu of the default decrement icon.
-    /// Rendered inside `<span slot="decrement-icon" style="display:contents">`.
-    pub fn decrement_icon(self, decrement_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="decrement-icon"` on its root tag and no wrapper. Free content goes through `decrement_icon_markup`.
+    pub fn decrement_icon(self, decrement_icon: impl Slottable) -> Self {
         Self {
-            decrement_icon: Some(decrement_icon.into()),
+            decrement_icon: Some(decrement_icon.in_slot("decrement-icon")),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default decrement icon.
+    /// Takes free content, written inside `<span slot="decrement-icon" style="display:contents">`. A generated element goes through `decrement_icon` and carries the slot itself.
+    pub fn decrement_icon_markup(self, decrement_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            decrement_icon: Some(Slotted::Markup(decrement_icon_markup.into())),
             ..self
         }
     }
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub fn hint_slot(self, hint_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hint"` on its root tag and no wrapper. Free content goes through `hint_slot_markup`.
+    pub fn hint_slot(self, hint_slot: impl Slottable) -> Self {
         Self {
-            hint_slot: Some(hint_slot.into()),
+            hint_slot: Some(hint_slot.in_slot("hint")),
+            ..self
+        }
+    }
+    /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
+    /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
+    pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            hint_slot: Some(Slotted::Markup(hint_slot_markup.into())),
             ..self
         }
     }
@@ -21679,6 +22607,9 @@ __sofi_globals!(
     WaNumberInput; text : id, class, style, slot, role; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaNumberInput {
+    const OPEN: usize = 16usize;
+}
 impl core::fmt::Display for WaNumberInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-number-input")?;
@@ -21816,35 +22747,63 @@ impl core::fmt::Display for WaNumberInput {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.start {
-            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.start {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.end {
-            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.end {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.increment_icon {
-            f.write_str("<span slot=\"increment-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.increment_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"increment-icon\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.decrement_icon {
-            f.write_str("<span slot=\"decrement-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.decrement_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"decrement-icon\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hint_slot {
-            f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hint_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-number-input>")
     }
@@ -22315,6 +23274,9 @@ __sofi_globals!(
     WaTag; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaTag {
+    const OPEN: usize = 7usize;
+}
 impl core::fmt::Display for WaTag {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tag")?;
@@ -22693,23 +23655,23 @@ pub struct WaSelect {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// An element, such as `<wa-icon>`, placed at the start of the combobox.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub start: Option<Html>,
+    /// Holds a generated element, written with `slot="start"` on its root tag, or free content inside `<span slot="start" style="display:contents">`.
+    pub start: Option<Slotted<Html>>,
     /// An element, such as `<wa-icon>`, placed at the end of the combobox.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub end: Option<Html>,
+    /// Holds a generated element, written with `slot="end"` on its root tag, or free content inside `<span slot="end" style="display:contents">`.
+    pub end: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default clear icon.
-    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
-    pub clear_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="clear-icon"` on its root tag, or free content inside `<span slot="clear-icon" style="display:contents">`.
+    pub clear_icon: Option<Slotted<Html>>,
     /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
-    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
-    pub expand_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="expand-icon"` on its root tag, or free content inside `<span slot="expand-icon" style="display:contents">`.
+    pub expand_icon: Option<Slotted<Html>>,
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub hint_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="hint"` on its root tag, or free content inside `<span slot="hint" style="display:contents">`.
+    pub hint_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -22870,50 +23832,98 @@ impl WaSelect {
         }
     }
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The input's label. Alternatively, you can use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// An element, such as `<wa-icon>`, placed at the start of the combobox.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub fn start(self, start: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="start"` on its root tag and no wrapper. Free content goes through `start_markup`.
+    pub fn start(self, start: impl Slottable) -> Self {
         Self {
-            start: Some(start.into()),
+            start: Some(start.in_slot("start")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed at the start of the combobox.
+    /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
+    pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
+        Self {
+            start: Some(Slotted::Markup(start_markup.into())),
             ..self
         }
     }
     /// An element, such as `<wa-icon>`, placed at the end of the combobox.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub fn end(self, end: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="end"` on its root tag and no wrapper. Free content goes through `end_markup`.
+    pub fn end(self, end: impl Slottable) -> Self {
         Self {
-            end: Some(end.into()),
+            end: Some(end.in_slot("end")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed at the end of the combobox.
+    /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
+    pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
+        Self {
+            end: Some(Slotted::Markup(end_markup.into())),
             ..self
         }
     }
     /// An icon to use in lieu of the default clear icon.
-    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
-    pub fn clear_icon(self, clear_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="clear-icon"` on its root tag and no wrapper. Free content goes through `clear_icon_markup`.
+    pub fn clear_icon(self, clear_icon: impl Slottable) -> Self {
         Self {
-            clear_icon: Some(clear_icon.into()),
+            clear_icon: Some(clear_icon.in_slot("clear-icon")),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default clear icon.
+    /// Takes free content, written inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon` and carries the slot itself.
+    pub fn clear_icon_markup(self, clear_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            clear_icon: Some(Slotted::Markup(clear_icon_markup.into())),
             ..self
         }
     }
     /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
-    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
-    pub fn expand_icon(self, expand_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="expand-icon"` on its root tag and no wrapper. Free content goes through `expand_icon_markup`.
+    pub fn expand_icon(self, expand_icon: impl Slottable) -> Self {
         Self {
-            expand_icon: Some(expand_icon.into()),
+            expand_icon: Some(expand_icon.in_slot("expand-icon")),
+            ..self
+        }
+    }
+    /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
+    /// Takes free content, written inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon` and carries the slot itself.
+    pub fn expand_icon_markup(self, expand_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            expand_icon: Some(Slotted::Markup(expand_icon_markup.into())),
             ..self
         }
     }
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub fn hint_slot(self, hint_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hint"` on its root tag and no wrapper. Free content goes through `hint_slot_markup`.
+    pub fn hint_slot(self, hint_slot: impl Slottable) -> Self {
         Self {
-            hint_slot: Some(hint_slot.into()),
+            hint_slot: Some(hint_slot.in_slot("hint")),
+            ..self
+        }
+    }
+    /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
+    /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
+    pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            hint_slot: Some(Slotted::Markup(hint_slot_markup.into())),
             ..self
         }
     }
@@ -22922,6 +23932,9 @@ __sofi_globals!(
     WaSelect; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaSelect {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for WaSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-select")?;
@@ -23039,35 +24052,59 @@ impl core::fmt::Display for WaSelect {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.start {
-            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.start {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.end {
-            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.end {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.clear_icon {
-            f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.clear_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.expand_icon {
-            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.expand_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hint_slot {
-            f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hint_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-select>")
     }
@@ -23567,11 +24604,11 @@ pub struct WaOption {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// An element, such as `<wa-icon>`, placed before the label.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub start: Option<Html>,
+    /// Holds a generated element, written with `slot="start"` on its root tag, or free content inside `<span slot="start" style="display:contents">`.
+    pub start: Option<Slotted<Html>>,
     /// An element, such as `<wa-icon>`, placed after the label.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub end: Option<Html>,
+    /// Holds a generated element, written with `slot="end"` on its root tag, or free content inside `<span slot="end" style="display:contents">`.
+    pub end: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -23651,18 +24688,34 @@ impl WaOption {
         }
     }
     /// An element, such as `<wa-icon>`, placed before the label.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub fn start(self, start: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="start"` on its root tag and no wrapper. Free content goes through `start_markup`.
+    pub fn start(self, start: impl Slottable) -> Self {
         Self {
-            start: Some(start.into()),
+            start: Some(start.in_slot("start")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed before the label.
+    /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
+    pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
+        Self {
+            start: Some(Slotted::Markup(start_markup.into())),
             ..self
         }
     }
     /// An element, such as `<wa-icon>`, placed after the label.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub fn end(self, end: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="end"` on its root tag and no wrapper. Free content goes through `end_markup`.
+    pub fn end(self, end: impl Slottable) -> Self {
         Self {
-            end: Some(end.into()),
+            end: Some(end.in_slot("end")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed after the label.
+    /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
+    pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
+        Self {
+            end: Some(Slotted::Markup(end_markup.into())),
             ..self
         }
     }
@@ -23671,6 +24724,9 @@ __sofi_globals!(
     WaOption; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaOption {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for WaOption {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-option")?;
@@ -23730,15 +24786,23 @@ impl core::fmt::Display for WaOption {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.start {
-            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.start {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.end {
-            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.end {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-option>")
     }
@@ -24186,11 +25250,11 @@ pub struct WaOtpInput {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// An optional label. Use this for labels that contain HTML. When `label` attribute is set it takes priority.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Optional hint text. Use this for hints that contain HTML. When `hint` attribute is set it takes priority.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub hint_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="hint"` on its root tag, or free content inside `<span slot="hint" style="display:contents">`.
+    pub hint_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -24351,18 +25415,34 @@ impl WaOtpInput {
         }
     }
     /// An optional label. Use this for labels that contain HTML. When `label` attribute is set it takes priority.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// An optional label. Use this for labels that contain HTML. When `label` attribute is set it takes priority.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// Optional hint text. Use this for hints that contain HTML. When `hint` attribute is set it takes priority.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub fn hint_slot(self, hint_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hint"` on its root tag and no wrapper. Free content goes through `hint_slot_markup`.
+    pub fn hint_slot(self, hint_slot: impl Slottable) -> Self {
         Self {
-            hint_slot: Some(hint_slot.into()),
+            hint_slot: Some(hint_slot.in_slot("hint")),
+            ..self
+        }
+    }
+    /// Optional hint text. Use this for hints that contain HTML. When `hint` attribute is set it takes priority.
+    /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
+    pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            hint_slot: Some(Slotted::Markup(hint_slot_markup.into())),
             ..self
         }
     }
@@ -24371,6 +25451,9 @@ __sofi_globals!(
     WaOtpInput; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaOtpInput {
+    const OPEN: usize = 13usize;
+}
 impl core::fmt::Display for WaOtpInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-otp-input")?;
@@ -24491,15 +25574,23 @@ impl core::fmt::Display for WaOtpInput {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hint_slot {
-            f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hint_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-otp-input>")
     }
@@ -25011,47 +26102,47 @@ pub struct WaPage {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// The banner that gets display above the header. The banner will not be shown if no content is provided.
-    /// Rendered inside `<span slot="banner" style="display:contents">`.
-    pub banner: Option<Html>,
+    /// Holds a generated element, written with `slot="banner"` on its root tag, or free content inside `<span slot="banner" style="display:contents">`.
+    pub banner: Option<Slotted<Html>>,
     /// The header to display at the top of the page. If a banner is present, the header will appear below the banner. The header will not be shown if there is no content.
-    /// Rendered inside `<span slot="header" style="display:contents">`.
-    pub header: Option<Html>,
+    /// Holds a generated element, written with `slot="header"` on its root tag, or free content inside `<span slot="header" style="display:contents">`.
+    pub header: Option<Slotted<Html>>,
     /// A subheader to display below the `header`. This is a good place to put things like breadcrumbs.
-    /// Rendered inside `<span slot="subheader" style="display:contents">`.
-    pub subheader: Option<Html>,
+    /// Holds a generated element, written with `slot="subheader"` on its root tag, or free content inside `<span slot="subheader" style="display:contents">`.
+    pub subheader: Option<Slotted<Html>>,
     /// The left side of the page. If you slot an element in here, you will override the default `navigation` slot and will be handling navigation on your own. This also will not disable the fallback behavior of the navigation button. This section "sticks" to the top as the page scrolls.
-    /// Rendered inside `<span slot="menu" style="display:contents">`.
-    pub menu: Option<Html>,
+    /// Holds a generated element, written with `slot="menu"` on its root tag, or free content inside `<span slot="menu" style="display:contents">`.
+    pub menu: Option<Slotted<Html>>,
     /// The header for a navigation area. On mobile this will be the header for `<wa-drawer>`.
-    /// Rendered inside `<span slot="navigation-header" style="display:contents">`.
-    pub navigation_header: Option<Html>,
+    /// Holds a generated element, written with `slot="navigation-header"` on its root tag, or free content inside `<span slot="navigation-header" style="display:contents">`.
+    pub navigation_header: Option<Slotted<Html>>,
     /// The main content to display in the navigation area. This is displayed on the left side of the page, if `menu` is not used. This section "sticks" to the top as the page scrolls.
-    /// Rendered inside `<span slot="navigation" style="display:contents">`.
-    pub navigation: Option<Html>,
+    /// Holds a generated element, written with `slot="navigation"` on its root tag, or free content inside `<span slot="navigation" style="display:contents">`.
+    pub navigation: Option<Slotted<Html>>,
     /// The footer for a navigation area. On mobile this will be the footer for `<wa-drawer>`.
-    /// Rendered inside `<span slot="navigation-footer" style="display:contents">`.
-    pub navigation_footer: Option<Html>,
+    /// Holds a generated element, written with `slot="navigation-footer"` on its root tag, or free content inside `<span slot="navigation-footer" style="display:contents">`.
+    pub navigation_footer: Option<Slotted<Html>>,
     /// Use this slot to slot in your own button + icon for toggling the navigation drawer. By default it is a `<wa-button>` + a 3 bars `<wa-icon>`
-    /// Rendered inside `<span slot="navigation-toggle" style="display:contents">`.
-    pub navigation_toggle: Option<Html>,
+    /// Holds a generated element, written with `slot="navigation-toggle"` on its root tag, or free content inside `<span slot="navigation-toggle" style="display:contents">`.
+    pub navigation_toggle: Option<Slotted<Html>>,
     /// Use this to slot in your own icon for toggling the navigation drawer. By default it is 3 bars `<wa-icon>`.
-    /// Rendered inside `<span slot="navigation-toggle-icon" style="display:contents">`.
-    pub navigation_toggle_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="navigation-toggle-icon"` on its root tag, or free content inside `<span slot="navigation-toggle-icon" style="display:contents">`.
+    pub navigation_toggle_icon: Option<Slotted<Html>>,
     /// Header to display inline above the main content.
-    /// Rendered inside `<span slot="main-header" style="display:contents">`.
-    pub main_header: Option<Html>,
+    /// Holds a generated element, written with `slot="main-header"` on its root tag, or free content inside `<span slot="main-header" style="display:contents">`.
+    pub main_header: Option<Slotted<Html>>,
     /// Footer to display inline below the main content.
-    /// Rendered inside `<span slot="main-footer" style="display:contents">`.
-    pub main_footer: Option<Html>,
+    /// Holds a generated element, written with `slot="main-footer"` on its root tag, or free content inside `<span slot="main-footer" style="display:contents">`.
+    pub main_footer: Option<Slotted<Html>>,
     /// Content to be shown on the right side of the page. Typically contains a table of contents, ads, etc. This section "sticks" to the top as the page scrolls.
-    /// Rendered inside `<span slot="aside" style="display:contents">`.
-    pub aside: Option<Html>,
+    /// Holds a generated element, written with `slot="aside"` on its root tag, or free content inside `<span slot="aside" style="display:contents">`.
+    pub aside: Option<Slotted<Html>>,
     /// The "skip to content" slot. You can override this If you would like to override the `Skip to content` button and add additional "Skip to X", they can be inserted here.
-    /// Rendered inside `<span slot="skip-to-content" style="display:contents">`.
-    pub skip_to_content: Option<Html>,
+    /// Holds a generated element, written with `slot="skip-to-content"` on its root tag, or free content inside `<span slot="skip-to-content" style="display:contents">`.
+    pub skip_to_content: Option<Slotted<Html>>,
     /// The content to display in the footer. This is always displayed underneath the viewport so will always make the page "scrollable".
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub footer: Option<Html>,
+    /// Holds a generated element, written with `slot="footer"` on its root tag, or free content inside `<span slot="footer" style="display:contents">`.
+    pub footer: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -25156,117 +26247,245 @@ impl WaPage {
         }
     }
     /// The banner that gets display above the header. The banner will not be shown if no content is provided.
-    /// Rendered inside `<span slot="banner" style="display:contents">`.
-    pub fn banner(self, banner: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="banner"` on its root tag and no wrapper. Free content goes through `banner_markup`.
+    pub fn banner(self, banner: impl Slottable) -> Self {
         Self {
-            banner: Some(banner.into()),
+            banner: Some(banner.in_slot("banner")),
+            ..self
+        }
+    }
+    /// The banner that gets display above the header. The banner will not be shown if no content is provided.
+    /// Takes free content, written inside `<span slot="banner" style="display:contents">`. A generated element goes through `banner` and carries the slot itself.
+    pub fn banner_markup(self, banner_markup: impl Into<Html>) -> Self {
+        Self {
+            banner: Some(Slotted::Markup(banner_markup.into())),
             ..self
         }
     }
     /// The header to display at the top of the page. If a banner is present, the header will appear below the banner. The header will not be shown if there is no content.
-    /// Rendered inside `<span slot="header" style="display:contents">`.
-    pub fn header(self, header: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="header"` on its root tag and no wrapper. Free content goes through `header_markup`.
+    pub fn header(self, header: impl Slottable) -> Self {
         Self {
-            header: Some(header.into()),
+            header: Some(header.in_slot("header")),
+            ..self
+        }
+    }
+    /// The header to display at the top of the page. If a banner is present, the header will appear below the banner. The header will not be shown if there is no content.
+    /// Takes free content, written inside `<span slot="header" style="display:contents">`. A generated element goes through `header` and carries the slot itself.
+    pub fn header_markup(self, header_markup: impl Into<Html>) -> Self {
+        Self {
+            header: Some(Slotted::Markup(header_markup.into())),
             ..self
         }
     }
     /// A subheader to display below the `header`. This is a good place to put things like breadcrumbs.
-    /// Rendered inside `<span slot="subheader" style="display:contents">`.
-    pub fn subheader(self, subheader: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="subheader"` on its root tag and no wrapper. Free content goes through `subheader_markup`.
+    pub fn subheader(self, subheader: impl Slottable) -> Self {
         Self {
-            subheader: Some(subheader.into()),
+            subheader: Some(subheader.in_slot("subheader")),
+            ..self
+        }
+    }
+    /// A subheader to display below the `header`. This is a good place to put things like breadcrumbs.
+    /// Takes free content, written inside `<span slot="subheader" style="display:contents">`. A generated element goes through `subheader` and carries the slot itself.
+    pub fn subheader_markup(self, subheader_markup: impl Into<Html>) -> Self {
+        Self {
+            subheader: Some(Slotted::Markup(subheader_markup.into())),
             ..self
         }
     }
     /// The left side of the page. If you slot an element in here, you will override the default `navigation` slot and will be handling navigation on your own. This also will not disable the fallback behavior of the navigation button. This section "sticks" to the top as the page scrolls.
-    /// Rendered inside `<span slot="menu" style="display:contents">`.
-    pub fn menu(self, menu: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="menu"` on its root tag and no wrapper. Free content goes through `menu_markup`.
+    pub fn menu(self, menu: impl Slottable) -> Self {
         Self {
-            menu: Some(menu.into()),
+            menu: Some(menu.in_slot("menu")),
+            ..self
+        }
+    }
+    /// The left side of the page. If you slot an element in here, you will override the default `navigation` slot and will be handling navigation on your own. This also will not disable the fallback behavior of the navigation button. This section "sticks" to the top as the page scrolls.
+    /// Takes free content, written inside `<span slot="menu" style="display:contents">`. A generated element goes through `menu` and carries the slot itself.
+    pub fn menu_markup(self, menu_markup: impl Into<Html>) -> Self {
+        Self {
+            menu: Some(Slotted::Markup(menu_markup.into())),
             ..self
         }
     }
     /// The header for a navigation area. On mobile this will be the header for `<wa-drawer>`.
-    /// Rendered inside `<span slot="navigation-header" style="display:contents">`.
-    pub fn navigation_header(self, navigation_header: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="navigation-header"` on its root tag and no wrapper. Free content goes through `navigation_header_markup`.
+    pub fn navigation_header(self, navigation_header: impl Slottable) -> Self {
         Self {
-            navigation_header: Some(navigation_header.into()),
+            navigation_header: Some(navigation_header.in_slot("navigation-header")),
+            ..self
+        }
+    }
+    /// The header for a navigation area. On mobile this will be the header for `<wa-drawer>`.
+    /// Takes free content, written inside `<span slot="navigation-header" style="display:contents">`. A generated element goes through `navigation_header` and carries the slot itself.
+    pub fn navigation_header_markup(
+        self,
+        navigation_header_markup: impl Into<Html>,
+    ) -> Self {
+        Self {
+            navigation_header: Some(Slotted::Markup(navigation_header_markup.into())),
             ..self
         }
     }
     /// The main content to display in the navigation area. This is displayed on the left side of the page, if `menu` is not used. This section "sticks" to the top as the page scrolls.
-    /// Rendered inside `<span slot="navigation" style="display:contents">`.
-    pub fn navigation(self, navigation: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="navigation"` on its root tag and no wrapper. Free content goes through `navigation_markup`.
+    pub fn navigation(self, navigation: impl Slottable) -> Self {
         Self {
-            navigation: Some(navigation.into()),
+            navigation: Some(navigation.in_slot("navigation")),
+            ..self
+        }
+    }
+    /// The main content to display in the navigation area. This is displayed on the left side of the page, if `menu` is not used. This section "sticks" to the top as the page scrolls.
+    /// Takes free content, written inside `<span slot="navigation" style="display:contents">`. A generated element goes through `navigation` and carries the slot itself.
+    pub fn navigation_markup(self, navigation_markup: impl Into<Html>) -> Self {
+        Self {
+            navigation: Some(Slotted::Markup(navigation_markup.into())),
             ..self
         }
     }
     /// The footer for a navigation area. On mobile this will be the footer for `<wa-drawer>`.
-    /// Rendered inside `<span slot="navigation-footer" style="display:contents">`.
-    pub fn navigation_footer(self, navigation_footer: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="navigation-footer"` on its root tag and no wrapper. Free content goes through `navigation_footer_markup`.
+    pub fn navigation_footer(self, navigation_footer: impl Slottable) -> Self {
         Self {
-            navigation_footer: Some(navigation_footer.into()),
+            navigation_footer: Some(navigation_footer.in_slot("navigation-footer")),
+            ..self
+        }
+    }
+    /// The footer for a navigation area. On mobile this will be the footer for `<wa-drawer>`.
+    /// Takes free content, written inside `<span slot="navigation-footer" style="display:contents">`. A generated element goes through `navigation_footer` and carries the slot itself.
+    pub fn navigation_footer_markup(
+        self,
+        navigation_footer_markup: impl Into<Html>,
+    ) -> Self {
+        Self {
+            navigation_footer: Some(Slotted::Markup(navigation_footer_markup.into())),
             ..self
         }
     }
     /// Use this slot to slot in your own button + icon for toggling the navigation drawer. By default it is a `<wa-button>` + a 3 bars `<wa-icon>`
-    /// Rendered inside `<span slot="navigation-toggle" style="display:contents">`.
-    pub fn navigation_toggle(self, navigation_toggle: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="navigation-toggle"` on its root tag and no wrapper. Free content goes through `navigation_toggle_markup`.
+    pub fn navigation_toggle(self, navigation_toggle: impl Slottable) -> Self {
         Self {
-            navigation_toggle: Some(navigation_toggle.into()),
+            navigation_toggle: Some(navigation_toggle.in_slot("navigation-toggle")),
+            ..self
+        }
+    }
+    /// Use this slot to slot in your own button + icon for toggling the navigation drawer. By default it is a `<wa-button>` + a 3 bars `<wa-icon>`
+    /// Takes free content, written inside `<span slot="navigation-toggle" style="display:contents">`. A generated element goes through `navigation_toggle` and carries the slot itself.
+    pub fn navigation_toggle_markup(
+        self,
+        navigation_toggle_markup: impl Into<Html>,
+    ) -> Self {
+        Self {
+            navigation_toggle: Some(Slotted::Markup(navigation_toggle_markup.into())),
             ..self
         }
     }
     /// Use this to slot in your own icon for toggling the navigation drawer. By default it is 3 bars `<wa-icon>`.
-    /// Rendered inside `<span slot="navigation-toggle-icon" style="display:contents">`.
-    pub fn navigation_toggle_icon(
+    /// Takes a generated element, written with `slot="navigation-toggle-icon"` on its root tag and no wrapper. Free content goes through `navigation_toggle_icon_markup`.
+    pub fn navigation_toggle_icon(self, navigation_toggle_icon: impl Slottable) -> Self {
+        Self {
+            navigation_toggle_icon: Some(
+                navigation_toggle_icon.in_slot("navigation-toggle-icon"),
+            ),
+            ..self
+        }
+    }
+    /// Use this to slot in your own icon for toggling the navigation drawer. By default it is 3 bars `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="navigation-toggle-icon" style="display:contents">`. A generated element goes through `navigation_toggle_icon` and carries the slot itself.
+    pub fn navigation_toggle_icon_markup(
         self,
-        navigation_toggle_icon: impl Into<Html>,
+        navigation_toggle_icon_markup: impl Into<Html>,
     ) -> Self {
         Self {
-            navigation_toggle_icon: Some(navigation_toggle_icon.into()),
+            navigation_toggle_icon: Some(
+                Slotted::Markup(navigation_toggle_icon_markup.into()),
+            ),
             ..self
         }
     }
     /// Header to display inline above the main content.
-    /// Rendered inside `<span slot="main-header" style="display:contents">`.
-    pub fn main_header(self, main_header: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="main-header"` on its root tag and no wrapper. Free content goes through `main_header_markup`.
+    pub fn main_header(self, main_header: impl Slottable) -> Self {
         Self {
-            main_header: Some(main_header.into()),
+            main_header: Some(main_header.in_slot("main-header")),
+            ..self
+        }
+    }
+    /// Header to display inline above the main content.
+    /// Takes free content, written inside `<span slot="main-header" style="display:contents">`. A generated element goes through `main_header` and carries the slot itself.
+    pub fn main_header_markup(self, main_header_markup: impl Into<Html>) -> Self {
+        Self {
+            main_header: Some(Slotted::Markup(main_header_markup.into())),
             ..self
         }
     }
     /// Footer to display inline below the main content.
-    /// Rendered inside `<span slot="main-footer" style="display:contents">`.
-    pub fn main_footer(self, main_footer: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="main-footer"` on its root tag and no wrapper. Free content goes through `main_footer_markup`.
+    pub fn main_footer(self, main_footer: impl Slottable) -> Self {
         Self {
-            main_footer: Some(main_footer.into()),
+            main_footer: Some(main_footer.in_slot("main-footer")),
+            ..self
+        }
+    }
+    /// Footer to display inline below the main content.
+    /// Takes free content, written inside `<span slot="main-footer" style="display:contents">`. A generated element goes through `main_footer` and carries the slot itself.
+    pub fn main_footer_markup(self, main_footer_markup: impl Into<Html>) -> Self {
+        Self {
+            main_footer: Some(Slotted::Markup(main_footer_markup.into())),
             ..self
         }
     }
     /// Content to be shown on the right side of the page. Typically contains a table of contents, ads, etc. This section "sticks" to the top as the page scrolls.
-    /// Rendered inside `<span slot="aside" style="display:contents">`.
-    pub fn aside(self, aside: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="aside"` on its root tag and no wrapper. Free content goes through `aside_markup`.
+    pub fn aside(self, aside: impl Slottable) -> Self {
         Self {
-            aside: Some(aside.into()),
+            aside: Some(aside.in_slot("aside")),
+            ..self
+        }
+    }
+    /// Content to be shown on the right side of the page. Typically contains a table of contents, ads, etc. This section "sticks" to the top as the page scrolls.
+    /// Takes free content, written inside `<span slot="aside" style="display:contents">`. A generated element goes through `aside` and carries the slot itself.
+    pub fn aside_markup(self, aside_markup: impl Into<Html>) -> Self {
+        Self {
+            aside: Some(Slotted::Markup(aside_markup.into())),
             ..self
         }
     }
     /// The "skip to content" slot. You can override this If you would like to override the `Skip to content` button and add additional "Skip to X", they can be inserted here.
-    /// Rendered inside `<span slot="skip-to-content" style="display:contents">`.
-    pub fn skip_to_content(self, skip_to_content: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="skip-to-content"` on its root tag and no wrapper. Free content goes through `skip_to_content_markup`.
+    pub fn skip_to_content(self, skip_to_content: impl Slottable) -> Self {
         Self {
-            skip_to_content: Some(skip_to_content.into()),
+            skip_to_content: Some(skip_to_content.in_slot("skip-to-content")),
+            ..self
+        }
+    }
+    /// The "skip to content" slot. You can override this If you would like to override the `Skip to content` button and add additional "Skip to X", they can be inserted here.
+    /// Takes free content, written inside `<span slot="skip-to-content" style="display:contents">`. A generated element goes through `skip_to_content` and carries the slot itself.
+    pub fn skip_to_content_markup(
+        self,
+        skip_to_content_markup: impl Into<Html>,
+    ) -> Self {
+        Self {
+            skip_to_content: Some(Slotted::Markup(skip_to_content_markup.into())),
             ..self
         }
     }
     /// The content to display in the footer. This is always displayed underneath the viewport so will always make the page "scrollable".
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub fn footer(self, footer: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="footer"` on its root tag and no wrapper. Free content goes through `footer_markup`.
+    pub fn footer(self, footer: impl Slottable) -> Self {
         Self {
-            footer: Some(footer.into()),
+            footer: Some(footer.in_slot("footer")),
+            ..self
+        }
+    }
+    /// The content to display in the footer. This is always displayed underneath the viewport so will always make the page "scrollable".
+    /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
+    pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
+        Self {
+            footer: Some(Slotted::Markup(footer_markup.into())),
             ..self
         }
     }
@@ -25275,6 +26494,9 @@ __sofi_globals!(
     WaPage; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaPage {
+    const OPEN: usize = 8usize;
+}
 impl core::fmt::Display for WaPage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-page")?;
@@ -25344,77 +26566,141 @@ impl core::fmt::Display for WaPage {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.banner {
-            f.write_str("<span slot=\"banner\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.banner {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"banner\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.header {
-            f.write_str("<span slot=\"header\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.header {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"header\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.subheader {
-            f.write_str("<span slot=\"subheader\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.subheader {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"subheader\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.menu {
-            f.write_str("<span slot=\"menu\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.menu {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"menu\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.navigation_header {
-            f.write_str("<span slot=\"navigation-header\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.navigation_header {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"navigation-header\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.navigation {
-            f.write_str("<span slot=\"navigation\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.navigation {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"navigation\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.navigation_footer {
-            f.write_str("<span slot=\"navigation-footer\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.navigation_footer {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"navigation-footer\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.navigation_toggle {
-            f.write_str("<span slot=\"navigation-toggle\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.navigation_toggle {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"navigation-toggle\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.navigation_toggle_icon {
-            f.write_str(
-                "<span slot=\"navigation-toggle-icon\" style=\"display:contents\">",
-            )?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.navigation_toggle_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"navigation-toggle-icon\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.main_header {
-            f.write_str("<span slot=\"main-header\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.main_header {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"main-header\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.main_footer {
-            f.write_str("<span slot=\"main-footer\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.main_footer {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"main-footer\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.aside {
-            f.write_str("<span slot=\"aside\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.aside {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"aside\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.skip_to_content {
-            f.write_str("<span slot=\"skip-to-content\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.skip_to_content {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"skip-to-content\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.footer {
-            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.footer {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-page>")
     }
@@ -26069,17 +27355,17 @@ pub struct WaPagination {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// An icon to use in lieu of the default previous icon.
-    /// Rendered inside `<span slot="previous-icon" style="display:contents">`.
-    pub previous_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="previous-icon"` on its root tag, or free content inside `<span slot="previous-icon" style="display:contents">`.
+    pub previous_icon: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default next icon.
-    /// Rendered inside `<span slot="next-icon" style="display:contents">`.
-    pub next_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="next-icon"` on its root tag, or free content inside `<span slot="next-icon" style="display:contents">`.
+    pub next_icon: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default first icon.
-    /// Rendered inside `<span slot="first-icon" style="display:contents">`.
-    pub first_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="first-icon"` on its root tag, or free content inside `<span slot="first-icon" style="display:contents">`.
+    pub first_icon: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default last icon.
-    /// Rendered inside `<span slot="last-icon" style="display:contents">`.
-    pub last_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="last-icon"` on its root tag, or free content inside `<span slot="last-icon" style="display:contents">`.
+    pub last_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -26216,34 +27502,66 @@ impl WaPagination {
         }
     }
     /// An icon to use in lieu of the default previous icon.
-    /// Rendered inside `<span slot="previous-icon" style="display:contents">`.
-    pub fn previous_icon(self, previous_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="previous-icon"` on its root tag and no wrapper. Free content goes through `previous_icon_markup`.
+    pub fn previous_icon(self, previous_icon: impl Slottable) -> Self {
         Self {
-            previous_icon: Some(previous_icon.into()),
+            previous_icon: Some(previous_icon.in_slot("previous-icon")),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default previous icon.
+    /// Takes free content, written inside `<span slot="previous-icon" style="display:contents">`. A generated element goes through `previous_icon` and carries the slot itself.
+    pub fn previous_icon_markup(self, previous_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            previous_icon: Some(Slotted::Markup(previous_icon_markup.into())),
             ..self
         }
     }
     /// An icon to use in lieu of the default next icon.
-    /// Rendered inside `<span slot="next-icon" style="display:contents">`.
-    pub fn next_icon(self, next_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="next-icon"` on its root tag and no wrapper. Free content goes through `next_icon_markup`.
+    pub fn next_icon(self, next_icon: impl Slottable) -> Self {
         Self {
-            next_icon: Some(next_icon.into()),
+            next_icon: Some(next_icon.in_slot("next-icon")),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default next icon.
+    /// Takes free content, written inside `<span slot="next-icon" style="display:contents">`. A generated element goes through `next_icon` and carries the slot itself.
+    pub fn next_icon_markup(self, next_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            next_icon: Some(Slotted::Markup(next_icon_markup.into())),
             ..self
         }
     }
     /// An icon to use in lieu of the default first icon.
-    /// Rendered inside `<span slot="first-icon" style="display:contents">`.
-    pub fn first_icon(self, first_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="first-icon"` on its root tag and no wrapper. Free content goes through `first_icon_markup`.
+    pub fn first_icon(self, first_icon: impl Slottable) -> Self {
         Self {
-            first_icon: Some(first_icon.into()),
+            first_icon: Some(first_icon.in_slot("first-icon")),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default first icon.
+    /// Takes free content, written inside `<span slot="first-icon" style="display:contents">`. A generated element goes through `first_icon` and carries the slot itself.
+    pub fn first_icon_markup(self, first_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            first_icon: Some(Slotted::Markup(first_icon_markup.into())),
             ..self
         }
     }
     /// An icon to use in lieu of the default last icon.
-    /// Rendered inside `<span slot="last-icon" style="display:contents">`.
-    pub fn last_icon(self, last_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="last-icon"` on its root tag and no wrapper. Free content goes through `last_icon_markup`.
+    pub fn last_icon(self, last_icon: impl Slottable) -> Self {
         Self {
-            last_icon: Some(last_icon.into()),
+            last_icon: Some(last_icon.in_slot("last-icon")),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default last icon.
+    /// Takes free content, written inside `<span slot="last-icon" style="display:contents">`. A generated element goes through `last_icon` and carries the slot itself.
+    pub fn last_icon_markup(self, last_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            last_icon: Some(Slotted::Markup(last_icon_markup.into())),
             ..self
         }
     }
@@ -26252,6 +27570,9 @@ __sofi_globals!(
     WaPagination; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for WaPagination {
+    const OPEN: usize = 14usize;
+}
 impl core::fmt::Display for WaPagination {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-pagination")?;
@@ -26351,25 +27672,41 @@ impl core::fmt::Display for WaPagination {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.previous_icon {
-            f.write_str("<span slot=\"previous-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.previous_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"previous-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.next_icon {
-            f.write_str("<span slot=\"next-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.next_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"next-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.first_icon {
-            f.write_str("<span slot=\"first-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.first_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"first-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.last_icon {
-            f.write_str("<span slot=\"last-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.last_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"last-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-pagination>")
     }
@@ -26753,6 +28090,9 @@ __sofi_globals!(
     WaPopover; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaPopover {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for WaPopover {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-popover")?;
@@ -27220,6 +28560,9 @@ __sofi_globals!(
     WaProgressBar; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaProgressBar {
+    const OPEN: usize = 16usize;
+}
 impl core::fmt::Display for WaProgressBar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-progress-bar")?;
@@ -27591,6 +28934,9 @@ __sofi_globals!(
     WaProgressRing; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaProgressRing {
+    const OPEN: usize = 17usize;
+}
 impl core::fmt::Display for WaProgressRing {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-progress-ring")?;
@@ -28165,6 +29511,10 @@ __sofi_globals!(
     hidden, inert; pairs : aria, data, extra
 );
 #[allow(deprecated)]
+impl Slottable for WaQrCode {
+    const OPEN: usize = 11usize;
+}
+#[allow(deprecated)]
 impl core::fmt::Display for WaQrCode {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-qr-code")?;
@@ -28544,6 +29894,9 @@ __sofi_globals!(
     WaRadio; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaRadio {
+    const OPEN: usize = 9usize;
+}
 impl core::fmt::Display for WaRadio {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-radio")?;
@@ -29022,11 +30375,11 @@ pub struct WaRadioGroup {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Text that describes how to use the radio group. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub hint_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="hint"` on its root tag, or free content inside `<span slot="hint" style="display:contents">`.
+    pub hint_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -29148,18 +30501,34 @@ impl WaRadioGroup {
         }
     }
     /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// Text that describes how to use the radio group. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub fn hint_slot(self, hint_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hint"` on its root tag and no wrapper. Free content goes through `hint_slot_markup`.
+    pub fn hint_slot(self, hint_slot: impl Slottable) -> Self {
         Self {
-            hint_slot: Some(hint_slot.into()),
+            hint_slot: Some(hint_slot.in_slot("hint")),
+            ..self
+        }
+    }
+    /// Text that describes how to use the radio group. Alternatively, you can use the `hint` attribute.
+    /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
+    pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            hint_slot: Some(Slotted::Markup(hint_slot_markup.into())),
             ..self
         }
     }
@@ -29168,6 +30537,9 @@ __sofi_globals!(
     WaRadioGroup; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for WaRadioGroup {
+    const OPEN: usize = 15usize;
+}
 impl core::fmt::Display for WaRadioGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-radio-group")?;
@@ -29258,15 +30630,23 @@ impl core::fmt::Display for WaRadioGroup {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hint_slot {
-            f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hint_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-radio-group>")
     }
@@ -29617,6 +30997,9 @@ __sofi_globals!(
     WaRandomContent; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaRandomContent {
+    const OPEN: usize = 18usize;
+}
 impl core::fmt::Display for WaRandomContent {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-random-content")?;
@@ -30094,6 +31477,9 @@ __sofi_globals!(
     WaRating; text : id, class, style, slot, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for WaRating {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for WaRating {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-rating")?;
@@ -30599,6 +31985,9 @@ __sofi_globals!(
     WaRelativeTime; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaRelativeTime {
+    const OPEN: usize = 17usize;
+}
 impl core::fmt::Display for WaRelativeTime {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-relative-time")?;
@@ -30767,6 +32156,9 @@ __sofi_globals!(
     WaResizeObserver; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaResizeObserver {
+    const OPEN: usize = 19usize;
+}
 impl core::fmt::Display for WaResizeObserver {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-resize-observer")?;
@@ -30972,6 +32364,9 @@ __sofi_globals!(
     WaScroller; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaScroller {
+    const OPEN: usize = 12usize;
+}
 impl core::fmt::Display for WaScroller {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-scroller")?;
@@ -31310,6 +32705,9 @@ __sofi_globals!(
     WaSkeleton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaSkeleton {
+    const OPEN: usize = 12usize;
+}
 impl core::fmt::Display for WaSkeleton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-skeleton")?;
@@ -31729,14 +33127,14 @@ pub struct WaSlider {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// The slider label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute. instead.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub hint_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="hint"` on its root tag, or free content inside `<span slot="hint" style="display:contents">`.
+    pub hint_slot: Option<Slotted<Html>>,
     /// One or more reference labels to show visually below the slider.
-    /// Rendered inside `<span slot="reference" style="display:contents">`.
-    pub reference: Option<Html>,
+    /// Holds a generated element, written with `slot="reference"` on its root tag, or free content inside `<span slot="reference" style="display:contents">`.
+    pub reference: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -31925,26 +33323,50 @@ impl WaSlider {
         }
     }
     /// The slider label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The slider label. Alternatively, you can use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute. instead.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub fn hint_slot(self, hint_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hint"` on its root tag and no wrapper. Free content goes through `hint_slot_markup`.
+    pub fn hint_slot(self, hint_slot: impl Slottable) -> Self {
         Self {
-            hint_slot: Some(hint_slot.into()),
+            hint_slot: Some(hint_slot.in_slot("hint")),
+            ..self
+        }
+    }
+    /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute. instead.
+    /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
+    pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            hint_slot: Some(Slotted::Markup(hint_slot_markup.into())),
             ..self
         }
     }
     /// One or more reference labels to show visually below the slider.
-    /// Rendered inside `<span slot="reference" style="display:contents">`.
-    pub fn reference(self, reference: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="reference"` on its root tag and no wrapper. Free content goes through `reference_markup`.
+    pub fn reference(self, reference: impl Slottable) -> Self {
         Self {
-            reference: Some(reference.into()),
+            reference: Some(reference.in_slot("reference")),
+            ..self
+        }
+    }
+    /// One or more reference labels to show visually below the slider.
+    /// Takes free content, written inside `<span slot="reference" style="display:contents">`. A generated element goes through `reference` and carries the slot itself.
+    pub fn reference_markup(self, reference_markup: impl Into<Html>) -> Self {
+        Self {
+            reference: Some(Slotted::Markup(reference_markup.into())),
             ..self
         }
     }
@@ -31953,6 +33375,9 @@ __sofi_globals!(
     WaSlider; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaSlider {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for WaSlider {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-slider")?;
@@ -32091,20 +33516,32 @@ impl core::fmt::Display for WaSlider {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hint_slot {
-            f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hint_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.reference {
-            f.write_str("<span slot=\"reference\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.reference {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"reference\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-slider>")
     }
@@ -32716,14 +34153,14 @@ pub struct WaSplitPanel {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// Content to place in the start panel.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub start: Option<Html>,
+    /// Holds a generated element, written with `slot="start"` on its root tag, or free content inside `<span slot="start" style="display:contents">`.
+    pub start: Option<Slotted<Html>>,
     /// Content to place in the end panel.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub end: Option<Html>,
+    /// Holds a generated element, written with `slot="end"` on its root tag, or free content inside `<span slot="end" style="display:contents">`.
+    pub end: Option<Slotted<Html>>,
     /// The divider. Useful for slotting in a custom icon that renders as a handle.
-    /// Rendered inside `<span slot="divider" style="display:contents">`.
-    pub divider: Option<Html>,
+    /// Holds a generated element, written with `slot="divider"` on its root tag, or free content inside `<span slot="divider" style="display:contents">`.
+    pub divider: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -32821,26 +34258,50 @@ impl WaSplitPanel {
         }
     }
     /// Content to place in the start panel.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub fn start(self, start: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="start"` on its root tag and no wrapper. Free content goes through `start_markup`.
+    pub fn start(self, start: impl Slottable) -> Self {
         Self {
-            start: Some(start.into()),
+            start: Some(start.in_slot("start")),
+            ..self
+        }
+    }
+    /// Content to place in the start panel.
+    /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
+    pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
+        Self {
+            start: Some(Slotted::Markup(start_markup.into())),
             ..self
         }
     }
     /// Content to place in the end panel.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub fn end(self, end: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="end"` on its root tag and no wrapper. Free content goes through `end_markup`.
+    pub fn end(self, end: impl Slottable) -> Self {
         Self {
-            end: Some(end.into()),
+            end: Some(end.in_slot("end")),
+            ..self
+        }
+    }
+    /// Content to place in the end panel.
+    /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
+    pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
+        Self {
+            end: Some(Slotted::Markup(end_markup.into())),
             ..self
         }
     }
     /// The divider. Useful for slotting in a custom icon that renders as a handle.
-    /// Rendered inside `<span slot="divider" style="display:contents">`.
-    pub fn divider(self, divider: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="divider"` on its root tag and no wrapper. Free content goes through `divider_markup`.
+    pub fn divider(self, divider: impl Slottable) -> Self {
         Self {
-            divider: Some(divider.into()),
+            divider: Some(divider.in_slot("divider")),
+            ..self
+        }
+    }
+    /// The divider. Useful for slotting in a custom icon that renders as a handle.
+    /// Takes free content, written inside `<span slot="divider" style="display:contents">`. A generated element goes through `divider` and carries the slot itself.
+    pub fn divider_markup(self, divider_markup: impl Into<Html>) -> Self {
+        Self {
+            divider: Some(Slotted::Markup(divider_markup.into())),
             ..self
         }
     }
@@ -32849,6 +34310,9 @@ __sofi_globals!(
     WaSplitPanel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for WaSplitPanel {
+    const OPEN: usize = 15usize;
+}
 impl core::fmt::Display for WaSplitPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-split-panel")?;
@@ -32921,20 +34385,32 @@ impl core::fmt::Display for WaSplitPanel {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.start {
-            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.start {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.end {
-            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.end {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.divider {
-            f.write_str("<span slot=\"divider\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.divider {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"divider\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-split-panel>")
     }
@@ -33367,6 +34843,9 @@ __sofi_globals!(
     WaStepper; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaStepper {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for WaStepper {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-stepper")?;
@@ -33886,8 +35365,8 @@ pub struct WaSwitch {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// Text that describes how to use the switch. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub hint_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="hint"` on its root tag, or free content inside `<span slot="hint" style="display:contents">`.
+    pub hint_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -33997,10 +35476,18 @@ impl WaSwitch {
         }
     }
     /// Text that describes how to use the switch. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub fn hint_slot(self, hint_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hint"` on its root tag and no wrapper. Free content goes through `hint_slot_markup`.
+    pub fn hint_slot(self, hint_slot: impl Slottable) -> Self {
         Self {
-            hint_slot: Some(hint_slot.into()),
+            hint_slot: Some(hint_slot.in_slot("hint")),
+            ..self
+        }
+    }
+    /// Text that describes how to use the switch. Alternatively, you can use the `hint` attribute.
+    /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
+    pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            hint_slot: Some(Slotted::Markup(hint_slot_markup.into())),
             ..self
         }
     }
@@ -34009,6 +35496,9 @@ __sofi_globals!(
     WaSwitch; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for WaSwitch {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for WaSwitch {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-switch")?;
@@ -34093,10 +35583,14 @@ impl core::fmt::Display for WaSwitch {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.hint_slot {
-            f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hint_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-switch>")
     }
@@ -34495,6 +35989,9 @@ __sofi_globals!(
     WaTabPanel; text : id, class, style, slot, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for WaTabPanel {
+    const OPEN: usize = 13usize;
+}
 impl core::fmt::Display for WaTabPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tab-panel")?;
@@ -34780,6 +36277,9 @@ __sofi_globals!(
     WaTab; text : id, class, style, slot, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for WaTab {
+    const OPEN: usize = 7usize;
+}
 impl core::fmt::Display for WaTab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tab")?;
@@ -35015,8 +36515,8 @@ pub struct WaTabGroup {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// Used for grouping tabs in the tab group. Must be `<wa-tab>` elements. Note that `<wa-tab>` will set this slot on itself automatically.
-    /// Rendered inside `<span slot="nav" style="display:contents">`.
-    pub nav: Option<Html>,
+    /// Holds a generated element, written with `slot="nav"` on its root tag, or free content inside `<span slot="nav" style="display:contents">`.
+    pub nav: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -35100,10 +36600,18 @@ impl WaTabGroup {
         }
     }
     /// Used for grouping tabs in the tab group. Must be `<wa-tab>` elements. Note that `<wa-tab>` will set this slot on itself automatically.
-    /// Rendered inside `<span slot="nav" style="display:contents">`.
-    pub fn nav(self, nav: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="nav"` on its root tag and no wrapper. Free content goes through `nav_markup`.
+    pub fn nav(self, nav: impl Slottable) -> Self {
         Self {
-            nav: Some(nav.into()),
+            nav: Some(nav.in_slot("nav")),
+            ..self
+        }
+    }
+    /// Used for grouping tabs in the tab group. Must be `<wa-tab>` elements. Note that `<wa-tab>` will set this slot on itself automatically.
+    /// Takes free content, written inside `<span slot="nav" style="display:contents">`. A generated element goes through `nav` and carries the slot itself.
+    pub fn nav_markup(self, nav_markup: impl Into<Html>) -> Self {
+        Self {
+            nav: Some(Slotted::Markup(nav_markup.into())),
             ..self
         }
     }
@@ -35112,6 +36620,9 @@ __sofi_globals!(
     WaTabGroup; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaTabGroup {
+    const OPEN: usize = 13usize;
+}
 impl core::fmt::Display for WaTabGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tab-group")?;
@@ -35173,10 +36684,14 @@ impl core::fmt::Display for WaTabGroup {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.nav {
-            f.write_str("<span slot=\"nav\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.nav {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"nav\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-tab-group>")
     }
@@ -35724,20 +37239,20 @@ pub struct WaTagInput {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// The tag input's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// An element, such as `<wa-icon>`, placed at the start of the control.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub start: Option<Html>,
+    /// Holds a generated element, written with `slot="start"` on its root tag, or free content inside `<span slot="start" style="display:contents">`.
+    pub start: Option<Slotted<Html>>,
     /// An element, such as `<wa-icon>`, placed at the end of the control.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub end: Option<Html>,
+    /// Holds a generated element, written with `slot="end"` on its root tag, or free content inside `<span slot="end" style="display:contents">`.
+    pub end: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default clear icon.
-    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
-    pub clear_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="clear-icon"` on its root tag, or free content inside `<span slot="clear-icon" style="display:contents">`.
+    pub clear_icon: Option<Slotted<Html>>,
     /// Text that describes how to use the tag input. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub hint_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="hint"` on its root tag, or free content inside `<span slot="hint" style="display:contents">`.
+    pub hint_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -35941,42 +37456,82 @@ impl WaTagInput {
         }
     }
     /// The tag input's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The tag input's label. Alternatively, you can use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// An element, such as `<wa-icon>`, placed at the start of the control.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub fn start(self, start: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="start"` on its root tag and no wrapper. Free content goes through `start_markup`.
+    pub fn start(self, start: impl Slottable) -> Self {
         Self {
-            start: Some(start.into()),
+            start: Some(start.in_slot("start")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed at the start of the control.
+    /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
+    pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
+        Self {
+            start: Some(Slotted::Markup(start_markup.into())),
             ..self
         }
     }
     /// An element, such as `<wa-icon>`, placed at the end of the control.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub fn end(self, end: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="end"` on its root tag and no wrapper. Free content goes through `end_markup`.
+    pub fn end(self, end: impl Slottable) -> Self {
         Self {
-            end: Some(end.into()),
+            end: Some(end.in_slot("end")),
+            ..self
+        }
+    }
+    /// An element, such as `<wa-icon>`, placed at the end of the control.
+    /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
+    pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
+        Self {
+            end: Some(Slotted::Markup(end_markup.into())),
             ..self
         }
     }
     /// An icon to use in lieu of the default clear icon.
-    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
-    pub fn clear_icon(self, clear_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="clear-icon"` on its root tag and no wrapper. Free content goes through `clear_icon_markup`.
+    pub fn clear_icon(self, clear_icon: impl Slottable) -> Self {
         Self {
-            clear_icon: Some(clear_icon.into()),
+            clear_icon: Some(clear_icon.in_slot("clear-icon")),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default clear icon.
+    /// Takes free content, written inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon` and carries the slot itself.
+    pub fn clear_icon_markup(self, clear_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            clear_icon: Some(Slotted::Markup(clear_icon_markup.into())),
             ..self
         }
     }
     /// Text that describes how to use the tag input. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub fn hint_slot(self, hint_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hint"` on its root tag and no wrapper. Free content goes through `hint_slot_markup`.
+    pub fn hint_slot(self, hint_slot: impl Slottable) -> Self {
         Self {
-            hint_slot: Some(hint_slot.into()),
+            hint_slot: Some(hint_slot.in_slot("hint")),
+            ..self
+        }
+    }
+    /// Text that describes how to use the tag input. Alternatively, you can use the `hint` attribute.
+    /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
+    pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            hint_slot: Some(Slotted::Markup(hint_slot_markup.into())),
             ..self
         }
     }
@@ -35985,6 +37540,9 @@ __sofi_globals!(
     WaTagInput; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaTagInput {
+    const OPEN: usize = 13usize;
+}
 impl core::fmt::Display for WaTagInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tag-input")?;
@@ -36129,30 +37687,50 @@ impl core::fmt::Display for WaTagInput {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.start {
-            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.start {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.end {
-            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.end {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.clear_icon {
-            f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.clear_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hint_slot {
-            f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hint_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-tag-input>")
     }
@@ -36719,11 +38297,11 @@ pub struct WaTextarea {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// The textarea's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub hint_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="hint"` on its root tag, or free content inside `<span slot="hint" style="display:contents">`.
+    pub hint_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -36930,18 +38508,34 @@ impl WaTextarea {
         }
     }
     /// The textarea's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The textarea's label. Alternatively, you can use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub fn hint_slot(self, hint_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hint"` on its root tag and no wrapper. Free content goes through `hint_slot_markup`.
+    pub fn hint_slot(self, hint_slot: impl Slottable) -> Self {
         Self {
-            hint_slot: Some(hint_slot.into()),
+            hint_slot: Some(hint_slot.in_slot("hint")),
+            ..self
+        }
+    }
+    /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
+    /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
+    pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            hint_slot: Some(Slotted::Markup(hint_slot_markup.into())),
             ..self
         }
     }
@@ -36950,6 +38544,9 @@ __sofi_globals!(
     WaTextarea; text : id, class, style, slot, role; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for WaTextarea {
+    const OPEN: usize = 12usize;
+}
 impl core::fmt::Display for WaTextarea {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-textarea")?;
@@ -37100,15 +38697,23 @@ impl core::fmt::Display for WaTextarea {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hint_slot {
-            f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hint_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-textarea>")
     }
@@ -37633,26 +39238,26 @@ pub struct WaTimeInput {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// The time picker's label. Alternatively, use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Text that describes how to use the time picker. Alternatively, use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub hint_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="hint"` on its root tag, or free content inside `<span slot="hint" style="display:contents">`.
+    pub hint_slot: Option<Slotted<Html>>,
     /// An element placed at the start of the input.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub start: Option<Html>,
+    /// Holds a generated element, written with `slot="start"` on its root tag, or free content inside `<span slot="start" style="display:contents">`.
+    pub start: Option<Slotted<Html>>,
     /// An element placed at the end of the input.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub end: Option<Html>,
+    /// Holds a generated element, written with `slot="end"` on its root tag, or free content inside `<span slot="end" style="display:contents">`.
+    pub end: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default clear icon.
-    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
-    pub clear_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="clear-icon"` on its root tag, or free content inside `<span slot="clear-icon" style="display:contents">`.
+    pub clear_icon: Option<Slotted<Html>>,
     /// The icon to show on the popup toggle button. Defaults to a clock icon.
-    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
-    pub expand_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="expand-icon"` on its root tag, or free content inside `<span slot="expand-icon" style="display:contents">`.
+    pub expand_icon: Option<Slotted<Html>>,
     /// Content shown below the column picker in the popup. Replaces the default Now button when present.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub footer: Option<Html>,
+    /// Holds a generated element, written with `slot="footer"` on its root tag, or free content inside `<span slot="footer" style="display:contents">`.
+    pub footer: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -37835,58 +39440,114 @@ impl WaTimeInput {
         }
     }
     /// The time picker's label. Alternatively, use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The time picker's label. Alternatively, use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// Text that describes how to use the time picker. Alternatively, use the `hint` attribute.
-    /// Rendered inside `<span slot="hint" style="display:contents">`.
-    pub fn hint_slot(self, hint_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="hint"` on its root tag and no wrapper. Free content goes through `hint_slot_markup`.
+    pub fn hint_slot(self, hint_slot: impl Slottable) -> Self {
         Self {
-            hint_slot: Some(hint_slot.into()),
+            hint_slot: Some(hint_slot.in_slot("hint")),
+            ..self
+        }
+    }
+    /// Text that describes how to use the time picker. Alternatively, use the `hint` attribute.
+    /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
+    pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            hint_slot: Some(Slotted::Markup(hint_slot_markup.into())),
             ..self
         }
     }
     /// An element placed at the start of the input.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub fn start(self, start: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="start"` on its root tag and no wrapper. Free content goes through `start_markup`.
+    pub fn start(self, start: impl Slottable) -> Self {
         Self {
-            start: Some(start.into()),
+            start: Some(start.in_slot("start")),
+            ..self
+        }
+    }
+    /// An element placed at the start of the input.
+    /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
+    pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
+        Self {
+            start: Some(Slotted::Markup(start_markup.into())),
             ..self
         }
     }
     /// An element placed at the end of the input.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub fn end(self, end: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="end"` on its root tag and no wrapper. Free content goes through `end_markup`.
+    pub fn end(self, end: impl Slottable) -> Self {
         Self {
-            end: Some(end.into()),
+            end: Some(end.in_slot("end")),
+            ..self
+        }
+    }
+    /// An element placed at the end of the input.
+    /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
+    pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
+        Self {
+            end: Some(Slotted::Markup(end_markup.into())),
             ..self
         }
     }
     /// An icon to use in lieu of the default clear icon.
-    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
-    pub fn clear_icon(self, clear_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="clear-icon"` on its root tag and no wrapper. Free content goes through `clear_icon_markup`.
+    pub fn clear_icon(self, clear_icon: impl Slottable) -> Self {
         Self {
-            clear_icon: Some(clear_icon.into()),
+            clear_icon: Some(clear_icon.in_slot("clear-icon")),
+            ..self
+        }
+    }
+    /// An icon to use in lieu of the default clear icon.
+    /// Takes free content, written inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon` and carries the slot itself.
+    pub fn clear_icon_markup(self, clear_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            clear_icon: Some(Slotted::Markup(clear_icon_markup.into())),
             ..self
         }
     }
     /// The icon to show on the popup toggle button. Defaults to a clock icon.
-    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
-    pub fn expand_icon(self, expand_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="expand-icon"` on its root tag and no wrapper. Free content goes through `expand_icon_markup`.
+    pub fn expand_icon(self, expand_icon: impl Slottable) -> Self {
         Self {
-            expand_icon: Some(expand_icon.into()),
+            expand_icon: Some(expand_icon.in_slot("expand-icon")),
+            ..self
+        }
+    }
+    /// The icon to show on the popup toggle button. Defaults to a clock icon.
+    /// Takes free content, written inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon` and carries the slot itself.
+    pub fn expand_icon_markup(self, expand_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            expand_icon: Some(Slotted::Markup(expand_icon_markup.into())),
             ..self
         }
     }
     /// Content shown below the column picker in the popup. Replaces the default Now button when present.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub fn footer(self, footer: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="footer"` on its root tag and no wrapper. Free content goes through `footer_markup`.
+    pub fn footer(self, footer: impl Slottable) -> Self {
         Self {
-            footer: Some(footer.into()),
+            footer: Some(footer.in_slot("footer")),
+            ..self
+        }
+    }
+    /// Content shown below the column picker in the popup. Replaces the default Now button when present.
+    /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
+    pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
+        Self {
+            footer: Some(Slotted::Markup(footer_markup.into())),
             ..self
         }
     }
@@ -37895,6 +39556,9 @@ __sofi_globals!(
     WaTimeInput; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for WaTimeInput {
+    const OPEN: usize = 14usize;
+}
 impl core::fmt::Display for WaTimeInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-time-input")?;
@@ -38031,40 +39695,68 @@ impl core::fmt::Display for WaTimeInput {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hint_slot {
-            f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hint_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"hint\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.start {
-            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.start {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.end {
-            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.end {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.clear_icon {
-            f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.clear_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.expand_icon {
-            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.expand_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.footer {
-            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.footer {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-time-input>")
     }
@@ -38692,8 +40384,8 @@ pub struct WaToastItem {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// An optional icon to show at the start of the toast item.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub icon: Option<Html>,
+    /// Holds a generated element, written with `slot="icon"` on its root tag, or free content inside `<span slot="icon" style="display:contents">`.
+    pub icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -38775,10 +40467,18 @@ impl WaToastItem {
         }
     }
     /// An optional icon to show at the start of the toast item.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub fn icon(self, icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="icon"` on its root tag and no wrapper. Free content goes through `icon_markup`.
+    pub fn icon(self, icon: impl Slottable) -> Self {
         Self {
-            icon: Some(icon.into()),
+            icon: Some(icon.in_slot("icon")),
+            ..self
+        }
+    }
+    /// An optional icon to show at the start of the toast item.
+    /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
+    pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
+        Self {
+            icon: Some(Slotted::Markup(icon_markup.into())),
             ..self
         }
     }
@@ -38787,6 +40487,9 @@ __sofi_globals!(
     WaToastItem; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for WaToastItem {
+    const OPEN: usize = 14usize;
+}
 impl core::fmt::Display for WaToastItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-toast-item")?;
@@ -38848,10 +40551,14 @@ impl core::fmt::Display for WaToastItem {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.icon {
-            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-toast-item>")
     }
@@ -39259,6 +40966,9 @@ __sofi_globals!(
     WaToast; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for WaToast {
+    const OPEN: usize = 9usize;
+}
 impl core::fmt::Display for WaToast {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-toast")?;
@@ -39567,11 +41277,11 @@ pub struct WaTree {
     pub did_ssr: Option<String>,
     pub children: Html,
     /// The icon to show when the tree item is expanded. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
-    pub expand_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="expand-icon"` on its root tag, or free content inside `<span slot="expand-icon" style="display:contents">`.
+    pub expand_icon: Option<Slotted<Html>>,
     /// The icon to show when the tree item is collapsed. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
-    pub collapse_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="collapse-icon"` on its root tag, or free content inside `<span slot="collapse-icon" style="display:contents">`.
+    pub collapse_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -39645,18 +41355,34 @@ impl WaTree {
         }
     }
     /// The icon to show when the tree item is expanded. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="expand-icon" style="display:contents">`.
-    pub fn expand_icon(self, expand_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="expand-icon"` on its root tag and no wrapper. Free content goes through `expand_icon_markup`.
+    pub fn expand_icon(self, expand_icon: impl Slottable) -> Self {
         Self {
-            expand_icon: Some(expand_icon.into()),
+            expand_icon: Some(expand_icon.in_slot("expand-icon")),
+            ..self
+        }
+    }
+    /// The icon to show when the tree item is expanded. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon` and carries the slot itself.
+    pub fn expand_icon_markup(self, expand_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            expand_icon: Some(Slotted::Markup(expand_icon_markup.into())),
             ..self
         }
     }
     /// The icon to show when the tree item is collapsed. Works best with `<wa-icon>`.
-    /// Rendered inside `<span slot="collapse-icon" style="display:contents">`.
-    pub fn collapse_icon(self, collapse_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="collapse-icon"` on its root tag and no wrapper. Free content goes through `collapse_icon_markup`.
+    pub fn collapse_icon(self, collapse_icon: impl Slottable) -> Self {
         Self {
-            collapse_icon: Some(collapse_icon.into()),
+            collapse_icon: Some(collapse_icon.in_slot("collapse-icon")),
+            ..self
+        }
+    }
+    /// The icon to show when the tree item is collapsed. Works best with `<wa-icon>`.
+    /// Takes free content, written inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon` and carries the slot itself.
+    pub fn collapse_icon_markup(self, collapse_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            collapse_icon: Some(Slotted::Markup(collapse_icon_markup.into())),
             ..self
         }
     }
@@ -39665,6 +41391,9 @@ __sofi_globals!(
     WaTree; text : id, class, style, slot, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for WaTree {
+    const OPEN: usize = 8usize;
+}
 impl core::fmt::Display for WaTree {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-tree")?;
@@ -39722,15 +41451,23 @@ impl core::fmt::Display for WaTree {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.expand_icon {
-            f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.expand_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"expand-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.collapse_icon {
-            f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.collapse_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"collapse-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-tree>")
     }
@@ -40107,11 +41844,11 @@ pub struct WaZoomableFrame {
     pub lang: Option<String>,
     pub did_ssr: Option<String>,
     /// The slot that contains the zoom in icon.
-    /// Rendered inside `<span slot="zoom-in-icon" style="display:contents">`.
-    pub zoom_in_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="zoom-in-icon"` on its root tag, or free content inside `<span slot="zoom-in-icon" style="display:contents">`.
+    pub zoom_in_icon: Option<Slotted<Html>>,
     /// The slot that contains the zoom out icon.
-    /// Rendered inside `<span slot="zoom-out-icon" style="display:contents">`.
-    pub zoom_out_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="zoom-out-icon"` on its root tag, or free content inside `<span slot="zoom-out-icon" style="display:contents">`.
+    pub zoom_out_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -40252,18 +41989,34 @@ impl WaZoomableFrame {
         }
     }
     /// The slot that contains the zoom in icon.
-    /// Rendered inside `<span slot="zoom-in-icon" style="display:contents">`.
-    pub fn zoom_in_icon(self, zoom_in_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="zoom-in-icon"` on its root tag and no wrapper. Free content goes through `zoom_in_icon_markup`.
+    pub fn zoom_in_icon(self, zoom_in_icon: impl Slottable) -> Self {
         Self {
-            zoom_in_icon: Some(zoom_in_icon.into()),
+            zoom_in_icon: Some(zoom_in_icon.in_slot("zoom-in-icon")),
+            ..self
+        }
+    }
+    /// The slot that contains the zoom in icon.
+    /// Takes free content, written inside `<span slot="zoom-in-icon" style="display:contents">`. A generated element goes through `zoom_in_icon` and carries the slot itself.
+    pub fn zoom_in_icon_markup(self, zoom_in_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            zoom_in_icon: Some(Slotted::Markup(zoom_in_icon_markup.into())),
             ..self
         }
     }
     /// The slot that contains the zoom out icon.
-    /// Rendered inside `<span slot="zoom-out-icon" style="display:contents">`.
-    pub fn zoom_out_icon(self, zoom_out_icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="zoom-out-icon"` on its root tag and no wrapper. Free content goes through `zoom_out_icon_markup`.
+    pub fn zoom_out_icon(self, zoom_out_icon: impl Slottable) -> Self {
         Self {
-            zoom_out_icon: Some(zoom_out_icon.into()),
+            zoom_out_icon: Some(zoom_out_icon.in_slot("zoom-out-icon")),
+            ..self
+        }
+    }
+    /// The slot that contains the zoom out icon.
+    /// Takes free content, written inside `<span slot="zoom-out-icon" style="display:contents">`. A generated element goes through `zoom_out_icon` and carries the slot itself.
+    pub fn zoom_out_icon_markup(self, zoom_out_icon_markup: impl Into<Html>) -> Self {
+        Self {
+            zoom_out_icon: Some(Slotted::Markup(zoom_out_icon_markup.into())),
             ..self
         }
     }
@@ -40272,6 +42025,9 @@ __sofi_globals!(
     WaZoomableFrame; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for WaZoomableFrame {
+    const OPEN: usize = 18usize;
+}
 impl core::fmt::Display for WaZoomableFrame {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-zoomable-frame")?;
@@ -40373,15 +42129,23 @@ impl core::fmt::Display for WaZoomableFrame {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.zoom_in_icon {
-            f.write_str("<span slot=\"zoom-in-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.zoom_in_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"zoom-in-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.zoom_out_icon {
-            f.write_str("<span slot=\"zoom-out-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.zoom_out_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"zoom-out-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</wa-zoomable-frame>")
     }

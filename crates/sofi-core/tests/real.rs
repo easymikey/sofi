@@ -1,7 +1,7 @@
 //! Real component library manifests: generation, compilation and unresolved
 //! types.
 
-use sofi_core::{Diagnostic, html::Elements};
+use sofi_core::{Cache, Diagnostic, html::Elements};
 
 use generated_core as generated;
 
@@ -9,7 +9,7 @@ use generated_core as generated;
 fn assert_current(name: &str, source: &str, checked_in: &str, package: Option<&str>) {
     let elements = package
         .into_iter()
-        .fold(Elements::new(source).cache("tests/fixtures/cache"), Elements::types);
+        .fold(Elements::new(source).cache(Cache::new("tests/fixtures/cache")), Elements::types);
     let fresh = elements
         .generate()
         .map_or_else(|error| error.to_string(), |generated| generated.to_string());
@@ -25,7 +25,7 @@ fn assert_unresolved(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let generated = package
         .into_iter()
-        .fold(Elements::new(source).cache("tests/fixtures/cache"), Elements::types)
+        .fold(Elements::new(source).cache(Cache::new("tests/fixtures/cache")), Elements::types)
         .generate()?;
     let report = generated
         .diagnostics()

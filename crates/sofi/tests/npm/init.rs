@@ -8,11 +8,9 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use crate::support::MiniRegistry;
+use crate::support::{KIT, MiniRegistry};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-const KIT: &str = "@acme/ui-kit";
 
 fn stdout(output: &Output) -> String {
     String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
@@ -93,7 +91,7 @@ fn init_refuses_a_build_script_for_a_registry_package() -> TestResult {
     assert_eq!(
         stderr(&output),
         format!(
-            "sofi: build.rs can only generate from a library folder: run `sofi init {KIT} --commit`\n"
+            "error: build.rs can only generate from a library folder: run `sofi init {KIT} --commit`\n"
         )
     );
     assert!(!project.path().join("sofi.toml").exists());
@@ -113,7 +111,7 @@ fn init_without_a_package_and_without_a_terminal_says_what_to_run() -> TestResul
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         stderr(&output),
-        "sofi: no package or folder given: run `sofi init <package>`, or run it in a terminal\n"
+        "error: no package or folder given: run `sofi init <package>`, or run it in a terminal\n"
     );
     assert!(!project.path().join("sofi.toml").exists());
     Ok(())

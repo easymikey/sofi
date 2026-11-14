@@ -8,11 +8,9 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::support::MiniRegistry;
+use crate::support::{KIT, MiniRegistry};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-const KIT: &str = "@acme/ui-kit";
 
 fn ui_kit() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ui-kit")

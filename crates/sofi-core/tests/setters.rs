@@ -40,7 +40,7 @@ fn pair_setters_append_and_slots_set() {
         .aria("busy", "true")
         .data("id", "7")
         .hidden(true)
-        .prefix("icon");
+        .prefix_markup("icon");
     assert_eq!(
         button.to_string(),
         r#"<sl-button hidden aria-label="Save" aria-busy="true" data-id="7"><span slot="prefix" style="display:contents">icon</span></sl-button>"#

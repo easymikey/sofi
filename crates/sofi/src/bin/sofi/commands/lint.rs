@@ -15,23 +15,19 @@ use crate::Outcome;
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct Lint {
-    /// The custom-elements.json the markup uses.
+    /// The custom-elements.json the markup uses
     #[arg(long)]
     manifest: PathBuf,
-    /// Directory of the `.d.ts` files the manifest's module paths map onto;
-    /// default: `types` in package.json next to the manifest, else the
-    /// manifest's directory.
+    /// Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
     #[arg(long)]
     types: Option<PathBuf>,
-    /// Rename tags: `FROM=TO`, as in `sofi gen`; repeatable, the first rule
-    /// that matches a tag renames it.
+    /// Rename tags as `sofi gen --rename` does, for example `sl-*=acme-*`; repeatable, the first rule that matches renames the tag
     #[arg(long, value_name = "FROM=TO")]
     rename: Vec<RenameRule>,
-    /// How findings are printed on stdout: `json` is one object per line.
+    /// How findings are printed on stdout: `text`, or `json` for one object per line
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
-    /// HTML files, and `.rs` files whose maud `html! { … }` blocks are
-    /// checked.
+    /// HTML files, and `.rs` files whose maud `html! { … }` blocks are checked
     #[arg(required = true)]
     files: Vec<PathBuf>,
 }

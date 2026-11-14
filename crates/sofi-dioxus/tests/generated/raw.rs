@@ -146,10 +146,17 @@ pub mod components {
     use dioxus::prelude::*;
     use super::*;
     #[component]
-    pub fn XA(mode: Option<XAMode>, children: Element) -> Element {
+    pub fn XA(
+        mode: Option<XAMode>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
+        children: Element,
+    ) -> Element {
         rsx! {
             x-a {
                 "mode": mode.as_ref().map(|value| value.as_str().to_owned()),
+                slot: slot,
                 {children}
             }
         }

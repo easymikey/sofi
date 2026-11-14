@@ -129,21 +129,27 @@ impl Integrity {
     }
 }
 
-/// A registry: http(s), no user name or password, no trailing `/`.
+/// A registry: https, or http to this machine; no user name or password, no
+/// trailing `/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RegistryUrl(String);
 
 impl RegistryUrl {
-    /// `text` without its trailing `/`.
+    /// `text` without its trailing `/`; `http://` only to this machine, since
+    /// the token and the packument (with the integrity that gets pinned) would
+    /// travel unencrypted.
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let url = text.trim_end_matches('/');
-        let host = ["https://", "http://"]
-            .iter()
-            .find_map(|scheme| url.strip_prefix(scheme))
-            .map(authority)
+        let secure = url.strip_prefix("https://").map(authority);
+        let plain = url.strip_prefix("http://").map(authority);
+        let host = secure
+            .or(plain)
             .filter(|host| !host.is_empty())
-            .ok_or_else(|| format!("{text} is not an http or https URL"))?;
-        anonymous(text, host).map(|()| Self(url.to_owned()))
+            .ok_or_else(|| format!("`{}` is not a registry URL: start it with https://, for example https://npm.acme.dev/", without_userinfo(text)))?;
+        anonymous(host)?;
+        (secure.is_some() || is_loopback(host))
+            .then(|| Self(url.to_owned()))
+            .ok_or_else(|| insecure(url))
     }
 
     pub(crate) fn as_str(&self) -> &str {
@@ -171,8 +177,8 @@ impl RegistryUrl {
     }
 }
 
-/// A tarball: https, or http to 127.0.0.1 or localhost (a test registry); no
-/// user name or password.
+/// A tarball: https, or http to this machine (a test registry); no user name
+/// or password.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TarballUrl(String);
 
@@ -183,8 +189,8 @@ impl TarballUrl {
         let host = secure
             .or(local)
             .filter(|host| !host.is_empty())
-            .ok_or_else(|| format!("{text} is not an https URL"))?;
-        anonymous(text, host).map(|()| Self(text.to_owned()))
+            .ok_or_else(|| format!("{} is not an https URL", without_userinfo(text)))?;
+        anonymous(host).map(|()| Self(text.to_owned()))
     }
 
     pub(crate) fn as_str(&self) -> &str {
@@ -202,17 +208,38 @@ fn authority(rest: &str) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
+/// The error of an `http://` registry `url` to another machine.
+fn insecure(url: &str) -> String {
+    format!(
+        "`{url}` is not a secure registry URL: http sends the token and the package list unencrypted\nhelp: use https://, or http only for localhost, 127.0.0.1 or [::1]"
+    )
+}
+
+/// `url` without the user name and password of its authority, so an error
+/// never prints a credential.
+fn without_userinfo(url: &str) -> String {
+    let start = url.find("://").map_or(0, |at| at + 3);
+    let rest = url.get(start..).unwrap_or_default();
+    let userinfo = authority(rest).rsplit_once('@').map_or(0, |(user, _)| user.len() + 1);
+    format!("{}{}", url.get(..start).unwrap_or_default(), rest.get(userinfo..).unwrap_or_default())
+}
+
 /// `Ok` unless `host` of the URL `text` carries a user name or password.
-fn anonymous(text: &str, host: &str) -> Result<(), String> {
-    (!host.contains('@'))
-        .then_some(())
-        .ok_or_else(|| format!("{text} carries a user name or password"))
+fn anonymous(host: &str) -> Result<(), String> {
+    (!host.contains('@')).then_some(()).ok_or_else(|| {
+        "a registry URL carries a user name or password: remove it, and put a token in .npmrc"
+            .to_owned()
+    })
 }
 
 /// Whether `host` is this machine, with a numeric port if any.
 fn is_loopback(host: &str) -> bool {
-    let (name, port) = host.split_once(':').unwrap_or((host, ""));
-    matches!(name, "127.0.0.1" | "localhost") && port.bytes().all(|byte| byte.is_ascii_digit())
+    let (name, port) = host.strip_prefix("[::1]").map_or_else(
+        || host.split_once(':').unwrap_or((host, "")),
+        |port| ("::1", port.strip_prefix(':').unwrap_or(port)),
+    );
+    matches!(name, "127.0.0.1" | "localhost" | "::1")
+        && port.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -272,14 +299,19 @@ mod tests {
     #[rstest]
     #[case("https://npm.acme.dev/private/", Ok("https://npm.acme.dev/private".to_owned()))]
     #[case("http://127.0.0.1:4873", Ok("http://127.0.0.1:4873".to_owned()))]
-    #[case("http://registry.acme.dev", Ok("http://registry.acme.dev".to_owned()))]
-    #[case("ftp://acme.dev", Err("ftp://acme.dev is not an http or https URL".to_owned()))]
-    #[case("https:///x", Err("https:///x is not an http or https URL".to_owned()))]
+    #[case("http://localhost:4873/", Ok("http://localhost:4873".to_owned()))]
+    #[case("http://[::1]:4873", Ok("http://[::1]:4873".to_owned()))]
+    #[case(
+        "http://registry.acme.dev/",
+        Err("`http://registry.acme.dev` is not a secure registry URL: http sends the token and the package list unencrypted\nhelp: use https://, or http only for localhost, 127.0.0.1 or [::1]".to_owned())
+    )]
+    #[case("ftp://acme.dev", Err("`ftp://acme.dev` is not a registry URL: start it with https://, for example https://npm.acme.dev/".to_owned()))]
+    #[case("https:///x", Err("`https:///x` is not a registry URL: start it with https://, for example https://npm.acme.dev/".to_owned()))]
     #[case(
         "https://me:pw@npm.acme.dev",
-        Err("https://me:pw@npm.acme.dev carries a user name or password".to_owned())
+        Err("a registry URL carries a user name or password: remove it, and put a token in .npmrc".to_owned())
     )]
-    fn a_registry_url_is_http_without_a_user_or_trailing_slash(
+    fn a_registry_url_is_https_or_local_http_without_a_user_or_trailing_slash(
         #[case] text: &str,
         #[case] parsed: Result<String, String>,
     ) {
@@ -290,6 +322,8 @@ mod tests {
     #[case("https://npm.acme.dev/lit.tgz", true)]
     #[case("http://127.0.0.1:4873/lit.tgz", true)]
     #[case("http://localhost/lit.tgz", true)]
+    #[case("http://[::1]:4873/lit.tgz", true)]
+    #[case("http://[::1]:x/lit.tgz", false)]
     #[case("http://registry.acme.dev/lit.tgz", false)]
     #[case("http://127.0.0.1@acme.dev/lit.tgz", false)]
     #[case("http://127.0.0.1:x/lit.tgz", false)]
@@ -297,6 +331,23 @@ mod tests {
     #[case("file:///lit.tgz", false)]
     fn a_tarball_url_is_https_or_local_http(#[case] text: &str, #[case] valid: bool) {
         assert_eq!(TarballUrl::parse(text).is_ok(), valid);
+    }
+
+    #[rstest]
+    #[case("http://ci:TOKEN@nexus.corp/lit.tgz")]
+    #[case("ftp://ci:TOKEN@nexus.corp/lit.tgz")]
+    #[case("ci:TOKEN@nexus.corp/lit.tgz")]
+    fn a_url_error_never_shows_the_password(#[case] text: &str) {
+        let shown = [TarballUrl::parse(text).err(), RegistryUrl::parse(text).err()]
+            .map(Option::unwrap_or_default)
+            .join("\n");
+        assert!(shown.contains("nexus.corp") && !shown.contains("TOKEN"), "{shown}");
+    }
+
+    #[test]
+    fn a_url_error_keeps_the_host() {
+        let error = TarballUrl::parse("http://ci:TOKEN@nexus.corp/lit.tgz").err();
+        assert_eq!(error.as_deref(), Some("http://nexus.corp/lit.tgz is not an https URL"));
     }
 
     #[test]

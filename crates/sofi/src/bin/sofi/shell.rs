@@ -11,6 +11,7 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest as _, Sha512};
+use sofi_core::{Cache, PackageDir};
 
 use crate::commands::diff;
 use crate::dependencies::{
@@ -22,10 +23,10 @@ use crate::dependencies::{
     types::{PackageName, RegistryUrl, TarballUrl},
 };
 
-/// The largest tarball taken from the registry.
+/// The largest tarball taken from the registry, so one response cannot fill memory.
 const MAX_TARBALL: u64 = 256 * 1024 * 1024;
 
-/// The largest packument taken from a registry.
+/// The largest packument taken from a registry, so one response cannot fill memory.
 const MAX_PACKUMENT: u64 = 64 * 1024 * 1024;
 
 /// The abbreviated packument is enough, and far smaller; npm asks the same way.
@@ -34,7 +35,7 @@ const ACCEPT: &str = "application/vnd.npm.install-v1+json; q=1.0, application/js
 /// What the shell needs besides the requests: the cache to fill, and who
 /// answers the questions.
 pub(crate) struct Shell<'a> {
-    cache: PathBuf,
+    cache: Cache,
     prompt: &'a dyn Fn(&Question) -> Msg,
 }
 
@@ -44,7 +45,7 @@ fn unanswered(_: &Question) -> Msg {
 }
 
 impl<'a> Shell<'a> {
-    pub(crate) fn new(cache: PathBuf) -> Self {
+    pub(crate) fn new(cache: Cache) -> Self {
         Self { cache, prompt: &unanswered }
     }
 
@@ -109,6 +110,13 @@ fn perform(shell: &Shell<'_>, tokens: &Tokens, cmd: Cmd) -> (Option<Tokens>, Msg
             (None, Msg::Packument(packument(tokens, &registry, &name)))
         }
         Cmd::Cached(package) => (None, Msg::Cached(cached_dir(shell, &package).is_some())),
+        Cmd::ReadPackageJson(package) => (
+            None,
+            Msg::Read(
+                cached_dir(shell, &package)
+                    .map_or(Ok(None), |dir| read(&dir.path().join("package.json"))),
+            ),
+        ),
         Cmd::Install { package, tarball } => {
             (None, Msg::Installed(installed(shell, tokens, &package, &tarball)))
         }
@@ -136,17 +144,18 @@ fn compared(
 /// The custom-elements.json of the cached package `name` at `pin`, read only
 /// when the cache holds it with the pin's integrity.
 fn manifest(
-    cache: &Path,
+    cache: &Cache,
     name: &PackageName,
     Pin { version, integrity }: &Pin,
 ) -> Result<PathBuf, String> {
-    let library = sofi_core::package_dir(cache, name.as_str(), &version.to_string())
-        .filter(|library| sofi_core::is_verified(library, integrity.as_str()))
+    let library = cache
+        .package(name.as_str(), &version.to_string())
+        .filter(|library| library.verified(integrity.as_str()))
         .ok_or_else(|| format!("{name}@{version} is not in the cache; run `sofi fetch`"))?;
-    let text = std::fs::read_to_string(library.join("package.json"))
+    let text = std::fs::read_to_string(library.path().join("package.json"))
         .map_err(|error| format!("{name}@{version}: {error}"))?;
     crate::dependencies::package_field(Some(&text), &["customElements"])
-        .and_then(|field| sofi_core::package_file(&library, &field))
+        .and_then(|field| sofi_core::package_file(library.path(), &field))
         .ok_or_else(|| format!("{name}@{version} has no customElements"))
 }
 
@@ -160,10 +169,12 @@ fn read(path: &Path) -> Result<Option<String>, Failure> {
 }
 
 /// Where the cache keeps `package`, when it is there with its pin's integrity.
-fn cached_dir(shell: &Shell<'_>, package: &Package) -> Option<PathBuf> {
+fn cached_dir(shell: &Shell<'_>, package: &Package) -> Option<PackageDir> {
     let version = package.pin.version.to_string();
-    sofi_core::package_dir(&shell.cache, package.name.as_str(), &version)
-        .filter(|dir| sofi_core::is_verified(dir, package.pin.integrity.as_str()))
+    shell
+        .cache
+        .package(package.name.as_str(), &version)
+        .filter(|dir| dir.verified(package.pin.integrity.as_str()))
 }
 
 /// Puts `package` into the cache unless it is there with its pin's integrity,
@@ -175,20 +186,16 @@ fn installed(
     tarball: &TarballUrl,
 ) -> Result<Installed, String> {
     let integrity = package.pin.integrity.as_str();
-    let dir = sofi_core::package_dir(
-        &shell.cache,
-        package.name.as_str(),
-        &package.pin.version.to_string(),
-    )
-    .ok_or("the name or version is not a plain path")?;
-    if sofi_core::is_verified(&dir, integrity) {
+    let dir = shell
+        .cache
+        .package(package.name.as_str(), &package.pin.version.to_string())
+        .ok_or("the name or version is not a plain path")?;
+    if dir.verified(integrity) {
         return Ok(Installed::AlreadyCached);
     }
     let bytes = download(tokens, &package.name, tarball)?;
     let integrity = verified(&bytes, integrity)?;
-    // What is there came from another lock or an older sofi: the verified tarball replaces it.
-    drop(std::fs::remove_dir_all(&dir));
-    install(&bytes, &integrity, &dir).map_err(|error| error.to_string())?;
+    dir.install(&integrity, |into| unpack(&bytes, into)).map_err(|error| error.to_string())?;
     Ok(Installed::Downloaded)
 }
 
@@ -265,8 +272,8 @@ fn packument(
 }
 
 /// The cache `explicit` names, else the default root the library reads.
-pub(crate) fn cache_dir(explicit: Option<&PathBuf>) -> Result<PathBuf, Error> {
-    explicit.cloned().or_else(sofi_core::cache_root).ok_or(Error::NoCache)
+pub(crate) fn cache_dir(explicit: Option<&PathBuf>) -> Result<Cache, Error> {
+    explicit.map(Cache::new).or_else(Cache::user).ok_or(Error::NoCache)
 }
 
 /// The nearest package-lock.json above (or in) the directory of `manifest`;
@@ -323,22 +330,6 @@ fn extract(mut entry: tar::Entry<'_, impl Read>, into: &Path) -> io::Result<()> 
     } else {
         Ok(())
     }
-}
-
-/// Unpacks `bytes`, verified against the digest `integrity`, into a sibling
-/// of `dir` that records the digest, then renames it to `dir`: a package is
-/// there whole with its digest, or not at all.
-fn install(bytes: &[u8], integrity: &str, dir: &Path) -> io::Result<()> {
-    let staging = dir.with_file_name(format!(".partial-{}", std::process::id()));
-    drop(std::fs::remove_dir_all(&staging));
-    unpack(bytes, &staging)
-        .and_then(|()| std::fs::write(staging.join(sofi_core::INTEGRITY_FILE), integrity))
-        .and_then(|()| std::fs::rename(&staging, dir))
-        .or_else(|error| {
-            drop(std::fs::remove_dir_all(&staging));
-            // Another `sofi fetch` may have installed it first.
-            sofi_core::is_verified(dir, integrity).then_some(()).ok_or(error)
-        })
 }
 
 /// A GET of the tarball at `url`, with the `.npmrc` token of its host.
@@ -468,14 +459,15 @@ mod tests {
     #[test]
     fn a_tarball_unpacks_without_its_package_directory() -> TestResult {
         let tmp = tempfile::tempdir()?;
-        let dir = tmp.path().join("npm").join("tiny@1.0.0");
-        install(TINY, TINY_INTEGRITY, &dir)?;
+        let tiny = Cache::new(tmp.path()).package("tiny", "1.0.0").ok_or("not a plain name")?;
+        tiny.install(TINY_INTEGRITY, |into| unpack(TINY, into))?;
+        let dir = tiny.path();
         assert_eq!(
             std::fs::read_to_string(dir.join("index.d.ts"))?,
             "export type Tiny = \"a\" | \"b\";\n"
         );
         assert!(dir.join("package.json").is_file());
-        assert!(sofi_core::is_verified(&dir, TINY_INTEGRITY));
+        assert!(tiny.verified(TINY_INTEGRITY));
         // Nothing but the package is left in its parent.
         assert_eq!(std::fs::read_dir(tmp.path().join("npm"))?.count(), 1);
         Ok(())
@@ -486,18 +478,17 @@ mod tests {
         // given lit in the cache, installed by a lock with another integrity,
         // and a tarball URL nothing listens on
         let cache = tempfile::tempdir()?;
-        let shell = Shell::new(cache.path().to_owned());
+        let shell = Shell::new(Cache::new(cache.path()));
         let lit = lit("sha512-real")?;
         let tarball = TarballUrl::parse("http://127.0.0.1:1/lit.tgz")?;
-        let dir = cache.path().join("npm").join("lit@3.3.1");
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join(sofi_core::INTEGRITY_FILE), "sha512-evil")?;
+        let dir = shell.cache.package("lit", "3.3.1").ok_or("not a plain name")?;
+        dir.install("sha512-evil", |_| Ok(()))?;
         let tokens = Tokens::default();
 
         // then it is downloaded again, until it holds the lock's integrity
         assert_eq!(installed(&shell, &tokens, &lit, &tarball).ok(), None);
         assert_eq!(cached_dir(&shell, &lit), None);
-        std::fs::write(dir.join(sofi_core::INTEGRITY_FILE), "sha512-real")?;
+        dir.install("sha512-real", |_| Ok(()))?;
         assert_eq!(installed(&shell, &tokens, &lit, &tarball), Ok(Installed::AlreadyCached));
         assert_eq!(cached_dir(&shell, &lit), Some(dir));
         Ok(())

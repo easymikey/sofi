@@ -2,7 +2,7 @@
 
 use super::{
     CssProperty, Event, Html, Part, Renders, SlAvatarLoading, SlAvatarShape, Slot,
-    write_escaped, write_pairs, write_texts,
+    Slottable, Slotted, write_escaped, write_pairs, write_texts,
 };
 impl Renders for SlAvatar {}
 /// Avatars are used to represent a person or object.
@@ -54,8 +54,8 @@ pub struct SlAvatar {
     /// Default: "circle".
     pub shape: Option<SlAvatarShape>,
     /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub icon: Option<Html>,
+    /// Holds a generated element, written with `slot="icon"` on its root tag, or free content inside `<span slot="icon" style="display:contents">`.
+    pub icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -78,6 +78,9 @@ pub struct SlAvatar {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlAvatar {
+    const OPEN: usize = 10usize;
 }
 impl core::fmt::Display for SlAvatar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -128,10 +131,14 @@ impl core::fmt::Display for SlAvatar {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.icon {
-            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-avatar>")
     }

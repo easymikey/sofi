@@ -30,8 +30,10 @@ thiserror.workspace = true
 
 
 [dev-dependencies]
+base64.workspace = true
 insta.workspace = true
 rstest.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 generated-core = { path = "../generated-core" }
 

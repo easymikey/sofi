@@ -26,6 +26,9 @@ pub(crate) enum Cmd {
     },
     /// Whether the cache holds the package with its pin's integrity.
     Cached(Package),
+    /// The package.json of a cached package, answered as a [`Msg::Read`]; a
+    /// package the cache lacks answers `None`.
+    ReadPackageJson(Package),
     /// Download (with the token of the URL), verify and unpack; skipped when
     /// the package is already cached.
     Install {
@@ -165,6 +168,10 @@ pub(crate) enum Error {
     NoScope(String),
     #[error("`{0}` of the config file is not a table")]
     NotATable(&'static str),
+    #[error("{0} has no customElements, so there is no Rust to generate")]
+    ScriptWithCode(String),
+    #[error("{0} has no customElements, so there is no Rust to generate")]
+    ScriptWithOutput(String),
     #[error("{0} is not in the resolved tree")]
     Unresolved(String),
     #[error("{name} is not in [dependencies]; it has: {known}")]
@@ -185,6 +192,10 @@ impl Error {
     pub(crate) fn help(&self) -> Option<String> {
         match self {
             Self::Registry(error) => error.help(),
+            Self::ScriptWithCode(_) => Some("drop --backend and --output to vendor it".to_owned()),
+            Self::ScriptWithOutput(name) => Some(format!(
+                "remove `output` from {name} in the config file to vendor it, or add the old version that has customElements"
+            )),
             Self::Resolve(_)
             | Self::Npmrc(_)
             | Self::Config { .. }

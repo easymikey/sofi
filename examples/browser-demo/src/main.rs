@@ -75,14 +75,14 @@ fn page() -> Markup {
                     (UiButton::new().variant(Variant::Danger).children(html! { "danger" }))
                     (UiButton::new().disabled(true).children(html! { "disabled" }))
                     (UiButton::new().label("with icon").style(tone_style)
-                        .icon(html! { "★ " }).children(html! { "icon slot + --ui-button-color" }))
+                        .icon_markup(html! { "★ " }).children(html! { "icon slot + --ui-button-color" }))
                     pre id="log" {}
                 }
                 section {
                     h2 { "ui-card" }
                     (UiCard::new().heading("Body only").children(html! { "The default slot." }))
                     (UiCard::new().heading("With footer").children(html! { "The default slot." })
-                        .footer(html! { em { "The footer slot." } }))
+                        .footer_markup(html! { em { "The footer slot." } }))
                 }
                 section {
                     h2 { "ui-list" }

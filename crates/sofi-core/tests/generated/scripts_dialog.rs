@@ -81,6 +81,31 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
         parts.into_iter().collect()
     }
 }
+/// What a named slot holds: a generated element, written with `slot`
+/// on its root tag, or free content inside a `<span>`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Slotted<C> {
+    /// The element's markup, `slot` already on its root tag.
+    Element(String),
+    /// Free content, written inside `<span slot style="display:contents">`.
+    Markup(C),
+}
+/// Implemented by the element structs of this file, which a named slot
+/// takes as itself.
+pub trait Slottable: core::fmt::Display {
+    /// Length of the start tag up to the end of its name, `<` included.
+    const OPEN: usize;
+    /// The element in the slot `slot`: its markup with `slot` after the
+    /// tag name.
+    fn in_slot<C>(self, slot: &str) -> Slotted<C>
+    where
+        Self: Sized,
+    {
+        let mut html = self.to_string();
+        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        Slotted::Element(html)
+    }
+}
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -204,14 +229,14 @@ pub struct SlDialog {
     pub no_header: bool,
     pub children: Html,
     /// The dialog's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
-    pub header_actions: Option<Html>,
+    /// Holds a generated element, written with `slot="header-actions"` on its root tag, or free content inside `<span slot="header-actions" style="display:contents">`.
+    pub header_actions: Option<Slotted<Html>>,
     /// The dialog's footer, usually one or more buttons representing various options.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub footer: Option<Html>,
+    /// Holds a generated element, written with `slot="footer"` on its root tag, or free content inside `<span slot="footer" style="display:contents">`.
+    pub footer: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -266,26 +291,50 @@ impl SlDialog {
         }
     }
     /// The dialog's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub fn label_slot(self, label_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="label"` on its root tag and no wrapper. Free content goes through `label_slot_markup`.
+    pub fn label_slot(self, label_slot: impl Slottable) -> Self {
         Self {
-            label_slot: Some(label_slot.into()),
+            label_slot: Some(label_slot.in_slot("label")),
+            ..self
+        }
+    }
+    /// The dialog's label. Alternatively, you can use the `label` attribute.
+    /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
+    pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            label_slot: Some(Slotted::Markup(label_slot_markup.into())),
             ..self
         }
     }
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-    /// Rendered inside `<span slot="header-actions" style="display:contents">`.
-    pub fn header_actions(self, header_actions: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="header-actions"` on its root tag and no wrapper. Free content goes through `header_actions_markup`.
+    pub fn header_actions(self, header_actions: impl Slottable) -> Self {
         Self {
-            header_actions: Some(header_actions.into()),
+            header_actions: Some(header_actions.in_slot("header-actions")),
+            ..self
+        }
+    }
+    /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
+    /// Takes free content, written inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions` and carries the slot itself.
+    pub fn header_actions_markup(self, header_actions_markup: impl Into<Html>) -> Self {
+        Self {
+            header_actions: Some(Slotted::Markup(header_actions_markup.into())),
             ..self
         }
     }
     /// The dialog's footer, usually one or more buttons representing various options.
-    /// Rendered inside `<span slot="footer" style="display:contents">`.
-    pub fn footer(self, footer: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="footer"` on its root tag and no wrapper. Free content goes through `footer_markup`.
+    pub fn footer(self, footer: impl Slottable) -> Self {
         Self {
-            footer: Some(footer.into()),
+            footer: Some(footer.in_slot("footer")),
+            ..self
+        }
+    }
+    /// The dialog's footer, usually one or more buttons representing various options.
+    /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
+    pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
+        Self {
+            footer: Some(Slotted::Markup(footer_markup.into())),
             ..self
         }
     }
@@ -294,6 +343,9 @@ __sofi_globals!(
     SlDialog; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for SlDialog {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for SlDialog {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-dialog")?;
@@ -333,20 +385,34 @@ impl core::fmt::Display for SlDialog {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.header_actions {
-            f.write_str("<span slot=\"header-actions\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.header_actions {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"header-actions\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.footer {
-            f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.footer {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-dialog>")
     }

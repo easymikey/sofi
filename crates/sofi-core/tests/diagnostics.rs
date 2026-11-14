@@ -127,6 +127,6 @@ fn attribute_and_slot_names_that_can_break_markup_are_reported_and_skipped() -> 
         ]
     );
     // The public output is Rust source; the bad names have no setter.
-    assert_eq!(methods(&generated.to_string(), "XA")?, ["new", "ok", "fine"]);
+    assert_eq!(methods(&generated.to_string(), "XA")?, ["new", "ok", "fine", "fine_markup"]);
     Ok(())
 }

@@ -77,6 +77,31 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
         parts.into_iter().collect()
     }
 }
+/// What a named slot holds: a generated element, written with `slot`
+/// on its root tag, or free content inside a `<span>`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Slotted<C> {
+    /// The element's markup, `slot` already on its root tag.
+    Element(String),
+    /// Free content, written inside `<span slot style="display:contents">`.
+    Markup(C),
+}
+/// Implemented by the element structs of this file, which a named slot
+/// takes as itself.
+pub trait Slottable: core::fmt::Display {
+    /// Length of the start tag up to the end of its name, `<` included.
+    const OPEN: usize;
+    /// The element in the slot `slot`: its markup with `slot` after the
+    /// tag name.
+    fn in_slot<C>(self, slot: &str) -> Slotted<C>
+    where
+        Self: Sized,
+    {
+        let mut html = self.to_string();
+        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        Slotted::Element(html)
+    }
+}
 /// A slot; `""` is the default one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slot {
@@ -273,10 +298,10 @@ pub struct XA {
     pub mode: Option<XAMode>,
     pub data: Option<XAData>,
     pub children: Html,
-    /// Rendered inside `<span slot="type" style="display:contents">`.
-    pub type_slot: Option<Html>,
-    /// Rendered inside `<span slot="children" style="display:contents">`.
-    pub children_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="type"` on its root tag, or free content inside `<span slot="type" style="display:contents">`.
+    pub type_slot: Option<Slotted<Html>>,
+    /// Holds a generated element, written with `slot="children"` on its root tag, or free content inside `<span slot="children" style="display:contents">`.
+    pub children_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -427,17 +452,31 @@ impl XA {
             ..self
         }
     }
-    /// Rendered inside `<span slot="type" style="display:contents">`.
-    pub fn type_slot(self, type_slot: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="type"` on its root tag and no wrapper. Free content goes through `type_slot_markup`.
+    pub fn type_slot(self, type_slot: impl Slottable) -> Self {
         Self {
-            type_slot: Some(type_slot.into()),
+            type_slot: Some(type_slot.in_slot("type")),
             ..self
         }
     }
-    /// Rendered inside `<span slot="children" style="display:contents">`.
-    pub fn children_slot(self, children_slot: impl Into<Html>) -> Self {
+    /// Takes free content, written inside `<span slot="type" style="display:contents">`. A generated element goes through `type_slot` and carries the slot itself.
+    pub fn type_slot_markup(self, type_slot_markup: impl Into<Html>) -> Self {
         Self {
-            children_slot: Some(children_slot.into()),
+            type_slot: Some(Slotted::Markup(type_slot_markup.into())),
+            ..self
+        }
+    }
+    /// Takes a generated element, written with `slot="children"` on its root tag and no wrapper. Free content goes through `children_slot_markup`.
+    pub fn children_slot(self, children_slot: impl Slottable) -> Self {
+        Self {
+            children_slot: Some(children_slot.in_slot("children")),
+            ..self
+        }
+    }
+    /// Takes free content, written inside `<span slot="children" style="display:contents">`. A generated element goes through `children_slot` and carries the slot itself.
+    pub fn children_slot_markup(self, children_slot_markup: impl Into<Html>) -> Self {
+        Self {
+            children_slot: Some(Slotted::Markup(children_slot_markup.into())),
             ..self
         }
     }
@@ -446,6 +485,9 @@ __sofi_globals!(
     XA; text : id, class, style, slot, role, title; flag : hidden, inert; pairs : aria,
     extra
 );
+impl Slottable for XA {
+    const OPEN: usize = 4usize;
+}
 impl core::fmt::Display for XA {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-a")?;
@@ -575,15 +617,23 @@ impl core::fmt::Display for XA {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.type_slot {
-            f.write_str("<span slot=\"type\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.type_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"type\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.children_slot {
-            f.write_str("<span slot=\"children\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.children_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"children\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</x-a>")
     }
@@ -653,6 +703,9 @@ __sofi_globals!(
     XAB; text : id, class, style, slot, role, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for XAB {
+    const OPEN: usize = 6usize;
+}
 impl core::fmt::Display for XAB {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-a-b")?;
@@ -733,6 +786,9 @@ __sofi_globals!(
     X1; text : id, class, style, slot, role, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for X1 {
+    const OPEN: usize = 4usize;
+}
 impl core::fmt::Display for X1 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-1")?;
@@ -808,6 +864,9 @@ __sofi_globals!(
     MyElement; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for MyElement {
+    const OPEN: usize = 13usize;
+}
 impl core::fmt::Display for MyElement {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<my-élément")?;
@@ -883,6 +942,9 @@ __sofi_globals!(
     AB; text : id, class, style, slot, role, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for AB {
+    const OPEN: usize = 5usize;
+}
 impl core::fmt::Display for AB {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<a--b")?;
@@ -965,6 +1027,9 @@ __sofi_globals!(
     XD; text : id, class, style, slot, role, title; flag : hidden, inert; pairs : aria,
     data, extra
 );
+impl Slottable for XD {
+    const OPEN: usize = 4usize;
+}
 impl core::fmt::Display for XD {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-d")?;

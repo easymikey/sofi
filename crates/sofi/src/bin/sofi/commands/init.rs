@@ -27,25 +27,25 @@ use crate::{
 /// default.
 #[derive(Debug, clap::Args)]
 pub(crate) struct Init {
-    /// `name`, `name@range` or a library directory; asked when missing.
+    /// `name`, `name@range` or a library folder; asked when missing
     #[arg(value_parser = parse_spec)]
     spec: Option<Spec>,
-    /// What the generated code plugs into; default: `html`.
+    /// What the generated code plugs into [default: html]
     #[arg(long, value_enum)]
     backend: Option<BackendChoice>,
-    /// A `.rs` file, or a directory; default: `src/<package name>.rs`.
+    /// A `.rs` file, or a directory [default: src/<package name>.rs]
     #[arg(long, value_name = "PATH", conflicts_with = "build_rs")]
     output: Option<PathBuf>,
-    /// Appends `@scope:registry=URL` to the `.npmrc` next to the config file.
+    /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file
     #[arg(long, value_name = "URL")]
     registry: Option<String>,
-    /// `build.rs` regenerates the code.
+    /// Let build.rs regenerate the code
     #[arg(long, conflicts_with = "commit")]
     build_rs: bool,
-    /// The generated file is committed; the default.
+    /// Commit the generated file [default]
     #[arg(long)]
     commit: bool,
-    /// The config file to write; created when missing.
+    /// The config file to write; created when missing
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     config: PathBuf,
     /// The cache to fill; for tests.

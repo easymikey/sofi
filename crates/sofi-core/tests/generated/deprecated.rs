@@ -75,6 +75,31 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
         parts.into_iter().collect()
     }
 }
+/// What a named slot holds: a generated element, written with `slot`
+/// on its root tag, or free content inside a `<span>`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Slotted<C> {
+    /// The element's markup, `slot` already on its root tag.
+    Element(String),
+    /// Free content, written inside `<span slot style="display:contents">`.
+    Markup(C),
+}
+/// Implemented by the element structs of this file, which a named slot
+/// takes as itself.
+pub trait Slottable: core::fmt::Display {
+    /// Length of the start tag up to the end of its name, `<` included.
+    const OPEN: usize;
+    /// The element in the slot `slot`: its markup with `slot` after the
+    /// tag name.
+    fn in_slot<C>(self, slot: &str) -> Slotted<C>
+    where
+        Self: Sized,
+    {
+        let mut html = self.to_string();
+        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        Slotted::Element(html)
+    }
+}
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -157,8 +182,8 @@ pub struct XOld {
     pub size: Option<XOldSize>,
     pub label: Option<String>,
     /// Deprecated.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub icon: Option<Html>,
+    /// Holds a generated element, written with `slot="icon"` on its root tag, or free content inside `<span slot="icon" style="display:contents">`.
+    pub icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -202,10 +227,18 @@ impl XOld {
         }
     }
     /// Deprecated.
-    /// Rendered inside `<span slot="icon" style="display:contents">`.
-    pub fn icon(self, icon: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="icon"` on its root tag and no wrapper. Free content goes through `icon_markup`.
+    pub fn icon(self, icon: impl Slottable) -> Self {
         Self {
-            icon: Some(icon.into()),
+            icon: Some(icon.in_slot("icon")),
+            ..self
+        }
+    }
+    /// Deprecated.
+    /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
+    pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
+        Self {
+            icon: Some(Slotted::Markup(icon_markup.into())),
             ..self
         }
     }
@@ -214,6 +247,10 @@ __sofi_globals!(
     #[allow(deprecated)] XOld; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(deprecated)]
+impl Slottable for XOld {
+    const OPEN: usize = 6usize;
+}
 #[allow(deprecated)]
 impl core::fmt::Display for XOld {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -249,10 +286,14 @@ impl core::fmt::Display for XOld {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.icon {
-            f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</x-old>")
     }
@@ -503,6 +544,10 @@ __sofi_globals!(
     #[allow(deprecated)] XNew; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+#[allow(deprecated)]
+impl Slottable for XNew {
+    const OPEN: usize = 6usize;
+}
 #[allow(deprecated)]
 impl core::fmt::Display for XNew {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

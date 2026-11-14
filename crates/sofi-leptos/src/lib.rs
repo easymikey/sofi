@@ -273,7 +273,9 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     }
 }
 
-/// Props and `slot` markup texts for the named slots of `element`.
+/// Props and `slot` markup texts for the named slots of `element`: a prop
+/// rendered as it is, whose element carries `attr:slot`, and a `_markup` prop
+/// in a `<span>`.
 fn named_slots(element: &Element, taken: Names) -> (Names, (Vec<TokenStream>, Vec<String>)) {
     let (taken, slots) = taken.thread(
         element.slots.iter().filter_map(|slot| match slot {
@@ -282,18 +284,30 @@ fn named_slots(element: &Element, taken: Names) -> (Names, (Vec<TokenStream>, Ve
         }),
         |taken, (slot, description)| {
             let prop = field_ident(&taken.fresh(&slot_base(taken, slot)));
+            let markup = field_ident(&taken.fresh(&format!("{prop}_markup")));
             let doc = docs(description.as_deref());
-            let note = format!(" Rendered into slot=\"{slot}\".");
+            let note = format!(
+                " Takes a generated element, rendered with no wrapper: give it `attr:slot=\"{slot}\"`. \
+                 Free content goes through `{markup}`."
+            );
+            let markup_note = format!(
+                " Takes free content, rendered inside `<span slot=\"{slot}\" \
+                 style=\"display:contents\">`. A generated element goes through `{prop}`."
+            );
             (
                 quote! {
                     #doc
                     #[doc = #note]
                     #[prop(optional, into)]
                     #prop: Option<leptos::prelude::ViewFn>,
+                    #doc
+                    #[doc = #markup_note]
+                    #[prop(optional, into)]
+                    #markup: Option<leptos::prelude::ViewFn>,
                 },
                 format!(
-                    "{{{prop}.map(|content| view! {{\n    <span slot={slot:?} \
-                     style=\"display:contents\">{{content.run()}}</span>\n}})}}"
+                    "{{{prop}.map(|content| content.run())}}\n{{{markup}.map(|content| view! {{\n    \
+                     <span slot={slot:?} style=\"display:contents\">{{content.run()}}</span>\n}})}}"
                 ),
             )
         },

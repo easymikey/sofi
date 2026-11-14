@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    add::{self, Add, Added, Read, Spec, default_output, package_json_text},
-    config_file::{self, Problem},
+    add::{self, Add, Added, Given, Read, Spec, default_output, package_json_text},
+    config_file::{self, Kind, Problem},
     npmrc::Routes,
     program::{self, Cmd, Failure, Msg, Next, Outcome, Program, Write},
     project::{self, TarballChange, config_dir},
@@ -418,6 +418,7 @@ fn adding(answers: Answers) -> Step {
         spec: answers.spec.clone(),
         backend: Some(answers.backend),
         output,
+        given: Given::Prompts,
         registry: answers.registry.clone(),
         config: answers.config.clone(),
         change: TarballChange::Refuse,
@@ -485,7 +486,12 @@ fn head(backend: BackendChoice) -> String {
 // init prints `sofi gen` instead of running it: gen's own flags and errors stay its own.
 /// What `sofi add` did, then the lines for a committed file.
 fn committed(output: &str, backend: BackendChoice, added: Outcome<Added>) -> Outcome<()> {
-    let lines = [format!("Run `sofi gen` to write {output}."), head(backend), VENDOR.to_owned()];
+    let lines = match added.done.kind {
+        Kind::Library { .. } => {
+            vec![format!("Run `sofi gen` to write {output}."), head(backend), VENDOR.to_owned()]
+        }
+        Kind::Script => vec![VENDOR.to_owned()],
+    };
     Outcome { writes: added.writes, say: added.say.into_iter().chain(lines).collect(), done: () }
 }
 

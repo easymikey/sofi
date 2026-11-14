@@ -3,9 +3,9 @@
 use super::{
     Access, Attribute, AttributeKind, Children, Detail, Element, ElementCode, ElementContent, Emit,
     Erased, Event, FieldCode, Globals, Helper, Ident, Interop, Json, Names, RESERVED_METHODS,
-    Setters, Slot, TokenStream, TypeNames, Types, UnionMember, deprecation, docs, element_docs,
-    field_base, field_ident, format_ident, from_event, globals, pascal, quote, slot_base, typed,
-    union_enum, write,
+    Setters, Slot, SlotTypes, TokenStream, TypeNames, Types, UnionMember, deprecation, docs,
+    element_docs, field_base, field_ident, format_ident, from_event, globals, pascal, quote,
+    slot_base, typed, union_enum, write,
 };
 
 /// The element views ports build on: `fields` holds the field names and Rust
@@ -148,17 +148,18 @@ fn detail_doc(item: &Event, name: &Ident, json: &mut Json) -> TokenStream {
 }
 
 /// An element with its Rust names: its struct and the enum of each
-/// attribute that has one.
+/// attribute that has one; `slotted` is set when named slots take elements.
 pub(super) struct NamedElement<'a> {
     pub(super) element: &'a Element,
     pub(super) name: &'a Ident,
     pub(super) enums: &'a [Option<Ident>],
+    pub(super) slotted: Option<&'a SlotTypes>,
 }
 
 pub(super) fn element(
-    NamedElement { element, name, enums }: NamedElement<'_>,
+    NamedElement { element, name, enums, slotted }: NamedElement<'_>,
     backend: &dyn Erased,
-    ElementContent { ty: content, write, comparable }: &ElementContent,
+    content: &ElementContent,
     json: &mut Json,
 ) -> (TokenStream, Built) {
     let doc = element_docs(element);
@@ -194,13 +195,9 @@ pub(super) fn element(
         .map(|(attribute, field_name)| render_attribute(attribute, field_name, json))
         .collect();
     let [children_field, children_render, children_setter] =
-        children_parts(children, content, write);
-    let named_slots = named_slots(element);
-    let (taken, slot_idents) = attribute_names
-        .clone()
-        .thread(&named_slots, |taken, (slot, _)| taken.fresh(&slot_base(taken, slot)));
-    let (slot_fields, slot_renders, slot_setters) =
-        slot_parts(&named_slots, &slot_idents, content, write);
+        children_parts(children, &content.ty, &content.write);
+    let (taken, (slot_fields, slot_renders, slot_setters)) =
+        slots_code(&named_slots(element), attribute_names.clone(), content, slotted);
     let attribute_setters = element
         .attributes
         .iter()
@@ -220,7 +217,8 @@ pub(super) fn element(
     } else {
         quote! { { #members } }
     };
-    let partial_eq = (*comparable || element.slots.is_empty()).then(|| quote! { , PartialEq });
+    let partial_eq =
+        (content.comparable || element.slots.is_empty()).then(|| quote! { , PartialEq });
     let open = format!("<{}", element.tag);
     let close = format!("</{}>", element.tag);
     let with_setters = backend.setters() == Setters::Included;
@@ -239,6 +237,7 @@ pub(super) fn element(
         }
     });
     let global_setters = with_setters.then_some(global_setters);
+    let slottable = slotted.map(|kit| slottable(kit, name, open.len()));
     let item = quote! {
         #(#enum_items)*
 
@@ -250,6 +249,7 @@ pub(super) fn element(
 
         #inherent
         #global_setters
+        #slottable
 
         impl core::fmt::Display for #name {
             fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -315,35 +315,90 @@ fn named_slots(element: &Element) -> Vec<(&str, Option<&str>)> {
         .collect()
 }
 
-/// Fields, `Display` writes and setters of the named slots, which sit in
-/// the fields `idents`.
-fn slot_parts(
+/// `impl` of the slot trait for the struct `name` whose start tag up to its
+/// name is `open` bytes.
+fn slottable(
+    SlotTypes { element: marker, .. }: &SlotTypes,
+    name: &Ident,
+    open: usize,
+) -> TokenStream {
+    quote! { impl #marker for #name { const OPEN: usize = #open; } }
+}
+
+/// The fields, `Display` writes and setters of the named slots.
+type SlotCode = (Vec<TokenStream>, Vec<TokenStream>, Vec<TokenStream>);
+
+/// [`SlotCode`] of `slots`, and `names` with the field and setter names of
+/// the slots taken (before the globals, so these keep their names).
+fn slots_code(
     slots: &[(&str, Option<&str>)],
-    idents: &[String],
-    content: &TokenStream,
-    write: &TokenStream,
-) -> (Vec<TokenStream>, Vec<TokenStream>, Vec<TokenStream>) {
-    let parts = slots.iter().zip(idents).map(|((slot, description), field)| {
-        let field = field_ident(field);
+    names: Names,
+    content: &ElementContent,
+    slotted: Option<&SlotTypes>,
+) -> (Names, SlotCode) {
+    let (names, idents) =
+        names.thread(slots, |taken, (slot, _)| taken.fresh(&slot_base(taken, slot)));
+    // Only an element without named slots has no slot types.
+    let Some(kit) = slotted else {
+        return (names, SlotCode::default());
+    };
+    let (names, markups) =
+        names.thread(&idents, |taken, field| taken.fresh(&format!("{field}_markup")));
+    let pairs: Vec<(String, String)> = idents.into_iter().zip(markups).collect();
+    (names, slotted_parts(slots, &pairs, content, kit))
+}
+
+/// The fields, `Display` writes and setters of the named slots: each slot holds a generated
+/// element (setter `field`) or free content (setter `markup`).
+fn slotted_parts(
+    slots: &[(&str, Option<&str>)],
+    names: &[(String, String)],
+    ElementContent { ty: content, write, .. }: &ElementContent,
+    SlotTypes { slotted, element }: &SlotTypes,
+) -> SlotCode {
+    let parts = slots.iter().zip(names).map(|((slot, description), (field, markup))| {
+        let (field, markup) = (field_ident(field), field_ident(markup));
         let slot_doc = docs(*description);
-        let note = format!(" Rendered inside `<span slot=\"{slot}\" style=\"display:contents\">`.");
-        let open = format!("<span slot=\"{slot}\" style=\"display:contents\">");
-        let slot_field = quote! { #slot_doc #[doc = #note] pub #field: Option<#content>, };
+        let span = format!("<span slot=\"{slot}\" style=\"display:contents\">");
+        let field_note = format!(
+            " Holds a generated element, written with `slot=\"{slot}\"` on its root tag, or free \
+             content inside `{span}`."
+        );
+        let element_note = format!(
+            " Takes a generated element, written with `slot=\"{slot}\"` on its root tag and no \
+             wrapper. Free content goes through `{markup}`."
+        );
+        let markup_note = format!(
+            " Takes free content, written inside `{span}`. A generated element goes through \
+             `{field}` and carries the slot itself."
+        );
+        let slot_field =
+            quote! { #slot_doc #[doc = #field_note] pub #field: Option<#slotted<#content>>, };
         let render = quote! {
-            if let Some(value) = &self.#field {
-                f.write_str(#open)?;
-                #write
-                f.write_str("</span>")?;
+            match &self.#field {
+                Some(#slotted::Element(html)) => f.write_str(html)?,
+                Some(#slotted::Markup(value)) => {
+                    f.write_str(#span)?;
+                    #write
+                    f.write_str("</span>")?;
+                }
+                None => {}
             }
         };
-        let setter = quote! {
+        let setters = quote! {
             #slot_doc
-            #[doc = #note]
-            pub fn #field(self, #field: impl Into<#content>) -> Self {
-                Self { #field: Some(#field.into()), ..self }
+            #[doc = #element_note]
+            pub fn #field(self, #field: impl #element) -> Self {
+                Self { #field: Some(#field.in_slot(#slot)), ..self }
+            }
+
+            #slot_doc
+            #[doc = #markup_note]
+            pub fn #markup(self, #markup: impl Into<#content>) -> Self {
+                Self { #field: Some(#slotted::Markup(#markup.into())), ..self }
             }
         };
-        (slot_field, (render, setter))
+        (slot_field, (render, setters))
     });
     let (fields, rest): (Vec<TokenStream>, Vec<_>) = parts.unzip();
     let (renders, setters) = rest.into_iter().unzip();

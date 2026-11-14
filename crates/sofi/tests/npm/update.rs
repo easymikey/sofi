@@ -7,11 +7,9 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::support::{Added, MiniRegistry};
+use crate::support::{Added, KIT, MiniRegistry};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-const KIT: &str = "@acme/ui-kit";
 
 fn stdout(output: &Output) -> String {
     String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
@@ -184,7 +182,10 @@ fn a_tarball_the_registry_changed_under_a_pinned_version_stops_the_update() -> T
     let dir = added.project.path();
     let served = value(dir, "/pins/lit/integrity")?.ok_or("lit is not pinned")?;
     let config = std::fs::read_to_string(dir.join("sofi.toml"))?;
-    std::fs::write(dir.join("sofi.toml"), config.replace(&served, "sha512-pinned"))?;
+    std::fs::write(
+        dir.join("sofi.toml"),
+        config.replace(&served, &crate::shared::tarball_integrity("lit/lit-2.8.0.tgz")?),
+    )?;
     let before = std::fs::read_to_string(dir.join("sofi.toml"))?;
 
     // when the icons are updated, then again accepting the change

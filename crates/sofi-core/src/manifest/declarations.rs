@@ -335,7 +335,7 @@ fn enum_instance(members: &[UnionMember], link: &Chain<'_>) -> Option<Resolved> 
     })
 }
 
-/// How many dependency packages one lookup chain may pass through.
+/// How many dependency packages one lookup chain may pass through, so a chain of re-exports ends.
 const MAX_PACKAGE_DEPTH: usize = 8;
 
 /// The names `source` declares; `resolve` says where each specifier it
@@ -636,39 +636,37 @@ fn enum_member(member: &TsEnumMember, next: &mut f64) -> Option<UnionMember> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::packages::{Cache, Lock, exports::Scope};
 
     /// The declarations under `root` that `modules` name and everything they
     /// import.
     fn load(root: &str, modules: &[&str]) -> Declarations {
         let root = Path::new(root);
-        let lock = lion_lock();
+        let (lock, cache) = (lion_lock(), Cache::new("tests/fixtures/cache"));
         crate::packages::exports::declarations(
             root,
             root,
             modules.iter().map(|module| entry(root, module)),
-            &fixture_scope(Some(&lock)),
+            &fixture_scope(&lock, &cache),
         )
         .0
     }
 
     /// The packages of `tests/fixtures/lion/package-lock.json`, which the
     /// cache fixture holds.
-    fn lion_lock() -> serde_json::Value {
-        serde_json::json!({ "packages": {
+    fn lion_lock() -> Lock<'static> {
+        let value = serde_json::json!({ "packages": {
             "node_modules/awesome-phonenumber": { "version": "6.0.0" },
             "node_modules/cycle-a": { "version": "1.0.0" },
             "node_modules/cycle-b": { "version": "1.0.0" },
             "node_modules/deeper-package": { "version": "1.0.0" }
-        } })
+        } });
+        Lock::File { path: PathBuf::from("package-lock.json"), value }
     }
 
-    /// No library, `lock`, and the cache fixture.
-    fn fixture_scope(lock: Option<&serde_json::Value>) -> crate::packages::exports::Scope<'_> {
-        crate::packages::exports::Scope {
-            library: None,
-            lock,
-            cache: Some(Path::new("tests/fixtures/cache")),
-        }
+    /// No library, `lock`, and `cache`.
+    fn fixture_scope<'a>(lock: &'a Lock<'a>, cache: &'a Cache) -> Scope<'a> {
+        Scope { library: None, lock: Some(lock), cache: Some(cache) }
     }
 
     /// `name` looked up in `file` without arguments, as the first link.
@@ -699,12 +697,12 @@ mod tests {
     #[test]
     fn package_cycle_terminates() {
         let cycle = Path::new("tests/fixtures/cache/npm/cycle-a@1.0.0/index.d.ts");
-        let lock = lion_lock();
+        let (lock, cache) = (lion_lock(), Cache::new("tests/fixtures/cache"));
         let package = crate::packages::exports::declarations(
             Path::new("tests/fixtures/lion/dist-types"),
             Path::new("tests/fixtures/lion/dist-types"),
             [cycle.to_path_buf()],
-            &fixture_scope(Some(&lock)),
+            &fixture_scope(&lock, &cache),
         )
         .0;
         assert!(lookup(&package, cycle, "Missing").is_none());

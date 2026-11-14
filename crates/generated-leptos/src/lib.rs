@@ -46,7 +46,8 @@ pub fn demo() -> impl IntoView {
             disabled=true
             title="Save"
             on_sl_focus=move |_event: web_sys::CustomEvent| set_variant.set(SlButtonVariant::Danger)
-            prefix=|| view! { <b>"+"</b> }
+            prefix=|| view! { <SlButton attr:slot="prefix">"+"</SlButton> }
+            suffix_markup=|| view! { <b>"+"</b> }
         >
             "Save"
         </SlButton>
@@ -79,4 +80,24 @@ pub fn clash_demo() -> impl IntoView {
 #[test]
 fn passes_raw_values() {
     assert_eq!(raw::XAMode::AB.as_str(), "a&<>\"b");
+}
+
+#[test]
+fn an_element_in_a_slot_carries_the_slot_itself() {
+    use button::Slottable;
+    let icon = button::SlButton::default();
+    let button = button::SlButton { prefix: Some(icon.in_slot("prefix")), ..Default::default() };
+    assert_eq!(
+        button.to_string(),
+        r#"<sl-button><sl-button slot="prefix"></sl-button></sl-button>"#
+    );
+
+    let button = button::SlButton {
+        prefix: Some(button::Slotted::Markup("+".into())),
+        ..Default::default()
+    };
+    assert_eq!(
+        button.to_string(),
+        r#"<sl-button><span slot="prefix" style="display:contents">+</span></sl-button>"#
+    );
 }

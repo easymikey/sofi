@@ -2,7 +2,8 @@
 
 use super::{
     CssProperty, Event, Html, Part, Property, Renders, SlTabGroupActivation,
-    SlTabGroupPlacement, Slot, write_escaped, write_pairs, write_texts,
+    SlTabGroupPlacement, Slot, Slottable, Slotted, write_escaped, write_pairs,
+    write_texts,
 };
 impl Renders for SlTabGroup {}
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -127,8 +128,8 @@ pub struct SlTabGroup {
     pub fixed_scroll_controls: bool,
     pub children: Html,
     /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
-    /// Rendered inside `<span slot="nav" style="display:contents">`.
-    pub nav: Option<Html>,
+    /// Holds a generated element, written with `slot="nav"` on its root tag, or free content inside `<span slot="nav" style="display:contents">`.
+    pub nav: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -151,6 +152,9 @@ pub struct SlTabGroup {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlTabGroup {
+    const OPEN: usize = 13usize;
 }
 impl core::fmt::Display for SlTabGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -196,10 +200,14 @@ impl core::fmt::Display for SlTabGroup {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.nav {
-            f.write_str("<span slot=\"nav\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.nav {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"nav\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-tab-group>")
     }

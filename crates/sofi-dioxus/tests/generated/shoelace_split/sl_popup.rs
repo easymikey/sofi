@@ -3,7 +3,8 @@
 use super::{
     CssProperty, Event, Html, Part, Property, Renders, SlPopupArrowPlacement,
     SlPopupAutoSize, SlPopupFlipFallbackStrategy, SlPopupPlacement, SlPopupStrategy,
-    SlPopupSync, Slot, js_number, write_escaped, write_pairs, write_texts,
+    SlPopupSync, Slot, Slottable, Slotted, js_number, write_escaped, write_pairs,
+    write_texts,
 };
 impl Renders for SlPopup {}
 /// Popup is a utility that lets you declaratively anchor "popup" containers to another element.
@@ -143,8 +144,8 @@ pub struct SlPopup {
     pub hover_bridge: bool,
     pub children: Html,
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
-    /// Rendered inside `<span slot="anchor" style="display:contents">`.
-    pub anchor_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="anchor"` on its root tag, or free content inside `<span slot="anchor" style="display:contents">`.
+    pub anchor_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -167,6 +168,9 @@ pub struct SlPopup {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlPopup {
+    const OPEN: usize = 9usize;
 }
 impl core::fmt::Display for SlPopup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -296,10 +300,14 @@ impl core::fmt::Display for SlPopup {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.anchor_slot {
-            f.write_str("<span slot=\"anchor\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.anchor_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"anchor\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-popup>")
     }

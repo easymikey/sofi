@@ -148,7 +148,7 @@ fn a_scope_without_a_token_line_says_which_line_to_add() -> TestResult {
     assert_eq!(
         stderr(&output),
         format!(
-            "sofi: {host} needs a token for @acme/ui-kit\nsofi: help: add this line to .npmrc: //{host}/:_authToken=${{NPM_TOKEN}}\n",
+            "error: {host} needs a token for @acme/ui-kit\nhelp: add this line to .npmrc: //{host}/:_authToken=${{NPM_TOKEN}}\n",
             host = private.host()
         )
     );
@@ -201,7 +201,7 @@ fn an_unknown_scoped_package_on_the_default_registry_hints_at_a_scope_line() -> 
     // then the help gives the line to add
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains(
-        "sofi: help: if @nope is a private scope, add this line to .npmrc: @nope:registry=https://…"
+        "help: if @nope is a private scope, add this line to .npmrc: @nope:registry=https://…"
     ));
     Ok(())
 }

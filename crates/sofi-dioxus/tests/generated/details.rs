@@ -745,6 +745,9 @@ pub mod components {
     #[component]
     pub fn XDetails(
         label: Option<String>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Called on `x-nested`.
         on_x_nested: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `x-mode`.
@@ -785,6 +788,7 @@ pub mod components {
                     }
                 },
                 "label": label,
+                slot: slot,
                 {children}
             }
         }

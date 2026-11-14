@@ -64,6 +64,31 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
         parts.into_iter().collect()
     }
 }
+/// What a named slot holds: a generated element, written with `slot`
+/// on its root tag, or free content inside a `<span>`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Slotted<C> {
+    /// The element's markup, `slot` already on its root tag.
+    Element(String),
+    /// Free content, written inside `<span slot style="display:contents">`.
+    Markup(C),
+}
+/// Implemented by the element structs of this file, which a named slot
+/// takes as itself.
+pub trait Slottable: core::fmt::Display {
+    /// Length of the start tag up to the end of its name, `<` included.
+    const OPEN: usize;
+    /// The element in the slot `slot`: its markup with `slot` after the
+    /// tag name.
+    fn in_slot<C>(self, slot: &str) -> Slotted<C>
+    where
+        Self: Sized,
+    {
+        let mut html = self.to_string();
+        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        Slotted::Element(html)
+    }
+}
 /// A slot; `""` is the default one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slot {
@@ -76,8 +101,8 @@ pub struct Slot {
 /// - `trigger`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct XS {
-    /// Rendered inside `<span slot="trigger" style="display:contents">`.
-    pub trigger: Option<Html>,
+    /// Holds a generated element, written with `slot="trigger"` on its root tag, or free content inside `<span slot="trigger" style="display:contents">`.
+    pub trigger: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -100,6 +125,9 @@ pub struct XS {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for XS {
+    const OPEN: usize = 4usize;
 }
 impl core::fmt::Display for XS {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -125,10 +153,14 @@ impl core::fmt::Display for XS {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.trigger {
-            f.write_str("<span slot=\"trigger\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.trigger {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"trigger\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</x-s>")
     }
@@ -194,10 +226,15 @@ pub mod components {
     }
     #[component]
     pub fn XS(
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `trigger`.
         trigger: Option<String>,
-        /// Rendered into slot="trigger".
+        /// Takes a generated element, rendered with no wrapper: give it `slot: "trigger"`. Free content goes through `trigger_slot_markup`.
         trigger_slot: Option<Element>,
+        /// Takes free content, rendered inside `<span slot="trigger" style="display:contents">`. A generated element goes through `trigger_slot`.
+        trigger_slot_markup: Option<Element>,
     ) -> Element {
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
@@ -217,11 +254,15 @@ pub mod components {
                         set_properties(&sofi_sent, &sofi_properties);
                     }
                 },
+                slot: slot,
                 if let Some(trigger_slot) = trigger_slot {
+                    {trigger_slot}
+                }
+                if let Some(trigger_slot_markup) = trigger_slot_markup {
                     span {
                         slot: "trigger",
                         style: "display:contents",
-                        {trigger_slot},
+                        {trigger_slot_markup},
                     }
                 }
             }

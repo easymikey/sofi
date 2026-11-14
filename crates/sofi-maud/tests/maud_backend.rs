@@ -97,11 +97,21 @@ fn escapes_children_unless_pre_escaped() {
 }
 
 #[test]
-fn named_slot_keeps_its_slot() {
-    let card = shoelace::SlCard::new().footer(maud::html! { "Total" });
+fn named_slot_markup_keeps_its_span() {
+    let card = shoelace::SlCard::new().footer_markup(maud::html! { "Total" });
     assert_eq!(
         maud::html! { (card) }.into_string(),
         r#"<sl-card><span slot="footer" style="display:contents">Total</span></sl-card>"#
+    );
+}
+
+#[test]
+fn an_element_in_a_named_slot_carries_the_slot_itself() {
+    let total = shoelace::SlButton::new().variant(shoelace::SlButtonVariant::Primary).id("pay");
+    let card = shoelace::SlCard::new().footer(total);
+    assert_eq!(
+        maud::html! { (card) }.into_string(),
+        r#"<sl-card><sl-button slot="footer" variant="primary" id="pay"></sl-button></sl-card>"#
     );
 }
 

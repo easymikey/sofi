@@ -3,7 +3,7 @@
 # test registry (tests/npm/support/registry.rs) serves. `{registry}` in a tarball URL
 # is replaced by the server's address. Needs jq, openssl, tar, gzip.
 set -eu
-root=$(cd "$(dirname "$0")/../../../.." && pwd)
+root=$(cd "$(dirname "$0")/../../../../.." && pwd)
 out=$root/crates/sofi/tests/fixtures/registry
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -28,9 +28,16 @@ release() {
       find "$pkg/dist" -type f -exec sed -i.bak "s|@sofi-fixtures/ui-kit|$name|g" {} +
       find "$pkg/dist" -name '*.bak' -delete
       ;;
+    @types/*)
+      # Declarations only: no JavaScript for a browser to load.
+      jq -n --arg n "$name" --arg v "$version" --argjson d "$deps" \
+        '{name: $n, version: $v, types: "index.d.ts", dependencies: $d}' >"$pkg/package.json"
+      echo 'export declare const tiny: number;' >"$pkg/index.d.ts"
+      ;;
     *)
       jq -n --arg n "$name" --arg v "$version" --argjson d "$deps" \
-        '{name: $n, version: $v, dependencies: $d}' >"$pkg/package.json"
+        '{name: $n, version: $v, main: "index.js", dependencies: $d}' >"$pkg/package.json"
+      echo 'export {};' >"$pkg/index.js"
       ;;
   esac
   find "$pkg" -exec touch -t 200001010000 {} +
@@ -69,3 +76,6 @@ packument @acme/ui-kit 1.1.0
 
 release @acme/legacy 1.0.0 '{"lit": "^2.0.0"}'
 packument @acme/legacy 1.0.0
+
+release @types/acme-tiny 1.0.0 '{}'
+packument @types/acme-tiny 1.0.0

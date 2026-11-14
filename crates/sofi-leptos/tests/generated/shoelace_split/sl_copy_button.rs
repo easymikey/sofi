@@ -2,7 +2,7 @@
 
 use super::{
     CssProperty, Event, Html, Part, Property, Renders, SlCopyButtonTooltipPlacement,
-    Slot, js_number, write_escaped, write_pairs, write_texts,
+    Slot, Slottable, Slotted, js_number, write_escaped, write_pairs, write_texts,
 };
 impl Renders for SlCopyButton {}
 /// Copies text data to the clipboard when the user clicks the trigger.
@@ -79,14 +79,14 @@ pub struct SlCopyButton {
     /// Default: false.
     pub hoist: bool,
     /// The icon to show in the default copy state. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="copy-icon" style="display:contents">`.
-    pub copy_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="copy-icon"` on its root tag, or free content inside `<span slot="copy-icon" style="display:contents">`.
+    pub copy_icon: Option<Slotted<Html>>,
     /// The icon to show when the content is copied. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="success-icon" style="display:contents">`.
-    pub success_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="success-icon"` on its root tag, or free content inside `<span slot="success-icon" style="display:contents">`.
+    pub success_icon: Option<Slotted<Html>>,
     /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
-    /// Rendered inside `<span slot="error-icon" style="display:contents">`.
-    pub error_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="error-icon"` on its root tag, or free content inside `<span slot="error-icon" style="display:contents">`.
+    pub error_icon: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -109,6 +109,9 @@ pub struct SlCopyButton {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlCopyButton {
+    const OPEN: usize = 15usize;
 }
 impl core::fmt::Display for SlCopyButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -175,20 +178,32 @@ impl core::fmt::Display for SlCopyButton {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.copy_icon {
-            f.write_str("<span slot=\"copy-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.copy_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"copy-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.success_icon {
-            f.write_str("<span slot=\"success-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.success_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"success-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.error_icon {
-            f.write_str("<span slot=\"error-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.error_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"error-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-copy-button>")
     }

@@ -42,7 +42,7 @@ A file a placement writes that exists without the `GENERATED_HEADER` prefix SHAL
 
 #### Scenario: Hand-written file
 - **WHEN** `a.rs` holds `// mine` and `Plan::file("a.rs", ..).write_to(root)` runs
-- **THEN** the error says `was not written by sofi` and the file is unchanged (crates/sofi-core/tests/build.rs `a_hand_written_file_is_not_overwritten`; crates/sofi-cli/tests/cli.rs `split_keeps_files_sofi_did_not_generate`)
+- **THEN** the error says `was not written by sofi` and the file is unchanged (crates/sofi-core/tests/build.rs `a_hand_written_file_is_not_overwritten`; crates/sofi/tests/cli.rs `split_keeps_files_sofi_did_not_generate`)
 
 #### Scenario: Stale generated file removed
 - **WHEN** an element is dropped from a modules placement and `write_to` runs again
@@ -81,7 +81,7 @@ A file a placement writes that exists without the `GENERATED_HEADER` prefix SHAL
 - **THEN** the result is `Error::OutDir` (crates/sofi-core/tests/build.rs `a_missing_out_dir_is_an_error`)
 
 ### Requirement: inputs for watchers
-A successful `write_to`, `check` or `run` SHALL report the manifests and the package.json and `.d.ts` files generation read as `Effect::Input`, each once. `run` SHALL print `cargo::rerun-if-changed=` for the manifests, also of failed placements, and for every `Input`. There is no separate `Plan::inputs`.
+A successful `write_to`, `check` or `run` SHALL report the manifests and the package.json and `.d.ts` files generation read as `Effect::Input`, each once: `Input::Project { path }` for a file of the project, relative to the manifest's directory as the manifest's path was given, and `Input::Cached { name, version }` for a file of a cached package, which does not change under one name and version. `run` SHALL print `cargo::rerun-if-changed=` for the manifests, also of failed placements, and for every `Input::Project`; an `Input::Cached` has none. There is no separate `Plan::inputs`.
 
 #### Scenario: Inputs include d.ts files
 - **WHEN** a placement resolves named types

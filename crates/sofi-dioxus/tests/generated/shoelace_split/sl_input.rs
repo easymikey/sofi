@@ -3,7 +3,8 @@
 use super::{
     Event, Html, Part, Property, Renders, SlInputAutocapitalize, SlInputAutocorrect,
     SlInputEnterkeyhint, SlInputInputmode, SlInputMax, SlInputMin, SlInputSize,
-    SlInputStep, SlInputType, Slot, js_number, write_escaped, write_pairs, write_texts,
+    SlInputStep, SlInputType, Slot, Slottable, Slotted, js_number, write_escaped,
+    write_pairs, write_texts,
 };
 impl Renders for SlInput {}
 /// Inputs collect data from the user.
@@ -166,26 +167,26 @@ pub struct SlInput {
     /// keyboard on supportive devices.
     pub inputmode: Option<SlInputInputmode>,
     /// The input's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Used to prepend a presentational icon or similar element to the input.
-    /// Rendered inside `<span slot="prefix" style="display:contents">`.
-    pub prefix: Option<Html>,
+    /// Holds a generated element, written with `slot="prefix"` on its root tag, or free content inside `<span slot="prefix" style="display:contents">`.
+    pub prefix: Option<Slotted<Html>>,
     /// Used to append a presentational icon or similar element to the input.
-    /// Rendered inside `<span slot="suffix" style="display:contents">`.
-    pub suffix: Option<Html>,
+    /// Holds a generated element, written with `slot="suffix"` on its root tag, or free content inside `<span slot="suffix" style="display:contents">`.
+    pub suffix: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default clear icon.
-    /// Rendered inside `<span slot="clear-icon" style="display:contents">`.
-    pub clear_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="clear-icon"` on its root tag, or free content inside `<span slot="clear-icon" style="display:contents">`.
+    pub clear_icon: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default show password icon.
-    /// Rendered inside `<span slot="show-password-icon" style="display:contents">`.
-    pub show_password_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="show-password-icon"` on its root tag, or free content inside `<span slot="show-password-icon" style="display:contents">`.
+    pub show_password_icon: Option<Slotted<Html>>,
     /// An icon to use in lieu of the default hide password icon.
-    /// Rendered inside `<span slot="hide-password-icon" style="display:contents">`.
-    pub hide_password_icon: Option<Html>,
+    /// Holds a generated element, written with `slot="hide-password-icon"` on its root tag, or free content inside `<span slot="hide-password-icon" style="display:contents">`.
+    pub hide_password_icon: Option<Slotted<Html>>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Rendered inside `<span slot="help-text" style="display:contents">`.
-    pub help_text_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="help-text"` on its root tag, or free content inside `<span slot="help-text" style="display:contents">`.
+    pub help_text_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -206,6 +207,9 @@ pub struct SlInput {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlInput {
+    const OPEN: usize = 9usize;
 }
 impl core::fmt::Display for SlInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -363,44 +367,72 @@ impl core::fmt::Display for SlInput {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.prefix {
-            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.prefix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.suffix {
-            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.suffix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.clear_icon {
-            f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.clear_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"clear-icon\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.show_password_icon {
-            f.write_str(
-                "<span slot=\"show-password-icon\" style=\"display:contents\">",
-            )?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.show_password_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"show-password-icon\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.hide_password_icon {
-            f.write_str(
-                "<span slot=\"hide-password-icon\" style=\"display:contents\">",
-            )?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.hide_password_icon {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"hide-password-icon\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.help_text_slot {
-            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.help_text_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-input>")
     }

@@ -1,6 +1,6 @@
 # Errors
 
-An error ends the command with exit status 2. It prints `sofi: <message>` on stderr, and `sofi: help: <line>` when a line of `.npmrc` would fix it. With `--format json`, `gen`, `diff` and `lint` print `{"kind":"error","message"}` instead.
+An error ends the command with exit status 2. It prints `error: <message>` on stderr, and `help: <line>` when a line of `.npmrc` would fix it. A message that has a next step ends with it, as in `run `sofi fetch``. With `--format json`, `gen`, `diff` and `lint` print `{"kind":"error","message"}` instead.
 
 ## Registry and `.npmrc`
 
@@ -25,6 +25,13 @@ These come from `sofi gen` and `build.rs`, which read the cache offline, and fro
 - Not cached: `` @acme/ui@1.2.3 is not in the cache; run `sofi fetch` ``, and from `sofi vendor` `` @acme/ui@1.2.3: not in the cache; run `sofi fetch` ``. The cache lacks the package, or holds it with another integrity than the pin.
 - No cache directory: `no cache directory: set XDG_CACHE_HOME or HOME`.
 - Tarball mismatch, from `sofi fetch`: `@acme/ui@1.0.0: the tarball does not match its integrity hash`. The downloaded file differs from the pin or lock entry; nothing is installed. A lock entry with only a `sha1-` integrity says `only sha512 integrity is supported`.
+
+## `sofi.toml`
+
+- No `[dependencies]`: `sofi.toml has no [dependencies]: run `sofi add <package>` to add a library`.
+- Invalid TOML or an unknown key: `sofi.toml: line 2: missing field `output``, with the line of the entry.
+- No source: `[dependencies] "@acme/ui": has neither path nor version: set `path` to a library folder or `version` to an npm range`. Both set: `has both path and version`.
+- Registry URL (`--registry`, or `registry=` in `.npmrc`): `` `npm.acme.dev` is not a registry URL: start it with https://, for example https://npm.acme.dev/ ``. A URL with a user name or password is refused: put a token in `.npmrc`.
 
 ## Generation
 

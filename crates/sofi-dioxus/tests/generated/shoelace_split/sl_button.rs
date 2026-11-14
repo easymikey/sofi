@@ -3,7 +3,7 @@
 use super::{
     Event, Html, Part, Property, Renders, SlButtonFormenctype, SlButtonFormmethod,
     SlButtonFormtarget, SlButtonSize, SlButtonTarget, SlButtonType, SlButtonVariant,
-    Slot, write_escaped, write_pairs, write_texts,
+    Slot, Slottable, Slotted, write_escaped, write_pairs, write_texts,
 };
 impl Renders for SlButton {}
 /// Buttons represent actions that are available to the user.
@@ -123,11 +123,11 @@ pub struct SlButton {
     pub formtarget: Option<SlButtonFormtarget>,
     pub children: Html,
     /// A presentational prefix icon or similar element.
-    /// Rendered inside `<span slot="prefix" style="display:contents">`.
-    pub prefix: Option<Html>,
+    /// Holds a generated element, written with `slot="prefix"` on its root tag, or free content inside `<span slot="prefix" style="display:contents">`.
+    pub prefix: Option<Slotted<Html>>,
     /// A presentational suffix icon or similar element.
-    /// Rendered inside `<span slot="suffix" style="display:contents">`.
-    pub suffix: Option<Html>,
+    /// Holds a generated element, written with `slot="suffix"` on its root tag, or free content inside `<span slot="suffix" style="display:contents">`.
+    pub suffix: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -148,6 +148,9 @@ pub struct SlButton {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlButton {
+    const OPEN: usize = 10usize;
 }
 impl core::fmt::Display for SlButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -272,15 +275,23 @@ impl core::fmt::Display for SlButton {
             let value = &self.children;
             core::fmt::Display::fmt(value, f)?;
         }
-        if let Some(value) = &self.prefix {
-            f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.prefix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.suffix {
-            f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.suffix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-button>")
     }

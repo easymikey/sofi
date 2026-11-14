@@ -1,6 +1,6 @@
 //! The children/slot content type and the HTML content enum.
 
-use super::{Content, Element, Equality, Ident, TokenStream, TypeNames, quote};
+use super::{Content, Element, Equality, Ident, Slot, TokenStream, TypeNames, quote};
 
 /// The type of children and slots in element structs, as [`Content`] and the
 /// content enum's name resolve it.
@@ -104,6 +104,54 @@ pub(super) fn html_enum(name: &Ident, marker: &Ident, structs: &[Ident]) -> Toke
         impl<T: Into<#name>, const N: usize> From<[T; N]> for #name {
             fn from(parts: [T; N]) -> Self {
                 parts.into_iter().collect()
+            }
+        }
+    }
+}
+
+/// The names of the generated enum a named slot holds and of the trait the
+/// element structs implement.
+pub(super) struct SlotTypes {
+    pub(super) slotted: Ident,
+    pub(super) element: Ident,
+}
+
+/// The names for a file whose elements have named slots.
+pub(super) fn slot_types(elements: &[Element], taken: &mut TypeNames) -> Option<SlotTypes> {
+    let named = elements
+        .iter()
+        .any(|element| element.slots.iter().any(|slot| matches!(slot, Slot::Named { .. })));
+    named.then(|| SlotTypes { slotted: taken.fresh("Slotted"), element: taken.fresh("Slottable") })
+}
+
+/// The enum a named slot holds and the trait of the element structs.
+pub(super) fn slot_items(SlotTypes { slotted, element }: &SlotTypes) -> TokenStream {
+    quote! {
+        /// What a named slot holds: a generated element, written with `slot`
+        /// on its root tag, or free content inside a `<span>`.
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum #slotted<C> {
+            /// The element's markup, `slot` already on its root tag.
+            Element(String),
+            /// Free content, written inside `<span slot style="display:contents">`.
+            Markup(C),
+        }
+
+        /// Implemented by the element structs of this file, which a named slot
+        /// takes as itself.
+        pub trait #element: core::fmt::Display {
+            /// Length of the start tag up to the end of its name, `<` included.
+            const OPEN: usize;
+
+            /// The element in the slot `slot`: its markup with `slot` after the
+            /// tag name.
+            fn in_slot<C>(self, slot: &str) -> #slotted<C>
+            where
+                Self: Sized,
+            {
+                let mut html = self.to_string();
+                html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+                #slotted::Element(html)
             }
         }
     }

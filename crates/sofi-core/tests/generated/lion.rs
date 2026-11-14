@@ -138,6 +138,31 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
         parts.into_iter().collect()
     }
 }
+/// What a named slot holds: a generated element, written with `slot`
+/// on its root tag, or free content inside a `<span>`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Slotted<C> {
+    /// The element's markup, `slot` already on its root tag.
+    Element(String),
+    /// Free content, written inside `<span slot style="display:contents">`.
+    Markup(C),
+}
+/// Implemented by the element structs of this file, which a named slot
+/// takes as itself.
+pub trait Slottable: core::fmt::Display {
+    /// Length of the start tag up to the end of its name, `<` included.
+    const OPEN: usize;
+    /// The element in the slot `slot`: its markup with `slot` after the
+    /// tag name.
+    fn in_slot<C>(self, slot: &str) -> Slotted<C>
+    where
+        Self: Sized,
+    {
+        let mut html = self.to_string();
+        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        Slotted::Element(html)
+    }
+}
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
@@ -240,14 +265,14 @@ pub struct LionAccordion {
     /// Default: false.
     pub exclusive: bool,
     /// The invoker element for the accordion
-    /// Rendered inside `<span slot="invoker" style="display:contents">`.
-    pub invoker: Option<Html>,
+    /// Holds a generated element, written with `slot="invoker"` on its root tag, or free content inside `<span slot="invoker" style="display:contents">`.
+    pub invoker: Option<Slotted<Html>>,
     /// The content element for the accordion
-    /// Rendered inside `<span slot="content" style="display:contents">`.
-    pub content: Option<Html>,
+    /// Holds a generated element, written with `slot="content"` on its root tag, or free content inside `<span slot="content" style="display:contents">`.
+    pub content: Option<Slotted<Html>>,
     /// The slot for the accordion, used to rearrange invokers and content
-    /// Rendered inside `<span slot="_accordion" style="display:contents">`.
-    pub accordion: Option<Html>,
+    /// Holds a generated element, written with `slot="_accordion"` on its root tag, or free content inside `<span slot="_accordion" style="display:contents">`.
+    pub accordion: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -295,26 +320,50 @@ impl LionAccordion {
         Self { exclusive, ..self }
     }
     /// The invoker element for the accordion
-    /// Rendered inside `<span slot="invoker" style="display:contents">`.
-    pub fn invoker(self, invoker: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="invoker"` on its root tag and no wrapper. Free content goes through `invoker_markup`.
+    pub fn invoker(self, invoker: impl Slottable) -> Self {
         Self {
-            invoker: Some(invoker.into()),
+            invoker: Some(invoker.in_slot("invoker")),
+            ..self
+        }
+    }
+    /// The invoker element for the accordion
+    /// Takes free content, written inside `<span slot="invoker" style="display:contents">`. A generated element goes through `invoker` and carries the slot itself.
+    pub fn invoker_markup(self, invoker_markup: impl Into<Html>) -> Self {
+        Self {
+            invoker: Some(Slotted::Markup(invoker_markup.into())),
             ..self
         }
     }
     /// The content element for the accordion
-    /// Rendered inside `<span slot="content" style="display:contents">`.
-    pub fn content(self, content: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="content"` on its root tag and no wrapper. Free content goes through `content_markup`.
+    pub fn content(self, content: impl Slottable) -> Self {
         Self {
-            content: Some(content.into()),
+            content: Some(content.in_slot("content")),
+            ..self
+        }
+    }
+    /// The content element for the accordion
+    /// Takes free content, written inside `<span slot="content" style="display:contents">`. A generated element goes through `content` and carries the slot itself.
+    pub fn content_markup(self, content_markup: impl Into<Html>) -> Self {
+        Self {
+            content: Some(Slotted::Markup(content_markup.into())),
             ..self
         }
     }
     /// The slot for the accordion, used to rearrange invokers and content
-    /// Rendered inside `<span slot="_accordion" style="display:contents">`.
-    pub fn accordion(self, accordion: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="_accordion"` on its root tag and no wrapper. Free content goes through `accordion_markup`.
+    pub fn accordion(self, accordion: impl Slottable) -> Self {
         Self {
-            accordion: Some(accordion.into()),
+            accordion: Some(accordion.in_slot("_accordion")),
+            ..self
+        }
+    }
+    /// The slot for the accordion, used to rearrange invokers and content
+    /// Takes free content, written inside `<span slot="_accordion" style="display:contents">`. A generated element goes through `accordion` and carries the slot itself.
+    pub fn accordion_markup(self, accordion_markup: impl Into<Html>) -> Self {
+        Self {
+            accordion: Some(Slotted::Markup(accordion_markup.into())),
             ..self
         }
     }
@@ -323,6 +372,9 @@ __sofi_globals!(
     LionAccordion; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionAccordion {
+    const OPEN: usize = 15usize;
+}
 impl core::fmt::Display for LionAccordion {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-accordion")?;
@@ -360,20 +412,32 @@ impl core::fmt::Display for LionAccordion {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.invoker {
-            f.write_str("<span slot=\"invoker\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.invoker {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"invoker\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.content {
-            f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.content {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.accordion {
-            f.write_str("<span slot=\"_accordion\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.accordion {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"_accordion\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</lion-accordion>")
     }
@@ -468,6 +532,9 @@ __sofi_globals!(
     LionButton; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionButton {
+    const OPEN: usize = 12usize;
+}
 impl core::fmt::Display for LionButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-button")?;
@@ -576,6 +643,9 @@ __sofi_globals!(
     LionButtonReset; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionButtonReset {
+    const OPEN: usize = 18usize;
+}
 impl core::fmt::Display for LionButtonReset {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-button-reset")?;
@@ -679,6 +749,9 @@ __sofi_globals!(
     LionButtonSubmit; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionButtonSubmit {
+    const OPEN: usize = 19usize;
+}
 impl core::fmt::Display for LionButtonSubmit {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-button-submit")?;
@@ -781,6 +854,9 @@ __sofi_globals!(
     LionCalendar; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for LionCalendar {
+    const OPEN: usize = 14usize;
+}
 impl core::fmt::Display for LionCalendar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-calendar")?;
@@ -912,6 +988,9 @@ __sofi_globals!(
     LionCheckboxGroup; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionCheckboxGroup {
+    const OPEN: usize = 20usize;
+}
 impl core::fmt::Display for LionCheckboxGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-checkbox-group")?;
@@ -1055,6 +1134,9 @@ __sofi_globals!(
     LionCheckboxIndeterminate; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+impl Slottable for LionCheckboxIndeterminate {
+    const OPEN: usize = 28usize;
+}
 impl core::fmt::Display for LionCheckboxIndeterminate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-checkbox-indeterminate")?;
@@ -1204,6 +1286,9 @@ __sofi_globals!(
     LionCheckbox; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for LionCheckbox {
+    const OPEN: usize = 14usize;
+}
 impl core::fmt::Display for LionCheckbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-checkbox")?;
@@ -1280,11 +1365,11 @@ pub struct LionCollapsible {
     /// Default: false.
     pub opened: bool,
     /// The invoker element for the collapsible
-    /// Rendered inside `<span slot="invoker" style="display:contents">`.
-    pub invoker: Option<Html>,
+    /// Holds a generated element, written with `slot="invoker"` on its root tag, or free content inside `<span slot="invoker" style="display:contents">`.
+    pub invoker: Option<Slotted<Html>>,
     /// The content element for the collapsible
-    /// Rendered inside `<span slot="content" style="display:contents">`.
-    pub content: Option<Html>,
+    /// Holds a generated element, written with `slot="content"` on its root tag, or free content inside `<span slot="content" style="display:contents">`.
+    pub content: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1317,18 +1402,34 @@ impl LionCollapsible {
         Self { opened, ..self }
     }
     /// The invoker element for the collapsible
-    /// Rendered inside `<span slot="invoker" style="display:contents">`.
-    pub fn invoker(self, invoker: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="invoker"` on its root tag and no wrapper. Free content goes through `invoker_markup`.
+    pub fn invoker(self, invoker: impl Slottable) -> Self {
         Self {
-            invoker: Some(invoker.into()),
+            invoker: Some(invoker.in_slot("invoker")),
+            ..self
+        }
+    }
+    /// The invoker element for the collapsible
+    /// Takes free content, written inside `<span slot="invoker" style="display:contents">`. A generated element goes through `invoker` and carries the slot itself.
+    pub fn invoker_markup(self, invoker_markup: impl Into<Html>) -> Self {
+        Self {
+            invoker: Some(Slotted::Markup(invoker_markup.into())),
             ..self
         }
     }
     /// The content element for the collapsible
-    /// Rendered inside `<span slot="content" style="display:contents">`.
-    pub fn content(self, content: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="content"` on its root tag and no wrapper. Free content goes through `content_markup`.
+    pub fn content(self, content: impl Slottable) -> Self {
         Self {
-            content: Some(content.into()),
+            content: Some(content.in_slot("content")),
+            ..self
+        }
+    }
+    /// The content element for the collapsible
+    /// Takes free content, written inside `<span slot="content" style="display:contents">`. A generated element goes through `content` and carries the slot itself.
+    pub fn content_markup(self, content_markup: impl Into<Html>) -> Self {
+        Self {
+            content: Some(Slotted::Markup(content_markup.into())),
             ..self
         }
     }
@@ -1337,6 +1438,9 @@ __sofi_globals!(
     LionCollapsible; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionCollapsible {
+    const OPEN: usize = 17usize;
+}
 impl core::fmt::Display for LionCollapsible {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-collapsible")?;
@@ -1364,15 +1468,23 @@ impl core::fmt::Display for LionCollapsible {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.invoker {
-            f.write_str("<span slot=\"invoker\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.invoker {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"invoker\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.content {
-            f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.content {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</lion-collapsible>")
     }
@@ -1498,11 +1610,11 @@ pub struct LionCombobox {
     /// Default: false.
     pub opened: bool,
     /// The listbox element for the combobox, e.g. <lion-options>
-    /// Rendered inside `<span slot="listbox" style="display:contents">`.
-    pub listbox: Option<Html>,
+    /// Holds a generated element, written with `slot="listbox"` on its root tag, or free content inside `<span slot="listbox" style="display:contents">`.
+    pub listbox: Option<Slotted<Html>>,
     /// The selection display element for the combobox, e.g. <lion-selection-display>
-    /// Rendered inside `<span slot="selection-display" style="display:contents">`.
-    pub selection_display: Option<Html>,
+    /// Holds a generated element, written with `slot="selection-display"` on its root tag, or free content inside `<span slot="selection-display" style="display:contents">`.
+    pub selection_display: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1589,18 +1701,37 @@ impl LionCombobox {
         Self { opened, ..self }
     }
     /// The listbox element for the combobox, e.g. <lion-options>
-    /// Rendered inside `<span slot="listbox" style="display:contents">`.
-    pub fn listbox(self, listbox: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="listbox"` on its root tag and no wrapper. Free content goes through `listbox_markup`.
+    pub fn listbox(self, listbox: impl Slottable) -> Self {
         Self {
-            listbox: Some(listbox.into()),
+            listbox: Some(listbox.in_slot("listbox")),
+            ..self
+        }
+    }
+    /// The listbox element for the combobox, e.g. <lion-options>
+    /// Takes free content, written inside `<span slot="listbox" style="display:contents">`. A generated element goes through `listbox` and carries the slot itself.
+    pub fn listbox_markup(self, listbox_markup: impl Into<Html>) -> Self {
+        Self {
+            listbox: Some(Slotted::Markup(listbox_markup.into())),
             ..self
         }
     }
     /// The selection display element for the combobox, e.g. <lion-selection-display>
-    /// Rendered inside `<span slot="selection-display" style="display:contents">`.
-    pub fn selection_display(self, selection_display: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="selection-display"` on its root tag and no wrapper. Free content goes through `selection_display_markup`.
+    pub fn selection_display(self, selection_display: impl Slottable) -> Self {
         Self {
-            selection_display: Some(selection_display.into()),
+            selection_display: Some(selection_display.in_slot("selection-display")),
+            ..self
+        }
+    }
+    /// The selection display element for the combobox, e.g. <lion-selection-display>
+    /// Takes free content, written inside `<span slot="selection-display" style="display:contents">`. A generated element goes through `selection_display` and carries the slot itself.
+    pub fn selection_display_markup(
+        self,
+        selection_display_markup: impl Into<Html>,
+    ) -> Self {
+        Self {
+            selection_display: Some(Slotted::Markup(selection_display_markup.into())),
             ..self
         }
     }
@@ -1609,6 +1740,9 @@ __sofi_globals!(
     LionCombobox; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for LionCombobox {
+    const OPEN: usize = 14usize;
+}
 impl core::fmt::Display for LionCombobox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-combobox")?;
@@ -1660,15 +1794,25 @@ impl core::fmt::Display for LionCombobox {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.listbox {
-            f.write_str("<span slot=\"listbox\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.listbox {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"listbox\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.selection_display {
-            f.write_str("<span slot=\"selection-display\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.selection_display {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"selection-display\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</lion-combobox>")
     }
@@ -1812,6 +1956,9 @@ __sofi_globals!(
     LionDialog; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionDialog {
+    const OPEN: usize = 12usize;
+}
 impl core::fmt::Display for LionDialog {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-dialog")?;
@@ -1905,14 +2052,14 @@ pub struct LionDrawer {
     /// Setter for position property, available values are 'top', 'left' and 'right'
     pub position: Option<String>,
     /// The invoker element for the drawer
-    /// Rendered inside `<span slot="invoker" style="display:contents">`.
-    pub invoker: Option<Html>,
+    /// Holds a generated element, written with `slot="invoker"` on its root tag, or free content inside `<span slot="invoker" style="display:contents">`.
+    pub invoker: Option<Slotted<Html>>,
     /// The content element for the drawer
-    /// Rendered inside `<span slot="content" style="display:contents">`.
-    pub content: Option<Html>,
+    /// Holds a generated element, written with `slot="content"` on its root tag, or free content inside `<span slot="content" style="display:contents">`.
+    pub content: Option<Slotted<Html>>,
     /// The headline element for the drawer
-    /// Rendered inside `<span slot="headline" style="display:contents">`.
-    pub headline: Option<Html>,
+    /// Holds a generated element, written with `slot="headline"` on its root tag, or free content inside `<span slot="headline" style="display:contents">`.
+    pub headline: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -1955,26 +2102,50 @@ impl LionDrawer {
         }
     }
     /// The invoker element for the drawer
-    /// Rendered inside `<span slot="invoker" style="display:contents">`.
-    pub fn invoker(self, invoker: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="invoker"` on its root tag and no wrapper. Free content goes through `invoker_markup`.
+    pub fn invoker(self, invoker: impl Slottable) -> Self {
         Self {
-            invoker: Some(invoker.into()),
+            invoker: Some(invoker.in_slot("invoker")),
+            ..self
+        }
+    }
+    /// The invoker element for the drawer
+    /// Takes free content, written inside `<span slot="invoker" style="display:contents">`. A generated element goes through `invoker` and carries the slot itself.
+    pub fn invoker_markup(self, invoker_markup: impl Into<Html>) -> Self {
+        Self {
+            invoker: Some(Slotted::Markup(invoker_markup.into())),
             ..self
         }
     }
     /// The content element for the drawer
-    /// Rendered inside `<span slot="content" style="display:contents">`.
-    pub fn content(self, content: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="content"` on its root tag and no wrapper. Free content goes through `content_markup`.
+    pub fn content(self, content: impl Slottable) -> Self {
         Self {
-            content: Some(content.into()),
+            content: Some(content.in_slot("content")),
+            ..self
+        }
+    }
+    /// The content element for the drawer
+    /// Takes free content, written inside `<span slot="content" style="display:contents">`. A generated element goes through `content` and carries the slot itself.
+    pub fn content_markup(self, content_markup: impl Into<Html>) -> Self {
+        Self {
+            content: Some(Slotted::Markup(content_markup.into())),
             ..self
         }
     }
     /// The headline element for the drawer
-    /// Rendered inside `<span slot="headline" style="display:contents">`.
-    pub fn headline(self, headline: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="headline"` on its root tag and no wrapper. Free content goes through `headline_markup`.
+    pub fn headline(self, headline: impl Slottable) -> Self {
         Self {
-            headline: Some(headline.into()),
+            headline: Some(headline.in_slot("headline")),
+            ..self
+        }
+    }
+    /// The headline element for the drawer
+    /// Takes free content, written inside `<span slot="headline" style="display:contents">`. A generated element goes through `headline` and carries the slot itself.
+    pub fn headline_markup(self, headline_markup: impl Into<Html>) -> Self {
+        Self {
+            headline: Some(Slotted::Markup(headline_markup.into())),
             ..self
         }
     }
@@ -1983,6 +2154,9 @@ __sofi_globals!(
     LionDrawer; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionDrawer {
+    const OPEN: usize = 12usize;
+}
 impl core::fmt::Display for LionDrawer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-drawer")?;
@@ -2018,20 +2192,32 @@ impl core::fmt::Display for LionDrawer {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.invoker {
-            f.write_str("<span slot=\"invoker\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.invoker {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"invoker\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.content {
-            f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.content {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"content\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.headline {
-            f.write_str("<span slot=\"headline\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.headline {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"headline\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</lion-drawer>")
     }
@@ -2111,6 +2297,9 @@ __sofi_globals!(
     LionFieldset; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for LionFieldset {
+    const OPEN: usize = 14usize;
+}
 impl core::fmt::Display for LionFieldset {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-fieldset")?;
@@ -2231,6 +2420,9 @@ __sofi_globals!(
     ChoiceInputFoo; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for ChoiceInputFoo {
+    const OPEN: usize = 17usize;
+}
 impl core::fmt::Display for ChoiceInputFoo {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<choice-input-foo")?;
@@ -2374,6 +2566,9 @@ __sofi_globals!(
     ChoiceInputBar; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for ChoiceInputBar {
+    const OPEN: usize = 17usize;
+}
 impl core::fmt::Display for ChoiceInputBar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<choice-input-bar")?;
@@ -2517,6 +2712,9 @@ __sofi_globals!(
     ChoiceInput; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for ChoiceInput {
+    const OPEN: usize = 13usize;
+}
 impl core::fmt::Display for ChoiceInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<choice-input")?;
@@ -2615,6 +2813,9 @@ __sofi_globals!(
     ChoiceInputGroup; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for ChoiceInputGroup {
+    const OPEN: usize = 19usize;
+}
 impl core::fmt::Display for ChoiceInputGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<choice-input-group")?;
@@ -2707,6 +2908,9 @@ __sofi_globals!(
     LionField; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionField {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for LionField {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-field")?;
@@ -2782,6 +2986,9 @@ __sofi_globals!(
     LionValidationFeedback; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+impl Slottable for LionValidationFeedback {
+    const OPEN: usize = 25usize;
+}
 impl core::fmt::Display for LionValidationFeedback {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-validation-feedback")?;
@@ -2878,6 +3085,9 @@ __sofi_globals!(
     LionForm; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionForm {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for LionForm {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-form")?;
@@ -2977,6 +3187,9 @@ __sofi_globals!(
     SbActionLogger; text : id, class, style, slot, role; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for SbActionLogger {
+    const OPEN: usize = 17usize;
+}
 impl core::fmt::Display for SbActionLogger {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sb-action-logger")?;
@@ -3088,6 +3301,9 @@ __sofi_globals!(
     SbLocaleSwitcher; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for SbLocaleSwitcher {
+    const OPEN: usize = 19usize;
+}
 impl core::fmt::Display for SbLocaleSwitcher {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sb-locale-switcher")?;
@@ -3185,6 +3401,9 @@ __sofi_globals!(
     LionIcon; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionIcon {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for LionIcon {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-icon")?;
@@ -3389,6 +3608,9 @@ __sofi_globals!(
     LionInputAmountDropdown; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+impl Slottable for LionInputAmountDropdown {
+    const OPEN: usize = 27usize;
+}
 impl core::fmt::Display for LionInputAmountDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-amount-dropdown")?;
@@ -3632,6 +3854,9 @@ __sofi_globals!(
     MyInputAmount; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for MyInputAmount {
+    const OPEN: usize = 16usize;
+}
 impl core::fmt::Display for MyInputAmount {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<my-input-amount")?;
@@ -3873,6 +4098,9 @@ __sofi_globals!(
     LionInputAmount; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionInputAmount {
+    const OPEN: usize = 18usize;
+}
 impl core::fmt::Display for LionInputAmount {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-amount")?;
@@ -4056,6 +4284,9 @@ __sofi_globals!(
     LionInputDate; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionInputDate {
+    const OPEN: usize = 16usize;
+}
 impl core::fmt::Display for LionInputDate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-date")?;
@@ -4169,6 +4400,9 @@ __sofi_globals!(
     MyCalendarOverlayFrame; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+impl Slottable for MyCalendarOverlayFrame {
+    const OPEN: usize = 26usize;
+}
 impl core::fmt::Display for MyCalendarOverlayFrame {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<my-calendar-overlay-frame")?;
@@ -4326,6 +4560,9 @@ __sofi_globals!(
     LionInputDatepicker; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+impl Slottable for LionInputDatepicker {
+    const OPEN: usize = 22usize;
+}
 impl core::fmt::Display for LionInputDatepicker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-datepicker")?;
@@ -4517,6 +4754,9 @@ __sofi_globals!(
     LionInputEmail; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionInputEmail {
+    const OPEN: usize = 17usize;
+}
 impl core::fmt::Display for LionInputEmail {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-email")?;
@@ -4623,11 +4863,11 @@ pub struct LionInputFile {
     /// Default: [].
     pub selected_files_meta_data: Option<String>,
     /// [private] The button to open the file dialog
-    /// Rendered inside `<span slot="file-select-button" style="display:contents">`.
-    pub file_select_button: Option<Html>,
+    /// Holds a generated element, written with `slot="file-select-button"` on its root tag, or free content inside `<span slot="file-select-button" style="display:contents">`.
+    pub file_select_button: Option<Slotted<Html>>,
     /// [private] The list of selected files
-    /// Rendered inside `<span slot="selected-file-list" style="display:contents">`.
-    pub selected_file_list: Option<Html>,
+    /// Holds a generated element, written with `slot="selected-file-list"` on its root tag, or free content inside `<span slot="selected-file-list" style="display:contents">`.
+    pub selected_file_list: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -4703,18 +4943,40 @@ impl LionInputFile {
         }
     }
     /// [private] The button to open the file dialog
-    /// Rendered inside `<span slot="file-select-button" style="display:contents">`.
-    pub fn file_select_button(self, file_select_button: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="file-select-button"` on its root tag and no wrapper. Free content goes through `file_select_button_markup`.
+    pub fn file_select_button(self, file_select_button: impl Slottable) -> Self {
         Self {
-            file_select_button: Some(file_select_button.into()),
+            file_select_button: Some(file_select_button.in_slot("file-select-button")),
+            ..self
+        }
+    }
+    /// [private] The button to open the file dialog
+    /// Takes free content, written inside `<span slot="file-select-button" style="display:contents">`. A generated element goes through `file_select_button` and carries the slot itself.
+    pub fn file_select_button_markup(
+        self,
+        file_select_button_markup: impl Into<Html>,
+    ) -> Self {
+        Self {
+            file_select_button: Some(Slotted::Markup(file_select_button_markup.into())),
             ..self
         }
     }
     /// [private] The list of selected files
-    /// Rendered inside `<span slot="selected-file-list" style="display:contents">`.
-    pub fn selected_file_list(self, selected_file_list: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="selected-file-list"` on its root tag and no wrapper. Free content goes through `selected_file_list_markup`.
+    pub fn selected_file_list(self, selected_file_list: impl Slottable) -> Self {
         Self {
-            selected_file_list: Some(selected_file_list.into()),
+            selected_file_list: Some(selected_file_list.in_slot("selected-file-list")),
+            ..self
+        }
+    }
+    /// [private] The list of selected files
+    /// Takes free content, written inside `<span slot="selected-file-list" style="display:contents">`. A generated element goes through `selected_file_list` and carries the slot itself.
+    pub fn selected_file_list_markup(
+        self,
+        selected_file_list_markup: impl Into<Html>,
+    ) -> Self {
+        Self {
+            selected_file_list: Some(Slotted::Markup(selected_file_list_markup.into())),
             ..self
         }
     }
@@ -4723,6 +4985,9 @@ __sofi_globals!(
     LionInputFile; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionInputFile {
+    const OPEN: usize = 16usize;
+}
 impl core::fmt::Display for LionInputFile {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-file")?;
@@ -4784,19 +5049,27 @@ impl core::fmt::Display for LionInputFile {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.file_select_button {
-            f.write_str(
-                "<span slot=\"file-select-button\" style=\"display:contents\">",
-            )?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.file_select_button {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"file-select-button\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.selected_file_list {
-            f.write_str(
-                "<span slot=\"selected-file-list\" style=\"display:contents\">",
-            )?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.selected_file_list {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str(
+                    "<span slot=\"selected-file-list\" style=\"display:contents\">",
+                )?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</lion-input-file>")
     }
@@ -4902,6 +5175,9 @@ __sofi_globals!(
     LionSelectedFileList; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+impl Slottable for LionSelectedFileList {
+    const OPEN: usize = 24usize;
+}
 impl core::fmt::Display for LionSelectedFileList {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-selected-file-list")?;
@@ -5030,6 +5306,9 @@ __sofi_globals!(
     LionInputIban; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionInputIban {
+    const OPEN: usize = 16usize;
+}
 impl core::fmt::Display for LionInputIban {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-iban")?;
@@ -5221,6 +5500,9 @@ __sofi_globals!(
     LionInputStepper; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionInputStepper {
+    const OPEN: usize = 19usize;
+}
 impl core::fmt::Display for LionInputStepper {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-stepper")?;
@@ -5510,6 +5792,9 @@ __sofi_globals!(
     LionInputTelDropdown; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+impl Slottable for LionInputTelDropdown {
+    const OPEN: usize = 24usize;
+}
 impl core::fmt::Display for LionInputTelDropdown {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-tel-dropdown")?;
@@ -5806,6 +6091,9 @@ __sofi_globals!(
     LionInputTel; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for LionInputTel {
+    const OPEN: usize = 15usize;
+}
 impl core::fmt::Display for LionInputTel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input-tel")?;
@@ -6012,6 +6300,9 @@ __sofi_globals!(
     LionInput; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionInput {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for LionInput {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-input")?;
@@ -6112,6 +6403,9 @@ __sofi_globals!(
     LionListbox; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for LionListbox {
+    const OPEN: usize = 13usize;
+}
 impl core::fmt::Display for LionListbox {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-listbox")?;
@@ -6201,6 +6495,9 @@ __sofi_globals!(
     LionOption; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionOption {
+    const OPEN: usize = 12usize;
+}
 impl core::fmt::Display for LionOption {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-option")?;
@@ -6298,6 +6595,9 @@ __sofi_globals!(
     LionOptions; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for LionOptions {
+    const OPEN: usize = 13usize;
+}
 impl core::fmt::Display for LionOptions {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-options")?;
@@ -6427,6 +6727,9 @@ __sofi_globals!(
     LionMenu; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionMenu {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for LionMenu {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-menu")?;
@@ -6578,6 +6881,9 @@ __sofi_globals!(
     LionItem; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionItem {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for LionItem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-item")?;
@@ -6698,6 +7004,9 @@ __sofi_globals!(
     LionMenuitem; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for LionMenuitem {
+    const OPEN: usize = 14usize;
+}
 impl core::fmt::Display for LionMenuitem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-menuitem")?;
@@ -6803,6 +7112,9 @@ __sofi_globals!(
     LionPagination; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionPagination {
+    const OPEN: usize = 16usize;
+}
 impl core::fmt::Display for LionPagination {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-pagination")?;
@@ -6933,6 +7245,9 @@ __sofi_globals!(
     LionProgressIndicator; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+impl Slottable for LionProgressIndicator {
+    const OPEN: usize = 24usize;
+}
 impl core::fmt::Display for LionProgressIndicator {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-progress-indicator")?;
@@ -7048,6 +7363,9 @@ __sofi_globals!(
     LionRadioGroup; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionRadioGroup {
+    const OPEN: usize = 17usize;
+}
 impl core::fmt::Display for LionRadioGroup {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-radio-group")?;
@@ -7182,6 +7500,9 @@ __sofi_globals!(
     LionRadio; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionRadio {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for LionRadio {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-radio")?;
@@ -7363,6 +7684,9 @@ __sofi_globals!(
     LionFieldWithSelect; text : id, class, style, slot, role, title; flag : hidden,
     inert; pairs : aria, data, extra
 );
+impl Slottable for LionFieldWithSelect {
+    const OPEN: usize = 23usize;
+}
 impl core::fmt::Display for LionFieldWithSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-field-with-select")?;
@@ -7543,6 +7867,9 @@ __sofi_globals!(
     LionSelectInvoker; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionSelectInvoker {
+    const OPEN: usize = 20usize;
+}
 impl core::fmt::Display for LionSelectInvoker {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-select-invoker")?;
@@ -7694,6 +8021,9 @@ __sofi_globals!(
     LionSelect; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionSelect {
+    const OPEN: usize = 12usize;
+}
 impl core::fmt::Display for LionSelect {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-select")?;
@@ -7817,6 +8147,9 @@ __sofi_globals!(
     LionSteps; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, extra
 );
+impl Slottable for LionSteps {
+    const OPEN: usize = 11usize;
+}
 impl core::fmt::Display for LionSteps {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-steps")?;
@@ -7966,6 +8299,9 @@ __sofi_globals!(
     LionStep; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionStep {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for LionStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-step")?;
@@ -8076,6 +8412,9 @@ __sofi_globals!(
     LionSwitch; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionSwitch {
+    const OPEN: usize = 12usize;
+}
 impl core::fmt::Display for LionSwitch {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-switch")?;
@@ -8181,6 +8520,9 @@ __sofi_globals!(
     LionSwitchButton; text : id, class, style, slot, role, title; flag : hidden, inert;
     pairs : aria, data, extra
 );
+impl Slottable for LionSwitchButton {
+    const OPEN: usize = 19usize;
+}
 impl core::fmt::Display for LionSwitchButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-switch-button")?;
@@ -8246,11 +8588,11 @@ pub struct LionTabs {
     /// Default: 0.
     pub selected_index: Option<f64>,
     /// The tab elements for the tabs
-    /// Rendered inside `<span slot="tab" style="display:contents">`.
-    pub tab: Option<Html>,
+    /// Holds a generated element, written with `slot="tab"` on its root tag, or free content inside `<span slot="tab" style="display:contents">`.
+    pub tab: Option<Slotted<Html>>,
     /// The panel elements for the tabs
-    /// Rendered inside `<span slot="panel" style="display:contents">`.
-    pub panel: Option<Html>,
+    /// Holds a generated element, written with `slot="panel"` on its root tag, or free content inside `<span slot="panel" style="display:contents">`.
+    pub panel: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -8287,18 +8629,34 @@ impl LionTabs {
         }
     }
     /// The tab elements for the tabs
-    /// Rendered inside `<span slot="tab" style="display:contents">`.
-    pub fn tab(self, tab: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="tab"` on its root tag and no wrapper. Free content goes through `tab_markup`.
+    pub fn tab(self, tab: impl Slottable) -> Self {
         Self {
-            tab: Some(tab.into()),
+            tab: Some(tab.in_slot("tab")),
+            ..self
+        }
+    }
+    /// The tab elements for the tabs
+    /// Takes free content, written inside `<span slot="tab" style="display:contents">`. A generated element goes through `tab` and carries the slot itself.
+    pub fn tab_markup(self, tab_markup: impl Into<Html>) -> Self {
+        Self {
+            tab: Some(Slotted::Markup(tab_markup.into())),
             ..self
         }
     }
     /// The panel elements for the tabs
-    /// Rendered inside `<span slot="panel" style="display:contents">`.
-    pub fn panel(self, panel: impl Into<Html>) -> Self {
+    /// Takes a generated element, written with `slot="panel"` on its root tag and no wrapper. Free content goes through `panel_markup`.
+    pub fn panel(self, panel: impl Slottable) -> Self {
         Self {
-            panel: Some(panel.into()),
+            panel: Some(panel.in_slot("panel")),
+            ..self
+        }
+    }
+    /// The panel elements for the tabs
+    /// Takes free content, written inside `<span slot="panel" style="display:contents">`. A generated element goes through `panel` and carries the slot itself.
+    pub fn panel_markup(self, panel_markup: impl Into<Html>) -> Self {
+        Self {
+            panel: Some(Slotted::Markup(panel_markup.into())),
             ..self
         }
     }
@@ -8307,6 +8665,9 @@ __sofi_globals!(
     LionTabs; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for LionTabs {
+    const OPEN: usize = 10usize;
+}
 impl core::fmt::Display for LionTabs {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-tabs")?;
@@ -8336,15 +8697,23 @@ impl core::fmt::Display for LionTabs {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.tab {
-            f.write_str("<span slot=\"tab\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.tab {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"tab\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.panel {
-            f.write_str("<span slot=\"panel\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.panel {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"panel\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</lion-tabs>")
     }
@@ -8463,6 +8832,9 @@ __sofi_globals!(
     LionTextarea; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for LionTextarea {
+    const OPEN: usize = 14usize;
+}
 impl core::fmt::Display for LionTextarea {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-textarea")?;
@@ -8631,6 +9003,9 @@ __sofi_globals!(
     LionTooltip; text : id, class, style, slot, role, title; flag : hidden, inert; pairs
     : aria, data, extra
 );
+impl Slottable for LionTooltip {
+    const OPEN: usize = 13usize;
+}
 impl core::fmt::Display for LionTooltip {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<lion-tooltip")?;
@@ -8757,6 +9132,9 @@ __sofi_globals!(
     TestRouter; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
     aria, data, extra
 );
+impl Slottable for TestRouter {
+    const OPEN: usize = 12usize;
+}
 impl core::fmt::Display for TestRouter {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<test-router")?;

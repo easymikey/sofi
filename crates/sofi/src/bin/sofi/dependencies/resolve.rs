@@ -16,7 +16,7 @@ use super::{
     types::{PackageName, Range, Version},
 };
 
-/// How many versions the search tries before it gives up.
+/// How many versions the search tries before it gives up, so an unsatisfiable range ends.
 const MAX_STEPS: u32 = 10_000;
 
 /// An exact version per package, as `[pins]` holds them.

@@ -2,7 +2,7 @@
 
 use super::{
     CssProperty, Event, Html, Part, Property, Renders, SlSplitPanelPrimary, Slot,
-    js_number, write_escaped, write_pairs, write_texts,
+    Slottable, Slotted, js_number, write_escaped, write_pairs, write_texts,
 };
 impl Renders for SlSplitPanel {}
 /// Split panels display two adjacent panels, allowing the user to reposition them.
@@ -68,14 +68,14 @@ pub struct SlSplitPanel {
     /// Default: 12.
     pub snap_threshold: Option<f64>,
     /// Content to place in the start panel.
-    /// Rendered inside `<span slot="start" style="display:contents">`.
-    pub start: Option<Html>,
+    /// Holds a generated element, written with `slot="start"` on its root tag, or free content inside `<span slot="start" style="display:contents">`.
+    pub start: Option<Slotted<Html>>,
     /// Content to place in the end panel.
-    /// Rendered inside `<span slot="end" style="display:contents">`.
-    pub end: Option<Html>,
+    /// Holds a generated element, written with `slot="end"` on its root tag, or free content inside `<span slot="end" style="display:contents">`.
+    pub end: Option<Slotted<Html>>,
     /// The divider. Useful for slotting in a custom icon that renders as a handle.
-    /// Rendered inside `<span slot="divider" style="display:contents">`.
-    pub divider: Option<Html>,
+    /// Holds a generated element, written with `slot="divider"` on its root tag, or free content inside `<span slot="divider" style="display:contents">`.
+    pub divider: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -98,6 +98,9 @@ pub struct SlSplitPanel {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlSplitPanel {
+    const OPEN: usize = 15usize;
 }
 impl core::fmt::Display for SlSplitPanel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -154,20 +157,32 @@ impl core::fmt::Display for SlSplitPanel {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.start {
-            f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.start {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"start\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.end {
-            f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.end {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"end\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.divider {
-            f.write_str("<span slot=\"divider\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.divider {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"divider\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-split-panel>")
     }

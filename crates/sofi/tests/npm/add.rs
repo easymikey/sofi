@@ -7,11 +7,9 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::support::MiniRegistry;
+use crate::support::{KIT, MiniRegistry};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-const KIT: &str = "@acme/ui-kit";
 
 fn stdout(output: &Output) -> String {
     String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
@@ -384,9 +382,9 @@ fn adding_a_package_keeps_the_pins_of_the_others() -> TestResult {
     assert!(first.status.success(), "{}", stderr(&first));
     assert!(added.status.success(), "{}", stderr(&added));
     assert_eq!(value(project.path(), "/pins/lit/version")?.as_deref(), Some("3.0.0"));
-    let said = stdout(&added);
-    assert!(said.contains("+ @acme/icons 1.2.0"), "{said}");
-    assert!(!said.contains("lit"), "{said}");
+    let report = stdout(&added);
+    assert!(report.contains("+ @acme/icons 1.2.0"), "{report}");
+    assert!(!report.contains("lit"), "{report}");
     Ok(())
 }
 
@@ -410,10 +408,10 @@ fn adding_a_package_moves_only_the_pins_that_must_move() -> TestResult {
     assert!(added.status.success(), "{}", stderr(&added));
     assert_eq!(value(project.path(), "/pins/lit/version")?.as_deref(), Some("3.3.1"));
     assert_eq!(value(project.path(), "/pins/@acme~1icons/version")?.as_deref(), Some("1.0.0"));
-    let said = stdout(&added);
-    assert!(said.contains("~ lit 3.0.0 -> 3.3.1"), "{said}");
-    assert!(said.contains("+ @acme/ui-kit 1.1.0"), "{said}");
-    assert!(!said.contains("icons"), "{said}");
+    let report = stdout(&added);
+    assert!(report.contains("~ lit 3.0.0 -> 3.3.1"), "{report}");
+    assert!(report.contains("+ @acme/ui-kit 1.1.0"), "{report}");
+    assert!(!report.contains("icons"), "{report}");
     Ok(())
 }
 
@@ -428,7 +426,7 @@ fn a_registry_that_is_no_url_is_an_error_that_writes_nothing() -> TestResult {
     // then it fails naming the flag and no file is written
     let text = stderr(&added);
     assert_eq!(added.status.code(), Some(2), "{text}");
-    assert!(text.contains("--registry: npm.acme.dev is not an http or https URL"), "{text}");
+    assert!(text.contains("--registry: `npm.acme.dev` is not a registry URL: start it with https://, for example https://npm.acme.dev/"), "{text}");
     assert_eq!(std::fs::read_to_string(project.path().join(".npmrc"))?, "");
     assert!(!project.path().join("sofi.toml").exists());
     Ok(())

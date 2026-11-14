@@ -18,3 +18,7 @@ You have generated the library's module and run `sofi vendor`, which copies the 
 ## Check
 
 Open the page: the elements are upgraded, the browser console shows no `Failed to resolve module specifier`, and the network tab loads the library once.
+
+## A page script that has no elements
+
+htmx or Alpine have no `customElements` manifest, so there is nothing to generate. Run `sofi add htmx.org`: the entry is written as `"htmx.org" = "^2.0.0"` and pinned, and `sofi gen` skips it. Run `sofi vendor static/vendor` and point a script at the copy, for example `<script src="/vendor/htmx.org@2.0.4/dist/htmx.min.js"></script>`; the path is the one `sofi vendor` printed.

@@ -10,8 +10,8 @@ use std::{
 use wildmatch::WildMatch;
 
 use crate::{
-    Backend, Diagnostic, Error, Errors, Generated, GlobProblem, ImportBase, RenameProblem, Scripts,
-    TagName,
+    Backend, Cache, Diagnostic, Error, Errors, Generated, GlobProblem, ImportBase, Pin,
+    RenameProblem, Scripts, TagName,
     backend::Erased,
     codegen,
     error::{all, both},
@@ -47,9 +47,9 @@ pub struct Elements<B> {
     pub(crate) manifest: PathBuf,
     types: Option<PathBuf>,
     imports: ImportBase,
-    cache: Option<PathBuf>,
-    /// The packages pinned for the library, shaped as a package-lock.json.
-    pins: Option<serde_json::Value>,
+    cache: Option<Cache>,
+    /// The packages pinned for the library, read instead of a lock.
+    pins: Option<Vec<Pin>>,
     tags: Tags,
     rename: Rename,
     backend: B,
@@ -135,19 +135,16 @@ impl<B: Backend + Default> Elements<B> {
     }
 
     /// The cache `sofi fetch` filled, which dependency types are read from;
-    /// default: `$XDG_CACHE_HOME/sofi`, else `~/.cache/sofi`.
-    pub fn cache(self, dir: impl Into<PathBuf>) -> Self {
-        Self { cache: Some(dir.into()), ..self }
+    /// default: [`Cache::user`].
+    pub fn cache(self, cache: Cache) -> Self {
+        Self { cache: Some(cache), ..self }
     }
 
-    /// The `(name, exact version, sha512 integrity)` of every package of the
-    /// library's tree, read instead of a package-lock.json when looking for
-    /// the `.d.ts` files and import map entries of its dependencies.
-    #[doc(hidden)]
-    pub fn pins(self, pins: impl IntoIterator<Item = (String, String, String)>) -> Self {
-        let packages: serde_json::Map<String, serde_json::Value> =
-            pins.into_iter().map(lock_entry).collect();
-        Self { pins: Some(serde_json::json!({ "packages": packages })), ..self }
+    /// Every package of the library's tree, read instead of a
+    /// package-lock.json when looking for the `.d.ts` files and import map
+    /// entries of its dependencies.
+    pub fn pins(self, pins: impl IntoIterator<Item = Pin>) -> Self {
+        Self { pins: Some(pins.into_iter().collect()), ..self }
     }
 
     /// Reads the manifest, package.json and `.d.ts` files, then generates
@@ -168,7 +165,7 @@ impl<B: Backend + Default> Elements<B> {
     /// As [`generate`](Self::generate), without the check that an element is
     /// kept.
     fn generate_unchecked(&self) -> Result<Generated, Errors> {
-        let packages = Packages { cache: self.cache.as_deref(), pins: self.pins.as_ref() };
+        let packages = Packages { cache: self.cache.as_ref(), pins: self.pins.as_deref() };
         let settings = |read| after_settings(both(self.tags.parse(), self.rename.parse()), read);
         let inputs = read::read(&self.manifest, self.types.as_deref(), &self.imports, packages)
             .map_err(settings)?;
@@ -182,15 +179,6 @@ impl<B: Backend + Default> Elements<B> {
         let generated = generate_core(&inputs, &generation)?;
         Ok(generated.also(inputs.missing).watching(inputs.package_json.map(|package| package.path)))
     }
-}
-
-/// The package-lock.json entry of the package `name` pinned at `version`
-/// with the tarball digest `integrity`.
-fn lock_entry((name, version, integrity): (String, String, String)) -> (String, serde_json::Value) {
-    (
-        format!("node_modules/{name}"),
-        serde_json::json!({ "version": version, "integrity": integrity }),
-    )
 }
 
 /// The error `read` of reading the inputs, after the errors of the
@@ -601,12 +589,7 @@ fn generate_core(inputs: &read::Inputs, generation: &Generation<'_>) -> Result<G
     let origin = codegen::Origin { source, imports: &imports };
     let (printed, structs) =
         codegen::file(&elements, &dependencies.iter().collect::<Vec<_>>(), backend, origin)?;
-    let read_files = package
-        .map(Declarations::read_files)
-        .unwrap_or_default()
-        .into_iter()
-        .chain(package_json.into_iter().flat_map(|found| found.imports.read_files.clone()))
-        .collect();
+    let read_files = inputs.read_files.clone();
     Ok(Generated { diagnostics, read_files, parts: Parts::new(printed, elements, &structs) })
 }
 

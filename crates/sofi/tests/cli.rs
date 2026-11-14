@@ -7,6 +7,8 @@ use std::{
     process::{Command, Output},
 };
 
+mod support;
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn fixture(name: &str) -> PathBuf {
@@ -114,7 +116,7 @@ fn bad_input_fails_in_one_line() -> TestResult {
         assert!(!output.status.success());
         let text = stderr(&output);
         assert_eq!(text.lines().count(), 1, "{text}");
-        assert!(text.starts_with("sofi: "), "{text}");
+        assert!(text.starts_with("error: "), "{text}");
         Ok(())
     })
 }
@@ -226,15 +228,18 @@ fn fetch_leaves_a_package_that_is_cached_alone() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let manifest = tmp.path().join("custom-elements.json");
     std::fs::copy(fixture("button.json"), &manifest)?;
+    let integrity = support::tarball_integrity("lit/lit-3.3.1.tgz")?;
     std::fs::write(
         tmp.path().join("package-lock.json"),
-        r#"{"lockfileVersion": 3, "packages": {"": {}, "node_modules/lit": {
+        format!(
+            r#"{{"lockfileVersion": 3, "packages": {{"": {{}}, "node_modules/lit": {{
             "version": "3.3.1", "resolved": "https://registry.npmjs.org/lit/-/lit-3.3.1.tgz",
-            "integrity": "sha512-x"}}}"#,
+            "integrity": "{integrity}"}}}}}}"#
+        ),
     )?;
     let cache = tmp.path().join("cache");
     std::fs::create_dir_all(cache.join("npm/lit@3.3.1"))?;
-    std::fs::write(cache.join("npm/lit@3.3.1/.sofi-integrity"), "sha512-x")?;
+    std::fs::write(cache.join("npm/lit@3.3.1/.sofi-integrity"), &integrity)?;
     let output = fetch(&manifest, &cache)?;
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(stdout(&output).contains("0 fetched, 1 already cached"), "{}", stdout(&output));
@@ -249,7 +254,10 @@ fn fetch_reads_the_npmrc_beside_the_config() -> TestResult {
     std::fs::create_dir(&app)?;
     std::fs::write(
         app.join("sofi.toml"),
-        "[dependencies]\n[pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-x\" }\n",
+        format!(
+            "[dependencies]\n[pins]\nlit = {{ version = \"3.3.1\", integrity = \"{}\" }}\n",
+            support::tarball_integrity("lit/lit-3.3.1.tgz")?
+        ),
     )?;
     std::fs::write(app.join(".npmrc"), "registry=http://127.0.0.1:1/\n")?;
 
@@ -474,7 +482,7 @@ fn warnings_one_line_each_unless_quiet() -> TestResult {
     assert!(loud.status.success(), "{}", stderr(&loud));
     let lines: Vec<String> = stderr(&loud).lines().map(str::to_owned).collect();
     assert_eq!(lines.len(), 2, "{lines:?}");
-    assert!(lines.iter().all(|line| line.starts_with("sofi: warning: ")));
+    assert!(lines.iter().all(|line| line.starts_with("warning: ")));
     assert!(lines.iter().any(|line| line.contains("duplicate tag <x-a>")));
     assert!(lines.iter().any(|line| line.contains("package.json")));
     let json = sofi(&[
@@ -898,7 +906,7 @@ fn bad_flags_are_reported_together() -> TestResult {
     assert_eq!(output.status.code(), Some(2));
     let text = stderr(&output);
     assert_eq!(text.lines().count(), 2, "{text}");
-    assert!(text.lines().all(|line| line.starts_with("sofi: ")), "{text}");
+    assert!(text.lines().all(|line| line.starts_with("error: ")), "{text}");
     Ok(())
 }
 
@@ -1080,12 +1088,12 @@ fn config_problems_name_their_entry() -> TestResult {
         lines,
         [
             format!(
-                "sofi: {} [dependencies] \"a\": layout modules writes a directory, not {}",
+                "error: {} [dependencies] \"a\": layout modules writes a directory, not {}",
                 config.display(),
                 dir.join("x.rs").display()
             ),
             format!(
-                "sofi: {} [dependencies] \"c\": {} names \"a\", not \"c\"",
+                "error: {} [dependencies] \"c\": {} names \"a\", not \"c\"",
                 config.display(),
                 dir.join("a/package.json").display()
             ),
@@ -1117,5 +1125,49 @@ fn watch_is_an_unknown_argument() -> TestResult {
     // then clap rejects it with exit code 2
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("--watch"), "{}", stderr(&output));
+    Ok(())
+}
+
+#[test]
+fn a_config_without_dependencies_says_how_to_add_one() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let config = tmp.path().join("sofi.toml");
+    std::fs::write(&config, "[pins]\n")?;
+    let output = sofi(&["--config".as_ref(), config.as_os_str()])?;
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "error: {} has no [dependencies]: run `sofi add <package>` to add a library\n",
+            config.display()
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn an_entry_without_a_source_says_what_to_set() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let config = tmp.path().join("sofi.toml");
+    std::fs::write(&config, "[dependencies]\n\"@acme/ui\" = { output = \"ui.rs\" }\n")?;
+    let output = sofi(&["--config".as_ref(), config.as_os_str()])?;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("has neither path nor version"), "{}", stderr(&output));
+    Ok(())
+}
+
+#[test]
+fn help_screens_group_the_commands_and_show_examples() -> TestResult {
+    let help = |args: &[&str]| -> TestResult<String> {
+        let output = Command::new(env!("CARGO_BIN_EXE_sofi")).args(args).output()?;
+        Ok(String::from_utf8(output.stdout)?)
+    };
+    let top = help(&["--help"])?;
+    let headings = ["GET A LIBRARY", "GENERATE", "SHIP", "CHECK", "LEARN MORE"];
+    assert!(headings.iter().all(|heading| top.contains(heading)), "{top}");
+    let generate = help(&["gen", "--help"])?;
+    assert!(generate.contains("$ sofi gen custom-elements.json"), "{generate}");
+    assert!(generate.contains("`version`"), "{generate}");
+    assert!(generate.contains("`?` one character"), "{generate}");
     Ok(())
 }

@@ -37,7 +37,7 @@ pub(crate) fn library_roots(text: &str, path: &str) -> Result<Roots, Error> {
         "{name}{} (path {path})",
         version.map(|version| format!("@{version}")).unwrap_or_default()
     );
-    config_file::library_dependencies(text)
+    config_file::library_dependencies(&PathBuf::from(path).join("package.json"), text)?
         .iter()
         .map(|(package, range)| root(package, range, Requester::Library(label.clone())))
         .collect()
@@ -290,6 +290,12 @@ mod tests {
         assert_eq!(pin_lines(&versions, &BTreeMap::new()), ["- lit 3.3.1"]);
         assert_eq!(changes(&Pins::new(), &new), ["+ lit 3.3.2"]);
         Ok(())
+    }
+
+    #[test]
+    fn a_malformed_library_package_json_is_an_error_naming_the_file() {
+        let error = library_roots("{", "../kit").map(|_| ()).map_err(|error| error.to_string());
+        assert!(error.is_err_and(|text| text.starts_with("../kit/package.json: ")));
     }
 
     #[test]

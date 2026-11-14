@@ -129,11 +129,19 @@ pub const IMPORT_MAP: &str = "{\"imports\":{}}";
 pub mod components {
     use dioxus::prelude::*;
     #[component]
-    pub fn XA(label: Option<String>, open: Option<bool>, children: Element) -> Element {
+    pub fn XA(
+        label: Option<String>,
+        open: Option<bool>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
+        children: Element,
+    ) -> Element {
         rsx! {
             x-a {
                 "label": label,
                 "open": open.filter(|on| *on).map(|_| ""),
+                slot: slot,
                 {children}
             }
         }

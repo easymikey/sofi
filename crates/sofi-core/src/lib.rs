@@ -31,8 +31,8 @@ mod manifest;
 mod model;
 mod packages;
 mod plan;
-
-use std::path::PathBuf;
+#[cfg(test)]
+mod test_support;
 
 pub use backend::Unsupported;
 pub use backend::{Backend, Content, Equality, Html, Interop, Scripts, Setters, obeys_name_law};
@@ -41,19 +41,21 @@ pub use error::{Diagnostic, Error, Errors, GlobProblem, PlacementProblem, Rename
 pub use lint::{Finding, FindingKind, Linter, Syntax};
 pub use manifest::tag::{InvalidTagName, TagName};
 #[doc(hidden)]
-pub use packages::{INTEGRITY_FILE, cache_root, exports::package_file, is_verified, package_dir};
+pub use packages::exports::{is_type_only, package_file};
+pub use packages::{Cache, PackageDir, Pin};
 pub use plan::diff::{Change, Impact, diff};
 pub use plan::elements::{Elements, html};
 pub use plan::import_map::ImportBase;
-pub use plan::placement::{Effect, FeatureTable, Plan};
+pub use plan::placement::{Effect, FeatureTable, Input, Plan};
 
 /// The generated module and what the person running sofi should hear about.
 #[derive(Debug)]
 pub struct Generated {
     /// What went wrong without stopping generation.
     pub diagnostics: Vec<Diagnostic>,
-    /// The `.d.ts` files read to resolve named types, sorted.
-    pub read_files: Vec<PathBuf>,
+    /// The `.d.ts` files read to resolve named types, the lock and the
+    /// cached package.json files of the import map, sorted.
+    pub read_files: Vec<Input>,
     /// What a [`Plan`] needs to place the module.
     parts: plan::placement::Parts,
 }

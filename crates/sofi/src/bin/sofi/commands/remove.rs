@@ -14,9 +14,9 @@ use crate::{
 /// Deletes a `[dependencies]` entry and the pins its tree no longer needs.
 #[derive(Debug, clap::Args)]
 pub(crate) struct Remove {
-    /// The dependency, as `[dependencies]` names it.
+    /// The dependency, as `[dependencies]` names it, for example `@acme/ui-kit`
     pub(crate) name: String,
-    /// The config file to write.
+    /// The config file to write
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub(crate) config: PathBuf,
 }
@@ -29,5 +29,5 @@ pub(crate) struct Remove {
 pub(crate) fn remove(args: &Remove, out: &mut impl Write) -> Result<(), Error> {
     let input = Input { name: args.name.clone(), config: args.config.clone() };
     // Nothing is installed, so the cache is never read: it needs no directory.
-    shell::run::<core::Remove>(input, &Shell::new(PathBuf::new()), out)
+    shell::run::<core::Remove>(input, &Shell::new(sofi_core::Cache::new(PathBuf::new())), out)
 }

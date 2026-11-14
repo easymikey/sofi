@@ -10,7 +10,7 @@
       "dependencies": {},
       "dist": {
         "tarball": "{registry}/tarballs/@acme/icons/icons-1.0.0.tgz",
-        "integrity": "sha512-Vy6YTxZ1Ql4cjLZFhh58OIOCb3xnFa2W1VNsN8uOrhMuRWWTyan0sJ858+piOj2U7gBT1DH6Wnb7QOXh/Wo1TQ=="
+        "integrity": "sha512-kTpLFTH4re+jptOVcGjiaUGg0Hsb731BAfzHRXP47DxGPh19q1+/xRPaMiffl4gNEcX0deJQ3A1QF1VepTkxsg=="
       }
     },
     "1.2.0": {
@@ -19,7 +19,7 @@
       "dependencies": {},
       "dist": {
         "tarball": "{registry}/tarballs/@acme/icons/icons-1.2.0.tgz",
-        "integrity": "sha512-SG6Qy6K0yc97ueRHR2jFe6EctUygbBoODZuK+2HXmLTnld0fsA61KusN2SR7H092rKbn2kTkr6LUw5eyuDX4uA=="
+        "integrity": "sha512-s/3hSGxU/bPMdPc9qA+4K/DWBbZGmRpbFPxONpkRrxKPY0PG2lC/h0NcwtiYcqX29D49x9lsnAKRCzum4Azvng=="
       }
     },
     "2.0.0": {
@@ -28,7 +28,7 @@
       "dependencies": {},
       "dist": {
         "tarball": "{registry}/tarballs/@acme/icons/icons-2.0.0.tgz",
-        "integrity": "sha512-vZU2Z5Y2IESn1cXbSelXCqW9Gqy0Vx4xiAHa0Gxs8XdbcFW4nsapDsRuLcrR6NkSrMNY4g0VQROltXXRcu9SSw=="
+        "integrity": "sha512-fpt4kR59ariPDTihJQM7ha1vAkzHhbGB/l4L7T7KNWfeZfdRarGqFqb92VffiUeQ5uSADABW28N1iriXWnIdgw=="
       }
     }
   }

@@ -6,5 +6,9 @@ mod init;
 mod registry;
 mod registry_dependency;
 mod remove;
+mod script;
 mod support;
 mod update;
+
+#[path = "../support/mod.rs"]
+mod shared;

@@ -283,7 +283,7 @@ fn lineage<'m>(
             let parents: Vec<_> = current
                 .superclass
                 .iter()
-                .chain(&declaration.mixins)
+                .chain(&current.mixins)
                 .filter_map(|parent| index.resolve(parent))
                 .collect();
             Some((
@@ -639,5 +639,28 @@ mod tests {
         assert_eq!(first.map(|a| &a.ty.kind), Some(&AttributeKind::Boolean));
         let second = element.and_then(|attributes| attributes.get(1));
         assert_eq!(second.and_then(|a| a.description.as_deref()), Some("Label."));
+    }
+
+    #[test]
+    fn a_parents_mixin_contributes_to_the_child() {
+        let json = r#"{"modules": [{"path": "a.js", "declarations": [
+            {"name": "M", "members": [
+                {"kind": "field", "name": "tabbable", "attribute": "tabbable"}
+            ]},
+            {"name": "B", "superclass": {"name": "A", "module": "a.js"},
+             "mixins": [{"name": "M", "module": "a.js"}],
+             "attributes": [{"name": "size"}]},
+            {"name": "A", "customElement": true, "tagName": "x-a",
+             "superclass": {"name": "B", "module": "a.js"}}
+        ]}]}"#;
+        let manifest = serde_json::from_str::<crate::manifest::cem::Manifest>(json).ok();
+        let elements =
+            manifest.as_ref().map(|manifest| super::elements(manifest, None).0).unwrap_or_default();
+        let names: Vec<_> = elements
+            .first()
+            .iter()
+            .flat_map(|element| element.attributes.iter().map(|a| a.name.as_str()))
+            .collect();
+        assert_eq!(names, ["size", "tabbable"]);
     }
 }

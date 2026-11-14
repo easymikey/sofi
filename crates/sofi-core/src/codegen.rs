@@ -20,7 +20,10 @@ mod json;
 mod pretty;
 mod scripts;
 
-use content::{ElementContent, element_content, html_enum, html_name, write_escaped};
+use content::{
+    ElementContent, SlotTypes, element_content, html_enum, html_name, slot_items, slot_types,
+    write_escaped,
+};
 use css::{StyleTypes, style};
 pub use docs::docs;
 use docs::{allow_deprecated, deprecation, element_docs, touches_deprecated};
@@ -139,6 +142,7 @@ pub(crate) fn file(
     let content = backend.content();
     let html = html_name(elements, &content, &mut json.taken);
     let content = element_content(content, html.as_ref());
+    let slotted = slot_types(elements, &mut json.taken);
     let (enums, named) = attribute_enums(elements, &structs, json);
     let named: Vec<TokenStream> = named.into_iter().flatten().flatten().collect();
     let (items, built): (Vec<TokenStream>, Vec<Built>) = elements
@@ -148,8 +152,12 @@ pub(crate) fn file(
         .map(|((item, name), enums)| {
             let properties = property.as_ref().map(|property| properties(item, name, property));
             let style = style(item, name, &style_types, &mut json.taken);
-            let (code, built) =
-                element(NamedElement { element: item, name, enums }, backend, &content, json);
+            let (code, built) = element(
+                NamedElement { element: item, name, enums, slotted: slotted.as_ref() },
+                backend,
+                &content,
+                json,
+            );
             (quote! { #code #properties #style }, built)
         })
         .unzip();
@@ -157,6 +165,7 @@ pub(crate) fn file(
     let property = property.as_ref().map(property_struct);
     let html = html.as_ref().map(|name| html_enum(name, &json.taken.fresh("Renders"), &structs));
     let event = event.as_ref().map(event_struct);
+    let slot_code = slotted.as_ref().map(slot_items);
     let style_structs = style_types.structs();
     let fields: Vec<Vec<FieldCode<'_>>> = elements
         .iter()
@@ -186,6 +195,7 @@ pub(crate) fn file(
         #globals
         #property
         #html
+        #slot_code
         #event
         #style_structs
         #(#named)*

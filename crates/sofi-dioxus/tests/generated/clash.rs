@@ -183,18 +183,31 @@ pub const IMPORT_MAP: &str = "{\"imports\":{}}";
 pub mod components {
     use dioxus::prelude::*;
     #[component]
-    pub fn XA(key_2: Option<String>, children: Element) -> Element {
+    pub fn XA(
+        key_2: Option<String>,
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
+        children: Element,
+    ) -> Element {
         rsx! {
             x-a {
                 "key": key_2,
+                slot: slot,
                 {children}
             }
         }
     }
     #[component]
-    pub fn XAProps2(children: Element) -> Element {
+    pub fn XAProps2(
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
+        children: Element,
+    ) -> Element {
         rsx! {
             x-a-props {
+                slot: slot,
                 {children}
             }
         }

@@ -32,11 +32,11 @@ A single-error `Errors` SHALL `Display` as the error text. Several SHALL display
 
 #### Scenario: Empty selection
 - **WHEN** `Elements::generate` is given `only` and `except` that keep no element
-- **THEN** the error is `NothingSelected`, not an empty module; `diff` takes `None` for a side without elements, which `sofi diff` uses for a side with only that error (crates/sofi-core/tests/texts.rs, crates/sofi-cli/src/main.rs)
+- **THEN** the error is `NothingSelected`, not an empty module; `diff` takes `None` for a side without elements, which `sofi diff` uses for a side with only that error (crates/sofi-core/tests/texts.rs, crates/sofi/src/bin/sofi/main.rs)
 
 #### Scenario: Malformed JSON
 - **WHEN** the manifest is not valid JSON
-- **THEN** `Error::Json` names the path (crates/sofi-core/tests/generate.rs, crates/sofi-cli/tests/cli.rs `bad_input_fails_in_one_line`)
+- **THEN** `Error::Json` names the path (crates/sofi-core/tests/generate.rs, crates/sofi/tests/cli.rs `bad_input_fails_in_one_line`)
 
 #### Scenario: Placeholder in text
 - **WHEN** a description contains the text of a markup placeholder
@@ -47,7 +47,7 @@ A single-error `Errors` SHALL `Display` as the error text. Several SHALL display
 
 #### Scenario: Diagnostic kind in JSON
 - **WHEN** a diagnostic is serialized
-- **THEN** it has a `kind` such as `duplicate_tag` (crates/sofi-cli/tests/cli.rs `json_markup_diagnostics_name_their_backend`)
+- **THEN** it has a `kind` such as `duplicate_tag` (crates/sofi/tests/cli.rs `json_markup_diagnostics_name_their_backend`)
 
 ### Requirement: Diagnostic variants and triggers
 Core SHALL emit the ten `Diagnostic` variants of the first scenario, each on its trigger.

@@ -5,10 +5,10 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use super::{
-    config_file::{self, ConfigDoc, Edit, Pin, Problem, Source},
+    config_file::{self, ConfigDoc, Edit, Kind, Pin, Problem, Source},
     fetch::{self, Installs, Label, Tally},
     npmrc::Routes,
-    program::{Cmd, Error, Failure, Msg, Next, Outcome, Program, Write},
+    program::{Cmd, Error, Failure, Msg, Next, Outcome, Package, Program, Write},
     project::{self, Asked, Gathering, Resolving, TarballChange, config_dir},
     resolve::{Packuments, Requester, Resolution, Roots},
     types::{PackageName, RegistryUrl},
@@ -54,6 +54,17 @@ pub(crate) fn default_output(name: &str) -> String {
 pub(crate) struct Added {
     /// The library folder of a path dependency, as the config file writes it.
     pub(crate) library: Option<PathBuf>,
+    /// Whether code is generated for it.
+    pub(crate) kind: Kind,
+}
+
+/// Who chose the `backend` and `output` of an [`Input`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Given {
+    /// The command line: a script dependency cannot take them.
+    Flags,
+    /// The answers of `sofi init`, which asked before the package was known.
+    Prompts,
 }
 
 /// A run of `sofi add`: the flags, checked.
@@ -62,6 +73,7 @@ pub(crate) struct Input {
     pub(crate) spec: Spec,
     pub(crate) backend: Option<BackendChoice>,
     pub(crate) output: Option<String>,
+    pub(crate) given: Given,
     /// The registry of the package's scope, to route in `.npmrc`.
     pub(crate) registry: Option<RegistryUrl>,
     pub(crate) config: PathBuf,
@@ -107,6 +119,12 @@ pub(crate) enum Model {
         finish: Finish,
         installs: Installs,
     },
+    /// Reading the package.json of the added package, to tell a library from
+    /// a script.
+    Classifying {
+        finish: Finish,
+        tally: Tally,
+    },
 }
 
 /// What is added.
@@ -143,10 +161,17 @@ pub(crate) struct Plan {
 /// What the run writes and says once the installs are done.
 #[derive(Debug)]
 pub(crate) struct Finish {
-    writes: Vec<Write>,
+    config: PathBuf,
+    doc: ConfigDoc,
+    pins: BTreeMap<PackageName, Pin>,
+    edit: Edit,
+    given: Given,
+    npmrc: Option<Write>,
     accepted: Vec<String>,
     report: Vec<String>,
-    added: Added,
+    library: Option<PathBuf>,
+    /// The package to read once installed, when it may be a script.
+    package: Option<Package>,
 }
 
 /// A step of `sofi add`.
@@ -208,6 +233,7 @@ fn answered(model: Model, msg: Msg) -> Step {
         (Model::Installing { finish, installs }, msg) => {
             installing(finish, fetch::installed(installs, msg))
         }
+        (Model::Classifying { finish, tally }, Msg::Read(text)) => classified(finish, tally, text),
         (_, _) => Next::Done(Err(Error::Unexpected("sofi add"))),
     }
 }
@@ -408,14 +434,29 @@ fn finish(
         Target::Path { path, .. } => Some(PathBuf::from(path)),
         Target::Registry { .. } => None,
     };
+    let package = match &target {
+        Target::Registry { name, .. } => {
+            pins.get(name).map(|pin| Package { name: name.clone(), pin: pin.clone() })
+        }
+        Target::Path { .. } => None,
+    };
     let (name, source, note) = entry(target, &doc, resolution)?;
     let report =
         project::changes(&project::versions(&stored), &pins).into_iter().chain(note).collect();
-    let edit = Edit { name, source, backend: input.backend, output: input.output };
-    let text = doc.with_dependency(&edit)?.with_pins(&pins).text();
-    // `.npmrc` goes last: a failed write of it leaves an entry the next run explains.
-    let writes = [Write { path: input.config, text }].into_iter().chain(npmrc).collect();
-    Ok((Finish { writes, accepted, report, added: Added { library } }, pins))
+    let kind = Kind::Library { backend: input.backend, output: input.output };
+    let finish = Finish {
+        config: input.config,
+        doc,
+        pins: pins.clone(),
+        edit: Edit { name, source, kind },
+        given: input.given,
+        npmrc,
+        accepted,
+        report,
+        library,
+        package,
+    };
+    Ok((finish, pins))
 }
 
 /// The name and source of the entry `target` writes, and the note to print:
@@ -441,26 +482,68 @@ fn entry(
     }
 }
 
-/// `next` of the installs, as a step of `sofi add`.
+/// `next` of the installs, as a step of `sofi add`; a registry package is
+/// read once installed.
 fn installing(finish: Finish, next: Next<Installs, Tally, Error>) -> Step {
     match next {
         Next::Run { model, say, cmd } => {
             Next::Run { model: Model::Installing { finish, installs: model }, say, cmd }
         }
-        Next::Done(result) => Next::Done(result.map(|tally| view(finish, tally))),
+        Next::Done(Ok(tally)) => installed(finish, tally),
+        Next::Done(Err(error)) => Next::Done(Err(error)),
     }
 }
 
-/// The files, then the install summary, the accepted tarball changes, a line
-/// per pin new or moved, and the path library's note.
-fn view(finish: Finish, tally: Tally) -> Outcome<Added> {
-    let Finish { writes, accepted, report, added } = finish;
-    let installs = fetch::view(&Label::Pins, tally).say;
-    Outcome {
-        writes,
-        say: installs.into_iter().chain(accepted).chain(report).collect(),
-        done: added,
+/// The installs are done: a registry package is read to tell a library from a
+/// script, a path library is a library.
+fn installed(finish: Finish, tally: Tally) -> Step {
+    if let Some(package) = finish.package.clone() {
+        ask(Model::Classifying { finish, tally }, Cmd::ReadPackageJson(package))
+    } else {
+        let kind = finish.edit.kind.clone();
+        Next::Done(view(finish, tally, kind))
     }
+}
+
+/// The package.json `text` of the added package read: a package without
+/// `customElements` is a script, which `--backend` and `--output` cannot ask
+/// code of.
+fn classified(finish: Finish, tally: Tally, text: Read) -> Step {
+    let name = finish.edit.name.clone();
+    let text = package_json_text(text, PathBuf::from(&name).join("package.json"));
+    let asks_code = finish.doc.output_of(&name).is_some();
+    let kind = text.map_err(Error::Library).and_then(|text| {
+        match (&finish.edit.kind, super::package_field(Some(&text), &["customElements"])) {
+            (kind, Some(_)) => Ok(kind.clone()),
+            // The entry already asks for code, which the new version cannot give.
+            (Kind::Library { .. }, None) if asks_code => Err(Error::ScriptWithOutput(name)),
+            (Kind::Library { backend: None, output: None }, None) => Ok(Kind::Script),
+            (Kind::Library { .. }, None) if finish.given == Given::Prompts => Ok(Kind::Script),
+            (Kind::Library { .. } | Kind::Script, None) => Err(Error::ScriptWithCode(name)),
+        }
+    });
+    Next::Done(kind.and_then(|kind| view(finish, tally, kind)))
+}
+
+/// The files, then the install summary, the accepted tarball changes, a line
+/// per pin new or moved, and what the entry of `kind` is for.
+fn view(finish: Finish, tally: Tally, kind: Kind) -> Result<Outcome<Added>, Error> {
+    let Finish { config, doc, pins, edit, npmrc, accepted, report, library, .. } = finish;
+    let note = (kind == Kind::Script).then(|| {
+        format!(
+            "{} has no customElements: pinned for vendoring, no Rust generated; run `sofi vendor <dir>` to copy it",
+            edit.name
+        )
+    });
+    let text = doc.with_dependency(&Edit { kind: kind.clone(), ..edit })?.with_pins(&pins).text();
+    // `.npmrc` goes last: a failed write of it leaves an entry the next run explains.
+    let writes = [Write { path: config, text }].into_iter().chain(npmrc).collect();
+    let installs = fetch::view(&Label::Pins, tally).say;
+    Ok(Outcome {
+        writes,
+        say: installs.into_iter().chain(accepted).chain(report).chain(note).collect(),
+        done: Added { library, kind },
+    })
 }
 
 #[cfg(test)]
@@ -470,7 +553,7 @@ mod tests {
     use super::*;
     use crate::dependencies::{
         program::{
-            Package, feed,
+            feed,
             fixtures::{Fallible, ICONS, LIT, packument, pin},
         },
         registry::{self, Packument},
@@ -501,6 +584,7 @@ mod tests {
             spec: parse_spec(spec)?,
             backend: None,
             output: None,
+            given: Given::Flags,
             registry: None,
             config: "sofi.toml".into(),
             change: TarballChange::Refuse,
@@ -510,6 +594,12 @@ mod tests {
     fn read(text: &str) -> Msg {
         Msg::Read(Ok(Some(text.to_owned())))
     }
+
+    /// The package.json of a library, and of a script (htmx).
+    const LIBRARY: &str = r#"{"name": "lit", "customElements": "cem.json"}"#;
+    const SCRIPT: &str = r#"{"name": "lit", "main": "lit.js"}"#;
+
+    const LIBRARY_KIND: Kind = Kind::Library { backend: None, output: None };
 
     fn missing() -> Msg {
         Msg::Read(Ok(None))
@@ -554,6 +644,7 @@ mod tests {
                 routes(),
                 Msg::Packument(Ok(lit.clone())),
                 Msg::Cached(true),
+                read(LIBRARY),
             ],
         );
         assert_eq!(
@@ -564,14 +655,66 @@ mod tests {
                 Cmd::LoadNpmrc(".".into()),
                 Cmd::Packument { name: PackageName::parse("lit")?, registry: RegistryUrl::npmjs() },
                 Cmd::Cached(package("lit", pin(&lit, "3.3.1")?)?),
+                Cmd::ReadPackageJson(package("lit", pin(&lit, "3.3.1")?)?),
             ]
         );
         let outcome = ended(next)?;
         assert_eq!(outcome.as_ref().map(written), Ok(vec![PathBuf::from("sofi.toml")]));
-        assert_eq!(outcome.as_ref().map(|outcome| &outcome.done), Ok(&Added { library: None }));
+        assert_eq!(
+            outcome.as_ref().map(|outcome| &outcome.done),
+            Ok(&Added { library: None, kind: LIBRARY_KIND })
+        );
         assert_eq!(
             outcome.map(|outcome| outcome.say),
             Ok(vec!["[pins]: 0 fetched, 1 already cached".to_owned(), "+ lit 3.3.1".to_owned()])
+        );
+        Ok(())
+    }
+
+    /// `lit` added as `spec` with `script`'s package.json, which has no `customElements`.
+    fn lit_without_elements(input: Input) -> Fallible<Step> {
+        let (_, next) = feed::<Add>(
+            input,
+            vec![missing(), routes(), Msg::Packument(Ok(lit()?)), Msg::Cached(true), read(SCRIPT)],
+        );
+        Ok(next)
+    }
+
+    #[test]
+    fn a_package_without_custom_elements_is_pinned_as_a_script() -> Fallible<()> {
+        let outcome = ended(lit_without_elements(input("lit@^3")?)?)?;
+        assert_eq!(
+            outcome.as_ref().map(|outcome| outcome.writes.first().map(|write| write.text.clone())),
+            Ok(Some("[dependencies]\nlit = \"^3\"\n\n[pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-RH8URD15aboikXyE9ua468rbg5v1RSecCMC8sS9rqdFk/PIJjD0MwJU5V4Du8b+5gweSXx9xUKufVofNzxP4vg==\" }\n".to_owned()))
+        );
+        assert_eq!(outcome.as_ref().map(|outcome| outcome.done.kind.clone()), Ok(Kind::Script));
+        assert_eq!(
+            outcome.map(|outcome| outcome.say.last().cloned()),
+            Ok(Some("lit has no customElements: pinned for vendoring, no Rust generated; run `sofi vendor <dir>` to copy it".to_owned()))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn code_flags_on_a_script_are_refused_but_init_answers_are_not() -> Fallible<()> {
+        let flagged = Input { output: Some("src/lit.rs".to_owned()), ..input("lit@^3")? };
+        let error = lit_without_elements(flagged)?.step().err().ok_or("still running")?.err();
+        assert_eq!(
+            error.as_ref().map(Error::to_string).as_deref(),
+            Some("lit has no customElements, so there is no Rust to generate")
+        );
+        assert_eq!(
+            error.and_then(|error| error.help()).as_deref(),
+            Some("drop --backend and --output to vendor it")
+        );
+        let answered = Input {
+            output: Some("src/lit.rs".to_owned()),
+            given: Given::Prompts,
+            ..input("lit@^3")?
+        };
+        assert_eq!(
+            ended(lit_without_elements(answered)?)?.map(|outcome| outcome.done.kind),
+            Ok(Kind::Script)
         );
         Ok(())
     }
@@ -583,7 +726,7 @@ mod tests {
             feed::<Add>(input("../kit")?, vec![read(kit), missing(), read(kit), routes()]);
         assert_eq!(
             ended(next)?.map(|outcome| outcome.done),
-            Ok(Added { library: Some("../kit".into()) })
+            Ok(Added { library: Some("../kit".into()), kind: LIBRARY_KIND })
         );
         Ok(())
     }
@@ -625,6 +768,7 @@ mod tests {
                 Msg::Packument(Ok(lit)),
                 Msg::Cached(true),
                 Msg::Cached(true),
+                read(LIBRARY),
             ],
         );
         assert_eq!(
@@ -664,6 +808,7 @@ mod tests {
                 routes(),
                 Msg::Packument(Ok(icons.clone())),
                 Msg::Cached(true),
+                read(LIBRARY),
             ],
         );
         assert_eq!(
@@ -674,6 +819,7 @@ mod tests {
                 Cmd::LoadNpmrc(".".into()),
                 Cmd::Packument { name: PackageName::parse("@acme/icons")?, registry: acme()? },
                 Cmd::Cached(package("@acme/icons", pin(&icons, "1.2.0")?)?),
+                Cmd::ReadPackageJson(package("@acme/icons", pin(&icons, "1.2.0")?)?),
             ]
         );
         let outcome = ended(next)?;
@@ -687,6 +833,37 @@ mod tests {
                 "registry=https://registry.npmjs.org/\n@acme:registry=https://npm.acme.dev\n"
                     .to_owned()
             ))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_pin_that_does_not_parse_stops_before_any_write() -> Fallible<()> {
+        let config = "[dependencies]\nlit = \"^3\"\n\n[pins]\nother = { version = \"1.0.0\", integrity = \"sha1-abc\" }\n";
+        let (cmds, next) = feed::<Add>(input("lit@^3")?, vec![read(config), routes()]);
+        assert_eq!(cmds.len(), 1);
+        let error = ended(next)?.map(|outcome| outcome.writes).err().ok_or("it wrote")?;
+        assert!(error.starts_with("sofi.toml: line 5: "), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_library_that_became_a_script_keeps_its_output_and_says_what_to_do() -> Fallible<()> {
+        let lit = lit()?;
+        let config = lit_pinned("3.3.1", &pin(&lit, "3.3.1")?);
+        let (_, next) = feed::<Add>(
+            input("lit@^3.3.0")?,
+            vec![read(&config), routes(), Msg::Packument(Ok(lit)), Msg::Cached(true), read(SCRIPT)],
+        );
+        let error = next.step().err().ok_or("still running")?.err();
+        assert_eq!(
+            error.as_ref().map(Error::to_string).as_deref(),
+            Some("lit has no customElements, so there is no Rust to generate")
+        );
+        assert!(
+            error
+                .and_then(|error| error.help())
+                .is_some_and(|help| help.contains("remove `output`"))
         );
         Ok(())
     }

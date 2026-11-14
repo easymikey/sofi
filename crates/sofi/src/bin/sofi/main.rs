@@ -16,8 +16,46 @@ use commands::{
     init, lint, remove, update, vendor,
 };
 
+/// The top-level help: commands grouped by job, as `gh` groups them.
+const HELP: &str = "\
+Typed Rust from the Custom Elements Manifest of a web component library.
+
+USAGE
+  sofi <command> [flags]
+
+GET A LIBRARY
+  init      Ask what to add and how to use it, then add it
+  add       Add a library from an npm registry or a folder
+  remove    Remove a library and the pins nothing needs any more
+  update    Move the pinned versions to the newest the ranges allow
+  fetch     Download the pinned packages into the cache
+
+GENERATE
+  gen       Write Rust code for each custom-elements.json
+  diff      Compare the elements of two manifests
+
+SHIP
+  vendor    Copy the JavaScript of the libraries into a directory a server serves
+
+CHECK
+  lint      Find unknown custom elements in HTML and maud files
+
+FLAGS
+  -h, --help     Show help for a command
+  -V, --version  Show the version of sofi
+
+EXAMPLES
+  $ sofi add @acme/ui-kit --registry https://npm.acme.dev/
+  $ sofi gen
+  $ sofi vendor static/vendor
+
+LEARN MORE
+  Run `sofi <command> --help` for the flags and examples of a command.
+  Documentation: https://github.com/easymikey/sofi/tree/main/docs
+";
+
 #[derive(Debug, Parser)]
-#[command(version, about)]
+#[command(version, about, help_template = HELP)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -25,88 +63,102 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Write a Rust module for each custom-elements.json.
-    #[command(after_help = "Examples:
-  sofi gen custom-elements.json -o src/elements.rs
-  sofi gen a.json b.json -o src/generated/ --only 'sl-*' --rename 'sl-*=acme-*' --check
-  sofi gen          # every [dependencies] entry of sofi.toml
+    #[command(
+        about = "Write Rust code for each custom-elements.json",
+        long_about = "Write Rust code for each custom-elements.json\n\nName the manifests and an output, or name none and generate every entry of [dependencies] in sofi.toml. Files that are already up to date are left alone.",
+        after_help = "EXAMPLES
+  $ sofi gen
+  $ sofi gen custom-elements.json -o src/elements.rs
+  $ sofi gen a.json b.json -o src/generated/ --only 'sl-*' --rename 'sl-*=acme-*' --check
 
-Exit status: 0 clean, 1 drift under --check, 2 error.")]
+Exit status: 0 clean, 1 drift under --check, 2 error."
+    )]
     Gen(Box<Gen>),
-    /// Ask what to add and how the project uses it, then run `sofi add`; flags
-    /// answer the questions, and without a terminal the rest takes defaults.
-    #[command(after_help = "Examples:
-  sofi init
-  sofi init @acme/ui-kit --backend maud --output src/ui.rs
-  sofi init ../ui-kit --build-rs
+    #[command(
+        about = "Ask what to add and how to use it, then add it",
+        long_about = "Ask what to add and how to use it, then add it\n\nRuns `sofi add` with your answers. Flags answer their questions; without a terminal every other question takes its default.",
+        after_help = "EXAMPLES
+  $ sofi init
+  $ sofi init @acme/ui-kit --backend maud --output src/ui.rs
+  $ sofi init ../ui-kit --build-rs
 
-Exit status: 0 done, 2 error or cancelled.")]
+Exit status: 0 done, 2 error or cancelled."
+    )]
     Init(init::Init),
-    /// Compare the elements of two custom-elements.json files as the
-    /// generated Rust sees them; exit 1 when a change is breaking.
-    #[command(after_help = "Example:
-  sofi diff old/custom-elements.json new/custom-elements.json --only 'sl-*'
+    #[command(
+        about = "Compare the elements of two manifests",
+        long_about = "Compare the elements of two manifests\n\nElements are compared as the generated Rust sees them. Exits 1 when a change is breaking.",
+        after_help = "EXAMPLES
+  $ sofi diff old/custom-elements.json new/custom-elements.json
+  $ sofi diff old.json new.json --only 'sl-*' --format json
 
-Exit status: 0 no breaking change, 1 breaking change, 2 error.")]
+Exit status: 0 no breaking change, 1 breaking change, 2 error."
+    )]
     Diff(diff::Diff),
-    /// Check custom elements in HTML files and maud `html!` blocks of `.rs`
-    /// files against a manifest; exit 1 when anything is found.
-    #[command(after_help = "Example:
-  sofi lint --manifest custom-elements.json templates/*.html src/pages.rs
+    #[command(
+        about = "Find unknown custom elements in HTML and maud files",
+        long_about = "Find unknown custom elements in HTML and maud files\n\nChecks HTML files and the maud `html!` blocks of `.rs` files against a manifest. Exits 1 when anything is found.",
+        after_help = "EXAMPLES
+  $ sofi lint --manifest custom-elements.json templates/*.html
+  $ sofi lint --manifest custom-elements.json src/pages.rs --format json
 
-Exit status: 0 no finding, 1 finding, 2 error.")]
+Exit status: 0 no finding, 1 finding, 2 error."
+    )]
     Lint(lint::Lint),
-    /// Download the packages of `[pins]` into the cache `sofi gen` reads
-    /// dependency types from (with `--manifest`, those the library's
-    /// package-lock.json names); `sofi gen` itself never uses the network.
-    #[command(after_help = "Examples:
-  sofi fetch --manifest ui/custom-elements.json
-  sofi fetch        # every pin of sofi.toml
+    #[command(
+        about = "Download the pinned packages into the cache",
+        long_about = "Download the pinned packages into the cache\n\n`sofi gen` reads dependency types from this cache and never uses the network. With --manifest, fetches the packages the library's package-lock.json names instead of the [pins] of sofi.toml.",
+        after_help = "EXAMPLES
+  $ sofi fetch
+  $ sofi fetch --manifest ui/custom-elements.json
 
 The cache is $XDG_CACHE_HOME/sofi, else ~/.cache/sofi.
-Exit status: 0 done, 2 error.")]
+Exit status: 0 done, 2 error."
+    )]
     Fetch(fetch::Fetch),
-    /// Copy the JavaScript the generated import map points at, the library's
-    /// built files and its dependencies from the cache, into a directory the
-    /// web server serves (`sofi fetch` first).
-    #[command(after_help = "Examples:
-  sofi vendor static/vendor --manifest ui/custom-elements.json
-  sofi vendor static/vendor        # the path libraries and pins of sofi.toml
+    #[command(
+        about = "Copy the JavaScript of the libraries into a directory a server serves",
+        long_about = "Copy the JavaScript of the libraries into a directory a server serves\n\nCopies what the generated import map points at: the built files of the libraries and their dependencies. Run `sofi fetch` first. Files that are already up to date are left alone.",
+        after_help = "EXAMPLES
+  $ sofi vendor static/vendor
+  $ sofi vendor static/vendor --manifest ui/custom-elements.json
 
-Files that are already up to date are left alone.
-Exit status: 0 done, 2 error.")]
+Exit status: 0 done, 2 error."
+    )]
     Vendor(vendor::Vendor),
-    /// Add a library from an npm registry to `sofi.toml`: resolve its tree,
-    /// write the entry and the `[pins]`, and fetch the packages; a library
-    /// directory is added as a path dependency.
-    #[command(after_help = "Examples:
-  sofi add @acme/ui-kit
-  sofi add @acme/ui-kit@^1 --backend maud --output src/ui.rs
-  sofi add @acme/ui-kit --registry https://npm.acme.dev/
-  sofi add ../ui-kit
+    #[command(
+        about = "Add a library from an npm registry or a folder",
+        long_about = "Add a library from an npm registry or a folder\n\nResolves the package tree, writes the entry to [dependencies] and the [pins] of sofi.toml, and fetches the packages. A library folder is added as a path dependency. Registries and tokens come from .npmrc.",
+        after_help = "EXAMPLES
+  $ sofi add @acme/ui-kit
+  $ sofi add @acme/ui-kit@^1 --backend maud --output src/ui.rs
+  $ sofi add @acme/ui-kit --registry https://npm.acme.dev/
+  $ sofi add ../ui-kit
 
-A pin line is printed for each package that is new (+) or changed (~).
-Registries and tokens come from .npmrc.
-Exit status: 0 done, 2 error.")]
+A line is printed for each pin that is new (+) or changed (~).
+Exit status: 0 done, 2 error."
+    )]
     Add(add::Add),
-    /// Remove a library from `sofi.toml` and the `[pins]` nothing needs any
-    /// more; the generated file is left alone.
-    #[command(after_help = "Examples:
-  sofi remove @acme/ui-kit
+    #[command(
+        about = "Remove a library and the pins nothing needs any more",
+        long_about = "Remove a library and the pins nothing needs any more\n\nThe generated Rust file is left alone.",
+        after_help = "EXAMPLES
+  $ sofi remove @acme/ui-kit
 
 A line `- name version` is printed for each pin dropped.
-Exit status: 0 done, 2 error.")]
+Exit status: 0 done, 2 error."
+    )]
     Remove(remove::Remove),
-    /// Move the `[pins]` to the newest versions the ranges of `[dependencies]`
-    /// allow, for the named packages (all without a name), and fetch them; a
-    /// range is never rewritten.
-    #[command(after_help = "Examples:
-  sofi update
-  sofi update @acme/ui-kit
+    #[command(
+        about = "Move the pinned versions to the newest the ranges allow",
+        long_about = "Move the pinned versions to the newest the ranges allow\n\nUpdates the named packages, or every pin when none is named, and fetches them. A range in [dependencies] is never rewritten.",
+        after_help = "EXAMPLES
+  $ sofi update
+  $ sofi update @acme/ui-kit
 
-A line `~ name old -> new` is printed for each pin moved, then the element
-changes of the dependencies that moved, as `sofi diff` prints them.
-Exit status: 0 done, 2 error.")]
+A line `~ name old -> new` is printed for each pin moved, then the element changes of the dependencies that moved, as `sofi diff` prints them.
+Exit status: 0 done, 2 error."
+    )]
     Update(update::Update),
 }
 
@@ -139,32 +191,31 @@ fn main() -> ExitCode {
 
 /// Prints the error of `sofi init` with its help; a cancel prints only the help.
 fn init_failed(error: &dependencies::init::Error) -> Outcome {
-    print(&report::errors(
-        std::iter::once(error.to_string())
-            .filter(|_| !matches!(error, dependencies::init::Error::Cancelled))
-            .chain(error.help().map(|help| format!("help: {help}"))),
-        Format::Text,
-    ));
+    let message =
+        (!matches!(error, dependencies::init::Error::Cancelled)).then(|| error.to_string());
+    print_error(message, error.help())
+}
+
+/// Prints `error: message` and, when there is one, the `help:` line with the
+/// next step.
+fn print_error(message: Option<String>, help: Option<String>) -> Outcome {
+    let errors = report::errors(message, Format::Text);
+    print(&Report {
+        stderr: errors.stderr.into_iter().chain(help.map(|help| format!("help: {help}"))).collect(),
+        ..errors
+    });
     Outcome::Failed
 }
 
 /// Prints the error of a command.
 fn failed(error: impl std::fmt::Display) -> Outcome {
-    print(&report::errors([error.to_string()], Format::Text));
-    Outcome::Failed
+    print_error(Some(error.to_string()), None)
 }
 
 /// Prints the error of a registry command, with its `.npmrc` help.
 fn finish(result: Result<(), dependencies::program::Error>) -> Outcome {
     result.map_or_else(
-        |error| {
-            print(&report::errors(
-                std::iter::once(error.to_string())
-                    .chain(error.help().map(|help| format!("help: {help}"))),
-                Format::Text,
-            ));
-            Outcome::Failed
-        },
+        |error| print_error(Some(error.to_string()), error.help()),
         |()| Outcome::Clean,
     )
 }

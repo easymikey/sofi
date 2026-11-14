@@ -10,52 +10,52 @@ Every subcommand SHALL exit 0 when clean, 1 for drift under `gen --check`, a bre
 
 #### Scenario: Drift
 - **WHEN** `sofi gen --check` finds a file that would change
-- **THEN** exit status is 1 and nothing is written (crates/sofi-cli/tests/cli.rs `check_reports_drift_and_writes_nothing`)
+- **THEN** exit status is 1 and nothing is written (crates/sofi/tests/cli.rs `check_reports_drift_and_writes_nothing`)
 
 #### Scenario: Breaking diff and lint finding
 - **WHEN** `sofi diff` finds a breaking change, or `sofi lint` finds a finding
-- **THEN** exit status is 1 (crates/sofi-cli/tests/cli.rs `diff_classifies_changes_and_fails_on_breaking`, `lint_prints_findings_and_fails`)
+- **THEN** exit status is 1 (crates/sofi/tests/cli.rs `diff_classifies_changes_and_fails_on_breaking`, `lint_prints_findings_and_fails`)
 
 #### Scenario: Error
 - **WHEN** a manifest is unreadable
-- **THEN** exit status is 2 with one error line (crates/sofi-cli/tests/cli.rs `bad_input_fails_in_one_line`)
+- **THEN** exit status is 2 with one error line (crates/sofi/tests/cli.rs `bad_input_fails_in_one_line`)
 
 ### Requirement: gen flags
 `sofi gen [MANIFESTS..] -o PATH` SHALL accept the flags listed in the first scenario. `-o` SHALL be a directory, or a `.rs` file for one manifest. `--backend core` SHALL be rejected.
 
 #### Scenario: Flag list
 - **WHEN** `sofi gen --help` is read
-- **THEN** it lists `--config PATH` (default `sofi.toml`), `--types DIR`, `--only GLOBS` and `--except GLOBS` (repeatable, comma-separated), `--rename FROM=TO` (repeatable, first match wins), `--check`, `--layout file|modules|features` (default `file`), `--print-features`, `--backend html|maud|dioxus|leptos` (default `html`), `--format text|json`, `-q/--quiet`, `--vscode-data PATH`, `--css-data PATH` (crates/sofi-cli/src/main.rs `struct Gen`)
+- **THEN** it lists `--config PATH` (default `sofi.toml`), `--types DIR`, `--only GLOBS` and `--except GLOBS` (repeatable, comma-separated), `--rename FROM=TO` (repeatable, first match wins), `--check`, `--layout file|modules|features` (default `file`), `--print-features`, `--backend html|maud|dioxus|leptos` (default `html`), `--format text|json`, `-q/--quiet`, `--vscode-data PATH`, `--css-data PATH` (crates/sofi/src/bin/sofi/main.rs `struct Gen`)
 
 #### Scenario: Several manifests
 - **WHEN** two manifests are given with `-o dir/`
-- **THEN** one file per manifest is written (crates/sofi-cli/tests/cli.rs `several_manifests_write_one_file_each`)
+- **THEN** one file per manifest is written (crates/sofi/tests/cli.rs `several_manifests_write_one_file_each`)
 
 #### Scenario: File output with several manifests
 - **WHEN** `-o x.rs` and two manifests are given
-- **THEN** it fails in one line (crates/sofi-cli/tests/cli.rs `file_output_with_several_manifests_fails_in_one_line`)
+- **THEN** it fails in one line (crates/sofi/tests/cli.rs `file_output_with_several_manifests_fails_in_one_line`)
 
 #### Scenario: Backend core is rejected
 - **WHEN** `--backend core` is given
-- **THEN** the run fails (crates/sofi-cli/tests/cli.rs `backend_core_is_rejected`)
+- **THEN** the run fails (crates/sofi/tests/cli.rs `backend_core_is_rejected`)
 
 #### Scenario: Filtering and renaming
 - **WHEN** `--only` and `--rename` are given
-- **THEN** only matching elements are written, renamed; rules do not stack (crates/sofi-cli/tests/cli.rs `tags_filter_elements`, `rename_flag_renames_tags_and_rules_do_not_stack`)
+- **THEN** only matching elements are written, renamed; rules do not stack (crates/sofi/tests/cli.rs `tags_filter_elements`, `rename_flag_renames_tags_and_rules_do_not_stack`)
 
 ### Requirement: Flag problems are reported together
 Flag and config problems (file output with many manifests, a layout needing a directory, many manifests for a module directory, no directory name, `--print-features` without `features` layout, bad glob, bad rename) SHALL be collected and reported together; nothing SHALL be written when any fails. A `--rename` without `=` SHALL be an error naming the rule and `FROM=TO`.
 
 #### Scenario: Together
 - **WHEN** several bad flags are given
-- **THEN** all problems are printed (crates/sofi-cli/tests/cli.rs `bad_flags_are_reported_together`, `bad_glob_and_bad_rename_pattern_arrive_together`, `print_features_needs_the_features_layout`)
+- **THEN** all problems are printed (crates/sofi/tests/cli.rs `bad_flags_are_reported_together`, `bad_glob_and_bad_rename_pattern_arrive_together`, `print_features_needs_the_features_layout`)
 
 ### Requirement: Layouts
 `--layout file` SHALL write a file per manifest (`-o` a `.rs` file, or a directory with files named after the package); `modules` and `features` SHALL write `-o` as a module directory (`mod.rs` plus a file per element) for exactly one manifest. With `--print-features` the `[features]` table SHALL go to stdout.
 
 #### Scenario: Print features
 - **WHEN** `--layout features --print-features` runs
-- **THEN** the table is on stdout (crates/sofi-cli/tests/cli.rs `print_features_prints_the_table_on_stdout`)
+- **THEN** the table is on stdout (crates/sofi/tests/cli.rs `print_features_prints_the_table_on_stdout`)
 
 ### Requirement: sofi.toml
 With no manifests, `gen` SHALL run every `[dependencies]` entry of the config file, keyed by the library's npm package name. Keys SHALL be `path` (required: the library directory; its package.json `name` SHALL equal the key and its `customElements` names the manifest), `output` (required), `version` (an npm range, exclusive with `path`: a registry dependency), `types`, `backend`, `layout`, `only`, `except`, `rename` (list of `"from=to"`, first match wins). Unknown keys SHALL be an error naming key and file. Paths SHALL be relative to the config file's directory. Entry problems SHALL be named `sofi.toml [dependencies] "<name>": ...`. A registry dependency SHALL read its library from `<cache>/npm/<name>@<pinned version>`, the version of its `[pins]` entry (written only by sofi: exact `version` and `integrity` of every package of the tree), and SHALL be a problem when it has no pin, the pin does not satisfy the range, or the package is not in the cache; `gen` SHALL NOT use the network. `sofi fetch` SHALL download each pin missing from the cache from the registry `.npmrc` routes its name to and SHALL refuse a tarball that does not match the pin's integrity, installing nothing of it. Tarball URLs SHALL be `https`, or `http` for `127.0.0.1` and `localhost`.
@@ -126,37 +126,37 @@ With no manifests, `gen` SHALL run every `[dependencies]` entry of the config fi
 
 #### Scenario: Keys mirror flags
 - **WHEN** a `[dependencies]` entry uses the keys above
-- **THEN** it produces the same output as the flags (crates/sofi-cli/tests/cli.rs `config_keys_mirror_the_flags`, `gen_without_manifests_runs_every_config_entry`)
+- **THEN** it produces the same output as the flags (crates/sofi/tests/cli.rs `config_keys_mirror_the_flags`, `gen_without_manifests_runs_every_config_entry`)
 
 #### Scenario: Unknown key and entry problems
 - **WHEN** a key is unknown, or an entry is invalid
-- **THEN** the message names the key and file, or the entry (crates/sofi-cli/tests/cli.rs `unknown_config_key_names_key_and_file`, `config_problems_name_their_entry`)
+- **THEN** the message names the key and file, or the entry (crates/sofi/tests/cli.rs `unknown_config_key_names_key_and_file`, `config_problems_name_their_entry`)
 
 ### Requirement: Output and JSON lines
 Diagnostics and drift SHALL go to stderr (`diff` and `lint` results to stdout). `--format json` SHALL print one object per line. Text warnings SHALL be one line each unless `--quiet`. Under `--check`, each file to be written or removed SHALL be listed with the first 40 lines of its unified diff. Control characters SHALL be dropped from text output.
 
 #### Scenario: JSON line kinds
 - **WHEN** `--format json` is given
-- **THEN** lines are `{"kind":"write","path","diff"}`, `{"kind":"remove","path"}`, `{"kind":"keep","path"}`, `{"kind":"warn","manifest","diagnostic":{..}}`, `{"kind":"error","message"}`; `diff` prints `{"kind":"change","impact":"breaking"|"additive","tag","change"}` and `lint` prints `{"kind":"finding","file","line","tag","message"}`, so every JSON line carries a `kind` (crates/sofi-cli/src/report.rs `Line`)
+- **THEN** lines are `{"kind":"write","path","diff"}`, `{"kind":"remove","path"}`, `{"kind":"keep","path"}`, `{"kind":"warn","manifest","diagnostic":{..}}`, `{"kind":"error","message"}`; `diff` prints `{"kind":"change","impact":"breaking"|"additive","tag","change"}` and `lint` prints `{"kind":"finding","file","line","tag","message"}`, so every JSON line carries a `kind` (crates/sofi/src/bin/sofi/commands/generate/report.rs `Line`)
 
 #### Scenario: Text warning form
 - **WHEN** a diagnostic is printed as text
-- **THEN** the line is `sofi: warning: <manifest>: <text>` (crates/sofi-cli/src/report.rs)
+- **THEN** the line is `warning: <manifest>: <text>` (crates/sofi/src/bin/sofi/commands/generate/report.rs)
 
 #### Scenario: Check as JSON
 - **WHEN** `gen --check --format json` finds drift
-- **THEN** each effect is one JSON line (crates/sofi-cli/tests/cli.rs `check_json_lines_are_the_effects`, `json_errors_are_one_object_each`)
+- **THEN** each effect is one JSON line (crates/sofi/tests/cli.rs `check_json_lines_are_the_effects`, `json_errors_are_one_object_each`)
 
 #### Scenario: Warnings
 - **WHEN** a diagnostic occurs
-- **THEN** one stderr line per diagnostic, none with `--quiet` (crates/sofi-cli/tests/cli.rs `warnings_one_line_each_unless_quiet`)
+- **THEN** one stderr line per diagnostic, none with `--quiet` (crates/sofi/tests/cli.rs `warnings_one_line_each_unless_quiet`)
 
 ### Requirement: Hand-written files are kept
 `gen` SHALL keep `.rs` files in a module directory that sofi did not generate and warn `not generated by sofi, kept`.
 
 #### Scenario: Kept
 - **WHEN** a foreign `.rs` file sits in the output directory
-- **THEN** it remains (crates/sofi-cli/tests/cli.rs `split_keeps_files_sofi_did_not_generate`)
+- **THEN** it remains (crates/sofi/tests/cli.rs `split_keeps_files_sofi_did_not_generate`)
 
 ### Requirement: no watch mode
 `gen` SHALL NOT accept `--watch`; clap rejects it as an unknown argument with exit code 2.
@@ -170,21 +170,21 @@ Diagnostics and drift SHALL go to stderr (`diff` and `lint` results to stdout). 
 
 #### Scenario: Custom data
 - **WHEN** `--vscode-data` is given with `--rename`
-- **THEN** the data uses the renamed tags (crates/sofi-cli/tests/cli.rs `editor_custom_data_for_vscode`, `editor_custom_data_uses_renamed_tags`)
+- **THEN** the data uses the renamed tags (crates/sofi/tests/cli.rs `editor_custom_data_for_vscode`, `editor_custom_data_uses_renamed_tags`)
 
 ### Requirement: diff
 `sofi diff OLD NEW [--types DIR] [--only] [--except] [--format text|json]` SHALL print each change as `breaking <tag> <what>` or `additive <tag> <what>` and exit 1 when any is breaking.
 
 #### Scenario: Classified
 - **WHEN** two manifests differ
-- **THEN** changes are classified (crates/sofi-cli/tests/cli.rs `diff_classifies_changes_and_fails_on_breaking`)
+- **THEN** changes are classified (crates/sofi/tests/cli.rs `diff_classifies_changes_and_fails_on_breaking`)
 
 ### Requirement: lint
 `sofi lint --manifest FILE [--types DIR] [--rename FROM=TO] [--format text|json] FILES..` SHALL check custom elements in HTML files and maud `html!` blocks of `.rs` files and print findings (`{"kind":"finding","file","line","tag","message"}` in JSON). `--rename` without `=` SHALL be an error.
 
 #### Scenario: Findings
 - **WHEN** a file uses an unknown attribute
-- **THEN** a finding is printed and exit is 1 (crates/sofi-cli/tests/cli.rs `lint_prints_findings_and_fails`, `lint_rejects_a_rename_without_to`)
+- **THEN** a finding is printed and exit is 1 (crates/sofi/tests/cli.rs `lint_prints_findings_and_fails`, `lint_rejects_a_rename_without_to`)
 
 ### Requirement: init
 `sofi init [SPEC] [--backend B] [--output PATH] [--registry URL] [--build-rs|--commit] [--config PATH]` SHALL ask, through clacky, what to add (a registry package or a library folder), its name or path, the backend, the output path and whether `build.rs` regenerates the code or the generated file is committed, then run `sofi add` with the answers, print its lines and a hint naming `importmap()` (maud: `importmap_markup()`). A flag or `SPEC` answers its question. When the registry does not know a package of an unrouted scope it SHALL ask for the registry URL of the scope, which `sofi add` writes to `.npmrc`; a missing token SHALL print the `.npmrc` line with `${NPM_TOKEN}` and stop, and a token is never asked for or stored. A folder that is no library SHALL be refused under the prompt, which stays open. `--build-rs` SHALL write `build.rs` when there is none, else print the lines to add. An existing `sofi.toml` SHALL be added to. Esc or Ctrl-C SHALL end init with nothing written. When stdin is not a terminal no question SHALL be asked: unanswered questions take their defaults, and a missing `SPEC` is an error (exit 2).

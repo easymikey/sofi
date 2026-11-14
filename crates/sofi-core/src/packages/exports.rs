@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{is_verified, package_dir};
+use super::{Cache, Lock, Pin};
 use crate::{
     Diagnostic,
     manifest::declarations::{self, DeclarationFile, Declarations, Resolution, Uncached},
@@ -33,7 +33,7 @@ pub(crate) fn declarations(
             .into_iter()
             .filter_map(|(file, module)| module.map(|module| (file, module)))
             .collect(),
-        cache.and_then(|at| std::fs::canonicalize(at.join("npm")).ok()),
+        cache.and_then(|cache| std::fs::canonicalize(cache.npm()).ok()),
         std::fs::canonicalize(root).ok(),
     );
     let missing = missing
@@ -142,27 +142,24 @@ pub(crate) struct Library<'a> {
 /// What a bare specifier resolves against: the library and its lock file.
 pub(crate) struct Scope<'a> {
     pub(crate) library: Option<Library<'a>>,
-    /// The package-lock.json, parsed, or the pins that stand in for it.
-    pub(crate) lock: Option<&'a serde_json::Value>,
-    /// The cache root; none when there is no home to put one in.
-    pub(crate) cache: Option<&'a Path>,
+    /// The package-lock.json or the pins that stand in for it.
+    pub(crate) lock: Option<&'a Lock<'a>>,
+    /// The cache; none when there is no home to put one in.
+    pub(crate) cache: Option<&'a Cache>,
 }
 
 impl Scope<'_> {
     /// The cache directory of the version the lock names for `name`, or that
     /// version when the cache lacks it; `None` when the lock names none.
-    // shortcut: only the top-level `node_modules/<name>` entry counts, never a
-    // nested one; upgrade when a library needs two versions of one package.
     fn locked(&self, name: &str) -> Option<Result<PathBuf, Uncached>> {
-        let entry = self.lock?.get("packages")?.get(format!("node_modules/{name}").as_str())?;
-        let version = entry.get("version")?.as_str()?;
-        // An entry without integrity (a link) has nothing to check the cache against.
-        let integrity = entry.get("integrity").and_then(serde_json::Value::as_str);
+        let (version, integrity) = self.lock?.locked(name)?;
         let dir = self
             .cache
-            .and_then(|root| package_dir(root, name, version))
-            .filter(|dir| dir.join("package.json").is_file())
-            .filter(|dir| integrity.is_none_or(|integrity| is_verified(dir, integrity)));
+            .and_then(|cache| cache.package(name, version))
+            .filter(|dir| dir.path().join("package.json").is_file())
+            // An entry without integrity (a link) has nothing to check the cache against.
+            .filter(|dir| integrity.is_none_or(|integrity| dir.verified(integrity)))
+            .map(|dir| dir.path().to_path_buf());
         Some(dir.ok_or_else(|| Uncached { name: name.to_owned(), version: version.to_owned() }))
     }
 }
@@ -383,26 +380,46 @@ pub fn package_file(dir: &Path, field: &str) -> Option<PathBuf> {
     (relative && is_package_target(&format!("./{rest}"))).then(|| dir.join(rest))
 }
 
-/// Whether `path` starts with `./` and has no `.`, `..` or `node_modules`
-/// segment after it, so it stays inside the package.
-// shortcut: percent-encoded `node_modules` is not caught, the canonical-path boundary still holds.
+/// Whether `path` starts with `./` and has no segment after it that decodes
+/// to `.`, `..` or `node_modules`, or that hides a separator as `%2F` or
+/// `%5C`, so it stays inside the package, as in Node's resolver.
 fn is_package_target(path: &str) -> bool {
     path.strip_prefix("./").is_some_and(|rest| rest.split(['/', '\\']).all(is_inner_segment))
 }
 
-/// Whether the path `segment`, also percent-encoded, is not `.`, `..` or
-/// `node_modules`.
+/// Whether the path `segment`, once percent-decoded, is not `.`, `..` or
+/// `node_modules` (any case) and holds no `/` or `\`.
 fn is_inner_segment(segment: &str) -> bool {
-    let segment = segment.to_ascii_lowercase().replace("%2e", ".");
-    !matches!(segment.as_str(), "." | ".." | "node_modules")
+    let decoded = percent_decoded(segment).to_ascii_lowercase();
+    !decoded.contains(['/', '\\']) && !matches!(decoded.as_str(), "." | ".." | "node_modules")
 }
 
-/// Where the packages of the library's tree come from: the [cache](cache_root)
-/// and the pins that stand in for the package-lock.json.
+/// `text` with each `%XX` replaced by the byte it names, once; a malformed
+/// escape stays as written.
+fn percent_decoded(text: &str) -> String {
+    text.split('%')
+        .enumerate()
+        .map(|(at, part)| match (at, escape(part)) {
+            (0, _) => part.to_owned(),
+            (_, Some((byte, rest))) => format!("{}{rest}", char::from(byte)),
+            (_, None) => format!("%{part}"),
+        })
+        .collect()
+}
+
+/// The byte the two hex digits that start `part` name, and what follows them.
+fn escape(part: &str) -> Option<(u8, &str)> {
+    let (hex, rest) = part.split_at_checked(2)?;
+    let all_hex = hex.bytes().all(|b| b.is_ascii_hexdigit());
+    all_hex.then(|| u8::from_str_radix(hex, 16).ok()).flatten().map(|byte| (byte, rest))
+}
+
+/// Where the packages of the library's tree come from: the [`Cache`] and
+/// the pins that stand in for the package-lock.json.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Packages<'a> {
-    pub(crate) cache: Option<&'a Path>,
-    pub(crate) pins: Option<&'a serde_json::Value>,
+    pub(crate) cache: Option<&'a Cache>,
+    pub(crate) pins: Option<&'a [Pin]>,
 }
 
 /// `dir`, or the current directory for the empty path.
@@ -415,13 +432,13 @@ pub(crate) fn dir_or_here(dir: &Path) -> &Path {
 struct Boundary(Vec<PathBuf>);
 
 impl Boundary {
-    fn new(types: &Path, manifest_dir: &Path, cache: Option<&Path>) -> Self {
+    fn new(types: &Path, manifest_dir: &Path, cache: Option<&Cache>) -> Self {
         let dir = dir_or_here(manifest_dir);
         Self(
             [types.to_path_buf(), dir.to_path_buf()]
                 .into_iter()
                 .filter_map(|root| std::fs::canonicalize(root).ok())
-                .chain(cache.and_then(|at| std::fs::canonicalize(at.join("npm")).ok()))
+                .chain(cache.and_then(|cache| std::fs::canonicalize(cache.npm()).ok()))
                 .collect(),
         )
     }
@@ -445,9 +462,55 @@ fn is_typescript(file: &Path) -> bool {
 fn within(roots: &[PathBuf], file: &Path) -> bool {
     roots.iter().any(|root| file.starts_with(root))
 }
+
+/// Whether the package in `dir` with `package_json` has no JavaScript for a
+/// browser: no `exports` target other than a declaration, no `module` or
+/// `main`, and no `index.js`.
+pub(crate) fn type_only(dir: &Path, package_json: &serde_json::Value) -> bool {
+    let runtime = |field: &str| package_json.get(field).is_some_and(runtime_target);
+    !(runtime("exports") || runtime("module") || runtime("main") || dir.join("index.js").is_file())
+}
+
+/// Whether `target` (an `exports` value or a `module`/`main` string) names
+/// anything but a declaration file.
+fn runtime_target(target: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match target {
+        Value::String(file) => !file.is_empty() && !file.contains(".d."),
+        Value::Array(targets) => targets.iter().any(runtime_target),
+        Value::Object(map) => map.values().any(runtime_target),
+        Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
+/// Whether the cached package in `dir` has no JavaScript a browser could
+/// load, so `sofi vendor` leaves it out; one without a readable package.json
+/// is not.
+///
+/// # Examples
+///
+/// ```
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let dir = std::env::temp_dir().join("sofi-type-only-doc");
+/// std::fs::create_dir_all(&dir)?;
+/// std::fs::write(dir.join("package.json"), r#"{"types": "index.d.ts"}"#)?;
+/// assert!(sofi_core::is_type_only(&dir));
+/// # std::fs::remove_dir_all(&dir)?;
+/// # Ok(())
+/// # }
+/// ```
+#[must_use]
+pub fn is_type_only(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join("package.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .is_some_and(|json| type_only(dir, &json))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::integrity;
 
     #[test]
     fn only_typescript_files_are_read() {
@@ -471,20 +534,22 @@ mod tests {
     #[test]
     fn a_cached_package_counts_only_with_the_integrity_the_lock_names() -> std::io::Result<()> {
         // given lit in the cache, installed by a lock with another integrity
-        let cache = tempfile::tempdir()?;
-        let dir = cache.path().join("npm").join("lit@3.3.1");
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join("package.json"), "{}")?;
-        std::fs::write(dir.join(crate::INTEGRITY_FILE), "sha512-evil")?;
-        let lit = serde_json::json!({ "version": "3.3.1", "integrity": "sha512-real" });
-        let lock = serde_json::json!({ "packages": { "node_modules/lit": lit } });
-        let scope = Scope { library: None, lock: Some(&lock), cache: Some(cache.path()) };
+        let tmp = tempfile::tempdir()?;
+        let cache = Cache::new(tmp.path());
+        let dir = cache.package("lit", "3.3.1").ok_or_else(|| std::io::Error::other("name"))?;
+        let package_json = |into: &Path| std::fs::write(into.join("package.json"), "{}");
+        let real = integrity(b"lit 3.3.1");
+        dir.install(&integrity(b"evil"), package_json)?;
+        let lit = serde_json::json!({ "version": "3.3.1", "integrity": real });
+        let value = serde_json::json!({ "packages": { "node_modules/lit": lit } });
+        let lock = Lock::File { path: PathBuf::from("package-lock.json"), value };
+        let scope = Scope { library: None, lock: Some(&lock), cache: Some(&cache) };
 
         // then it is missing, until it holds the lock's integrity
         let uncached = Uncached { name: "lit".to_owned(), version: "3.3.1".to_owned() };
         assert_eq!(scope.locked("lit"), Some(Err(uncached)));
-        std::fs::write(dir.join(crate::INTEGRITY_FILE), "sha512-real")?;
-        assert_eq!(scope.locked("lit"), Some(Ok(dir)));
+        dir.install(&real, package_json)?;
+        assert_eq!(scope.locked("lit"), Some(Ok(dir.path().to_path_buf())));
         Ok(())
     }
 
@@ -586,6 +651,41 @@ mod tests {
             paths(&from_library("kit", &package_json)).first().copied(),
             Some("/lib/d.d.ts")
         );
+    }
+
+    #[test]
+    fn a_percent_encoded_node_modules_segment_is_not_a_package_target() {
+        assert!(!is_package_target("./%6Eode_modules/x.js"));
+    }
+
+    #[test]
+    fn a_percent_encoded_parent_segment_is_not_a_package_target() {
+        assert!(!is_package_target("./%2E%2E/x.js"));
+    }
+
+    #[test]
+    fn a_lowercase_percent_encoded_dot_is_not_a_package_target() {
+        assert!(!is_package_target("./%2e/x.js"));
+    }
+
+    #[test]
+    fn a_mixed_case_percent_encoded_node_modules_is_not_a_package_target() {
+        assert!(!is_package_target("./Node%5Fmodules/x.js"));
+    }
+
+    #[test]
+    fn an_encoded_slash_is_not_a_package_target() {
+        assert!(!is_package_target("./a%2Fb.js"));
+    }
+
+    #[test]
+    fn an_encoded_backslash_is_not_a_package_target() {
+        assert!(!is_package_target("./a%5cb.js"));
+    }
+
+    #[test]
+    fn an_ordinary_or_malformed_percent_segment_is_a_package_target() {
+        assert!(is_package_target("./a%20b/%zz%2.js"));
     }
 
     #[test]

@@ -95,11 +95,24 @@ pub fn slot_and_property_example() -> Element {
 
 #[test]
 fn a_property_named_like_a_slot_keeps_the_slot_field() {
-    let element = slot_and_property::XS { trigger: Some("t".into()), ..Default::default() };
+    let element = slot_and_property::XS {
+        trigger: Some(slot_and_property::Slotted::Markup("t".into())),
+        ..Default::default()
+    };
     assert_eq!(
         element.to_string(),
         r#"<x-s><span slot="trigger" style="display:contents">t</span></x-s>"#
     );
+}
+
+#[test]
+fn an_element_in_a_slot_carries_the_slot_itself() {
+    use slot_and_property::Slottable;
+    let element = slot_and_property::XS {
+        trigger: Some(slot_and_property::XS::default().in_slot("trigger")),
+        ..Default::default()
+    };
+    assert_eq!(element.to_string(), r#"<x-s><x-s slot="trigger"></x-s></x-s>"#);
 }
 
 /// A literal union with characters HTML would escape.
@@ -119,12 +132,26 @@ pub fn read_write_property_example() -> Element {
     }
 }
 
-/// A named slot is a prop: the element goes into a `slot="prefix"` wrapper.
+/// A named slot is a prop: the element carries `slot` itself, free content goes
+/// into a `slot="prefix"` wrapper through `prefix_markup`.
 ///
 /// # Errors
 /// Never; `rsx!` builds the element.
 pub fn named_slot_example() -> Element {
     rsx! {
-        button::components::SlButton { prefix: rsx! { "icon" }, "Go" }
+        button::components::SlButton {
+            prefix: rsx! { button::components::SlButton { slot: "prefix", "icon" } },
+            "Go"
+        }
+    }
+}
+
+/// Free content in a named slot keeps the wrapper.
+///
+/// # Errors
+/// Never; `rsx!` builds the element.
+pub fn named_slot_markup_example() -> Element {
+    rsx! {
+        button::components::SlButton { prefix_markup: rsx! { "icon" }, "Go" }
     }
 }

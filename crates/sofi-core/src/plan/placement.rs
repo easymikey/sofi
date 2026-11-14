@@ -211,17 +211,46 @@ impl<const N: usize> From<[Plan; N]> for Plan {
     }
 }
 
+/// A file a run read, named without the paths of the machine it ran on.
+///
+/// # Examples
+///
+/// ```
+/// let lit = sofi_core::Input::Cached { name: "lit".to_owned(), version: "3.3.1".to_owned() };
+/// # let _ = lit;
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(tag = "from", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Input {
+    /// A file of the project: the manifest as given, any other file relative
+    /// to the manifest's directory as the manifest's path was given.
+    Project {
+        /// The file.
+        path: PathBuf,
+    },
+    /// A file of a package in the [`Cache`](crate::Cache), which does not
+    /// change under one name and version.
+    Cached {
+        /// The package name.
+        name: String,
+        /// The exact version.
+        version: String,
+    },
+}
+
 /// A record of one effect done or due.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Effect {
-    /// A file the run read: a manifest, its package.json or a `.d.ts` file,
-    /// each once. A watcher reruns when one of them changes. Reported by
-    /// every successful run; a run that fails reports only its errors.
+    /// A file the run read: a manifest, its package.json, a `.d.ts` file,
+    /// the lock or a cached package.json, each once. A watcher reruns when a
+    /// file of the project changes. Reported by every successful run; a run
+    /// that fails reports only its errors.
     Input {
-        /// The file, as given or found.
-        path: PathBuf,
+        /// The file.
+        file: Input,
     },
     /// A file that is created or changed; by `check`, that would be.
     Write {
@@ -388,13 +417,13 @@ impl Placed {
 
     /// The files generation read besides the manifest: the package.json, the
     /// `.d.ts` files, the lock and the cached package.json files.
-    fn read(&self) -> impl Iterator<Item = &Path> {
+    fn read(&self) -> impl Iterator<Item = Input> {
         self.generated
             .parts
             .package_json
-            .as_deref()
-            .into_iter()
-            .chain(self.generated.read_files.iter().map(PathBuf::as_path))
+            .iter()
+            .map(|path| Input::Project { path: path.clone() })
+            .chain(self.generated.read_files.iter().cloned())
     }
 
     fn effects(&self, root: &Path, disk: &OnDisk) -> Vec<Effect> {
@@ -467,13 +496,15 @@ impl FromIterator<(PathBuf, String)> for OnDisk {
 /// writes of the files that differ, stale and kept files of module
 /// directories, the feature table.
 pub(crate) fn effects(root: &Path, placed: &[Placed], disk: &OnDisk) -> Vec<Effect> {
-    let inputs: BTreeSet<&Path> = placed
+    let inputs: BTreeSet<Input> = placed
         .iter()
-        .flat_map(|placed| once(placed.manifest.as_path()).chain(placed.read()))
+        .flat_map(|placed| {
+            once(Input::Project { path: placed.manifest.clone() }).chain(placed.read())
+        })
         .collect();
     inputs
         .into_iter()
-        .map(|path| Effect::Input { path: path.to_path_buf() })
+        .map(|file| Effect::Input { file })
         .chain(placed.iter().flat_map(|placed| placed.effects(root, disk)))
         .collect()
 }

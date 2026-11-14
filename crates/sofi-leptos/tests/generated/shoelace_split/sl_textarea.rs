@@ -3,7 +3,7 @@
 use super::{
     Event, Html, Part, Property, Renders, SlTextareaAutocapitalize,
     SlTextareaEnterkeyhint, SlTextareaInputmode, SlTextareaResize, SlTextareaSize, Slot,
-    js_number, write_escaped, write_pairs, write_texts,
+    Slottable, Slotted, js_number, write_escaped, write_pairs, write_texts,
 };
 impl Renders for SlTextarea {}
 /// Textareas collect data from the user and allow multiple lines of text.
@@ -128,11 +128,11 @@ pub struct SlTextarea {
     /// keyboard on supportive devices.
     pub inputmode: Option<SlTextareaInputmode>,
     /// The textarea's label. Alternatively, you can use the `label` attribute.
-    /// Rendered inside `<span slot="label" style="display:contents">`.
-    pub label_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="label"` on its root tag, or free content inside `<span slot="label" style="display:contents">`.
+    pub label_slot: Option<Slotted<Html>>,
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-    /// Rendered inside `<span slot="help-text" style="display:contents">`.
-    pub help_text_slot: Option<Html>,
+    /// Holds a generated element, written with `slot="help-text"` on its root tag, or free content inside `<span slot="help-text" style="display:contents">`.
+    pub help_text_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -153,6 +153,9 @@ pub struct SlTextarea {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for SlTextarea {
+    const OPEN: usize = 12usize;
 }
 impl core::fmt::Display for SlTextarea {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -280,15 +283,23 @@ impl core::fmt::Display for SlTextarea {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        if let Some(value) = &self.label_slot {
-            f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.label_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"label\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
-        if let Some(value) = &self.help_text_slot {
-            f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
-            core::fmt::Display::fmt(value, f)?;
-            f.write_str("</span>")?;
+        match &self.help_text_slot {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"help-text\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</sl-textarea>")
     }

@@ -1,11 +1,17 @@
 //! The import map a browser needs to load the library's modules and the
 //! packages they import, without a bundler.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use serde_json::Value;
 
-use crate::packages::exports::{BROWSER, export_target};
+use crate::packages::{
+    Lock,
+    exports::{BROWSER, export_target, type_only},
+};
 
 /// Where the packages of the import map are served from.
 ///
@@ -66,20 +72,14 @@ impl Imports {
     /// The entries of every package `lock` names and `read` finds the
     /// package.json of, with its path (self-hosted); the prefix entry covers
     /// subpaths such as `lit/decorators.js`.
-    // shortcut: only top-level `node_modules/<name>` entries count, never a
-    // nested one; upgrade when a library needs two versions of one package.
     pub(crate) fn of_lock(
-        lock: &Value,
+        lock: &Lock<'_>,
         read: impl Fn(&str, &str) -> Option<(PathBuf, Value)>,
         base: ImportBase,
     ) -> Self {
         let (read_files, entries): (Vec<_>, Vec<_>) = lock
-            .get("packages")
-            .and_then(Value::as_object)
+            .packages()
             .into_iter()
-            .flatten()
-            .filter(|(_, entry)| entry.get("dev") != Some(&Value::Bool(true)))
-            .filter_map(top_level)
             .map(|(name, version)| package_entries(&base, read(name, version), name, version))
             .unzip();
         Self {
@@ -107,12 +107,6 @@ impl Imports {
     }
 }
 
-/// The name and version of a lock entry for a top-level package.
-fn top_level<'a>((key, entry): (&'a String, &'a Value)) -> Option<(&'a str, &'a str)> {
-    let name = key.strip_prefix("node_modules/").filter(|name| !name.contains("node_modules/"))?;
-    Some((name, entry.get("version")?.as_str()?))
-}
-
 /// The path of the package.json of `name` at `version` when it was `found`,
 /// and the package's entries: its bare name at its entry when found, and its
 /// `name/` prefix.
@@ -124,11 +118,19 @@ fn package_entries(
 ) -> (Option<PathBuf>, Vec<(String, String)>) {
     let package = base.package(name, version);
     let (path, json) = found.unzip();
-    let entries = json
-        .map(|json| (name.to_owned(), format!("{package}/{}", entry(&json))))
-        .into_iter()
-        .chain([(format!("{name}/"), format!("{package}/"))])
-        .collect();
+    let skipped = path
+        .as_deref()
+        .and_then(Path::parent)
+        .zip(json.as_ref())
+        .is_some_and(|(dir, json)| type_only(dir, json));
+    let entries = if skipped {
+        Vec::new()
+    } else {
+        json.map(|json| (name.to_owned(), format!("{package}/{}", entry(&json))))
+            .into_iter()
+            .chain([(format!("{name}/"), format!("{package}/"))])
+            .collect()
+    };
     (path, entries)
 }
 
@@ -192,10 +194,19 @@ mod tests {
                 json!({ "exports": { ".": { "types": "./i.d.ts", "default": "./index.js" } } }),
             ),
             ("@lit/shim", json!({ "main": "./shim.js" })),
+            (
+                "@types/tiny",
+                json!({ "types": "./index.d.ts", "exports": { ".": { "types": "./index.d.ts" } } }),
+            ),
         ]
         .into_iter()
         .find(|(known, _)| *known == name)
         .map(|(known, package)| (PathBuf::from(known).join("package.json"), package))
+    }
+
+    /// `value` as a package-lock.json.
+    fn file(value: Value) -> Lock<'static> {
+        Lock::File { path: PathBuf::from("package-lock.json"), value }
     }
 
     fn lock() -> Value {
@@ -230,7 +241,7 @@ mod tests {
 
     #[test]
     fn a_self_hosted_map_points_each_package_at_its_entry_file() {
-        let imports = Imports::of_lock(&lock(), read, ImportBase::default());
+        let imports = Imports::of_lock(&file(lock()), read, ImportBase::default());
         assert_eq!(
             pairs(&map(&imports, &[])),
             [
@@ -245,8 +256,25 @@ mod tests {
     }
 
     #[test]
+    fn a_package_without_javascript_gets_no_entry() {
+        let lock = file(json!({ "packages": {
+            "": { "name": "ui" },
+            "node_modules/@types/tiny": { "version": "1.0.0" },
+            "node_modules/@lit/shim": { "version": "1.0.0" },
+        } }));
+        let imports = Imports::of_lock(&lock, read, ImportBase::default());
+        assert_eq!(
+            pairs(&imports.dependencies.0),
+            [
+                ("@lit/shim", "/vendor/@lit/shim@1.0.0/shim.js"),
+                ("@lit/shim/", "/vendor/@lit/shim@1.0.0/")
+            ]
+        );
+    }
+
+    #[test]
     fn a_library_module_points_at_the_file_its_exports_name() {
-        let imports = Imports::of_lock(&json!({}), read, ImportBase::default());
+        let imports = Imports::of_lock(&file(json!({})), read, ImportBase::default());
         assert_eq!(
             pairs(&map(&imports, &["@ui/kit/button.js", "other/x.js"])),
             [
@@ -258,7 +286,7 @@ mod tests {
 
     #[test]
     fn the_map_names_the_package_json_files_it_read() {
-        let imports = Imports::of_lock(&lock(), read, ImportBase::default());
+        let imports = Imports::of_lock(&file(lock()), read, ImportBase::default());
         assert_eq!(
             imports.read_files,
             [PathBuf::from("lit/package.json"), PathBuf::from("@lit/shim/package.json")]
@@ -267,7 +295,7 @@ mod tests {
 
     #[test]
     fn a_sibling_package_with_a_longer_name_is_not_a_library_module() {
-        let imports = Imports::of_lock(&json!({}), read, ImportBase::default());
+        let imports = Imports::of_lock(&file(json!({})), read, ImportBase::default());
         let library = json!({ "name": "@acme/ui", "version": "1.0.0", "main": "index.js" });
         let specifiers = ["@acme/ui-icons/icon.js", "@acme/ui/button.js"];
         assert_eq!(
@@ -282,7 +310,7 @@ mod tests {
     #[test]
     fn the_json_keeps_markup_out_of_the_script() {
         let imports =
-            Imports::of_lock(&json!({}), read, ImportBase::Vendor("/</script>".to_owned()));
+            Imports::of_lock(&file(json!({})), read, ImportBase::Vendor("/</script>".to_owned()));
         assert_eq!(
             imports.with_library(&library(), [].into_iter()).json(),
             r#"{"imports":{"@ui/kit":"/\u003c/script>/@ui/kit@0.0.0/dist/index.js"}}"#

@@ -17,13 +17,12 @@ use crate::{
 /// none is named) to the newest versions the ranges of `[dependencies]` allow.
 #[derive(Debug, clap::Args)]
 pub(crate) struct Update {
-    /// The packages to update; none updates every pin.
+    /// The packages to update, for example `@acme/ui-kit`; none updates every pin
     pub(crate) names: Vec<String>,
-    /// The config file to write.
+    /// The config file to write
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub(crate) config: PathBuf,
-    /// Pins the new integrity of a pinned version whose tarball the registry
-    /// changed, instead of stopping.
+    /// Pin the new integrity of a version whose tarball the registry changed, instead of stopping
     #[arg(long)]
     pub(crate) accept_tarball_change: bool,
     /// The cache to fill; for tests.

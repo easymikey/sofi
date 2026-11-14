@@ -173,6 +173,9 @@ pub mod components {
     }
     #[component]
     pub fn XP(
+        /// Written as the `slot` attribute of the element: how it goes into a
+        /// named slot of its parent.
+        slot: Option<String>,
         /// Sets the JS property `value`.
         value: Option<String>,
         children: Element,
@@ -195,6 +198,7 @@ pub mod components {
                         set_properties(&sofi_sent, &sofi_properties);
                     }
                 },
+                slot: slot,
                 {children}
             }
         }

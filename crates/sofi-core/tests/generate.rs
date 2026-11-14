@@ -4,6 +4,7 @@ use generated_core::button;
 
 use button::{
     Html, SlButton, SlButtonSize, SlButtonStep, SlButtonTarget, SlButtonType, SlButtonVariant,
+    Slotted,
 };
 
 /// The generated source, or the error text so a failure shows in the diff.
@@ -37,7 +38,7 @@ fn renders_html() {
         size: Some(SlButtonSize::V2_5),
         step: Some(SlButtonStep::Number(0.5)),
         children: Html::Raw("<b>Go</b>".to_owned()),
-        prefix: Some(Html::Raw("<i></i>".to_owned())),
+        prefix: Some(Slotted::Markup(Html::Raw("<i></i>".to_owned()))),
         ..Default::default()
     };
     assert_eq!(
@@ -65,7 +66,7 @@ fn renders_html() {
 fn escapes_children_unless_raw() {
     let text = SlButton {
         children: "<script>".into(),
-        prefix: Some(Html::Text("'&'".to_owned())),
+        prefix: Some(Slotted::Markup(Html::Text("'&'".to_owned()))),
         ..Default::default()
     };
     assert_eq!(
@@ -77,10 +78,19 @@ fn escapes_children_unless_raw() {
 }
 
 #[test]
-fn named_slot_keeps_its_slot() {
-    let button = SlButton::new().prefix("Go");
+fn named_slot_markup_keeps_its_span() {
+    let button = SlButton::new().prefix_markup("Go");
     assert_eq!(
         button.to_string(),
         r#"<sl-button><span slot="prefix" style="display:contents">Go</span></sl-button>"#
+    );
+}
+
+#[test]
+fn an_element_in_a_named_slot_carries_the_slot_itself() {
+    let icon = SlButton::new().label("Go").disabled(true).id("i").aria("busy", "true");
+    assert_eq!(
+        SlButton::new().prefix(icon).to_string(),
+        r#"<sl-button><sl-button slot="prefix" label="Go" disabled id="i" aria-busy="true"></sl-button></sl-button>"#
     );
 }
