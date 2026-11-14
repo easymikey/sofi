@@ -35,3 +35,27 @@ mod user {
     __sofi_globals!(Nothing; text: ; flag: ; pairs: );
 }
 ```
+
+A deprecated element, attribute or name warns where the user's code uses it and
+nowhere in the generated code, which uses them all itself: with `deprecated`
+denied, the module compiles and a use of a field that is not deprecated is clean.
+
+```rust
+mod generated {
+    #![deny(deprecated)]
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/generated/deprecated.rs"));
+}
+#[deny(deprecated)]
+let _ = generated::XNew::new().variant(generated::XNewVariant::A);
+```
+
+The setter of a deprecated attribute is the use that warns.
+
+```compile_fail
+mod generated {
+    #![deny(deprecated)]
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/generated/deprecated.rs"));
+}
+#[deny(deprecated)]
+let _ = generated::XNew::new().tone(generated::XNewTone::A);
+```

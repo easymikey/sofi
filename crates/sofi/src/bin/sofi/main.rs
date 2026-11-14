@@ -138,10 +138,10 @@ fn main() -> ExitCode {
 }
 
 /// Prints the error of `sofi init` with its help; a cancel prints only the help.
-fn init_failed(error: &init::InitError) -> Outcome {
+fn init_failed(error: &dependencies::init::Error) -> Outcome {
     print(&report::errors(
         std::iter::once(error.to_string())
-            .filter(|_| !matches!(error, init::InitError::Cancelled))
+            .filter(|_| !matches!(error, dependencies::init::Error::Cancelled))
             .chain(error.help().map(|help| format!("help: {help}"))),
         Format::Text,
     ));
@@ -155,7 +155,7 @@ fn failed(error: impl std::fmt::Display) -> Outcome {
 }
 
 /// Prints the error of a registry command, with its `.npmrc` help.
-fn finish(result: Result<(), add::Error>) -> Outcome {
+fn finish(result: Result<(), dependencies::program::Error>) -> Outcome {
     result.map_or_else(
         |error| {
             print(&report::errors(

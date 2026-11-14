@@ -1,17 +1,9 @@
 //! `.npmrc`, as npm and pnpm read it: which registry serves a package and
 //! which token that registry gets.
 
-use std::{
-    collections::BTreeMap,
-    fmt,
-    io::ErrorKind,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, fmt, path::PathBuf};
 
-use super::{
-    registry::{self, Packument, Registry},
-    types::{PackageName, RegistryUrl},
-};
+use super::types::{PackageName, RegistryUrl};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
@@ -88,24 +80,11 @@ impl Tokens {
     }
 }
 
-/// The routes and tokens of `.npmrc`, over those of `~/.npmrc`.
-// shortcut: the shell takes these apart once the commands run as programs.
-#[derive(Debug, Default)]
-pub(crate) struct Npmrc {
-    pub(crate) routes: Routes,
-    pub(crate) tokens: Tokens,
-}
-
 /// The `//host/path/` key under which `.npmrc` keeps the token of the registry
 /// (or request) at `url`.
 pub(crate) fn token_key(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     format!("//{}/", rest.trim_end_matches('/'))
-}
-
-/// The scope (`@acme`) of a package name, if it has one.
-pub(crate) fn scope(name: &str) -> Option<&str> {
-    name.split_once('/').map(|(scope, _)| scope).filter(|scope| scope.starts_with('@'))
 }
 
 /// `key=value` lines, without blanks, comments (`;`, `#`) and sections.
@@ -156,15 +135,6 @@ fn covers(key: &str, request: &str) -> bool {
     request.strip_prefix(key).is_some_and(|rest| key.ends_with('/') || rest.starts_with(['/', ':']))
 }
 
-/// The text of the file at `path`; a missing file is an empty one.
-pub(crate) fn read(path: &Path) -> Result<String, Error> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(text),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(Error::Unreadable { path: path.to_owned(), message: error.to_string() }),
-    }
-}
-
 /// The routes and tokens of the `project` text over those of the `home` text,
 /// key by key; `env` answers `${VAR}`.
 pub(crate) fn parse(
@@ -194,37 +164,6 @@ pub(crate) fn parse(
     .map(|(key, token)| (key, Token(token)))
     .collect();
     Ok((Routes { default, scopes }, Tokens(tokens)))
-}
-
-impl Npmrc {
-    /// The `.npmrc` of `project` over the one of `home`; a missing file is an
-    /// empty one. `env` answers `${VAR}`.
-    pub(crate) fn load(
-        project: &Path,
-        home: Option<&Path>,
-        env: &impl Fn(&str) -> Option<String>,
-    ) -> Result<Self, Error> {
-        let home_text =
-            home.map(|home| read(&home.join(".npmrc"))).transpose()?.unwrap_or_default();
-        parse(&home_text, &read(&project.join(".npmrc"))?, env)
-            .map(|(routes, tokens)| Self { routes, tokens })
-    }
-
-    /// The packument of `name` from the registry `.npmrc` routes it to, with
-    /// that registry's token.
-    pub(crate) fn packument(&self, name: &str) -> Result<Packument, registry::Error> {
-        // shortcut: a name that is no package name fails as a request; it goes
-        // once names are parsed where they are read.
-        let name = PackageName::parse(name)
-            .map_err(|message| registry::Error::Request { url: name.to_owned(), message })?;
-        let url = self.routes.registry_for(&name);
-        let token = self.tokens.for_url(&url.packument(&name));
-        let unrouted = name.scope().filter(|_| !self.routes.is_routed(&name));
-        Registry::new(&url, token).packument(&name).map_err(|error| match unrouted {
-            Some(scope) => error.unrouted(scope),
-            None => error,
-        })
-    }
 }
 
 #[cfg(test)]

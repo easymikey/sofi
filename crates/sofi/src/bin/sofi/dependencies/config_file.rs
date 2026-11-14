@@ -1,13 +1,28 @@
 //! The config file `sofi.toml` as written: its `[dependencies]` and `[pins]`,
-//! read into [`Job`]s for `sofi gen` and into what `sofi fetch` needs.
+//! read into [`Job`]s for `sofi gen` and into what `sofi fetch` needs, and
+//! edited as a [`ConfigDoc`] by the commands that write it.
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
 
-use nodejs_semver::{Range, Version};
+use nodejs_semver::Range;
+use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
+use super::{
+    add::default_output,
+    program::Error,
+    types::{Integrity, PackageName, Version},
+};
 use crate::commands::generate::job::{BackendChoice, Entry, Job, Layout, RenameRule};
+
+pub(crate) const DEPENDENCIES: &str = "dependencies";
+pub(crate) const PINS: &str = "pins";
+pub(crate) const VERSION: &str = "version";
+pub(crate) const PATH: &str = "path";
+pub(crate) const OUTPUT: &str = "output";
+pub(crate) const BACKEND: &str = "backend";
+pub(crate) const INTEGRITY: &str = "integrity";
 
 /// One `[pins]` entry of the config file: the exact version of a package of
 /// the resolved tree and the digest its tarball must have.
@@ -15,9 +30,16 @@ use crate::commands::generate::job::{BackendChoice, Entry, Job, Layout, RenameRu
 #[serde(deny_unknown_fields)]
 pub(crate) struct Pin {
     /// The exact version.
-    pub(crate) version: String,
+    #[serde(deserialize_with = "version")]
+    pub(crate) version: Version,
     /// The `sha512-<base64>` of the tarball.
-    pub(crate) integrity: String,
+    pub(crate) integrity: Integrity,
+}
+
+/// A version as written, parsed; `Version`'s own serde is behind a feature.
+fn version<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Version, D::Error> {
+    let text: String = serde::Deserialize::deserialize(deserializer)?;
+    Version::parse(&text).map_err(serde::de::Error::custom)
 }
 
 /// One `[dependencies]` entry of the config file as written.
@@ -49,7 +71,7 @@ struct Dependency {
 /// The `[pins]` of a config file and the cache their packages are in, when known.
 #[derive(Clone, Copy)]
 struct Pinned<'a> {
-    pins: &'a BTreeMap<String, Pin>,
+    pins: &'a BTreeMap<PackageName, Pin>,
     cache: Option<&'a Path>,
 }
 
@@ -99,7 +121,10 @@ fn entry(
         rename: dependency.rename,
         pins: Some(
             pins.iter()
-                .map(|(package, pin)| (package.clone(), pin.version.clone(), pin.integrity.clone()))
+                .map(|(package, pin)| {
+                    let integrity = pin.integrity.as_str().to_owned();
+                    (package.to_string(), pin.version.to_string(), integrity)
+                })
                 .collect(),
         ),
     })
@@ -115,14 +140,15 @@ fn read_package_json(library: &Path) -> Result<(PathBuf, String), Problem> {
 
 /// The `name` of the library in the directory `library`, which must have one
 /// and a `customElements` field.
-pub(crate) fn library_name(library: &Path) -> Result<String, Problem> {
+pub(crate) fn library_name_at(library: &Path) -> Result<String, Problem> {
     let (path, text) = read_package_json(library)?;
-    name_in(path, &text)
+    library_name(&path, &text)
 }
 
-/// The `name` in the `text` of a library's package.json at `path`, which must
-/// have one and a `customElements` field.
-pub(crate) fn name_in(path: PathBuf, text: &str) -> Result<String, Problem> {
+/// The `name` in the `text` of a library's package.json at `package_json`,
+/// which must have one and a `customElements` field.
+pub(crate) fn library_name(package_json: &Path, text: &str) -> Result<String, Problem> {
+    let path = package_json.to_path_buf();
     super::package_field(Some(text), &["customElements"])
         .ok_or_else(|| Problem::NoCustomElements { path: path.clone() })?;
     super::package_field(Some(text), &["name"]).ok_or(Problem::NoName { path })
@@ -144,11 +170,12 @@ pub(crate) fn library_dependencies(text: &str) -> Vec<(String, String)> {
 /// `text` is in `pins` and, when `cache` is known, fetched.
 fn pinned_dependencies(
     text: &str,
-    pins: &BTreeMap<String, Pin>,
+    pins: &BTreeMap<PackageName, Pin>,
     cache: Option<&Path>,
 ) -> Result<(), Problem> {
     library_dependencies(text).iter().try_for_each(|(name, _)| {
-        let pin = pins.get(name).ok_or_else(|| Problem::NotPinned { name: name.clone() })?;
+        let pin =
+            pins.get(name.as_str()).ok_or_else(|| Problem::NotPinned { name: name.clone() })?;
         cache.map_or(Ok(()), |root| cached(root, name, pin))
     })
 }
@@ -156,10 +183,11 @@ fn pinned_dependencies(
 /// Whether the package `name` at `pin` is fetched into the cache `root`, with
 /// the pin's integrity.
 fn cached(root: &Path, name: &str, pin: &Pin) -> Result<(), Problem> {
-    sofi_core::package_dir(root, name, &pin.version)
-        .filter(|package| sofi_core::is_verified(package, &pin.integrity))
+    let version = pin.version.to_string();
+    sofi_core::package_dir(root, name, &version)
+        .filter(|package| sofi_core::is_verified(package, pin.integrity.as_str()))
         .map(drop)
-        .ok_or_else(|| Problem::NotCached { name: name.to_owned(), version: pin.version.clone() })
+        .ok_or_else(|| Problem::NotCached { name: name.to_owned(), version })
 }
 
 /// The directory in `cache` of the package `name` as `pins` hold it, which
@@ -167,7 +195,7 @@ fn cached(root: &Path, name: &str, pin: &Pin) -> Result<(), Problem> {
 fn pinned_library(
     name: &str,
     range: &str,
-    pins: &BTreeMap<String, Pin>,
+    pins: &BTreeMap<PackageName, Pin>,
     cache: Option<&Path>,
 ) -> Result<PathBuf, Problem> {
     let pin = pins.get(name).ok_or_else(|| Problem::NotPinned { name: name.to_owned() })?;
@@ -175,16 +203,17 @@ fn pinned_library(
         range: range.to_owned(),
         message: error.to_string(),
     })?;
-    Version::parse(&pin.version).ok().filter(|version| version.satisfies(&wanted)).ok_or_else(
-        || Problem::PinOutsideRange { version: pin.version.clone(), range: range.to_owned() },
-    )?;
+    let version = pin.version.to_string();
+    Some(&pin.version).filter(|pinned| pinned.satisfies(&wanted)).ok_or_else(|| {
+        Problem::PinOutsideRange { version: version.clone(), range: range.to_owned() }
+    })?;
     let root = cache.ok_or(Problem::NoCache)?;
-    sofi_core::package_dir(root, name, &pin.version)
+    sofi_core::package_dir(root, name, &version)
         .filter(|library| {
             library.join("package.json").is_file()
-                && sofi_core::is_verified(library, &pin.integrity)
+                && sofi_core::is_verified(library, pin.integrity.as_str())
         })
-        .ok_or_else(|| Problem::NotCached { name: name.to_owned(), version: pin.version.clone() })
+        .ok_or_else(|| Problem::NotCached { name: name.to_owned(), version })
 }
 
 /// Something wrong with a [`Job`] or the config file.
@@ -360,7 +389,7 @@ pub(crate) enum Problem {
 struct File {
     dependencies: BTreeMap<String, Dependency>,
     #[serde(default)]
-    pins: BTreeMap<String, Pin>,
+    pins: BTreeMap<PackageName, Pin>,
 }
 
 /// The config file `path` with `text`, and the directory its paths are
@@ -441,7 +470,7 @@ fn fitting(job: Result<Job, Vec<Problem>>, misfit: Option<Problem>) -> Result<Jo
 
 /// The library at `library` when its package.json names it `name`.
 fn named_library(name: &str, library: PathBuf) -> Result<PathBuf, Problem> {
-    let found = library_name(&library)?;
+    let found = library_name_at(&library)?;
     if found == name {
         Ok(library)
     } else {
@@ -455,7 +484,7 @@ fn named_library(name: &str, library: PathBuf) -> Result<PathBuf, Problem> {
 
 /// The library directories of the path dependencies and the pins of a config
 /// file.
-pub(crate) type FetchInputs = (Vec<PathBuf>, BTreeMap<String, Pin>);
+pub(crate) type FetchInputs = (Vec<PathBuf>, BTreeMap<PackageName, Pin>);
 
 /// What `sofi fetch` reads of the config file `path` with `text`: the library
 /// directories of the path dependencies, each named as its key says, and the
@@ -482,15 +511,214 @@ pub(crate) fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec
 
 /// The path dependencies, by key and library directory, and the pins of a
 /// config file.
-pub(crate) type FetchEntries = (Vec<(String, PathBuf)>, BTreeMap<String, Pin>);
+pub(crate) type FetchEntries = (Vec<(String, PathBuf)>, BTreeMap<PackageName, Pin>);
+
+/// Where a `[dependencies]` entry takes its library from, as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// A registry range; parsed by whoever asks for it, so its error can
+    /// name who asked.
+    Range(String),
+    /// A library directory, relative to the config file.
+    Path(String),
+    /// Read: an entry without either. Written: the entry's source is kept.
+    Neither,
+}
+
+/// One `[dependencies]` entry to write: its source, and the `backend` and
+/// `output` when given; a new entry gets the default output.
+#[derive(Debug, Clone)]
+pub(crate) struct Edit {
+    pub(crate) name: String,
+    pub(crate) source: Source,
+    pub(crate) backend: Option<BackendChoice>,
+    pub(crate) output: Option<String>,
+}
+
+/// The config file as written, comments and layout kept, for the commands
+/// that edit it; it reads the same keys as [`File`].
+#[derive(Debug, Clone)]
+pub(crate) struct ConfigDoc(DocumentMut);
+
+impl ConfigDoc {
+    /// The config file `path` with `text`; an empty text is an empty file.
+    pub(crate) fn parse(path: &Path, text: &str) -> Result<Self, Error> {
+        text.parse().map(Self).map_err(|error: toml_edit::TomlError| Error::config(path, &error))
+    }
+
+    /// The `[dependencies]` entries, by name, each with its source.
+    pub(crate) fn dependencies(&self) -> Vec<(String, Source)> {
+        self.entries(DEPENDENCIES).map(|(name, item)| (name.to_owned(), source_of(item))).collect()
+    }
+
+    /// The `[pins]` entries whose name, version and integrity parse.
+    pub(crate) fn pins(&self) -> BTreeMap<PackageName, Pin> {
+        self.entries(PINS).filter_map(|(name, item)| pin_of(name, item)).collect()
+    }
+
+    /// The `output` of the entry `name`.
+    pub(crate) fn output_of(&self, name: &str) -> Option<String> {
+        let entry = self.0.get(DEPENDENCIES)?.as_table_like()?.get(name)?.as_table_like()?;
+        Some(entry.get(OUTPUT)?.as_str()?.to_owned())
+    }
+
+    /// The doc with the entry `edit` describes, created when missing.
+    pub(crate) fn with_dependency(mut self, edit: &Edit) -> Result<Self, Error> {
+        let entries = self
+            .0
+            .entry(DEPENDENCIES)
+            .or_insert(toml_edit::table())
+            .as_table_like_mut()
+            .ok_or(Error::NotATable(DEPENDENCIES))?;
+        let fresh = !entries.contains_key(&edit.name);
+        let entry = entries
+            .entry(&edit.name)
+            .or_insert(Item::Value(Value::InlineTable(InlineTable::new())))
+            .as_table_like_mut()
+            .ok_or(Error::NotATable(DEPENDENCIES))?;
+        edited(entry, edit, fresh);
+        Ok(self)
+    }
+
+    /// The doc without the entry `name`.
+    pub(crate) fn without_dependency(mut self, name: &str) -> Result<Self, Error> {
+        let entries = self
+            .0
+            .get_mut(DEPENDENCIES)
+            .and_then(Item::as_table_like_mut)
+            .ok_or(Error::NotATable(DEPENDENCIES))?;
+        drop(entries.remove(name));
+        Ok(self)
+    }
+
+    /// The doc with its `[pins]` replaced by `pins`; no pins add no table.
+    pub(crate) fn with_pins(mut self, pins: &BTreeMap<PackageName, Pin>) -> Self {
+        let table: Table = pins.iter().map(|(name, pin)| (name.as_str(), pin_item(pin))).collect();
+        let untouched = pins.is_empty() && self.0.get(PINS).is_none();
+        drop((!untouched).then(|| self.0.insert(PINS, Item::Table(table))));
+        self
+    }
+
+    pub(crate) fn text(&self) -> String {
+        self.0.to_string()
+    }
+
+    /// The `(key, item)` pairs of the table `key`, none when it is missing.
+    fn entries(&self, key: &'static str) -> impl Iterator<Item = (&str, &Item)> {
+        self.0.get(key).and_then(Item::as_table_like).into_iter().flat_map(TableLike::iter)
+    }
+}
+
+/// Where the `[dependencies]` entry `item` takes its library from.
+fn source_of(item: &Item) -> Source {
+    let text = |key| Some(item.as_table_like()?.get(key)?.as_str()?.to_owned());
+    match (text(VERSION), text(PATH)) {
+        (Some(range), _) => Source::Range(range),
+        (None, Some(path)) => Source::Path(path),
+        (None, None) => Source::Neither,
+    }
+}
+
+/// The `[pins]` entry `name` = `item`, when its parts parse.
+fn pin_of(name: &str, item: &Item) -> Option<(PackageName, Pin)> {
+    let entry = item.as_table_like()?;
+    let text = |key| entry.get(key)?.as_str();
+    let pin = Pin {
+        version: Version::parse(text(VERSION)?).ok()?,
+        integrity: Integrity::parse(text(INTEGRITY)?).ok()?,
+    };
+    Some((PackageName::parse(name).ok()?, pin))
+}
+
+/// `pin` as an inline table.
+fn pin_item(pin: &Pin) -> Item {
+    let fields =
+        [(VERSION, pin.version.to_string()), (INTEGRITY, pin.integrity.as_str().to_owned())];
+    Item::Value(Value::InlineTable(fields.into_iter().collect()))
+}
+
+/// Writes `edit` into its `entry`; a `fresh` one also gets the default output.
+fn edited(entry: &mut dyn TableLike, edit: &Edit, fresh: bool) {
+    match &edit.source {
+        Source::Range(range) => set(entry, VERSION, range),
+        Source::Path(path) => {
+            // An entry has one source.
+            drop(entry.remove(VERSION));
+            set(entry, PATH, path);
+        }
+        Source::Neither => {}
+    }
+    if let Some(backend) = edit.backend {
+        set(entry, BACKEND, backend.name());
+    }
+    if let Some(output) = edit.output.clone().or_else(|| fresh.then(|| default_output(&edit.name)))
+    {
+        set(entry, OUTPUT, &output);
+    }
+}
+
+fn set(table: &mut dyn TableLike, key: &str, text: &str) {
+    drop(table.insert(key, value(text)));
+}
 
 #[cfg(test)]
 mod tests {
-    use std::{error::Error, fmt::Debug, path::Path};
+    use std::{error::Error, fmt::Debug};
 
-    use super::{Pin, Problem, cached, parse_config, pinned_library};
+    use super::*;
 
     type Outcome = Result<(), Box<dyn Error>>;
+
+    /// The pin of `version` with `integrity`.
+    fn pin(version: &str, integrity: &str) -> Result<Pin, Box<dyn Error>> {
+        Ok(Pin { version: Version::parse(version)?, integrity: Integrity::parse(integrity)? })
+    }
+
+    /// `@acme/ui-kit@^1.1.0` added with maud to a doc with one path entry,
+    /// and lit pinned.
+    fn edited() -> Result<(ConfigDoc, BTreeMap<PackageName, Pin>), Box<dyn Error>> {
+        let doc = ConfigDoc::parse(
+            Path::new("sofi.toml"),
+            "# c\n[dependencies]\nlocal = { path = \"../l\", output = \"src/l.rs\" }\n",
+        )?;
+        let edit = Edit {
+            name: "@acme/ui-kit".to_owned(),
+            source: Source::Range("^1.1.0".to_owned()),
+            backend: Some(BackendChoice::Maud),
+            output: None,
+        };
+        let pins = BTreeMap::from([(PackageName::parse("lit")?, pin("3.3.1", "sha512-x")?)]);
+        Ok((doc.with_dependency(&edit)?.with_pins(&pins), pins))
+    }
+
+    #[test]
+    fn a_new_entry_and_the_pins_are_written_as_inline_tables() -> Outcome {
+        assert_eq!(
+            edited()?.0.text(),
+            "# c\n[dependencies]\nlocal = { path = \"../l\", output = \"src/l.rs\" }\n\"@acme/ui-kit\" = { version = \"^1.1.0\", backend = \"maud\", output = \"src/ui_kit.rs\" }\n\n[pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-x\" }\n"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn what_the_doc_writes_the_reader_reads_back() -> Outcome {
+        let (doc, pins) = edited()?;
+        let file: File = toml::from_str(&doc.text())?;
+        let ui_kit = file.dependencies.get("@acme/ui-kit").ok_or("no entry")?;
+        assert_eq!(file.pins, pins);
+        assert_eq!(doc.pins(), pins);
+        assert_eq!(ui_kit.version.as_deref(), Some("^1.1.0"));
+        assert_eq!(ui_kit.backend, BackendChoice::Maud);
+        assert_eq!(ui_kit.output, Path::new("src/ui_kit.rs"));
+        assert_eq!(
+            doc.dependencies(),
+            [
+                ("local".to_owned(), Source::Path("../l".to_owned())),
+                ("@acme/ui-kit".to_owned(), Source::Range("^1.1.0".to_owned())),
+            ]
+        );
+        Ok(())
+    }
 
     #[test]
     fn a_cached_package_counts_only_with_the_integrity_of_its_pin() -> Outcome {
@@ -500,8 +728,8 @@ mod tests {
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join("package.json"), "{}")?;
         std::fs::write(dir.join(sofi_core::INTEGRITY_FILE), "sha512-evil")?;
-        let pin = Pin { version: "3.3.1".into(), integrity: "sha512-real".into() };
-        let pins = [("lit".to_owned(), pin.clone())].into();
+        let pin = pin("3.3.1", "sha512-real")?;
+        let pins = [(PackageName::parse("lit")?, pin.clone())].into();
         let not_cached = || Problem::NotCached { name: "lit".into(), version: "3.3.1".into() };
 
         // then neither a dependency nor the library counts as fetched

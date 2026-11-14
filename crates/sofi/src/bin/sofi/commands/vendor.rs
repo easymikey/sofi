@@ -7,11 +7,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::fetch::{Error, cache_dir, inputs};
 use crate::{
-    dependencies::{config_file::Pin, fetch::locked},
-    shell::lock_of,
+    dependencies::{
+        config_file::{self, Pin},
+        fetch::locked,
+        program::Error,
+        types::PackageName,
+    },
+    shell::{cache_dir, lock_of},
 };
+
+/// The library directories of the path dependencies and the pins of the
+/// config file.
+fn inputs(config_path: &Path) -> Result<config_file::FetchInputs, Error> {
+    let text =
+        std::fs::read_to_string(config_path).map_err(|error| Error::config(config_path, &error))?;
+    config_file::fetch_inputs(config_path, &text).map_err(Error::Problems)
+}
 
 /// Extensions a browser loads from a package; sources, declarations, source
 /// maps, docs and tests stay behind.
@@ -77,14 +89,16 @@ fn copy_tree(from: &Path, dir: &Path, label: &str) -> std::io::Result<usize> {
         .try_fold(0, |count, file| copy_file(file, from, &to).map(|copied| count + copied))
 }
 
-/// The error for `name@version` when the cache lacks it or holds another
-/// tarball than `integrity` names.
-fn not_cached(name: &str, version: &str) -> Error {
-    Error::Package {
-        name: name.to_owned(),
-        version: version.to_owned(),
-        message: "not in the cache; run `sofi fetch`".to_owned(),
-    }
+/// The directory in `cache` of `name` at `pin`, unless the cache lacks it or
+/// holds another tarball than the pin's integrity names.
+fn cached(cache: &Path, name: &PackageName, pin: &Pin) -> Result<PathBuf, Error> {
+    sofi_core::package_dir(cache, name.as_str(), &pin.version.to_string())
+        .filter(|from| sofi_core::is_verified(from, pin.integrity.as_str()))
+        .ok_or_else(|| Error::Package {
+            name: name.clone(),
+            version: pin.version.clone(),
+            message: "not in the cache; run `sofi fetch`".to_owned(),
+        })
 }
 
 /// Copies `file` of `from` to its place under `to` unless it is equal there;
@@ -118,12 +132,10 @@ fn copy_package_files(lock: &Path, cache: &Path, dir: &Path) -> Result<usize, Er
         .and_then(|text| serde_json::from_str(&text).map_err(|error| failed(error.to_string())))?;
     let packages = locked(&value)
         .into_iter()
-        .map(|(package, _)| {
-            let (name, pin) = (package.name.as_str(), &package.pin);
-            sofi_core::package_dir(cache, name, &pin.version)
-                .filter(|from| sofi_core::is_verified(from, &pin.integrity))
-                .map(|from| (from, format!("{name}@{}", pin.version)))
-                .ok_or_else(|| not_cached(name, &pin.version))
+        .map(|entry| {
+            let (package, _) = entry?;
+            cached(cache, &package.name, &package.pin)
+                .map(|from| (from, format!("{}@{}", package.name, package.pin.version)))
         })
         .collect::<Result<Vec<_>, _>>()?;
     packages
@@ -145,16 +157,14 @@ fn vendor_library(root: &Path, dir: &Path) -> Result<usize, Error> {
 
 /// Copies the pinned packages into `dir`, one line each.
 fn vendor_pins(
-    pins: &BTreeMap<String, Pin>,
+    pins: &BTreeMap<PackageName, Pin>,
     cache: &Path,
     dir: &Path,
     out: &mut impl Write,
 ) -> Result<(), Error> {
     pins.iter().try_for_each(|(name, pin)| {
         let label = format!("{name}@{}", pin.version);
-        let from = sofi_core::package_dir(cache, name, &pin.version)
-            .filter(|from| sofi_core::is_verified(from, &pin.integrity))
-            .ok_or_else(|| not_cached(name, &pin.version))?;
+        let from = cached(cache, name, pin)?;
         copy_tree(&from, dir, &label)
             .map_err(|error| Error::config(&label, &error))
             .map(|copied| note_written(out, &label, copied, dir))

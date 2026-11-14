@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [{
+    "kind": "javascript-module",
+    "path": "x.js",
+    "declarations": [
+      {
+        "kind": "class",
+        "name": "XA",
+        "customElement": true,
+        "tagName": "x-a",
+        "attributes": [
+          { "name": "mystery", "type": { "text": "Mystery" } }
+        ],
+        "members": [
+          { "kind": "field", "name": "settable", "type": { "text": "Settable" } },
+          { "kind": "field", "name": "internals", "type": { "text": "ElementInternals" }, "readonly": true }
+        ]
+      },
+      {
+        "kind": "class",
+        "name": "XB",
+        "customElement": true,
+        "tagName": "x-b",
+        "members": [
+          { "kind": "field", "name": "validity", "type": { "text": "ValidityState" }, "readonly": true }
+        ]
+      }
+    ]
+  }]
+}

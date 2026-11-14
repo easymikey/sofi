@@ -43,7 +43,6 @@ missing_debug_implementations = "deny"
 rust_2018_idioms = { level = "deny", priority = -1 }
 rust_2024_compatibility = { level = "deny", priority = -1 }
 
-deprecated = "allow"
 
 [lints.rustdoc]
 bare_urls = "allow"
@@ -125,8 +124,8 @@ disallowed_macros = "deny"
 disallowed_methods = "deny"
 disallowed_types = "deny"
 
-allow_attributes = "deny"
-allow_attributes_without_reason = "deny"
+allow_attributes = "allow"
+allow_attributes_without_reason = "allow"
 multiple_crate_versions = "allow"
 
 iter_over_hash_type = "deny"

@@ -610,8 +610,9 @@ fn generate_core(inputs: &read::Inputs, generation: &Generation<'_>) -> Result<G
     Ok(Generated { diagnostics, read_files, parts: Parts::new(printed, elements, &structs) })
 }
 
-/// [`Diagnostic::Unresolved`] for the attributes and properties of `element`
-/// whose type is unknown, when there are any.
+/// [`Diagnostic::Unresolved`] for the attributes and writable properties of
+/// `element` whose type is unknown, when there are any. Readonly properties
+/// are left out: markup cannot set them.
 fn unresolved(element: &model::Element) -> Option<Diagnostic> {
     let names: Vec<String> = element
         .attributes
@@ -622,7 +623,10 @@ fn unresolved(element: &model::Element) -> Option<Diagnostic> {
             element
                 .properties
                 .iter()
-                .filter(|property| matches!(property.kind, model::AttributeKind::Unknown(_)))
+                .filter(|property| {
+                    property.access == model::Access::ReadWrite
+                        && matches!(property.kind, model::AttributeKind::Unknown(_))
+                })
                 .map(|property| property.name.clone()),
         )
         .collect();

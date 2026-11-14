@@ -12,29 +12,45 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest as _, Sha512};
 
-use crate::{
-    commands::add,
-    dependencies::{
-        npmrc::{self, Npmrc, Tokens, token_key},
-        program::{Cmd, Error, Failure, Installed, Msg, NextOf, Package, Program},
-        registry::{self, Registry},
-        resolve::{Packuments, Search},
-        types::{PackageName, TarballUrl},
-    },
+use crate::commands::diff;
+use crate::dependencies::{
+    config_file::Pin,
+    init::{PromptFailure, Question},
+    npmrc::{self, Routes, Tokens, token_key},
+    program::{Cmd, Error, Failure, Installed, Msg, NextOf, Package, Program},
+    registry::{self, Packument},
+    types::{PackageName, RegistryUrl, TarballUrl},
 };
 
 /// The largest tarball taken from the registry.
 const MAX_TARBALL: u64 = 256 * 1024 * 1024;
 
-/// What the shell needs besides the requests: the cache to fill.
-#[derive(Debug)]
-pub(crate) struct Shell {
+/// The largest packument taken from a registry.
+const MAX_PACKUMENT: u64 = 64 * 1024 * 1024;
+
+/// The abbreviated packument is enough, and far smaller; npm asks the same way.
+const ACCEPT: &str = "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8";
+
+/// What the shell needs besides the requests: the cache to fill, and who
+/// answers the questions.
+pub(crate) struct Shell<'a> {
     cache: PathBuf,
+    prompt: &'a dyn Fn(&Question) -> Msg,
 }
 
-impl Shell {
+/// The prompt of the commands that ask nothing.
+fn unanswered(_: &Question) -> Msg {
+    Msg::Unanswered(PromptFailure::NoDefault)
+}
+
+impl<'a> Shell<'a> {
     pub(crate) fn new(cache: PathBuf) -> Self {
-        Self { cache }
+        Self { cache, prompt: &unanswered }
+    }
+
+    /// The shell that puts its questions to `prompt`.
+    pub(crate) fn prompting(self, prompt: &'a dyn Fn(&Question) -> Msg) -> Self {
+        Self { prompt, ..self }
     }
 }
 
@@ -42,7 +58,7 @@ impl Shell {
 /// every request, then prints the lines of its outcome.
 pub(crate) fn run<P: Program>(
     input: P::Input,
-    shell: &Shell,
+    shell: &Shell<'_>,
     out: &mut impl io::Write,
 ) -> Result<P::Done, P::Error> {
     drive::<P>(P::init(input), Tokens::default(), shell, out)
@@ -52,7 +68,7 @@ pub(crate) fn run<P: Program>(
 fn drive<P: Program>(
     next: NextOf<P>,
     tokens: Tokens,
-    shell: &Shell,
+    shell: &Shell<'_>,
     out: &mut impl io::Write,
 ) -> Result<P::Done, P::Error> {
     match next.step() {
@@ -63,6 +79,11 @@ fn drive<P: Program>(
         }
         Err(done) => {
             let outcome = done?;
+            outcome
+                .writes
+                .iter()
+                .try_for_each(|write| write_file(&write.path, &write.text))
+                .map_err(P::Error::from)?;
             print(out, &outcome.say);
             Ok(outcome.done)
         }
@@ -76,23 +97,57 @@ fn print(out: &mut impl io::Write, lines: &[String]) {
 
 /// One request: its answer, and the tokens to keep from now on when it
 /// loaded new ones.
-fn perform(shell: &Shell, tokens: &Tokens, cmd: Cmd) -> (Option<Tokens>, Msg) {
+fn perform(shell: &Shell<'_>, tokens: &Tokens, cmd: Cmd) -> (Option<Tokens>, Msg) {
     match cmd {
+        Cmd::Ask(question) => (None, (shell.prompt)(&question)),
         Cmd::Read(path) => (None, Msg::Read(read(&path))),
         Cmd::LoadNpmrc(dir) => match load_npmrc(&dir) {
-            Ok(npmrc) => (Some(npmrc.tokens), Msg::Npmrc(Ok(npmrc.routes))),
+            Ok((routes, loaded)) => (Some(loaded), Msg::Npmrc(Ok(routes))),
             Err(error) => (None, Msg::Npmrc(Err(error))),
         },
         Cmd::Packument { name, registry } => {
-            let token = tokens.for_url(&registry.packument(&name));
-            (None, Msg::Packument(Registry::new(&registry, token).packument(&name)))
+            (None, Msg::Packument(packument(tokens, &registry, &name)))
         }
         Cmd::Cached(package) => (None, Msg::Cached(cached_dir(shell, &package).is_some())),
         Cmd::Install { package, tarball } => {
             (None, Msg::Installed(installed(shell, tokens, &package, &tarball)))
         }
         Cmd::FindLock(manifest) => (None, Msg::Lock(lock_of(&manifest))),
+        Cmd::CompareElements { name, old, new } => {
+            (None, Msg::Compared(compared(shell, &name, &old, &new)))
+        }
     }
+}
+
+/// The lines `sofi diff` prints from the cached `name` at `old` to `new`, or
+/// why they could not be compared.
+fn compared(
+    shell: &Shell<'_>,
+    name: &PackageName,
+    old: &Pin,
+    new: &Pin,
+) -> Result<Vec<String>, String> {
+    let before = manifest(&shell.cache, name, old)?;
+    let after = manifest(&shell.cache, name, new)?;
+    diff::changed_elements(&before, &after, &shell.cache)
+        .map(|changes| changes.iter().map(diff::change_text).collect())
+}
+
+/// The custom-elements.json of the cached package `name` at `pin`, read only
+/// when the cache holds it with the pin's integrity.
+fn manifest(
+    cache: &Path,
+    name: &PackageName,
+    Pin { version, integrity }: &Pin,
+) -> Result<PathBuf, String> {
+    let library = sofi_core::package_dir(cache, name.as_str(), &version.to_string())
+        .filter(|library| sofi_core::is_verified(library, integrity.as_str()))
+        .ok_or_else(|| format!("{name}@{version} is not in the cache; run `sofi fetch`"))?;
+    let text = std::fs::read_to_string(library.join("package.json"))
+        .map_err(|error| format!("{name}@{version}: {error}"))?;
+    crate::dependencies::package_field(Some(&text), &["customElements"])
+        .and_then(|field| sofi_core::package_file(&library, &field))
+        .ok_or_else(|| format!("{name}@{version} has no customElements"))
 }
 
 /// The text of the file at `path`; none when it is missing.
@@ -105,26 +160,32 @@ fn read(path: &Path) -> Result<Option<String>, Failure> {
 }
 
 /// Where the cache keeps `package`, when it is there with its pin's integrity.
-fn cached_dir(shell: &Shell, package: &Package) -> Option<PathBuf> {
-    sofi_core::package_dir(&shell.cache, package.name.as_str(), &package.pin.version)
-        .filter(|dir| sofi_core::is_verified(dir, &package.pin.integrity))
+fn cached_dir(shell: &Shell<'_>, package: &Package) -> Option<PathBuf> {
+    let version = package.pin.version.to_string();
+    sofi_core::package_dir(&shell.cache, package.name.as_str(), &version)
+        .filter(|dir| sofi_core::is_verified(dir, package.pin.integrity.as_str()))
 }
 
 /// Puts `package` into the cache unless it is there with its pin's integrity,
 /// from `tarball`, which must match that integrity whatever the registry says.
 fn installed(
-    shell: &Shell,
+    shell: &Shell<'_>,
     tokens: &Tokens,
     package: &Package,
     tarball: &TarballUrl,
 ) -> Result<Installed, String> {
-    let dir = sofi_core::package_dir(&shell.cache, package.name.as_str(), &package.pin.version)
-        .ok_or("the name or version is not a plain path")?;
-    if sofi_core::is_verified(&dir, &package.pin.integrity) {
+    let integrity = package.pin.integrity.as_str();
+    let dir = sofi_core::package_dir(
+        &shell.cache,
+        package.name.as_str(),
+        &package.pin.version.to_string(),
+    )
+    .ok_or("the name or version is not a plain path")?;
+    if sofi_core::is_verified(&dir, integrity) {
         return Ok(Installed::AlreadyCached);
     }
     let bytes = download(tokens, &package.name, tarball)?;
-    let integrity = verified(&bytes, &package.pin.integrity)?;
+    let integrity = verified(&bytes, integrity)?;
     // What is there came from another lock or an older sofi: the verified tarball replaces it.
     drop(std::fs::remove_dir_all(&dir));
     install(&bytes, &integrity, &dir).map_err(|error| error.to_string())?;
@@ -153,10 +214,54 @@ pub(crate) fn write_file(path: &Path, text: &str) -> Result<(), Failure> {
         })
 }
 
-/// The `.npmrc` of the project in `dir` over the one in the home directory.
-pub(crate) fn load_npmrc(dir: &Path) -> Result<Npmrc, npmrc::Error> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    Npmrc::load(dir, home.as_deref(), &|variable| std::env::var(variable).ok())
+/// The text of the `.npmrc` in `dir`; a missing file is an empty one.
+fn npmrc_text(dir: &Path) -> Result<String, npmrc::Error> {
+    let path = dir.join(".npmrc");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(npmrc::Error::Unreadable { path, message: error.to_string() }),
+    }
+}
+
+/// The routes and tokens of the `.npmrc` of the project in `dir` over those
+/// of the one in the home directory.
+fn load_npmrc(dir: &Path) -> Result<(Routes, Tokens), npmrc::Error> {
+    let home_text = std::env::var_os("HOME")
+        .map(|home| npmrc_text(Path::new(&home)))
+        .transpose()?
+        .unwrap_or_default();
+    npmrc::parse(&home_text, &npmrc_text(dir)?, &|variable| std::env::var(variable).ok())
+}
+
+/// The packument of `name` asked of `registry`, with the token its URL gets.
+fn packument(
+    tokens: &Tokens,
+    registry: &RegistryUrl,
+    name: &PackageName,
+) -> Result<Packument, registry::Error> {
+    let url = registry.packument(name);
+    let request = tokens
+        .for_url(&url)
+        .iter()
+        .fold(ureq::get(&url).header("Accept", ACCEPT), |request, token| {
+            request.header("Authorization", token.bearer())
+        });
+    let response = request
+        .config()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(60)))
+        .build()
+        .call()
+        .map_err(|error| registry::Error::Request { url, message: error.to_string() })?;
+    let status = response.status().as_u16();
+    let body = response
+        .into_body()
+        .with_config()
+        .limit(MAX_PACKUMENT)
+        .read_to_vec()
+        .map_err(|error| error.to_string());
+    registry::answer(registry, name, status, body)
 }
 
 /// The cache `explicit` names, else the default root the library reads.
@@ -280,35 +385,10 @@ fn download(tokens: &Tokens, name: &PackageName, tarball: &TarballUrl) -> Result
         .map_err(|error| error.to_string())
 }
 
-/// Runs `search` until it is done, reading each packument it needs from the
-/// registry `npmrc` routes it to.
-// shortcut: drives the resolver until the commands run as programs; goes
-// when the shell runs their commands.
-pub(crate) fn settle<T>(
-    npmrc: &Npmrc,
-    search: &impl Fn(&Packuments) -> Search<T>,
-) -> Result<T, add::Error> {
-    settle_with(npmrc, search, Packuments::default())
-}
-
-fn settle_with<T>(
-    npmrc: &Npmrc,
-    search: &impl Fn(&Packuments) -> Search<T>,
-    known: Packuments,
-) -> Result<T, add::Error> {
-    match search(&known) {
-        Search::Need(name) => {
-            let packument = npmrc.packument(name.as_str())?;
-            settle_with(npmrc, search, known.with(name, packument))
-        }
-        Search::Done(result) => Ok(result?),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dependencies::config_file::Pin;
+    use crate::dependencies::types::{Integrity, Version};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -366,7 +446,10 @@ mod tests {
     }
 
     fn lit(integrity: &str) -> Result<Package, String> {
-        let pin = Pin { version: "3.3.1".to_owned(), integrity: integrity.to_owned() };
+        let pin = Pin {
+            version: Version::parse("3.3.1").map_err(|error| error.to_string())?,
+            integrity: Integrity::parse(integrity)?,
+        };
         Ok(Package { name: PackageName::parse("lit")?, pin })
     }
 

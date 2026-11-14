@@ -10,10 +10,10 @@ use super::{
     config_file::{self, Pin, Problem},
     npmrc::Routes,
     program::{Cmd, Error, Failure, Installed, Msg, Next, Outcome, Package, Program},
+    project::config_dir,
     registry::{self, Packument},
-    types::{PackageName, TarballUrl, Version},
+    types::{Integrity, PackageName, TarballUrl, Version},
 };
-use crate::commands::add::config_dir;
 
 /// What `sofi fetch` installs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,69 +169,73 @@ fn tarball_of(
         };
         failed(package, format!("{error}; {}", error.help().unwrap_or_default()))
     })?;
-    Version::parse(&package.pin.version)
-        .ok()
-        .and_then(|version| packument.releases.get(&version).map(|release| release.tarball.clone()))
+    packument
+        .releases
+        .get(&package.pin.version)
+        .map(|release| release.tarball.clone())
         .ok_or_else(|| failed(package, "the registry has no such version"))
 }
 
 /// The error of `package` failing with `message`.
 fn failed(package: &Package, message: impl Into<String>) -> Error {
     Error::Package {
-        name: package.name.to_string(),
+        name: package.name.clone(),
         version: package.pin.version.clone(),
         message: message.into(),
     }
 }
 
-/// The packages of `pins`, unless one would leave the cache.
-pub(crate) fn pinned(pins: &BTreeMap<String, Pin>) -> Result<Vec<Todo>, Error> {
+/// The packages of `pins`.
+pub(crate) fn pinned(pins: &BTreeMap<PackageName, Pin>) -> Vec<Todo> {
     pins.iter()
-        .map(|(name, pin)| {
-            PackageName::parse(name)
-                .ok()
-                .filter(|_| Version::parse(&pin.version).is_ok())
-                .map(|name| Todo::Pinned(Package { name, pin: pin.clone() }))
-                .ok_or_else(|| Error::Package {
-                    name: name.clone(),
-                    version: pin.version.clone(),
-                    message: "the name or version is not a plain path".to_owned(),
-                })
-        })
+        .map(|(name, pin)| Todo::Pinned(Package { name: name.clone(), pin: pin.clone() }))
         .collect()
 }
 
 /// The packages of a lockfileVersion 2 or 3 lock to install: every entry of
 /// `packages` but the root and the dev-only ones, each with its tarball URL or
-/// why that URL is refused.
+/// why that URL is refused; an entry without a sha512 integrity is an error.
 // shortcut: an entry without a package name, `version`, `resolved` or
 // `integrity` (a link, a git dependency) is skipped; upgrade when a library
 // depends on one.
-pub(crate) fn locked(lock: &serde_json::Value) -> Vec<(Package, Result<TarballUrl, String>)> {
+pub(crate) fn locked(lock: &serde_json::Value) -> Vec<Result<Locked, Error>> {
     lock.get("packages")
         .and_then(serde_json::Value::as_object)
         .into_iter()
         .flatten()
         .filter(|(_, entry)| entry.get("dev") != Some(&serde_json::Value::Bool(true)))
-        .filter_map(|(key, entry)| {
-            let text = |field: &str| entry.get(field)?.as_str();
-            let name = PackageName::parse(key.rsplit_once("node_modules/")?.1).ok()?;
-            let pin = Pin {
-                version: text("version")?.to_owned(),
-                integrity: text("integrity")?.to_owned(),
-            };
-            Some((Package { name, pin }, TarballUrl::parse(text("resolved")?)))
-        })
+        .filter_map(|(key, entry)| lock_entry(key, entry))
         .collect()
 }
 
-/// The packages of `lock` to install, unless one has a refused tarball URL.
+/// A package of a lock, with its tarball URL or why that URL is refused.
+pub(crate) type Locked = (Package, Result<TarballUrl, String>);
+
+/// The lock entry `entry` under `key`, unless it lacks a part.
+fn lock_entry(key: &str, entry: &serde_json::Value) -> Option<Result<Locked, Error>> {
+    let text = |field: &str| entry.get(field)?.as_str();
+    let name = PackageName::parse(key.rsplit_once("node_modules/")?.1).ok()?;
+    let version = Version::parse(text("version")?).ok()?;
+    let tarball = TarballUrl::parse(text("resolved")?);
+    // A weaker digest would weaken the check, so the entry fails instead.
+    let integrity = Integrity::parse(text("integrity")?).map_err(|_| Error::Package {
+        name: name.clone(),
+        version: version.clone(),
+        message: "only sha512 integrity is supported".to_owned(),
+    });
+    Some(integrity.map(|integrity| (Package { name, pin: Pin { version, integrity } }, tarball)))
+}
+
+/// The packages of `lock` to install, unless one has a refused tarball URL or
+/// integrity.
 fn lock_todo(lock: &serde_json::Value) -> Result<Vec<Todo>, Error> {
     locked(lock)
         .into_iter()
-        .map(|(package, tarball)| match tarball {
-            Ok(tarball) => Ok(Todo::Located(package, tarball)),
-            Err(message) => Err(failed(&package, message)),
+        .map(|entry| {
+            let (package, tarball) = entry?;
+            tarball
+                .map_err(|message| failed(&package, message))
+                .map(|tarball| Todo::Located(package, tarball))
         })
         .collect()
 }
@@ -272,7 +276,7 @@ pub(crate) enum Model {
 pub(crate) struct Libraries {
     config: PathBuf,
     left: Vec<(String, PathBuf)>,
-    pins: BTreeMap<String, Pin>,
+    pins: BTreeMap<PackageName, Pin>,
     problems: Vec<Problem>,
 }
 
@@ -352,10 +356,9 @@ fn next_library(libraries: Libraries) -> Next<Model, Outcome<()>, Error> {
             say: Vec::new(),
             cmd: Cmd::Read(package_json),
         },
-        None if libraries.problems.is_empty() => match pinned(&libraries.pins) {
-            Ok(todo) => loading(Label::Pins, config_dir(&libraries.config).to_owned(), todo),
-            Err(error) => Next::Done(Err(error)),
-        },
+        None if libraries.problems.is_empty() => {
+            loading(Label::Pins, config_dir(&libraries.config).to_owned(), pinned(&libraries.pins))
+        }
         None => Next::Done(Err(Error::Problems(libraries.problems))),
     }
 }
@@ -396,7 +399,7 @@ fn named(
                 message: "no such file".to_owned(),
             })
         })
-        .and_then(|text| config_file::name_in(path.clone(), &text))
+        .and_then(|text| config_file::library_name(&path, &text))
         .and_then(|found| {
             (found == name).then_some(()).ok_or_else(|| Problem::NameMismatch {
                 name: name.to_owned(),
@@ -467,13 +470,13 @@ fn installing(label: Label, next: Next<Installs, Tally, Error>) -> Next<Model, O
 
 /// The lines of the last install and the summary: `[pins]: 1 fetched, 2
 /// already cached`, none for no pins; for a lock, its path.
-fn view(label: &Label, tally: Tally) -> Outcome<()> {
+pub(crate) fn view(label: &Label, tally: Tally) -> Outcome<()> {
     let summary = format!("{} fetched, {} already cached", tally.fetched, tally.cached);
     let line = match label {
         Label::Pins => (tally.fetched + tally.cached > 0).then(|| format!("[pins]: {summary}")),
         Label::Lock(lock) => Some(format!("{}: {summary}", lock.display())),
     };
-    Outcome { say: tally.report.into_iter().chain(line).collect(), done: () }
+    Outcome { writes: Vec::new(), say: tally.report.into_iter().chain(line).collect(), done: () }
 }
 
 #[cfg(test)]
@@ -496,7 +499,10 @@ mod tests {
     fn ui() -> Result<Package, String> {
         Ok(Package {
             name: PackageName::parse("@acme/ui")?,
-            pin: Pin { version: "1.0.0".to_owned(), integrity: "sha512-ui".to_owned() },
+            pin: Pin {
+                version: Version::parse("1.0.0").map_err(|error| error.to_string())?,
+                integrity: Integrity::parse("sha512-ui")?,
+            },
         })
     }
 
@@ -675,9 +681,32 @@ mod tests {
         version: &str,
         url: &str,
         integrity: &str,
-    ) -> Result<(Package, Result<TarballUrl, String>), String> {
-        let pin = Pin { version: version.to_owned(), integrity: integrity.to_owned() };
-        Ok((Package { name: PackageName::parse(name)?, pin }, TarballUrl::parse(url)))
+    ) -> Result<Result<Locked, String>, String> {
+        let pin = Pin {
+            version: Version::parse(version).map_err(|error| error.to_string())?,
+            integrity: Integrity::parse(integrity)?,
+        };
+        Ok(Ok((Package { name: PackageName::parse(name)?, pin }, TarballUrl::parse(url))))
+    }
+
+    #[test]
+    fn a_lock_entry_without_a_sha512_integrity_fails_the_package() {
+        let (cmds, next) = feed::<Fetch>(
+            Input::Lock { manifest: "kit/custom-elements.json".into() },
+            vec![
+                Msg::Lock(Ok(Some("kit/package-lock.json".into()))),
+                read(
+                    r#"{"lockfileVersion": 3, "packages": {
+                      "node_modules/lit": {"version": "3.3.1", "resolved": "https://r/lit-3.3.1.tgz", "integrity": "sha1-a"}
+                    }}"#,
+                ),
+            ],
+        );
+        assert_eq!(cmds.len(), 2);
+        assert_eq!(
+            ended(next),
+            Some(Err("lit@3.3.1: only sha512 integrity is supported".to_owned()))
+        );
     }
 
     #[test]
@@ -692,7 +721,10 @@ mod tests {
             }}"#,
         )?);
         assert_eq!(
-            found,
+            found
+                .into_iter()
+                .map(|entry| entry.map_err(|error| error.to_string()))
+                .collect::<Vec<_>>(),
             [
                 entry("lit", "3.3.1", "https://r/lit-3.3.1.tgz", "sha512-a")?,
                 entry("@lit/reactive", "2.0.0", "https://r/reactive-2.0.0.tgz", "sha512-b")?,

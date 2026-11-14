@@ -58,6 +58,20 @@ fn duplicate_tag_and_unresolved_for_every_backend() -> Test {
 }
 
 #[test]
+fn unresolved_lists_only_what_markup_can_set() -> Test {
+    let generated = Elements::new("tests/fixtures/unresolved.json").generate()?;
+    let found: Vec<&Diagnostic> = generated.diagnostics().collect();
+    assert_eq!(
+        found,
+        [&Diagnostic::Unresolved {
+            tag: "x-a".parse()?,
+            names: vec!["mystery".to_owned(), "settable".to_owned()],
+        }]
+    );
+    Ok(())
+}
+
+#[test]
 fn messages_name_the_backend_as_they_did_before_the_trait() -> Test {
     let maud =
         Diagnostic::Unsupported { backend: "maud", tag: "x-0b2".parse()?, what: Unsupported::Tag };

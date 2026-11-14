@@ -23,7 +23,7 @@ mod scripts;
 use content::{ElementContent, element_content, html_enum, html_name, write_escaped};
 use css::{StyleTypes, style};
 pub use docs::docs;
-use docs::{deprecation, element_docs};
+use docs::{allow_deprecated, deprecation, element_docs, touches_deprecated};
 use element::{
     Built, NamedElement, element, element_codes, event_struct, events, properties, property_struct,
     struct_names,
@@ -180,8 +180,8 @@ pub(crate) fn file(
     json.helpers.extend(html.as_ref().map(|_| Helper::WriteEscaped));
     let types: Vec<_> = json.items.iter().collect();
     let helpers = json.helpers.iter().map(|helper| helper.item());
-    let globals =
-        (!elements.is_empty() && backend.setters() == Setters::Included).then(globals_macro);
+    let globals = (!elements.is_empty() && backend.setters() == Setters::Included)
+        .then(|| globals_macro(elements.iter().any(touches_deprecated)));
     let tokens = quote! {
         #globals
         #property
@@ -199,7 +199,7 @@ pub(crate) fn file(
         #(#helpers)*
     };
     json.bodies.verify(&tokens)?;
-    let file: syn::File = syn::parse2(tokens)?;
+    let file = allow_deprecated(syn::parse2(tokens)?);
     let code = prettyplease::unparse(&file);
     Ok((
         Printed {

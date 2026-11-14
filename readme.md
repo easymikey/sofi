@@ -169,7 +169,7 @@ With `sofi` in `build.rs`, cargo reruns it when the manifest changes (`cargo::re
 ## Documentation
 
 - [Tutorial](docs/tutorial/web-components-to-maud.md): from a web components library to maud markup.
-- How-to guides: [private registry](docs/how-to/private-registry.md), [library from a folder](docs/how-to/library-from-a-folder.md), [update a library](docs/how-to/update-a-library.md), [regenerate from build.rs](docs/how-to/regenerate-from-build-rs.md), [silence dead-code warnings](docs/how-to/silence-dead-code-warnings.md).
+- How-to guides: [private registry](docs/how-to/private-registry.md), [library from a folder](docs/how-to/library-from-a-folder.md), [update a library](docs/how-to/update-a-library.md), [regenerate from build.rs](docs/how-to/regenerate-from-build-rs.md), [silence dead-code warnings](docs/how-to/silence-dead-code-warnings.md), [use a library bundle](docs/how-to/use-a-library-bundle.md).
 - Reference: [CLI](docs/reference/cli.md), [sofi.toml](docs/reference/sofi-toml.md), [type mapping](docs/reference/type-mapping.md), [errors](docs/reference/errors.md), [glossary](GLOSSARY.md).
 - Explanation: [the public API](docs/explanation/api.md), [server render](docs/explanation/server-render.md).
 - [API on docs.rs](https://docs.rs/sofi).

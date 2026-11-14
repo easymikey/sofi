@@ -1,14 +1,30 @@
 //! The names, ranges, digests and URLs of the dependency code, each checked
 //! once when parsed, so no function re-checks a string.
 
-use std::fmt;
+use std::{borrow::Borrow, fmt};
 
 // Already parsed and `Ord`; a wrapper would only forward.
 pub(crate) use nodejs_semver::Version;
 
 /// An npm package name: `name` or `@scope/name`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[serde(try_from = "String")]
 pub(crate) struct PackageName(String);
+
+impl TryFrom<String> for PackageName {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        Self::parse(&text)
+    }
+}
+
+// Ordered as its text, so gen's reader looks pins up by the name as written.
+impl Borrow<str> for PackageName {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
 
 impl PackageName {
     /// `name` or `@scope/name`; each part non-empty, not `.` or `..`, without
@@ -88,8 +104,17 @@ impl fmt::Display for Range {
 
 /// An SRI string with at least one `sha512-` digest; weaker digests are
 /// ignored.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "String")]
 pub(crate) struct Integrity(String);
+
+impl TryFrom<String> for Integrity {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        Self::parse(&text)
+    }
+}
 
 impl Integrity {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
@@ -119,6 +144,10 @@ impl RegistryUrl {
             .filter(|host| !host.is_empty())
             .ok_or_else(|| format!("{text} is not an http or https URL"))?;
         anonymous(text, host).map(|()| Self(url.to_owned()))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
     }
 
     pub(crate) fn npmjs() -> Self {

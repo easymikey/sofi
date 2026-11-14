@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- How-to page `docs/how-to/use-a-library-bundle.md`: load a library through its own bundle or autoloader instead of the import map.
 - `sofi remove <name>` deletes a `[dependencies]` entry and the pins nothing needs any more (`- name version` per pin dropped), keeping the rest of `sofi.toml`; the generated file is left alone and named. `sofi update [<name>...]` moves pins to the newest versions their ranges allow (never rewriting a range), prints `~ name old -> new` per pin moved and the element changes `sofi diff` would print for the dependencies that moved.
 - Added: `sofi add <name>[@range] [--backend B] [--output PATH] [--registry URL]` resolves a library from an npm registry with its whole tree, fetches it, writes the `[dependencies]` entry (`^<version>` unless a range is given) and replaces `[pins]`, keeping the rest of `sofi.toml` as written, and prints `+ name version` or `~ name old -> new` per changed pin; `--registry` appends the `@scope:registry=` line to `.npmrc`.
 - Added: `sofi add <dir>` (an argument starting with `.`, `/` or `~`, or an existing directory beside the config file) writes a path dependency named by the directory's package.json, re-resolves the registry entries with the library's dependencies, fetches the pinned packages and prints `+ name (path dir)`.
@@ -28,8 +29,14 @@
 - `sofi gen --check` lists each file to be written or removed.
 
 ### Changed
+- The `typed Unknown` warning no longer names readonly properties, which markup cannot set.
+- A `[pins]` entry whose name, version or integrity (sha512) does not parse is an error of `sofi.toml` for `sofi gen`, `fetch` and `vendor`, instead of failing later at that package.
 - `sofi update <name>` moves a pin outside the named trees when it no longer fits, and prints it with `~`, instead of failing with a conflict.
 - `sofi add` moves only the pins that cannot agree with the new package; it used to move every pin when one could not.
+- `sofi init --build-rs` stops when the library's package.json has no `customElements`, instead of naming `custom-elements.json` in the generated `build.rs`.
+- `sofi init` checks `--output` and `--registry` before it asks anything, and fills nothing until `sofi add` has everything it needs.
+- `sofi add` writes `sofi.toml`, then `.npmrc`, only once the resolution and the downloads succeeded; `--registry` appended its line to `.npmrc` first, even when the run failed, and now refuses a value that is not an http(s) URL before anything else.
+- `sofi add <name>` takes a directory beside the config file as a library only when it has a `package.json`; a directory without one no longer hides the registry package of that name.
 - `sofi fetch --manifest` refuses a lock whose tarball URL is not https (or http to this machine) before it installs anything; it used to fail only on reaching that package, and not when it was cached.
 - A registry URL in `.npmrc` or a tarball URL with a user name or password is refused; a release whose tarball is not https (or http to this machine) or has no sha512 integrity is skipped, so resolution tries another version.
 - Breaking: `Element::name: String` is now `Element::manifest_tag: TagName`.
@@ -108,6 +115,8 @@
 - `sofi gen` reports every problem together and writes nothing when any failed; `sofi.toml` problems name the entry (`sofi.toml [[gen]] #2: ..`) and say `output` and `layout`.
 
 ### Fixed
+- Generated impls that use a deprecated element, attribute or name carry `#[allow(deprecated)]`, so a crate warns only where its own code uses the deprecated item.
+- The browser demo server sends each vendored file with the content type of its extension, so Chrome loads the library's CSS.
 - The dioxus and leptos `components` module imports `super::*` only when a component uses a type or helper of the parent module, so a manifest without typed props no longer gets an `unused_imports` warning.
 - Fixed: the version resolver (`sofi add`, `update`, `remove`) backtracks: when the newest version of a package asks a range that a sibling's range rules out, it tries older versions instead of failing with a conflict that a valid set of versions avoids. A conflict still names every range asked for the package that failed deepest.
 - Fixed: the package.json above a manifest that its `customElements` names is found, and `.ts` module paths become the `.js` the package exports, so scripts load the built JavaScript.
@@ -134,7 +143,7 @@
 - `sofi fetch` says "only sha512 integrity is supported" for a lock entry with only a `sha1-` integrity, instead of reporting a tarball that does not match.
 - `.npmrc` token keys without a trailing slash (`//npm.acme.dev:_authToken`) only match their host: a request to `npm.acme.dev.evil.com` no longer gets the token.
 - `sofi.toml` and `.npmrc` are written to a temporary file beside them and renamed, so Ctrl-C or a full disk no longer leaves a truncated file; `.npmrc` keeps its permissions.
-- `sofi remove` works without the registry: it deletes the entry, keeps the pins and prints `pins not pruned: <error>; run sofi update`.
+- `sofi remove` works without the registry: it deletes the entry, keeps the pins and prints `pins not pruned: <error>; run sofi update`; so does any other failure after the config file is read (a library's package.json, `.npmrc`, a version conflict).
 - `sofi add` keeps the pins of the other packages instead of moving them to the newest versions their ranges allow; it moves them only when the new package needs it.
 - `sofi add` and `sofi update` stop with `registry changed the tarball of <name>@<version>` when a pinned version comes back with another integrity, instead of overwriting the pin; `--accept-tarball-change` pins the new integrity on purpose. `sofi remove` keeps the stored integrity.
 - `sofi vendor` fails with "not in the cache; run `sofi fetch`" for a pin or lock entry the cache lacks or holds with another integrity; it printed `0 files written` and exited 0.

@@ -129,6 +129,34 @@ fn updating_one_name_leaves_the_other_pins_alone() -> TestResult {
 }
 
 #[test]
+fn updating_one_name_moves_another_pin_only_when_it_no_longer_fits() -> TestResult {
+    // given lit pinned at 3.0.0 under a range raised to ^3.1.0 by hand, and
+    // the icons and the kit pinned at 1.0.0 under ^1.0.0
+    let registry = MiniRegistry::start(None)?;
+    let added = added(&registry, &["lit@~3.0.0", "@acme/icons@~1.0.0", "@acme/ui-kit@~1.0.0"])?;
+    let dir = added.project.path();
+    loosen_ranges(dir)?;
+    let text = std::fs::read_to_string(dir.join("sofi.toml"))?;
+    std::fs::write(dir.join("sofi.toml"), text.replace("~3.0.0", "^3.1.0"))?;
+
+    // when only the icons are updated
+    let updated = update(dir, &["@acme/icons"])?;
+
+    // then the icons move, lit moves into its range, and the kit, which
+    // still fits, stays
+    assert!(updated.status.success(), "{}", stderr(&updated));
+    let at = |pointer: &str| value(dir, pointer);
+    assert_eq!(at("/pins/@acme~1icons/version")?.as_deref(), Some("1.2.0"));
+    assert_eq!(at("/pins/lit/version")?.as_deref(), Some("3.3.1"));
+    assert_eq!(at("/pins/@acme~1ui-kit/version")?.as_deref(), Some("1.0.0"));
+    let said = stdout(&updated);
+    assert!(said.contains("~ @acme/icons 1.0.0 -> 1.2.0"), "{said}");
+    assert!(said.contains("~ lit 3.0.0 -> 3.3.1"), "{said}");
+    assert!(!said.contains("ui-kit"), "{said}");
+    Ok(())
+}
+
+#[test]
 fn updating_an_unknown_name_is_an_error_that_writes_nothing() -> TestResult {
     // given the kit added
     let registry = MiniRegistry::start(None)?;

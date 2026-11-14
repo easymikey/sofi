@@ -389,3 +389,47 @@ fn adding_a_package_keeps_the_pins_of_the_others() -> TestResult {
     assert!(!said.contains("lit"), "{said}");
     Ok(())
 }
+
+#[test]
+fn adding_a_package_moves_only_the_pins_that_must_move() -> TestResult {
+    // given lit pinned at 3.0.0 and the icons at 1.0.0, under ranges that
+    // newer versions also satisfy
+    let registry = MiniRegistry::start(None)?;
+    let project = project(&format!("registry={}\n", registry.url), "")?;
+    let lit = sofi(project.path(), "add", &["lit@~3.0.0"])?;
+    let icons = sofi(project.path(), "add", &["@acme/icons@~1.0.0"])?;
+    let config = std::fs::read_to_string(project.path().join("sofi.toml"))?;
+    std::fs::write(project.path().join("sofi.toml"), config.replace('~', "^"))?;
+
+    // when the kit, which needs lit ^3.1.0, is added
+    let added = sofi(project.path(), "add", &[KIT])?;
+
+    // then lit moves, the icons stay, and the output says only that
+    assert!(lit.status.success(), "{}", stderr(&lit));
+    assert!(icons.status.success(), "{}", stderr(&icons));
+    assert!(added.status.success(), "{}", stderr(&added));
+    assert_eq!(value(project.path(), "/pins/lit/version")?.as_deref(), Some("3.3.1"));
+    assert_eq!(value(project.path(), "/pins/@acme~1icons/version")?.as_deref(), Some("1.0.0"));
+    let said = stdout(&added);
+    assert!(said.contains("~ lit 3.0.0 -> 3.3.1"), "{said}");
+    assert!(said.contains("+ @acme/ui-kit 1.1.0"), "{said}");
+    assert!(!said.contains("icons"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_registry_that_is_no_url_is_an_error_that_writes_nothing() -> TestResult {
+    // given a project
+    let project = project("", "")?;
+
+    // when a scoped package is added with a --registry that is no URL
+    let added = sofi(project.path(), "add", &["--registry", "npm.acme.dev", KIT])?;
+
+    // then it fails naming the flag and no file is written
+    let text = stderr(&added);
+    assert_eq!(added.status.code(), Some(2), "{text}");
+    assert!(text.contains("--registry: npm.acme.dev is not an http or https URL"), "{text}");
+    assert_eq!(std::fs::read_to_string(project.path().join(".npmrc"))?, "");
+    assert!(!project.path().join("sofi.toml").exists());
+    Ok(())
+}

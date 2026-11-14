@@ -1,6 +1,6 @@
 //! The global attributes table and the `Globals` helper code.
 
-use super::{Element, Helper, Ident, Names, TokenStream, field_ident, quote};
+use super::{Element, Helper, Ident, Names, TokenStream, field_ident, quote, touches_deprecated};
 
 /// HTML global attributes, in output order after the element's own ones.
 pub(super) const GLOBALS: [(&str, Global); 11] = [
@@ -105,12 +105,14 @@ pub(super) fn globals(element: &Element, owner: &Ident, taken: Names) -> Globals
     } else {
         Vec::new()
     };
+    // An attribute on a macro call is unused, so the call hands it to the impl.
+    let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });
     Globals {
         helpers,
         fields,
         renders: quote! { #texts #(#flags)* #(#pairs)* },
         setters: quote! {
-            __sofi_globals!(#owner; text: #(#text),*; flag: #(#flag),*; pairs: #(#pair),*);
+            __sofi_globals!(#allow #owner; text: #(#text),*; flag: #(#flag),*; pairs: #(#pair),*);
         },
     }
 }
@@ -118,11 +120,19 @@ pub(super) fn globals(element: &Element, owner: &Ident, taken: Names) -> Globals
 /// `__sofi_globals!`, which the element structs call for the setters of their
 /// global attributes: one `macro_rules!` instead of a copy of each setter per
 /// element.
-pub(super) fn globals_macro() -> TokenStream {
+///
+/// With `deprecated`, a call may lead with attributes for its `impl`.
+pub(super) fn globals_macro(deprecated: bool) -> TokenStream {
+    let (lead, attrs) = if deprecated {
+        (Some(quote! { $(#[$attr:meta])* }), Some(quote! { $(#[$attr])* }))
+    } else {
+        (None, None)
+    };
     quote! {
         /// Setters for the HTML global attributes an element struct has.
         macro_rules! __sofi_globals {
-            ($ty:ident; text: $($text:ident),*; flag: $($flag:ident),*; pairs: $($pairs:ident),*) => {
+            (#lead $ty:ident; text: $($text:ident),*; flag: $($flag:ident),*; pairs: $($pairs:ident),*) => {
+                #attrs
                 impl $ty {
                     $(
                         #[doc = concat!("Sets the global `", stringify!($text), "` attribute.")]

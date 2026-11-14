@@ -1,31 +1,14 @@
-//! An npm registry client: the packument of a package, as the resolver reads
-//! it.
+//! The packument of a package, as the resolver reads it: the answer of a
+//! registry, read. The shell does the asking.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
-    time::Duration,
 };
 
 use serde::Deserialize;
 
-use super::{
-    npmrc::Token,
-    types::{Integrity, PackageName, Range, RegistryUrl, TarballUrl, Version},
-};
-
-/// The largest packument taken from a registry.
-const MAX_PACKUMENT: u64 = 64 * 1024 * 1024;
-
-/// The abbreviated packument is enough, and far smaller; npm asks the same way.
-const ACCEPT: &str = "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8";
-
-/// A registry to ask for packuments, with the token it gets.
-#[derive(Debug)]
-pub(crate) struct Registry<'a> {
-    url: &'a RegistryUrl,
-    token: Option<&'a Token>,
-}
+use super::types::{Integrity, PackageName, Range, RegistryUrl, TarballUrl, Version};
 
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub(crate) enum Error {
@@ -226,38 +209,6 @@ fn packument_in(name: &PackageName, bytes: &[u8]) -> Result<Packument, Error> {
 pub(crate) fn host(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     rest.split('/').next().unwrap_or(rest)
-}
-
-impl<'a> Registry<'a> {
-    /// The registry at `url`, asked with a bearer `token` when there is one.
-    pub(crate) fn new(url: &'a RegistryUrl, token: Option<&'a Token>) -> Self {
-        Self { url, token }
-    }
-
-    /// The packument of `name`.
-    pub(crate) fn packument(&self, name: &PackageName) -> Result<Packument, Error> {
-        let url = self.url.packument(name);
-        let asked = ureq::get(&url).header("Accept", ACCEPT);
-        let request = self
-            .token
-            .iter()
-            .fold(asked, |request, token| request.header("Authorization", token.bearer()));
-        let response = request
-            .config()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(60)))
-            .build()
-            .call()
-            .map_err(|error| Error::Request { url: url.clone(), message: error.to_string() })?;
-        let status = response.status().as_u16();
-        let body = response
-            .into_body()
-            .with_config()
-            .limit(MAX_PACKUMENT)
-            .read_to_vec()
-            .map_err(|error| error.to_string());
-        answer(self.url, name, status, body)
-    }
 }
 
 #[cfg(test)]

@@ -81,10 +81,15 @@ io=$(rg -n --no-heading --glob 'crates/{sofi-core,sofi-maud,sofi-dioxus,sofi-lep
   --glob '!crates/sofi-core/src/{files,packages}.rs' --glob '!crates/sofi-core/src/{files,packages}/*.rs' \
   -e 'std::fs::|\bfs::[a-z_]+\(|File::(open|create)|\.(exists|try_exists|is_file|is_dir|read_dir|canonicalize)\(\)|env::(var|vars|var_os|current_dir|temp_dir)\b|Command::new|Resolver(Generic)?::new' crates |
   sed 's/^\([^:]*:[0-9]*\):.*/\1: IO outside the files and packages modules/')
+# The dependency cores of the CLI are pure: the shell does the IO.
+cores=$(rg -n --no-heading \
+  --glob 'crates/sofi/src/bin/sofi/dependencies/{types,program,resolve,project,fetch,add,update,remove,init,registry,npmrc}.rs' \
+  -e 'std::fs|std::env|\bureq\b|\bstdout\b|\b(Instant|SystemTime)\b' crates |
+  sed 's/^\([^:]*:[0-9]*\):.*/\1: IO in a dependency core, the shell does it/')
 # Size: no hand-written source file above 1600 lines.
 long=$(find crates/*/src crates/*/tests -name '*.rs' -not -path '*/tests/generated/*' -exec wc -l {} + |
   awk '$2 != "total" && $1 > 1600 { print $2 ": " $1 " lines, over 1600" }')
-hits=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$hits" "$tests" "$inline" "$asserts" "$io" "$long" | sed '/^$/d')
+hits=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$hits" "$tests" "$inline" "$asserts" "$io" "$cores" "$long" | sed '/^$/d')
 if [ -n "$hits" ]; then
   printf '%s\n' "$hits"
   printf 'style: %s violation(s)\n' "$(printf '%s\n' "$hits" | wc -l | tr -d ' ')"

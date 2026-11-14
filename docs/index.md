@@ -12,6 +12,8 @@
 - [Regenerate from build.rs](how-to/regenerate-from-build-rs.md): `sofi init --build-rs` and `OUT_DIR`.
 - [Silence dead-code warnings](how-to/silence-dead-code-warnings.md): `#[allow(dead_code)]`, `[lints.rust]` or the `features` layout.
 
+- [Use a library through its own bundle](how-to/use-a-library-bundle.md): the library's loader instead of the import map.
+
 New pages start from the `_template.md` of their section.
 
 ## Reference

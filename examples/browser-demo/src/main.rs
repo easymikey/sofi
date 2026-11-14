@@ -18,8 +18,7 @@ const PAGE_CSS: &str = "body{font-family:system-ui,sans-serif;max-width:48rem;ma
 
 fn page() -> Markup {
     // The generated import map points the library and `lit` at `/vendor`.
-    let scripts =
-        script_markup(&[Tag::UiBadge, Tag::UiButton, Tag::UiCard, Tag::UiList]);
+    let scripts = script_markup(&[Tag::UiBadge, Tag::UiButton, Tag::UiCard, Tag::UiList]);
     let press = UiButtonEvent::UiPress.as_str();
     let log = format!(
         r#"const log = document.getElementById('log');
@@ -98,25 +97,28 @@ fn page() -> Markup {
     }
 }
 
+/// The content type for a file, chosen by its extension.
+fn content_type(path: &Path) -> &'static str {
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some("js" | "mjs") => "text/javascript",
+        Some("css") => "text/css",
+        Some("json") => "application/json",
+        Some("svg") => "image/svg+xml",
+        _ => "application/octet-stream",
+    }
+}
+
 /// The response for a request path: the page, a vendored file, or 404.
 fn respond(path: &str) -> (&'static str, &'static str, Vec<u8>) {
     if path == "/" {
-        return (
-            "200 OK",
-            "text/html; charset=utf-8",
-            page().into_string().into_bytes(),
-        );
+        return ("200 OK", "text/html; charset=utf-8", page().into_string().into_bytes());
     }
     let file = path
         .strip_prefix("/vendor/")
-        .filter(|rest| {
-            !rest
-                .split('/')
-                .any(|part| part == ".." || part.contains('\\'))
-        })
-        .and_then(|rest| std::fs::read(vendor().join(rest)).ok());
+        .filter(|rest| !rest.split('/').any(|part| part == ".." || part.contains('\\')))
+        .and_then(|rest| Some((rest, std::fs::read(vendor().join(rest)).ok()?)));
     match file {
-        Some(body) => ("200 OK", "text/javascript", body),
+        Some((rest, body)) => ("200 OK", content_type(Path::new(rest)), body),
         None => ("404 Not Found", "text/plain", b"not found".to_vec()),
     }
 }
@@ -144,4 +146,20 @@ fn main() -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_type_follows_the_extension() {
+        assert_eq!(content_type(Path::new("a.js")), "text/javascript");
+        assert_eq!(content_type(Path::new("a.mjs")), "text/javascript");
+        assert_eq!(content_type(Path::new("a.css")), "text/css");
+        assert_eq!(content_type(Path::new("a.json")), "application/json");
+        assert_eq!(content_type(Path::new("a.svg")), "image/svg+xml");
+        assert_eq!(content_type(Path::new("a.woff2")), "application/octet-stream");
+        assert_eq!(content_type(Path::new("a")), "application/octet-stream");
+    }
 }

@@ -3,10 +3,10 @@
 /// Setters for the HTML global attributes an element struct has.
 macro_rules! __sofi_globals {
     (
-        $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*; pairs :
-        $($pairs:ident),*
+        $(#[$attr:meta])* $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*;
+        pairs : $($pairs:ident),*
     ) => {
-        impl $ty { $(#[doc = concat!("Sets the global `", stringify!($text),
+        $(#[$attr])* impl $ty { $(#[doc = concat!("Sets the global `", stringify!($text),
         "` attribute.")] pub fn $text (self, value : impl Into < String >) -> Self { Self
         { $text : Some(value.into()), ..self } })* $(#[doc = concat!("Sets the global `",
         stringify!($flag), "` attribute.")] pub fn $flag (self, value : bool) -> Self {
@@ -124,6 +124,7 @@ pub struct XOld {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(deprecated)]
 impl XOld {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -152,9 +153,10 @@ impl XOld {
     }
 }
 __sofi_globals!(
-    XOld; text : id, class, style, slot, role, title; flag : hidden, inert; pairs : aria,
-    data, extra
+    #[allow(deprecated)] XOld; text : id, class, style, slot, role, title; flag : hidden,
+    inert; pairs : aria, data, extra
 );
+#[allow(deprecated)]
 impl core::fmt::Display for XOld {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-old")?;
@@ -197,6 +199,7 @@ impl core::fmt::Display for XOld {
         f.write_str("</x-old>")
     }
 }
+#[allow(deprecated)]
 impl XOld {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -235,6 +238,7 @@ pub enum XOldPart {
     #[deprecated]
     Base,
 }
+#[allow(deprecated)]
 impl XOldPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -244,6 +248,7 @@ impl XOldPart {
         }
     }
 }
+#[allow(deprecated)]
 impl XOldPart {
     /// `host::part(name)`.
     #[must_use]
@@ -271,6 +276,7 @@ pub enum XOldState {
     #[deprecated]
     Busy,
 }
+#[allow(deprecated)]
 impl XOldState {
     /// The name as CSS spells it.
     #[must_use]
@@ -280,6 +286,7 @@ impl XOldState {
         }
     }
 }
+#[allow(deprecated)]
 impl XOldState {
     /// `host:state(name)`.
     #[must_use]
@@ -407,6 +414,7 @@ pub struct XNew {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(deprecated)]
 impl XNew {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -434,9 +442,10 @@ impl XNew {
     }
 }
 __sofi_globals!(
-    XNew; text : id, class, style, slot, role, title; flag : hidden, inert; pairs : aria,
-    data, extra
+    #[allow(deprecated)] XNew; text : id, class, style, slot, role, title; flag : hidden,
+    inert; pairs : aria, data, extra
 );
+#[allow(deprecated)]
 impl core::fmt::Display for XNew {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-new")?;
@@ -478,6 +487,7 @@ impl core::fmt::Display for XNew {
         f.write_str("</x-new>")
     }
 }
+#[allow(deprecated)]
 impl XNew {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[Slot { name: "", description: "" }];
@@ -500,6 +510,7 @@ pub enum XNewPart {
     #[deprecated(note = "Use base.")]
     Inner,
 }
+#[allow(deprecated)]
 impl XNewPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -510,6 +521,7 @@ impl XNewPart {
         }
     }
 }
+#[allow(deprecated)]
 impl XNewPart {
     /// `host::part(name)`.
     #[must_use]
@@ -517,6 +529,7 @@ impl XNewPart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(deprecated)]
 impl XOld {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -541,6 +554,7 @@ impl XOldEvent {
         }
     }
 }
+#[allow(deprecated)]
 impl XNew {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -565,11 +579,13 @@ impl XNewEvent {
         }
     }
 }
+#[allow(deprecated)]
 impl maud::Render for XOld {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
     }
 }
+#[allow(deprecated)]
 impl maud::Render for XNew {
     fn render_to(&self, buf: &mut String) {
         buf.push_str(&self.to_string());
@@ -578,6 +594,7 @@ impl maud::Render for XNew {
 /// The import map that loads the library's modules and the packages
 /// they import, as JSON; `sofi vendor` vendors the files it names.
 pub const IMPORT_MAP: &str = "{\"imports\":{}}";
+#[allow(deprecated)]
 impl XOld {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "src/old.ts";
@@ -585,6 +602,7 @@ impl XOld {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(deprecated)]
 impl XNew {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "src/old.ts";

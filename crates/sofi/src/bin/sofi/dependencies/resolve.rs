@@ -104,8 +104,7 @@ pub(crate) struct Picked {
 
 impl Picked {
     fn pin(&self) -> Pin {
-        let integrity = self.release.integrity.as_str().to_owned();
-        Pin { version: self.version.to_string(), integrity }
+        Pin { version: self.version.clone(), integrity: self.release.integrity.clone() }
     }
 }
 

@@ -1,13 +1,18 @@
 //! Dependency handling the commands share: the config file, `.npmrc`, the
 //! registry and the resolution of a tree.
 
+pub(crate) mod add;
 pub(crate) mod config_file;
 pub(crate) mod fetch;
+pub(crate) mod init;
 pub(crate) mod npmrc;
 pub(crate) mod program;
+pub(crate) mod project;
 pub(crate) mod registry;
+pub(crate) mod remove;
 pub(crate) mod resolve;
 pub(crate) mod types;
+pub(crate) mod update;
 
 /// A string field of package.json.
 pub(crate) fn package_field(package_json: Option<&str>, keys: &[&str]) -> Option<String> {

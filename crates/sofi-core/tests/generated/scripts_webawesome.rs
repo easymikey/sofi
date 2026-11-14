@@ -3,10 +3,10 @@
 /// Setters for the HTML global attributes an element struct has.
 macro_rules! __sofi_globals {
     (
-        $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*; pairs :
-        $($pairs:ident),*
+        $(#[$attr:meta])* $ty:ident; text : $($text:ident),*; flag : $($flag:ident),*;
+        pairs : $($pairs:ident),*
     ) => {
-        impl $ty { $(#[doc = concat!("Sets the global `", stringify!($text),
+        $(#[$attr])* impl $ty { $(#[doc = concat!("Sets the global `", stringify!($text),
         "` attribute.")] pub fn $text (self, value : impl Into < String >) -> Self { Self
         { $text : Some(value.into()), ..self } })* $(#[doc = concat!("Sets the global `",
         stringify!($flag), "` attribute.")] pub fn $flag (self, value : bool) -> Self {
@@ -59,6 +59,7 @@ impl core::fmt::Display for Html {
 /// Marks the element structs of this file; they convert into raw
 /// content, already escaped by their own `Display`.
 pub trait Renders: core::fmt::Display {}
+#[allow(deprecated)]
 impl Renders for WaIcon {}
 impl Renders for WaAccordionItem {}
 impl Renders for WaSpinner {}
@@ -109,6 +110,7 @@ impl Renders for WaPagination {}
 impl Renders for WaPopover {}
 impl Renders for WaProgressBar {}
 impl Renders for WaProgressRing {}
+#[allow(deprecated)]
 impl Renders for WaQrCode {}
 impl Renders for WaRadio {}
 impl Renders for WaRadioGroup {}
@@ -470,6 +472,7 @@ pub struct WaIcon {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(deprecated)]
 impl WaIcon {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -590,9 +593,10 @@ impl WaIcon {
     }
 }
 __sofi_globals!(
-    WaIcon; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
-    aria, data, extra
+    #[allow(deprecated)] WaIcon; text : id, class, style, slot, role, title; flag :
+    hidden, inert; pairs : aria, data, extra
 );
+#[allow(deprecated)]
 impl core::fmt::Display for WaIcon {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-icon")?;
@@ -695,6 +699,7 @@ impl core::fmt::Display for WaIcon {
         f.write_str("</wa-icon>")
     }
 }
+#[allow(deprecated)]
 impl WaIcon {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -710,6 +715,7 @@ impl WaIcon {
         },
     ];
 }
+#[allow(deprecated)]
 impl WaIcon {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -2252,6 +2258,7 @@ pub enum WaAccordionItemPart {
     Panel,
     Content,
 }
+#[allow(deprecated)]
 impl WaAccordionItemPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -2268,6 +2275,7 @@ impl WaAccordionItemPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaAccordionItemPart {
     /// `host::part(name)`.
     #[must_use]
@@ -2615,6 +2623,7 @@ pub enum WaSpinnerPart {
     Base,
     Spinner,
 }
+#[allow(deprecated)]
 impl WaSpinnerPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -2625,6 +2634,7 @@ impl WaSpinnerPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaSpinnerPart {
     /// `host::part(name)`.
     #[must_use]
@@ -3852,6 +3862,7 @@ pub enum WaCheckboxPart {
     Label,
     Hint,
 }
+#[allow(deprecated)]
 impl WaCheckboxPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -3867,6 +3878,7 @@ impl WaCheckboxPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaCheckboxPart {
     /// `host::part(name)`.
     #[must_use]
@@ -4445,6 +4457,7 @@ pub enum WaTreeItemPart {
     CheckboxIndeterminateIcon,
     CheckboxLabel,
 }
+#[allow(deprecated)]
 impl WaTreeItemPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -4468,6 +4481,7 @@ impl WaTreeItemPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaTreeItemPart {
     /// `host::part(name)`.
     #[must_use]
@@ -6567,6 +6581,7 @@ pub enum WaBadgePart {
     Start,
     End,
 }
+#[allow(deprecated)]
 impl WaBadgePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -6579,6 +6594,7 @@ impl WaBadgePart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaBadgePart {
     /// `host::part(name)`.
     #[must_use]
@@ -7197,6 +7213,7 @@ pub enum WaBreadcrumbPart {
     Base,
     Breadcrumb,
 }
+#[allow(deprecated)]
 impl WaBreadcrumbPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -7207,6 +7224,7 @@ impl WaBreadcrumbPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaBreadcrumbPart {
     /// `host::part(name)`.
     #[must_use]
@@ -8104,6 +8122,7 @@ pub enum WaButtonPart {
     Caret,
     Spinner,
 }
+#[allow(deprecated)]
 impl WaButtonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -8119,6 +8138,7 @@ impl WaButtonPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaButtonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -8385,6 +8405,7 @@ pub enum WaButtonGroupPart {
     )]
     Base,
 }
+#[allow(deprecated)]
 impl WaButtonGroupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -8394,6 +8415,7 @@ impl WaButtonGroupPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaButtonGroupPart {
     /// `host::part(name)`.
     #[must_use]
@@ -9789,6 +9811,7 @@ pub enum WaCarouselPart {
     NavigationButtonPrevious,
     NavigationButtonNext,
 }
+#[allow(deprecated)]
 impl WaCarouselPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -9807,6 +9830,7 @@ impl WaCarouselPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaCarouselPart {
     /// `host::part(name)`.
     #[must_use]
@@ -11547,6 +11571,7 @@ pub enum WaInputPart {
     PasswordToggleButton,
     End,
 }
+#[allow(deprecated)]
 impl WaInputPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -11565,6 +11590,7 @@ impl WaInputPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaInputPart {
     /// `host::part(name)`.
     #[must_use]
@@ -13511,6 +13537,7 @@ pub enum WaColorPickerPart {
     FormatButtonEnd,
     FormatButtonCaret,
 }
+#[allow(deprecated)]
 impl WaColorPickerPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -13551,6 +13578,7 @@ impl WaColorPickerPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaColorPickerPart {
     /// `host::part(name)`.
     #[must_use]
@@ -13994,6 +14022,7 @@ pub enum WaComparisonPart {
     Divider,
     Handle,
 }
+#[allow(deprecated)]
 impl WaComparisonPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -14008,6 +14037,7 @@ impl WaComparisonPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaComparisonPart {
     /// `host::part(name)`.
     #[must_use]
@@ -14535,6 +14565,7 @@ pub enum WaTooltipPart {
     BaseArrow,
     Body,
 }
+#[allow(deprecated)]
 impl WaTooltipPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -14548,6 +14579,7 @@ impl WaTooltipPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaTooltipPart {
     /// `host::part(name)`.
     #[must_use]
@@ -15623,6 +15655,7 @@ pub enum WaDetailsPart {
     Icon,
     Content,
 }
+#[allow(deprecated)]
 impl WaDetailsPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -15637,6 +15670,7 @@ impl WaDetailsPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaDetailsPart {
     /// `host::part(name)`.
     #[must_use]
@@ -18340,6 +18374,7 @@ pub enum WaDropdownPart {
     Base,
     Menu,
 }
+#[allow(deprecated)]
 impl WaDropdownPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -18350,6 +18385,7 @@ impl WaDropdownPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaDropdownPart {
     /// `host::part(name)`.
     #[must_use]
@@ -20676,6 +20712,7 @@ pub enum WaKnownDatePart {
     FieldLabel,
     FieldInput,
 }
+#[allow(deprecated)]
 impl WaKnownDatePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -20700,6 +20737,7 @@ impl WaKnownDatePart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaKnownDatePart {
     /// `host::part(name)`.
     #[must_use]
@@ -22004,6 +22042,7 @@ pub enum WaNumberInputPart {
     StepperIncrement,
     StepperDecrement,
 }
+#[allow(deprecated)]
 impl WaNumberInputPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -22023,6 +22062,7 @@ impl WaNumberInputPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaNumberInputPart {
     /// `host::part(name)`.
     #[must_use]
@@ -22396,6 +22436,7 @@ pub enum WaTagPart {
     RemoveButton,
     RemoveButtonBase,
 }
+#[allow(deprecated)]
 impl WaTagPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -22408,6 +22449,7 @@ impl WaTagPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaTagPart {
     /// `host::part(name)`.
     #[must_use]
@@ -23316,6 +23358,7 @@ pub enum WaSelectPart {
     ClearButton,
     ExpandIcon,
 }
+#[allow(deprecated)]
 impl WaSelectPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -23341,6 +23384,7 @@ impl WaSelectPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaSelectPart {
     /// `host::part(name)`.
     #[must_use]
@@ -25659,6 +25703,7 @@ pub enum WaPagePart {
     SkipToContent,
     Footer,
 }
+#[allow(deprecated)]
 impl WaPagePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -25688,6 +25733,7 @@ impl WaPagePart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaPagePart {
     /// `host::part(name)`.
     #[must_use]
@@ -26451,6 +26497,7 @@ pub enum WaPaginationPart {
     Summary,
     Label,
 }
+#[allow(deprecated)]
 impl WaPaginationPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -26472,6 +26519,7 @@ impl WaPaginationPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaPaginationPart {
     /// `host::part(name)`.
     #[must_use]
@@ -27306,6 +27354,7 @@ pub enum WaProgressBarPart {
     Indicator,
     Label,
 }
+#[allow(deprecated)]
 impl WaProgressBarPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -27318,6 +27367,7 @@ impl WaProgressBarPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaProgressBarPart {
     /// `host::part(name)`.
     #[must_use]
@@ -27705,6 +27755,7 @@ pub enum WaProgressRingPart {
     Track,
     Indicator,
 }
+#[allow(deprecated)]
 impl WaProgressRingPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -27718,6 +27769,7 @@ impl WaProgressRingPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaProgressRingPart {
     /// `host::part(name)`.
     #[must_use]
@@ -27996,6 +28048,7 @@ pub struct WaQrCode {
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
 }
+#[allow(deprecated)]
 impl WaQrCode {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
@@ -28108,9 +28161,10 @@ impl WaQrCode {
     }
 }
 __sofi_globals!(
-    WaQrCode; text : id, class, style, slot, role, title; flag : hidden, inert; pairs :
-    aria, data, extra
+    #[allow(deprecated)] WaQrCode; text : id, class, style, slot, role, title; flag :
+    hidden, inert; pairs : aria, data, extra
 );
+#[allow(deprecated)]
 impl core::fmt::Display for WaQrCode {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<wa-qr-code")?;
@@ -28212,6 +28266,7 @@ impl core::fmt::Display for WaQrCode {
         f.write_str("</wa-qr-code>")
     }
 }
+#[allow(deprecated)]
 impl WaQrCode {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -28232,6 +28287,7 @@ impl WaQrCode {
         },
     ];
 }
+#[allow(deprecated)]
 impl WaQrCode {
     /// CSS shadow parts, own and inherited.
     pub const PARTS: &[Part] = &[
@@ -28254,6 +28310,7 @@ pub enum WaQrCodePart {
     Base,
     QrCode,
 }
+#[allow(deprecated)]
 impl WaQrCodePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -28264,6 +28321,7 @@ impl WaQrCodePart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaQrCodePart {
     /// `host::part(name)`.
     #[must_use]
@@ -30263,6 +30321,7 @@ pub enum WaRatingPart {
     Base,
     Rating,
 }
+#[allow(deprecated)]
 impl WaRatingPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -30273,6 +30332,7 @@ impl WaRatingPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaRatingPart {
     /// `host::part(name)`.
     #[must_use]
@@ -34205,6 +34265,7 @@ pub enum WaSwitchPart {
     Label,
     Hint,
 }
+#[allow(deprecated)]
 impl WaSwitchPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -34219,6 +34280,7 @@ impl WaSwitchPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaSwitchPart {
     /// `host::part(name)`.
     #[must_use]
@@ -34539,6 +34601,7 @@ pub enum WaTabPanelPart {
     )]
     Base,
 }
+#[allow(deprecated)]
 impl WaTabPanelPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -34548,6 +34611,7 @@ impl WaTabPanelPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaTabPanelPart {
     /// `host::part(name)`.
     #[must_use]
@@ -34823,6 +34887,7 @@ pub enum WaTabPart {
     Base,
     Tab,
 }
+#[allow(deprecated)]
 impl WaTabPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -34833,6 +34898,7 @@ impl WaTabPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaTabPart {
     /// `host::part(name)`.
     #[must_use]
@@ -35234,6 +35300,7 @@ pub enum WaTabGroupPart {
     ScrollButtonEnd,
     ScrollButtonBase,
 }
+#[allow(deprecated)]
 impl WaTabGroupPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -35251,6 +35318,7 @@ impl WaTabGroupPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaTabGroupPart {
     /// `host::part(name)`.
     #[must_use]
@@ -37213,6 +37281,7 @@ pub enum WaTextareaPart {
     TextareaAdjuster,
     Count,
 }
+#[allow(deprecated)]
 impl WaTextareaPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -37229,6 +37298,7 @@ impl WaTextareaPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaTextareaPart {
     /// `host::part(name)`.
     #[must_use]
@@ -38302,6 +38372,7 @@ pub enum WaTimeInputPart {
     ColumnItemSelected,
     NowButton,
 }
+#[allow(deprecated)]
 impl WaTimeInputPart {
     /// The name as CSS spells it.
     #[must_use]
@@ -38332,6 +38403,7 @@ impl WaTimeInputPart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaTimeInputPart {
     /// `host::part(name)`.
     #[must_use]
@@ -39763,6 +39835,7 @@ pub enum WaTreePart {
     Base,
     Tree,
 }
+#[allow(deprecated)]
 impl WaTreePart {
     /// The name as CSS spells it.
     #[must_use]
@@ -39773,6 +39846,7 @@ impl WaTreePart {
         }
     }
 }
+#[allow(deprecated)]
 impl WaTreePart {
     /// `host::part(name)`.
     #[must_use]
@@ -40401,6 +40475,7 @@ impl WaZoomableFramePart {
         format!("{host}::part({})", self.as_str())
     }
 }
+#[allow(deprecated)]
 impl WaIcon {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -42331,6 +42406,7 @@ impl WaZoomableFrameEvent {
 /// The import map that loads the library's modules and the packages
 /// they import, as JSON; `sofi vendor` vendors the files it names.
 pub const IMPORT_MAP: &str = "{\"imports\":{}}";
+#[allow(deprecated)]
 impl WaIcon {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/icon/icon.js";
@@ -42687,6 +42763,7 @@ impl WaProgressRing {
     /// manifest's `dependencies` field when present.
     pub const DEPENDENCIES: &[&str] = &[];
 }
+#[allow(deprecated)]
 impl WaQrCode {
     /// The import specifier of the module that defines the tag.
     pub const MODULE: &str = "@awesome.me/webawesome/dist/components/qr-code/qr-code.js";

@@ -1,5 +1,7 @@
 //! Doc comments and deprecation attributes.
 
+use std::collections::BTreeSet;
+
 use super::{Deprecated, Element, Named, TokenStream, quote};
 
 /// `#[doc]` attributes for the lines of `description`, none when absent.
@@ -75,4 +77,63 @@ pub(super) fn deprecation(deprecated: Option<&Deprecated>) -> Option<TokenStream
         }
         Deprecated::Note(note) => Some(quote! { #[deprecated(note = #note)] }),
     }
+}
+
+/// Whether `attrs` hold a `#[deprecated]`.
+fn is_deprecated(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| attr.path().is_ident("deprecated"))
+}
+
+/// Whether `element` is deprecated or has a deprecated attribute: its impls
+/// use the marked items and carry `#[allow(deprecated)]`.
+pub(super) fn touches_deprecated(element: &Element) -> bool {
+    deprecation(element.deprecated.as_ref()).is_some()
+        || element
+            .attributes
+            .iter()
+            .any(|attribute| deprecation(attribute.deprecated.as_ref()).is_some())
+}
+
+/// The name of `item` when it is a struct or enum that is deprecated or has a
+/// deprecated field or variant.
+fn marked_name(item: &syn::Item) -> Option<String> {
+    if let syn::Item::Struct(item) = item {
+        let fields = item.fields.iter().any(|field| is_deprecated(&field.attrs));
+        return (is_deprecated(&item.attrs) || fields).then(|| item.ident.to_string());
+    }
+    if let syn::Item::Enum(item) = item {
+        let variants = item.variants.iter().any(|variant| is_deprecated(&variant.attrs));
+        return (is_deprecated(&item.attrs) || variants).then(|| item.ident.to_string());
+    }
+    None
+}
+
+/// `item` with `#[allow(deprecated)]` when it is an `impl` of a `marked` type.
+fn allowed(item: syn::Item, marked: &BTreeSet<String>) -> syn::Item {
+    let syn::Item::Impl(item) = item else {
+        return item;
+    };
+    let touches = matches!(
+        &*item.self_ty,
+        syn::Type::Path(ty) if ty
+            .path
+            .segments
+            .last()
+            .is_some_and(|segment| marked.contains(&segment.ident.to_string()))
+    );
+    let allow: syn::Attribute = syn::parse_quote!(#[allow(deprecated)]);
+    syn::Item::Impl(if touches {
+        syn::ItemImpl { attrs: item.attrs.into_iter().chain([allow]).collect(), ..item }
+    } else {
+        item
+    })
+}
+
+/// `file` with `#[allow(deprecated)]` on each `impl` of a struct or enum that
+/// is deprecated or has a deprecated field or variant: those impls use the
+/// marked items themselves, so only the user's own uses warn.
+pub(super) fn allow_deprecated(file: syn::File) -> syn::File {
+    let marked: BTreeSet<String> = file.items.iter().filter_map(marked_name).collect();
+    let items = file.items.into_iter().map(|item| allowed(item, &marked)).collect();
+    syn::File { items, ..file }
 }
