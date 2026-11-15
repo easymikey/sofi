@@ -8,21 +8,52 @@ use std::{
 
 use serde::Deserialize;
 
-use super::types::{Integrity, PackageName, Range, RegistryUrl, TarballUrl, Version};
+use super::{
+    program::IoCause,
+    types::{Integrity, PackageName, ParseError, Range, RegistryUrl, TarballUrl, Version},
+};
+use crate::render::{Advice, Help};
 
-#[derive(Debug, PartialEq, thiserror::Error)]
+/// Why a registry or its tarball gave no package; `host` is the registry's
+/// host, as in `npm.acme.dev`.
+#[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     /// 401 or 403; `key` is the `//host/path/` an `.npmrc` token line names.
-    #[error("{host} needs a token for {name}")]
-    Refused { host: String, name: String, key: String },
+    #[error("the registry {host} refused to send {name} without a token")]
+    Refused { host: String, name: PackageName, key: String },
     /// `scope` is set when the package is scoped and no `.npmrc` line routes
     /// its scope, so a private registry may be the one to ask.
+    // `sofi add` and `sofi init` tests outside this lane pin this text.
     #[error("package {name} was not found on {host}")]
-    NotFound { host: String, name: String, scope: Option<String> },
-    #[error("{url}: {message}")]
-    Request { url: String, message: String },
-    #[error("{name}: the answer of the registry is not a packument: {message}")]
-    Malformed { name: String, message: String },
+    NotFound { host: String, name: PackageName, scope: Option<String> },
+    #[error("the registry {host} has no release {version} of {name}")]
+    NoRelease { host: String, name: PackageName, version: Version },
+    #[error("the registry {host} did not answer in time")]
+    Timeout { host: String },
+    #[error("the registry {host} answered HTTP {status}")]
+    Status { host: String, status: u16 },
+    #[error("the request to {host} failed")]
+    Transport {
+        host: String,
+        #[source]
+        source: crate::shell::Unanswered,
+    },
+    #[error("the answer of {host} about {name} is not a packument")]
+    Malformed {
+        host: String,
+        name: PackageName,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("the tarball does not match its pinned integrity")]
+    Mismatch,
+    #[error("the tarball cannot be unpacked")]
+    Unpack {
+        #[source]
+        cause: IoCause,
+    },
+    #[error("the cache has no place for this package")]
+    Uncacheable,
 }
 
 impl Error {
@@ -31,27 +62,32 @@ impl Error {
         let scope = Some(scope.to_owned());
         match self {
             Self::NotFound { host, name, .. } => Self::NotFound { host, name, scope },
-            other @ (Self::Refused { .. } | Self::Request { .. } | Self::Malformed { .. }) => other,
+            other @ (Self::Refused { .. }
+            | Self::NoRelease { .. }
+            | Self::Timeout { .. }
+            | Self::Status { .. }
+            | Self::Transport { .. }
+            | Self::Malformed { .. }
+            | Self::Mismatch
+            | Self::Unpack { .. }
+            | Self::Uncacheable) => other,
         }
-    }
-
-    /// The `.npmrc` line that would fix the error.
-    pub(crate) fn help(&self) -> Option<String> {
-        help(self)
     }
 }
 
-/// The `.npmrc` line that would fix `error`.
-fn help(error: &Error) -> Option<String> {
-    match error {
-        Error::Refused { key, .. } => {
-            Some(format!("add this line to .npmrc: {key}:_authToken=${{NPM_TOKEN}}"))
-        }
-        Error::NotFound { scope: Some(scope), .. } => Some(format!(
-            "if {scope} is a private scope, add this line to .npmrc: {scope}:registry=https://…"
-        )),
-        Error::NotFound { scope: None, .. } | Error::Request { .. } | Error::Malformed { .. } => {
-            None
+impl Advice for Error {
+    /// The `.npmrc` line or the check that would fix the error.
+    fn help(&self) -> Option<Help> {
+        match self {
+            Self::Refused { key, .. } => Some(Help::TokenLine { key: key.clone() }),
+            Self::NotFound { scope, .. } => scope.clone().map(|scope| Help::ScopeLine { scope }),
+            Self::Timeout { .. } | Self::Transport { .. } => Some(Help::Network),
+            Self::NoRelease { .. }
+            | Self::Status { .. }
+            | Self::Malformed { .. }
+            | Self::Mismatch
+            | Self::Unpack { .. }
+            | Self::Uncacheable => None,
         }
     }
 }
@@ -70,17 +106,17 @@ pub(crate) struct Release {
     /// Package name to npm range: `dependencies` and `peerDependencies`
     /// without the optional ones. Err keeps today's behaviour: a bad range
     /// fails only when the resolver tries this release.
-    pub(crate) dependencies: Result<BTreeMap<PackageName, Range>, BadRange>,
+    pub(crate) dependencies: Result<BTreeMap<PackageName, Range>, BadDependency>,
     pub(crate) tarball: TarballUrl,
     pub(crate) integrity: Integrity,
 }
 
-/// A dependency of a release whose name or range cannot be read.
+/// A dependency of a release whose name or range cannot be read: its name as
+/// written, and which of the two is wrong.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct BadRange {
+pub(crate) struct BadDependency {
     pub(crate) dependency: String,
-    pub(crate) range: String,
-    pub(crate) message: String,
+    pub(crate) source: ParseError,
 }
 
 #[derive(Debug, Deserialize)]
@@ -138,8 +174,8 @@ impl RawRelease {
                 .filter(|(name, _)| !skipped.contains(name))
                 .map(dependency)
                 .collect(),
-            tarball: self.dist.tarball.and_then(|url| TarballUrl::parse(&url).ok())?,
-            integrity: self.dist.integrity.and_then(|text| Integrity::parse(&text).ok())?,
+            tarball: self.dist.tarball.and_then(|url| TarballUrl::try_from(url.as_str()).ok())?,
+            integrity: self.dist.integrity.and_then(|text| Integrity::try_from(text).ok())?,
         })
     }
 }
@@ -147,10 +183,10 @@ impl RawRelease {
 /// A raw dependency entry, read.
 pub(super) fn dependency(
     (name, range): (String, String),
-) -> Result<(PackageName, Range), BadRange> {
-    PackageName::parse(&name)
-        .and_then(|package| Range::parse(&range).map(|parsed| (package, parsed)))
-        .map_err(|message| BadRange { dependency: name, range, message })
+) -> Result<(PackageName, Range), BadDependency> {
+    PackageName::try_from(name.as_str())
+        .and_then(|package| Range::try_from(range.as_str()).map(|parsed| (package, parsed)))
+        .map_err(|source| BadDependency { dependency: name, source })
 }
 
 /// A raw `versions` entry as a release, unless its version or release is unusable.
@@ -177,32 +213,22 @@ pub(crate) fn answer(
     registry: &RegistryUrl,
     name: &PackageName,
     status: u16,
-    body: Result<Vec<u8>, String>,
+    body: Result<Vec<u8>, Error>,
 ) -> Result<Packument, Error> {
-    let url = registry.packument(name);
+    let host = registry.host().to_owned();
     match status {
-        200..=299 => body
-            .map_err(|message| Error::Request { url, message })
-            .and_then(|bytes| packument_in(name, &bytes)),
-        401 | 403 => Err(Error::Refused {
-            host: registry.host().to_owned(),
-            name: name.to_string(),
-            key: registry.token_key(),
-        }),
-        404 => Err(Error::NotFound {
-            host: registry.host().to_owned(),
-            name: name.to_string(),
-            scope: None,
-        }),
-        other => Err(Error::Request { url, message: format!("HTTP {other}") }),
+        200..=299 => body.and_then(|bytes| packument_in(host, name, &bytes)),
+        401 | 403 => Err(Error::Refused { host, name: name.clone(), key: registry.token_key() }),
+        404 => Err(Error::NotFound { host, name: name.clone(), scope: None }),
+        status => Err(Error::Status { host, status }),
     }
 }
 
-/// The packument of `name` in the JSON `bytes` of a registry answer.
-fn packument_in(name: &PackageName, bytes: &[u8]) -> Result<Packument, Error> {
+/// The packument of `name` in the JSON `bytes` of an answer of `host`.
+fn packument_in(host: String, name: &PackageName, bytes: &[u8]) -> Result<Packument, Error> {
     serde_json::from_slice::<Raw>(bytes)
         .map(Raw::into_packument)
-        .map_err(|error| Error::Malformed { name: name.to_string(), message: error.to_string() })
+        .map_err(|source| Error::Malformed { host, name: name.clone(), source })
 }
 
 /// The host part of `url`, for messages.
@@ -264,8 +290,8 @@ mod tests {
             .releases
             .get(&Version::parse("1.0.0")?)
             .and_then(|release| release.dependencies.clone().err())
-            .map(|bad| (bad.dependency, bad.range));
-        assert_eq!(bad, Some(("b".to_owned(), "banana".to_owned())));
+            .map(|bad| (bad.dependency, bad.source));
+        assert_eq!(bad, Some(("b".to_owned(), ParseError::Range { text: "banana".to_owned() })));
         Ok(())
     }
 
@@ -275,49 +301,56 @@ mod tests {
         assert_eq!(host("http://127.0.0.1:4873"), "127.0.0.1:4873");
     }
 
+    /// The lines `render` prints for `error`.
+    fn lines(error: &Error) -> Vec<String> {
+        crate::render::render(error, crate::commands::generate::report::Format::Text)
+    }
+
     #[rstest]
-    #[case(401, Error::Refused {
-        host: "npm.acme.dev".to_owned(),
-        name: "@acme/ui".to_owned(),
-        key: "//npm.acme.dev/private/".to_owned(),
-    })]
-    #[case(403, Error::Refused {
-        host: "npm.acme.dev".to_owned(),
-        name: "@acme/ui".to_owned(),
-        key: "//npm.acme.dev/private/".to_owned(),
-    })]
-    #[case(404, Error::NotFound {
-        host: "npm.acme.dev".to_owned(),
-        name: "@acme/ui".to_owned(),
-        scope: None,
-    })]
-    #[case(500, Error::Request {
-        url: "https://npm.acme.dev/private/@acme%2fui".to_owned(),
-        message: "HTTP 500".to_owned(),
-    })]
-    fn a_failed_answer_says_why(#[case] status: u16, #[case] error: Error) -> TestResult {
-        let registry = RegistryUrl::parse("https://npm.acme.dev/private/")?;
-        let name = PackageName::parse("@acme/ui")?;
-        assert_eq!(answer(&registry, &name, status, Ok(Vec::new())), Err(error));
+    #[case::unauthorized(401, &[
+        "error: the registry npm.acme.dev refused to send @acme/ui without a token",
+        "  help: add the line //npm.acme.dev/private/:_authToken=${NPM_TOKEN} to .npmrc",
+    ])]
+    #[case::forbidden(403, &[
+        "error: the registry npm.acme.dev refused to send @acme/ui without a token",
+        "  help: add the line //npm.acme.dev/private/:_authToken=${NPM_TOKEN} to .npmrc",
+    ])]
+    #[case::not_found(404, &["error: package @acme/ui was not found on npm.acme.dev"])]
+    #[case::server(500, &["error: the registry npm.acme.dev answered HTTP 500"])]
+    fn a_failed_answer_says_why(#[case] status: u16, #[case] text: &[&str]) -> TestResult {
+        let registry = RegistryUrl::try_from("https://npm.acme.dev/private/")?;
+        let name = PackageName::try_from("@acme/ui")?;
+        let error = answer(&registry, &name, status, Ok(Vec::new())).err().ok_or("no error")?;
+        assert_eq!(lines(&error), text);
         Ok(())
     }
 
     #[test]
-    fn a_body_that_is_not_a_packument_or_cannot_be_read_says_so() -> TestResult {
-        let registry = RegistryUrl::npmjs();
-        let name = PackageName::parse("lit")?;
+    fn an_unrouted_scope_hints_at_its_npmrc_line() -> TestResult {
+        let name = PackageName::try_from("@nope/pkg")?;
+        let error = answer(&RegistryUrl::npmjs(), &name, 404, Ok(Vec::new()))
+            .err()
+            .ok_or("no error")?
+            .unrouted("@nope");
         assert_eq!(
-            answer(&registry, &name, 200, Err("connection reset".to_owned())),
-            Err(Error::Request {
-                url: "https://registry.npmjs.org/lit".to_owned(),
-                message: "connection reset".to_owned(),
-            })
+            lines(&error),
+            [
+                "error: package @nope/pkg was not found on registry.npmjs.org",
+                "  help: if @nope is private, add the line @nope:registry=<URL> to .npmrc",
+            ]
         );
-        assert!(
-            answer(&registry, &name, 200, Ok(b"<html>".to_vec()))
-                .err()
-                .map(|error| error.to_string())
-                .is_some_and(|text| text.starts_with("lit: the answer of the registry is not"))
+        Ok(())
+    }
+
+    #[test]
+    fn a_body_that_is_not_a_packument_says_so() -> TestResult {
+        let name = PackageName::try_from("lit")?;
+        let malformed = answer(&RegistryUrl::npmjs(), &name, 200, Ok(b"<html>".to_vec()))
+            .err()
+            .ok_or("no error")?;
+        assert_eq!(
+            lines(&malformed).first().map(String::as_str),
+            Some("error: the answer of registry.npmjs.org about lit is not a packument")
         );
         Ok(())
     }

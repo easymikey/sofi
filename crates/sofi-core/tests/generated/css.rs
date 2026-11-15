@@ -151,6 +151,9 @@ pub struct XCss {
     /// Own prefix.
     /// Holds a generated element, written with `slot="prefix"` on its root tag, or free content inside `<span slot="prefix" style="display:contents">`.
     pub prefix: Option<Slotted<Html>>,
+    /// Inherited suffix.
+    /// Holds a generated element, written with `slot="suffix"` on its root tag, or free content inside `<span slot="suffix" style="display:contents">`.
+    pub suffix: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -208,6 +211,22 @@ impl XCss {
             ..self
         }
     }
+    /// Inherited suffix.
+    /// Takes a generated element, written with `slot="suffix"` on its root tag and no wrapper. Free content goes through `suffix_markup`.
+    pub fn suffix(self, suffix: impl Slottable) -> Self {
+        Self {
+            suffix: Some(suffix.in_slot("suffix")),
+            ..self
+        }
+    }
+    /// Inherited suffix.
+    /// Takes free content, written inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix` and carries the slot itself.
+    pub fn suffix_markup(self, suffix_markup: impl Into<Html>) -> Self {
+        Self {
+            suffix: Some(Slotted::Markup(suffix_markup.into())),
+            ..self
+        }
+    }
 }
 __sofi_globals!(
     XCss; text : id, class, style, slot, role, title; flag : hidden, inert; pairs : aria,
@@ -253,6 +272,15 @@ impl core::fmt::Display for XCss {
             Some(Slotted::Element(html)) => f.write_str(html)?,
             Some(Slotted::Markup(value)) => {
                 f.write_str("<span slot=\"prefix\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
+        }
+        match &self.suffix {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"suffix\" style=\"display:contents\">")?;
                 core::fmt::Display::fmt(value, f)?;
                 f.write_str("</span>")?;
             }

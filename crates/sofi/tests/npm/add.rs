@@ -287,8 +287,8 @@ fn a_registry_entry_and_a_path_library_asking_incompatible_ranges_conflict() -> 
     let text = stderr(&added);
     assert_eq!(added.status.code(), Some(2), "{text}");
     assert!(
-        text.contains("^2.0.0 (asked by @acme/legacy@1.0.0)")
-            && text.contains("^3.1.0 (asked by @sofi-fixtures/ui-kit@1.0.0 (path ../ui-kit))"),
+        text.contains("^2.0.0 asked by @acme/legacy 1.0.0")
+            && text.contains("^3.1.0 asked by the library at ../ui-kit"),
         "{text}"
     );
     assert_eq!(std::fs::read_to_string(app.join("sofi.toml"))?, before);
@@ -426,7 +426,8 @@ fn a_registry_that_is_no_url_is_an_error_that_writes_nothing() -> TestResult {
     // then it fails naming the flag and no file is written
     let text = stderr(&added);
     assert_eq!(added.status.code(), Some(2), "{text}");
-    assert!(text.contains("--registry: `npm.acme.dev` is not a registry URL: start it with https://, for example https://npm.acme.dev/"), "{text}");
+    assert!(text.contains("invalid value 'npm.acme.dev' for '--registry <URL>'"), "{text}");
+    assert!(text.contains("npm.acme.dev is not an https URL"), "{text}");
     assert_eq!(std::fs::read_to_string(project.path().join(".npmrc"))?, "");
     assert!(!project.path().join("sofi.toml").exists());
     Ok(())

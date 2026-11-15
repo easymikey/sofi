@@ -38,7 +38,10 @@ pub(crate) fn update(args: &Update, out: &mut impl Write) -> Result<(), Error> {
     let names = args
         .names
         .iter()
-        .map(|name| PackageName::parse(name).map_err(|_| Error::UnknownPackage(name.clone())))
+        .map(|name| {
+            PackageName::try_from(name.as_str())
+                .map_err(|_| Error::UnknownPackage { name: name.clone() })
+        })
         .collect::<Result<_, _>>()?;
     let input = Input {
         names,

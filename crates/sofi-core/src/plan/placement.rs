@@ -242,7 +242,6 @@ pub enum Input {
 /// A record of one effect done or due.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-#[non_exhaustive]
 pub enum Effect {
     /// A file the run read: a manifest, its package.json, a `.d.ts` file,
     /// the lock or a cached package.json, each once. A watcher reruns when a
@@ -356,10 +355,18 @@ impl Staged {
 pub(crate) struct Placed {
     manifest: PathBuf,
     path: PathBuf,
-    shape: Layout,
-    files: Vec<(PathBuf, String)>,
-    features: Option<FeatureTable>,
+    files: Files,
     generated: Generated,
+}
+
+/// The files of a placement by its layout: only a feature layout has a table.
+enum Files {
+    /// The text of the single file at the placement's path.
+    One(String),
+    /// A module directory.
+    Modules(Vec<(PathBuf, String)>),
+    /// A module directory behind features, with the table that names them.
+    Featured { files: Vec<(PathBuf, String)>, table: FeatureTable },
 }
 
 impl Placement {
@@ -373,20 +380,19 @@ impl Placement {
         let generated = self.elements.produce()?;
         let dir = slashed(&self.path);
         let link = link(&dir);
-        let (path, shape) = (&self.path, self.shape);
-        let files = match shape {
-            Layout::File => vec![(path.clone(), generated.to_string())],
-            Layout::Modules => generated.modules(path, Gating::Ungated, link)?,
-            Layout::Features => generated.modules(path, Gating::PerFeature, link)?,
+        let path = &self.path;
+        let files = match self.shape {
+            Layout::File => Files::One(generated.to_string()),
+            Layout::Modules => Files::Modules(generated.modules(path, Gating::Ungated, link)?),
+            Layout::Features => Files::Featured {
+                files: generated.modules(path, Gating::PerFeature, link)?,
+                table: generated.feature_table()?,
+            },
         };
-        let has_features = matches!(self.shape, Layout::Features);
-        let features = has_features.then(|| generated.feature_table()).transpose()?;
         Ok(Placed {
             manifest: self.elements.manifest_path().to_path_buf(),
             path: self.path.clone(),
-            shape: self.shape,
             files,
-            features,
             generated,
         })
     }
@@ -404,15 +410,32 @@ fn in_manifest(error: Error, manifest: &Path) -> Error {
 impl Placed {
     /// The module directory under `root`; none for a single file.
     pub(crate) fn dir(&self, root: &Path) -> Option<PathBuf> {
-        match self.shape {
-            Layout::File => None,
-            Layout::Modules | Layout::Features => Some(root.join(&self.path)),
+        match self.files {
+            Files::One(_) => None,
+            Files::Modules(_) | Files::Featured { .. } => Some(root.join(&self.path)),
+        }
+    }
+
+    /// Every file this placement writes with its text, relative to the root.
+    fn files(&self) -> impl Iterator<Item = (&Path, &str)> {
+        let (one, many) = match &self.files {
+            Files::One(text) => (Some((self.path.as_path(), text.as_str())), &[][..]),
+            Files::Modules(files) | Files::Featured { files, .. } => (None, files.as_slice()),
+        };
+        one.into_iter().chain(many.iter().map(|(path, text)| (path.as_path(), text.as_str())))
+    }
+
+    /// The feature table, for a feature layout only.
+    const fn table(&self) -> Option<&FeatureTable> {
+        match &self.files {
+            Files::Featured { table, .. } => Some(table),
+            Files::One(_) | Files::Modules(_) => None,
         }
     }
 
     /// The files this placement writes, under `root`.
     pub(crate) fn paths<'p>(&'p self, root: &'p Path) -> impl Iterator<Item = PathBuf> + 'p {
-        self.files.iter().map(|(path, _)| root.join(path))
+        self.files().map(|(path, _)| root.join(path))
     }
 
     /// The files generation read besides the manifest: the package.json, the
@@ -431,11 +454,9 @@ impl Placed {
             manifest: self.manifest.clone(),
             diagnostic: diagnostic.clone(),
         });
-        let writes =
-            self.files.iter().filter_map(|(path, new)| write_of(root.join(path), new, disk));
+        let writes = self.files().filter_map(|(path, new)| write_of(root.join(path), new, disk));
         let features = self
-            .features
-            .iter()
+            .table()
             .map(|table| Effect::Features { dir: root.join(&self.path), table: table.clone() });
         warnings.chain(writes).chain(self.leftovers(root, disk)).chain(features).collect()
     }
@@ -566,9 +587,7 @@ fn errors_of(one: &Checked<'_>, checked: &[Checked<'_>], at: usize) -> Vec<Error
 /// without the generated header.
 fn not_generated(root: &Path, placed: &Placed, disk: &OnDisk) -> Vec<Error> {
     placed
-        .files
-        .iter()
-        .map(|(path, _)| root.join(path))
+        .paths(root)
         .filter(|path| disk.0.get(path).is_some_and(|old| !old.starts_with(GENERATED_HEADER)))
         .map(|path| Error::Placement {
             path: placed.path.clone(),

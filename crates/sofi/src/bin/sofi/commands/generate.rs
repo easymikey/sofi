@@ -15,6 +15,7 @@ use crate::{
     dependencies::{
         config_file::{self, Problem},
         package_field,
+        program::{Failure, IoCause},
     },
 };
 
@@ -87,10 +88,9 @@ pub(crate) fn run(args: &Gen) -> Run {
         features: args.print_features,
     };
     match jobs(args) {
-        Err(problems) => Run {
-            report: report::errors(problems.iter().map(ToString::to_string), view.format),
-            outcome: Outcome::Failed,
-        },
+        Err(problems) => {
+            Run { report: report::rendered(problems, view.format), outcome: Outcome::Failed }
+        }
         Ok(jobs) => run_jobs(&jobs, args, view),
     }
 }
@@ -105,14 +105,10 @@ fn run_jobs(jobs: &[Job], args: &Gen, view: View) -> Run {
     } else {
         Ok(())
     };
-    let failure = editor
-        .as_ref()
-        .err()
-        .map(|error| report::errors([error.to_string()], view.format))
-        .unwrap_or_default();
+    let failure = editor.err().map(|errors| report::rendered(errors, view.format));
     Run {
-        outcome: if editor.is_ok() { outcome } else { Outcome::Failed },
-        report: runs.into_iter().map(|run| run.report).chain([failure]).collect(),
+        outcome: failure.as_ref().map_or(outcome, |_| Outcome::Failed),
+        report: runs.into_iter().map(|run| run.report).chain(failure).collect(),
     }
 }
 
@@ -184,10 +180,8 @@ fn configured_jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
     }
     std::fs::read_to_string(&args.config)
         .map_err(|error| {
-            vec![Problem::Config {
-                path: args.config.clone(),
-                message: format!("cannot read: {error}"),
-            }]
+            let cause = IoCause(error.kind());
+            vec![Problem::File(Failure::Read { path: args.config.clone(), cause })]
         })
         .and_then(|text| {
             config_file::parse_config(
@@ -203,7 +197,8 @@ fn configured_jobs(args: &Gen) -> Result<Vec<Job>, Vec<Problem>> {
 fn flag_job(args: &Gen, output: &Path) -> Result<Vec<Job>, Vec<Problem>> {
     let layout = args.layout.unwrap_or(Layout::File);
     if args.print_features && layout != Layout::Features {
-        return Err(vec![Problem::PrintFeatures { layout: layout.name() }]);
+        let problem = Box::new(Problem::PrintFeatures { layout: layout.name() });
+        return Err(vec![Problem::Flags { problem }]);
     }
     Job::try_from(Entry {
         manifests: args.manifests.clone(),
@@ -217,6 +212,9 @@ fn flag_job(args: &Gen, output: &Path) -> Result<Vec<Job>, Vec<Problem>> {
         pins: None,
     })
     .map(|job| vec![job])
+    .map_err(|problems| {
+        problems.into_iter().map(|problem| Problem::Flags { problem: Box::new(problem) }).collect()
+    })
 }
 
 /// Writes or checks the plan of `job`.
@@ -236,10 +234,9 @@ fn run_job(job: &Job, view: View) -> Run {
             },
             report: report::effects(&effects, view),
         },
-        Err(errors) => Run {
-            report: report::errors(errors.into_iter().map(|error| error.to_string()), view.format),
-            outcome: Outcome::Failed,
-        },
+        Err(errors) => {
+            Run { report: report::rendered(errors, view.format), outcome: Outcome::Failed }
+        }
     }
 }
 

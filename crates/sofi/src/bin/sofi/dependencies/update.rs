@@ -10,12 +10,13 @@ use super::{
     config_file::{ConfigDoc, Pin},
     fetch::{self, Installs, Label, Tally},
     npmrc::Routes,
-    program::{Cmd, Error, Failure, Msg, Next, Outcome, Program, Write},
+    program::{Cmd, Error, Failure, Msg, Next, Outcome, Program, Uncompared, Write},
     project::{self, Asked, Gathering, Resolving, TarballChange, config_dir},
     registry::{self, Packument},
     resolve::{self, Packuments, Resolution, Roots, Search},
     types::PackageName,
 };
+use crate::render::{self, Advice, Help};
 
 /// A run of `sofi update`: the flags, checked.
 #[derive(Debug)]
@@ -111,11 +112,27 @@ fn answered(model: Model, msg: Msg) -> Step {
             installing(finish, fetch::installed(installs, msg))
         }
         (Model::Comparing { finish, name }, Msg::Compared(answer)) => {
-            let lines =
-                answer.unwrap_or_else(|why| vec![format!("{name}: elements not compared: {why}")]);
+            let warn = |why| render::warn(&NotCompared { name: name.clone(), why });
+            let lines = answer.unwrap_or_else(|whys| whys.into_iter().flat_map(warn).collect());
             comparing(Finish { report: finish.report.into_iter().chain(lines).collect(), ..finish })
         }
-        (_, _) => Next::Done(Err(Error::Unexpected("sofi update"))),
+        (_, _) => Next::Done(Err(Error::Internal { step: "sofi update" })),
+    }
+}
+
+/// The elements of the dependency `name` were not compared: a warning, as the
+/// pins are updated anyway.
+#[derive(Debug, thiserror::Error)]
+#[error("cannot compare the elements of {name}")]
+struct NotCompared {
+    name: PackageName,
+    #[source]
+    why: Uncompared,
+}
+
+impl Advice for NotCompared {
+    fn help(&self) -> Option<Help> {
+        self.why.help()
     }
 }
 
@@ -142,13 +159,13 @@ fn configured(input: Input, text: Result<Option<String>, Failure>) -> Step {
 /// An error naming the first of `names` that `doc` neither has an entry nor a
 /// pin of.
 fn known(names: &[PackageName], doc: &ConfigDoc) -> Result<(), Error> {
-    let (pins, entries) = (doc.pins(), doc.dependencies());
+    let (pins, entries) = (doc.pins(), doc.names());
     names
         .iter()
         .find(|name| {
-            !pins.contains_key(*name) && !entries.iter().any(|(entry, _)| entry == name.as_str())
+            !pins.contains_key(*name) && !entries.iter().any(|entry| entry == name.as_str())
         })
-        .map_or(Ok(()), |name| Err(Error::UnknownPackage(name.to_string())))
+        .map_or(Ok(()), |name| Err(Error::UnknownPackage { name: name.to_string() }))
 }
 
 /// `next` of the gathering, as a step of `sofi update`; the walk starts from
@@ -250,9 +267,9 @@ fn moved(
     old: &BTreeMap<PackageName, Pin>,
     new: &BTreeMap<PackageName, Pin>,
 ) -> Vec<(PackageName, Pin, Pin)> {
-    doc.dependencies()
-        .into_iter()
-        .filter_map(|(entry, _)| PackageName::parse(&entry).ok())
+    doc.names()
+        .iter()
+        .filter_map(|entry| PackageName::try_from(entry.as_str()).ok())
         .filter_map(|name| Some((old.get(&name)?.clone(), new.get(&name)?.clone(), name)))
         .filter(|(was, now, _)| was.version != now.version)
         .map(|(was, now, name)| (name, was, now))
@@ -319,13 +336,14 @@ mod tests {
         let entries = "[dependencies]\n\"@acme/ui-kit\" = { version = \"^1.0.0\", output = \"src/kit.rs\" }\n\"@acme/icons\" = { version = \"^1.0.0\", output = \"src/icons.rs\" }\n";
         let pins = pins
             .iter()
-            .map(|(name, pin)| Ok((PackageName::parse(name)?, (*pin).clone())))
+            .map(|(name, pin)| Ok((PackageName::try_from(*name)?, (*pin).clone())))
             .collect::<Fallible<BTreeMap<_, _>>>()?;
         Ok(ConfigDoc::parse(&PathBuf::from("sofi.toml"), entries)?.with_pins(&pins).text())
     }
 
     fn input(names: &[&str]) -> Fallible<Input> {
-        let names = names.iter().map(|name| PackageName::parse(name)).collect::<Result<_, _>>()?;
+        let names =
+            names.iter().map(|name| PackageName::try_from(*name)).collect::<Result<_, _>>()?;
         Ok(Input { names, config: "sofi.toml".into(), change: TarballChange::Refuse })
     }
 
@@ -338,7 +356,7 @@ mod tests {
     }
 
     fn asked(name: &str) -> Fallible<Cmd> {
-        Ok(Cmd::Packument { name: PackageName::parse(name)?, registry: RegistryUrl::npmjs() })
+        Ok(Cmd::Packument { name: PackageName::try_from(name)?, registry: RegistryUrl::npmjs() })
     }
 
     /// How a run ended: its outcome, or its error's text.
@@ -390,13 +408,13 @@ mod tests {
                 asked("@acme/ui-kit")?,
                 asked("lit")?,
                 Cmd::Cached(Package {
-                    name: PackageName::parse("@acme/icons")?,
+                    name: PackageName::try_from("@acme/icons")?,
                     pin: moved.clone()
                 }),
-                Cmd::Cached(Package { name: PackageName::parse("@acme/ui-kit")?, pin: kit_pin }),
-                Cmd::Cached(Package { name: PackageName::parse("lit")?, pin: lit_pin }),
+                Cmd::Cached(Package { name: PackageName::try_from("@acme/ui-kit")?, pin: kit_pin }),
+                Cmd::Cached(Package { name: PackageName::try_from("lit")?, pin: lit_pin }),
                 Cmd::CompareElements {
-                    name: PackageName::parse("@acme/icons")?,
+                    name: PackageName::try_from("@acme/icons")?,
                     old: icons_pin,
                     new: moved,
                 },
@@ -456,6 +474,10 @@ mod tests {
             (pin(&kit, "1.0.0")?, pin(&icons, "1.2.0")?, pin(&lit, "3.3.1")?);
         let pinned =
             config(&[("@acme/ui-kit", &kit_pin), ("@acme/icons", &icons_pin), ("lit", &lit_pin)])?;
+        let none = Uncompared::NoCustomElements {
+            name: PackageName::try_from("@acme/ui-kit")?,
+            version: pin(&kit, "1.1.0")?.version,
+        };
         let (_, next) = feed::<Update>(
             input(&[])?,
             vec![
@@ -467,7 +489,7 @@ mod tests {
                 Msg::Cached(true),
                 Msg::Cached(true),
                 Msg::Cached(true),
-                Msg::Compared(Err("no customElements".to_owned())),
+                Msg::Compared(Err(vec![none])),
             ],
         );
         assert_eq!(
@@ -475,7 +497,8 @@ mod tests {
             Ok(vec![
                 "[pins]: 0 fetched, 3 already cached".to_owned(),
                 "~ @acme/ui-kit 1.0.0 -> 1.1.0".to_owned(),
-                "@acme/ui-kit: elements not compared: no customElements".to_owned(),
+                "warning: cannot compare the elements of @acme/ui-kit".to_owned(),
+                "  cause: @acme/ui-kit 1.1.0 has no customElements".to_owned(),
             ])
         );
         Ok(())
@@ -500,7 +523,7 @@ mod tests {
         );
         assert_eq!(
             ended(next)?.map(|outcome| outcome.writes),
-            Err("registry changed the tarball of lit@3.3.1; check it, then rerun with --accept-tarball-change".to_owned())
+            Err("the registry changed the tarball of lit 3.3.1".to_owned())
         );
         Ok(())
     }

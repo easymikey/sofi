@@ -7,7 +7,6 @@ use super::generate::job::BackendChoice;
 use crate::{
     dependencies::{
         add::{Given, Input, Spec, parse_spec},
-        npmrc,
         program::Error,
         project::TarballChange,
         types::RegistryUrl,
@@ -28,10 +27,10 @@ pub(crate) struct Add {
     pub(crate) backend: Option<BackendChoice>,
     /// A `.rs` file, or a directory [default: the entry's, else src/<package name>.rs]
     #[arg(long, value_name = "PATH")]
-    pub(crate) output: Option<PathBuf>,
+    pub(crate) output: Option<String>,
     /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file, never a token
-    #[arg(long, value_name = "URL")]
-    pub(crate) registry: Option<String>,
+    #[arg(long, value_name = "URL", value_parser = |url: &str| RegistryUrl::try_from(url))]
+    pub(crate) registry: Option<RegistryUrl>,
     /// The config file to write; created when missing
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub(crate) config: PathBuf,
@@ -50,27 +49,12 @@ pub(crate) fn tarball_change(accept: bool) -> TarballChange {
 
 /// Runs `sofi add` with the flags checked first, so a bad one writes nothing.
 pub(crate) fn add(args: &Add, out: &mut impl Write) -> Result<(), Error> {
-    let output = args
-        .output
-        .as_ref()
-        .map(|output| {
-            output.to_str().map(str::to_owned).ok_or_else(|| Error::NotUtf8(output.clone()))
-        })
-        .transpose()?;
-    let registry = args
-        .registry
-        .as_deref()
-        .map(|url| {
-            RegistryUrl::parse(url)
-                .map_err(|message| npmrc::Error::Url { key: "--registry".to_owned(), message })
-        })
-        .transpose()?;
     let input = Input {
         spec: args.spec.clone(),
         backend: args.backend,
-        output,
+        output: args.output.clone(),
         given: Given::Flags,
-        registry,
+        registry: args.registry.clone(),
         config: args.config.clone(),
         change: tarball_change(args.accept_tarball_change),
     };

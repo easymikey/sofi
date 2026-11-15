@@ -8,7 +8,7 @@ use std::{
 };
 
 use super::{
-    config_file::{self, ConfigDoc, Pin, Source},
+    config_file::{self, ConfigDoc, Pin, Problem, Source},
     npmrc::Routes,
     program::{Cmd, Error, Msg, Next},
     registry,
@@ -18,28 +18,31 @@ use super::{
 
 /// A root ask of `range` for the package `name`, both as written.
 pub(crate) fn root(name: &str, range: &str, by: Requester) -> Result<(PackageName, Ask), Error> {
-    let package = PackageName::parse(name).map_err(Error::NotAName)?;
-    let parsed = Range::parse(range).map_err(|message| resolve::Error::Range {
-        name: name.to_owned(),
-        range: range.to_owned(),
-        by: Box::new(by.clone()),
-        message,
-    })?;
+    let package = named(name, &by)?;
+    let parsed = range_of(name, range, &by)?;
     Ok((package, Ask { range: parsed, by }))
+}
+
+/// The package name `text` of a dependency of `by`.
+fn named(text: &str, by: &Requester) -> Result<PackageName, Error> {
+    PackageName::try_from(text).map_err(|source| {
+        resolve::Error::Dependency { by: by.clone(), dependency: text.to_owned(), source }.into()
+    })
+}
+
+/// The npm range `text` that `by` asks of the package `name`.
+pub(crate) fn range_of(name: &str, text: &str, by: &Requester) -> Result<Range, Error> {
+    Range::try_from(text).map_err(|source| {
+        resolve::Error::Dependency { by: by.clone(), dependency: name.to_owned(), source }.into()
+    })
 }
 
 /// What the library whose package.json is `text` depends on, asked by the
 /// library; `path` is its directory as the config file writes it.
-pub(crate) fn library_roots(text: &str, path: &str) -> Result<Roots, Error> {
-    let name = super::package_field(Some(text), &["name"]).unwrap_or_default();
-    let version = super::package_field(Some(text), &["version"]);
-    let label = format!(
-        "{name}{} (path {path})",
-        version.map(|version| format!("@{version}")).unwrap_or_default()
-    );
-    config_file::library_dependencies(&PathBuf::from(path).join("package.json"), text)?
+pub(crate) fn library_roots(text: &str, path: &Path) -> Result<Roots, Error> {
+    config_file::library_dependencies(&path.join("package.json"), text)?
         .iter()
-        .map(|(package, range)| root(package, range, Requester::Library(label.clone())))
+        .map(|(package, range)| root(package, range, Requester::Library { path: path.to_owned() }))
         .collect()
 }
 
@@ -53,7 +56,7 @@ pub(crate) fn versions(pins: &BTreeMap<PackageName, Pin>) -> Pins {
 #[derive(Debug)]
 pub(crate) struct Gathering {
     dir: PathBuf,
-    left: Vec<String>,
+    left: Vec<PathBuf>,
     roots: Roots,
 }
 
@@ -63,28 +66,41 @@ pub(crate) struct Gathering {
 pub(crate) fn gather(
     doc: &ConfigDoc,
     dir: &Path,
-    extra: Option<String>,
+    extra: Option<PathBuf>,
 ) -> Next<Gathering, (Roots, Routes), Error> {
-    let entries = doc.dependencies();
-    let ranges = entries
-        .iter()
-        .filter_map(|(name, source)| match source {
-            Source::Range(range) => Some(root(name, range, Requester::Root)),
-            Source::Path(_) | Source::Neither => None,
-        })
-        .collect::<Result<Roots, _>>();
-    let left = entries
-        .into_iter()
-        .filter_map(|(_, source)| match source {
-            Source::Path(path) => Some(path),
-            Source::Range(_) | Source::Neither => None,
-        })
-        .chain(extra)
-        .collect();
-    match ranges {
-        Ok(roots) => next_library(Gathering { dir: dir.to_owned(), left, roots }),
+    let gathered = doc
+        .dependencies()
+        .map_err(Error::Problems)
+        .and_then(|entries| root_asks(&entries).map(|roots| (roots, entries)));
+    match gathered {
+        Ok((roots, entries)) => {
+            let left = entries
+                .into_iter()
+                .filter_map(|(_, source)| match source {
+                    Source::Path(path) => Some(path),
+                    Source::Registry(_) => None,
+                })
+                .chain(extra)
+                .collect();
+            next_library(Gathering { dir: dir.to_owned(), left, roots })
+        }
         Err(error) => Next::Done(Err(error)),
     }
+}
+
+/// The root asks of the registry entries among `entries`.
+fn root_asks(entries: &[(String, Source)]) -> Result<Roots, Error> {
+    entries
+        .iter()
+        .filter_map(|(name, source)| match source {
+            Source::Registry(range) => Some((name, range)),
+            Source::Path(_) => None,
+        })
+        .map(|(name, range)| {
+            let package = named(name, &Requester::Root)?;
+            Ok((package, Ask { range: range.clone(), by: Requester::Root }))
+        })
+        .collect()
 }
 
 /// The read of the next library's package.json, else of `.npmrc`.
@@ -104,7 +120,7 @@ pub(crate) fn gathered(model: Gathering, msg: Msg) -> Next<Gathering, (Roots, Ro
             let file = dir.join(path).join("package.json");
             let more = text
                 .map_err(Error::from)
-                .and_then(|text| text.ok_or_else(|| Error::config(&file, &"no such file")))
+                .and_then(|text| text.ok_or(Error::Library(Problem::Missing { path: file })))
                 .and_then(|text| library_roots(&text, path));
             match more {
                 Ok(more) => next_library(Gathering {
@@ -118,7 +134,7 @@ pub(crate) fn gathered(model: Gathering, msg: Msg) -> Next<Gathering, (Roots, Ro
         (None, Msg::Npmrc(routes)) => {
             Next::Done(routes.map(|routes| (roots, routes)).map_err(Error::from))
         }
-        (_, _) => Next::Done(Err(Error::Unexpected("a library read"))),
+        (_, _) => Next::Done(Err(Error::Internal { step: "a library read" })),
     }
 }
 
@@ -170,18 +186,18 @@ pub(crate) fn resolved(model: Asked, msg: Msg) -> Next<Asked, (Resolution, Route
         | Msg::Lock(_)
         | Msg::Compared(_)
         | Msg::Answered(_)
-        | Msg::Unanswered(_) => Next::Done(Err(Error::Unexpected("a resolution"))),
+        | Msg::Unanswered(_) => Next::Done(Err(Error::Internal { step: "a resolution" })),
     }
 }
 
 /// The registry's `error` about the packument of `name`; for a scope no
 /// `.npmrc` line of `routes` routes, it hints at that line.
 pub(crate) fn unrouted(routes: &Routes, name: &PackageName, error: registry::Error) -> Error {
-    match name.scope().filter(|_| !routes.is_routed(name)) {
+    let source = match name.scope().filter(|_| !routes.is_routed(name)) {
         Some(scope) => error.unrouted(scope),
         None => error,
-    }
-    .into()
+    };
+    Error::LookUp { name: name.clone(), source }
 }
 
 /// What to do with a pinned version whose tarball the registry changed.
@@ -230,19 +246,22 @@ pub(crate) fn tarball_changes(
     new: &BTreeMap<PackageName, Pin>,
     change: TarballChange,
 ) -> Result<Vec<String>, Error> {
-    let changed: Vec<String> = new
+    let changed: Vec<(&PackageName, &Pin)> = new
         .iter()
         .filter(|(name, pin)| {
             old.get(*name)
                 .is_some_and(|was| was.version == pin.version && was.integrity != pin.integrity)
         })
-        .map(|(name, pin)| format!("{name}@{}", pin.version))
         .collect();
     match (changed.first(), change) {
-        (Some(package), TarballChange::Refuse) => Err(Error::TarballChanged(package.clone())),
+        (Some((name, pin)), TarballChange::Refuse) => {
+            Err(Error::TarballChanged { name: (*name).clone(), version: pin.version.clone() })
+        }
         (None | Some(_), _) => Ok(changed
             .iter()
-            .map(|package| format!("! {package} tarball changed; its new integrity is pinned"))
+            .map(|(name, pin)| {
+                format!("! {name}@{} tarball changed; its new integrity is pinned", pin.version)
+            })
             .collect()),
     }
 }
@@ -250,7 +269,11 @@ pub(crate) fn tarball_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dependencies::types::{Integrity, Version};
+    use crate::{
+        commands::generate::report::Format,
+        dependencies::types::{Integrity, Version},
+        render::{Advice as _, render},
+    };
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -260,18 +283,21 @@ mod tests {
         integrity: &str,
     ) -> Result<BTreeMap<PackageName, Pin>, Box<dyn std::error::Error>> {
         let pin =
-            Pin { version: Version::parse(version)?, integrity: Integrity::parse(integrity)? };
-        Ok(BTreeMap::from([(PackageName::parse("lit")?, pin)]))
+            Pin { version: Version::parse(version)?, integrity: Integrity::try_from(integrity)? };
+        Ok(BTreeMap::from([(PackageName::try_from("lit")?, pin)]))
     }
 
     #[test]
     fn a_changed_tarball_stops_unless_accepted() -> TestResult {
         let (old, new) = (lit("3.3.1", "sha512-old")?, lit("3.3.1", "sha512-new")?);
-        let refused =
-            tarball_changes(&old, &new, TarballChange::Refuse).map_err(|error| error.to_string());
+        let refused = tarball_changes(&old, &new, TarballChange::Refuse)
+            .map_err(|error| render(&error, Format::Text));
         assert_eq!(
             refused,
-            Err("registry changed the tarball of lit@3.3.1; check it, then rerun with --accept-tarball-change".to_owned())
+            Err(vec![
+                "error: the registry changed the tarball of lit 3.3.1".to_owned(),
+                "  help: check the new tarball, then rerun with --accept-tarball-change".to_owned(),
+            ])
         );
         assert_eq!(
             tarball_changes(&old, &new, TarballChange::Accept)?,
@@ -294,8 +320,55 @@ mod tests {
 
     #[test]
     fn a_malformed_library_package_json_is_an_error_naming_the_file() {
-        let error = library_roots("{", "../kit").map(|_| ()).map_err(|error| error.to_string());
-        assert!(error.is_err_and(|text| text.starts_with("../kit/package.json: ")));
+        let error =
+            library_roots("{", Path::new("../kit")).map(|_| ()).map_err(|error| error.to_string());
+        assert!(
+            error.is_err_and(|text| text.starts_with("../kit/package.json is not JSON at line "))
+        );
+    }
+
+    #[test]
+    fn a_library_dependency_that_cannot_be_read_names_the_library_and_why() -> TestResult {
+        let text = r#"{"name": "kit", "dependencies": {"a": "banana"}}"#;
+        let error = library_roots(text, Path::new("../kit")).err().ok_or("banana is a range")?;
+        assert_eq!(
+            render(&error, Format::Text),
+            [
+                "error: the library at ../kit has a dependency a that cannot be read",
+                "  cause: banana is not an npm range",
+            ]
+        );
+        Ok(())
+    }
+
+    /// The gathering of a config file whose one entry is the library `../kit`.
+    fn kit_gathering() -> Result<Gathering, Box<dyn std::error::Error>> {
+        let config = "[dependencies]\nkit = { path = \"../kit\", output = \"src/kit.rs\" }\n";
+        let doc = ConfigDoc::parse(Path::new("sofi.toml"), config)?;
+        let (model, _, _) = gather(&doc, Path::new("."), None).step().map_err(|_| "ended")?;
+        Ok(model)
+    }
+
+    #[test]
+    fn a_library_without_a_package_json_says_it_does_not_exist() -> TestResult {
+        let ended = gathered(kit_gathering()?, Msg::Read(Ok(None)));
+        let error = ended.step().err().ok_or("still running")?.err().ok_or("no error")?;
+        assert_eq!(render(&error, Format::Text), ["error: ./../kit/package.json does not exist"]);
+        Ok(())
+    }
+
+    #[test]
+    fn another_answer_while_gathering_is_a_bug() -> TestResult {
+        let ended = gathered(kit_gathering()?, Msg::Cached(true));
+        let error = ended.step().err().ok_or("still running")?.err().ok_or("no error")?;
+        assert_eq!(
+            render(&error, Format::Text),
+            [
+                "error: internal error, a library read got the answer to another request",
+                "  help: this is a bug of sofi; please report it",
+            ]
+        );
+        Ok(())
     }
 
     #[test]
@@ -304,8 +377,15 @@ mod tests {
         let doc = ConfigDoc::parse(Path::new("sofi.toml"), config)?;
         let ended = gather(&doc, Path::new("."), None).step().err().ok_or("still running")?;
         assert_eq!(
-            ended.map(|_| ()).map_err(|error| error.to_string()),
-            Err("lit: cannot read the range ^x (asked by the project): Invalid semantic version or range".to_owned())
+            ended.map(|_| ()).map_err(|error| error
+                .blocks()
+                .into_iter()
+                .flat_map(|block| render(block, Format::Text))
+                .collect::<Vec<_>>()),
+            Err(vec![
+                "error: cannot use the entry lit of sofi.toml".to_owned(),
+                "  cause: ^x is not an npm range".to_owned(),
+            ])
         );
         Ok(())
     }

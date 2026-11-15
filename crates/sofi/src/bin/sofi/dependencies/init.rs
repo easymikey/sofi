@@ -12,7 +12,10 @@ use super::{
     registry::{self, Packument},
     types::{PackageName, RegistryUrl},
 };
-use crate::commands::generate::job::BackendChoice;
+use crate::{
+    commands::generate::job::BackendChoice,
+    render::{Advice, Help},
+};
 
 /// How the project uses the generated code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,12 +73,15 @@ pub(crate) enum Answer {
 }
 
 /// Why a question got no answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) enum PromptFailure {
     /// There is no terminal to ask, and the question has no default.
     NoDefault,
     Cancelled,
-    Terminal(String),
+    Terminal(clacky::prelude::Error),
+    /// An answer the prompt took does not parse; a bug, as the prompt
+    /// checks each answer with the same parser.
+    Unparsable,
 }
 
 /// A run of `sofi init`: the flags, checked.
@@ -116,22 +122,41 @@ pub(crate) enum Error {
     Add(#[from] program::Error),
     // build.rs names its manifest by path, and a registry package has one only
     // in this machine's cache.
-    #[error("build.rs can only generate from a library folder: run `sofi init {0} --commit`")]
-    BuildRsRegistry(String),
+    #[error("build.rs can only generate from a library folder")]
+    BuildRsRegistry { name: PackageName },
+    /// The person cancelled; there is nothing to tell them.
     #[error("cancelled")]
     Cancelled,
-    #[error("no package or folder given: run `sofi init <package>`, or run it in a terminal")]
+    #[error("no package or folder was given")]
     NoSpec,
-    #[error("{0}")]
-    Terminal(String),
+    #[error("the terminal cannot ask")]
+    Terminal {
+        #[source]
+        source: clacky::prelude::Error,
+    },
+    #[error("the terminal took an answer that does not parse")]
+    Unparsable,
 }
 
-impl Error {
-    /// The line to add to `.npmrc` that fixes the error, if one would.
-    pub(crate) fn help(&self) -> Option<String> {
+impl Advice for Error {
+    fn help(&self) -> Option<Help> {
         match self {
             Self::Add(error) => error.help(),
-            Self::BuildRsRegistry(_) | Self::Cancelled | Self::NoSpec | Self::Terminal(_) => None,
+            Self::BuildRsRegistry { name } => Some(Help::UseCommit { name: name.clone() }),
+            Self::NoSpec => Some(Help::GiveSpec),
+            Self::Unparsable => Some(Help::ReportBug),
+            Self::Cancelled | Self::Terminal { .. } => None,
+        }
+    }
+
+    fn blocks(&self) -> Vec<&dyn Advice> {
+        match self {
+            Self::Add(error) => error.blocks(),
+            Self::Cancelled => Vec::new(),
+            own @ (Self::BuildRsRegistry { .. }
+            | Self::NoSpec
+            | Self::Terminal { .. }
+            | Self::Unparsable) => vec![own],
         }
     }
 }
@@ -147,7 +172,8 @@ impl From<PromptFailure> for Error {
         match failure {
             PromptFailure::NoDefault => Self::NoSpec,
             PromptFailure::Cancelled => Self::Cancelled,
-            PromptFailure::Terminal(message) => Self::Terminal(message),
+            PromptFailure::Terminal(source) => Self::Terminal { source },
+            PromptFailure::Unparsable => Self::Unparsable,
         }
     }
 }
@@ -278,7 +304,11 @@ fn answered(model: Model, msg: Msg) -> Step {
             run(Model::Npmrc(Chosen { input, spec, url }), cmd)
         }
         (Model::Folder(input), Msg::Answered(Answer::Folder(path))) => {
-            named(Chosen { input, spec: Spec::Path(path), url: None })
+            // The prompt answers text, so a path that is not UTF-8 is a bug.
+            path.into_os_string()
+                .into_string()
+                .map(|path| Chosen { input, spec: Spec::Path(path), url: None })
+                .map_or_else(|_| failed(program::Error::Internal { step: "sofi init" }), named)
         }
         (Model::Npmrc(chosen), Msg::Npmrc(routes)) => match routes {
             Ok(routes) => probe(chosen, routes),
@@ -310,7 +340,7 @@ fn answered(model: Model, msg: Msg) -> Step {
         (Model::Manifest { built, build_rs }, Msg::Read(text)) => {
             manifest_read(built, build_rs.as_deref(), text)
         }
-        (_, _) => failed(program::Error::Unexpected("sofi init")),
+        (_, _) => failed(program::Error::Internal { step: "sofi init" }),
     }
 }
 
@@ -323,20 +353,16 @@ fn answers(chosen: Chosen, backend: BackendChoice, target: Target) -> Answers {
 /// Asks the registry about the package of `chosen`, where its scope routes
 /// (to the URL of `chosen` when it has one).
 fn probe(chosen: Chosen, routes: Routes) -> Step {
-    let Spec::Registry(text, _) = &chosen.spec else {
+    let Spec::Registry(name, _) = &chosen.spec else {
         return named(chosen);
     };
-    match PackageName::parse(text) {
-        Ok(name) => {
-            let routes = match (&chosen.url, name.scope()) {
-                (Some(url), Some(scope)) => routes.routed(scope, url.clone()),
-                (_, _) => routes,
-            };
-            let cmd = Cmd::Packument { registry: routes.registry_for(&name), name: name.clone() };
-            run(Model::Probe { chosen, routes, name }, cmd)
-        }
-        Err(message) => failed(program::Error::NotAName(message)),
-    }
+    let name = name.clone();
+    let routes = match (&chosen.url, name.scope()) {
+        (Some(url), Some(scope)) => routes.routed(scope, url.clone()),
+        (_, _) => routes,
+    };
+    let cmd = Cmd::Packument { registry: routes.registry_for(&name), name: name.clone() };
+    run(Model::Probe { chosen, routes, name }, cmd)
 }
 
 /// The registry's answer about the package `name`, probed by `routes`; an
@@ -348,9 +374,10 @@ fn probed(
 ) -> Step {
     match found.map_err(|error| project::unrouted(&routes, &name, error)) {
         Ok(_) => named(chosen),
-        Err(program::Error::Registry(registry::Error::NotFound { scope: Some(scope), .. }))
-            if chosen.url.is_none() =>
-        {
+        Err(program::Error::LookUp {
+            source: registry::Error::NotFound { scope: Some(scope), .. },
+            ..
+        }) if chosen.url.is_none() => {
             run(Model::ScopeUrl { chosen, routes }, Cmd::Ask(Question::RegistryUrl { scope }))
         }
         Err(error) => failed(error),
@@ -361,9 +388,9 @@ fn probed(
 fn named(chosen: Chosen) -> Step {
     match chosen.spec.clone() {
         Spec::Registry(name, _) if chosen.input.usage == Some(Use::BuildRs) => {
-            Next::Done(Err(Error::BuildRsRegistry(name)))
+            Next::Done(Err(Error::BuildRsRegistry { name }))
         }
-        Spec::Registry(name, _) => backend(Asking { chosen, name }),
+        Spec::Registry(name, _) => backend(Asking { chosen, name: name.to_string() }),
         Spec::Path(path) => {
             let package_json = config_dir(&chosen.input.config).join(path).join("package.json");
             run(
@@ -442,7 +469,7 @@ fn added(answers: Answers, next: Next<add::Model, Outcome<Added>, program::Error
                 let cmd = Cmd::Read(config_dir(&answers.config).join("build.rs"));
                 run(Model::BuildRs(Built { answers, added, library }), cmd)
             }
-            (Target::BuildRs, None) => failed(program::Error::Unexpected("sofi init")),
+            (Target::BuildRs, None) => failed(program::Error::Internal { step: "sofi init" }),
         },
     }
 }
@@ -552,9 +579,13 @@ fn built_view(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dependencies::program::{
-        feed,
-        fixtures::{Fallible, LIT, packument},
+    use crate::{
+        commands::generate::report::Format,
+        dependencies::program::{
+            feed,
+            fixtures::{Fallible, LIT, packument},
+        },
+        render::render,
     };
 
     const KIT: &str = r#"{"name": "kit", "version": "1.0.0", "customElements": "cem.json"}"#;
@@ -579,22 +610,23 @@ mod tests {
     }
 
     fn acme() -> Fallible<RegistryUrl> {
-        Ok(RegistryUrl::parse("https://npm.acme.dev")?)
+        Ok(RegistryUrl::try_from("https://npm.acme.dev")?)
     }
 
-    /// How a run ended: its outcome, or its error's text.
-    fn ended(next: Step) -> Fallible<Result<Outcome<()>, String>> {
-        Ok(next.step().err().ok_or("still running")?.map_err(|error| error.to_string()))
+    /// How a run ended: its outcome, or the lines its error prints.
+    fn ended(next: Step) -> Fallible<Result<Outcome<()>, Vec<String>>> {
+        let lines = |error: Error| program::printed(&error);
+        Ok(next.step().err().ok_or("still running")?.map_err(lines))
     }
 
     #[test]
-    fn flags_answer_every_question_of_a_registry_package() {
+    fn flags_answer_every_question_of_a_registry_package() -> Fallible<()> {
         // given every answer as a flag
         let flags = Input {
             backend: Some(BackendChoice::Leptos),
             output: Some("src/ui.rs".into()),
             usage: Some(Use::Commit),
-            ..input(Some(Spec::Registry("lit".into(), Some("^3".into()))))
+            ..input(Some(add::parse_spec("lit@^3")?))
         };
 
         // when the shell answers each question as the flag does
@@ -618,6 +650,7 @@ mod tests {
             ]
         );
         assert_eq!(next.step().map(|(_, _, cmd)| cmd).ok(), Some(Cmd::Read("sofi.toml".into())));
+        Ok(())
     }
 
     #[test]
@@ -659,7 +692,7 @@ mod tests {
     #[test]
     fn an_unknown_scope_asks_for_its_registry_once_and_probes_again() -> Fallible<()> {
         // given a package of a scope the default registry does not know
-        let name = PackageName::parse("@acme/ui-kit")?;
+        let name = PackageName::try_from("@acme/ui-kit")?;
         let not_found = registry::answer(&RegistryUrl::npmjs(), &name, 404, Ok(Vec::new()));
 
         // when init asks for the package, then for the registry of @acme
@@ -667,7 +700,7 @@ mod tests {
             input(None),
             vec![
                 answered(Answer::Origin(Origin::Registry)),
-                answered(Answer::Spec(Spec::Registry("@acme/ui-kit".into(), None))),
+                answered(Answer::Spec(add::parse_spec("@acme/ui-kit")?)),
                 Msg::Npmrc(Ok(Routes::default())),
                 Msg::Packument(not_found),
                 answered(Answer::RegistryUrl(acme()?)),
@@ -695,7 +728,7 @@ mod tests {
     #[test]
     fn a_scope_that_stays_unknown_is_the_registry_error() -> Fallible<()> {
         // given a scope whose registry was asked for
-        let name = PackageName::parse("@acme/ui-kit")?;
+        let name = PackageName::try_from("@acme/ui-kit")?;
         let url = acme()?;
         let not_found = || registry::answer(&url, &name, 404, Ok(Vec::new()));
 
@@ -704,7 +737,7 @@ mod tests {
             input(None),
             vec![
                 answered(Answer::Origin(Origin::Registry)),
-                answered(Answer::Spec(Spec::Registry("@acme/ui-kit".into(), None))),
+                answered(Answer::Spec(add::parse_spec("@acme/ui-kit")?)),
                 Msg::Npmrc(Ok(Routes::default())),
                 Msg::Packument(not_found()),
                 answered(Answer::RegistryUrl(url.clone())),
@@ -715,7 +748,10 @@ mod tests {
         // then init stops with it, without asking again
         assert_eq!(
             ended(next)?.map(drop),
-            Err("package @acme/ui-kit was not found on npm.acme.dev".to_owned())
+            Err(vec![
+                "error: cannot look up @acme/ui-kit".to_owned(),
+                "  cause: package @acme/ui-kit was not found on npm.acme.dev".to_owned(),
+            ])
         );
         Ok(())
     }
@@ -730,7 +766,7 @@ mod tests {
             input(None),
             vec![
                 answered(Answer::Origin(Origin::Registry)),
-                answered(Answer::Spec(Spec::Registry("lit".into(), None))),
+                answered(Answer::Spec(add::parse_spec("lit")?)),
                 Msg::Npmrc(Ok(Routes::default())),
                 Msg::Packument(Ok(lit)),
             ],
@@ -747,31 +783,83 @@ mod tests {
     #[test]
     fn a_cancelled_question_ends_the_run_without_a_write() -> Fallible<()> {
         let (_, next) = feed::<Init>(input(None), vec![Msg::Unanswered(PromptFailure::Cancelled)]);
-        assert_eq!(ended(next)?.map(|outcome| outcome.writes), Err("cancelled".to_owned()));
+        assert_eq!(ended(next)?.map(|outcome| outcome.writes), Err(Vec::new()));
         Ok(())
     }
 
     #[test]
     fn a_question_without_a_default_asks_for_a_package() -> Fallible<()> {
         let (_, next) = feed::<Init>(input(None), vec![Msg::Unanswered(PromptFailure::NoDefault)]);
+        let error = next.step().err().ok_or("still running")?.err().ok_or("no error")?;
         assert_eq!(
-            ended(next)?.map(|outcome| outcome.writes),
-            Err("no package or folder given: run `sofi init <package>`, or run it in a terminal"
-                .to_owned())
+            render(&error, Format::Text),
+            [
+                "error: no package or folder was given",
+                "  help: run sofi init <package>, or run it in a terminal",
+            ]
         );
         Ok(())
     }
 
     #[test]
-    fn build_rs_for_a_registry_package_is_refused_before_any_question() -> Fallible<()> {
-        let flags =
-            Input { usage: Some(Use::BuildRs), ..input(Some(Spec::Registry("lit".into(), None))) };
-        let (cmds, next) = feed::<Init>(flags, vec![]);
-        assert_eq!(cmds, []);
+    fn an_answer_that_does_not_parse_is_a_bug() -> Fallible<()> {
+        let (_, next) = feed::<Init>(input(None), vec![Msg::Unanswered(PromptFailure::Unparsable)]);
+        let error = next.step().err().ok_or("still running")?.err().ok_or("no error")?;
+        assert_eq!(
+            render(&error, Format::Text),
+            [
+                "error: the terminal took an answer that does not parse",
+                "  help: this is a bug of sofi; please report it",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_terminal_that_fails_is_the_cause() {
+        let error = Error::Terminal { source: clacky::prelude::Error::Aborted };
+        let lines = render(&error, Format::Text);
+        assert_eq!(lines.first().map(String::as_str), Some("error: the terminal cannot ask"));
+        assert_eq!(lines.len(), 2);
+    }
+
+    #[test]
+    fn an_answer_to_another_question_is_a_bug() -> Fallible<()> {
+        let (_, next) = feed::<Init>(input(None), vec![Msg::Cached(true)]);
         assert_eq!(
             ended(next)?.map(drop),
-            Err("build.rs can only generate from a library folder: run `sofi init lit --commit`"
-                .to_owned())
+            Err(vec![
+                "error: internal error, sofi init got the answer to another request".to_owned(),
+                "  help: this is a bug of sofi; please report it".to_owned(),
+            ])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_cancelled_run_prints_nothing() {
+        assert!(Error::Cancelled.blocks().is_empty());
+    }
+
+    #[test]
+    fn the_problems_of_sofi_add_print_one_by_one() {
+        let error =
+            Error::Add(program::Error::Problems(vec![Problem::NoSource, Problem::NoSource]));
+        assert_eq!(error.blocks().len(), 2);
+    }
+
+    #[test]
+    fn build_rs_for_a_registry_package_is_refused_before_any_question() -> Fallible<()> {
+        let flags = Input { usage: Some(Use::BuildRs), ..input(Some(add::parse_spec("lit")?)) };
+        let (cmds, next) = feed::<Init>(flags, vec![]);
+        assert_eq!(cmds, []);
+        let error = next.step().err().ok_or("still running")?.err().ok_or("no error")?;
+        assert_eq!(
+            render(&error, Format::Text),
+            [
+                "error: build.rs can only generate from a library folder",
+                "  help: run sofi init lit --commit",
+            ]
         );
         Ok(())
     }
@@ -799,7 +887,7 @@ mod tests {
             ],
         );
         assert_eq!(cmds.last(), Some(&Cmd::Read("./kit/package.json".into())));
-        ended(next)?.map_err(Into::into)
+        ended(next)?.map_err(|lines| lines.join("\n").into())
     }
 
     #[test]

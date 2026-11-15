@@ -4,7 +4,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     iter::once,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 use wildmatch::WildMatch;
@@ -16,7 +16,7 @@ use crate::{
     codegen,
     error::{all, both},
     files::read,
-    manifest::{cem::Manifest, declarations::Declarations, tag::is_tag_char},
+    manifest::tag::is_tag_char,
     model,
     packages::exports::Packages,
     plan::placement::Parts,
@@ -176,8 +176,7 @@ impl<B: Backend + Default> Elements<B> {
             tags: &self.tags,
             rename: &self.rename,
         };
-        let generated = generate_core(&inputs, &generation)?;
-        Ok(generated.also(inputs.missing).watching(inputs.package_json.map(|package| package.path)))
+        generate_core(inputs, &generation)
     }
 }
 
@@ -512,22 +511,6 @@ fn rename_element(element: model::Element, rules: &Rules) -> Result<model::Eleme
     Ok(model::Element { tag, dependencies, ..element })
 }
 
-/// The manifest JSON parsed; `path` names it in the error.
-fn parse_manifest(manifest_json: &str, path: &Path) -> Result<Manifest, Error> {
-    serde_json::from_str(manifest_json)
-        .map_err(|source| Error::Json { path: path.to_path_buf(), source })
-}
-
-/// Every element of the manifest JSON, which `path` names.
-fn lowered(
-    manifest_json: &str,
-    path: &Path,
-    package: Option<&Declarations>,
-) -> Result<(Vec<model::Element>, Vec<Diagnostic>), Error> {
-    let manifest = parse_manifest(manifest_json, path)?;
-    Ok(model::elements(&manifest, package))
-}
-
 /// The settings of one generation besides its inputs: the manifest path as
 /// given (`source`), the backend, the tag filter and the rename.
 struct Generation<'a> {
@@ -540,13 +523,16 @@ struct Generation<'a> {
 /// The generation [`Elements::generate`] runs on what was read. A bad glob,
 /// an invalid renamed tag and a malformed manifest are all reported
 /// together.
-fn generate_core(inputs: &read::Inputs, generation: &Generation<'_>) -> Result<Generated, Errors> {
+fn generate_core(inputs: read::Inputs, generation: &Generation<'_>) -> Result<Generated, Errors> {
     let Generation { source, backend, tags, rename } = *generation;
-    let package = inputs.declarations.as_ref();
-    let package_json = inputs.package_json.as_ref();
-    let (all, lowering) = match lowered(&inputs.manifest, Path::new(source), package) {
-        Ok((all, lowering)) => (Ok(all), lowering),
-        Err(error) => (Err(Errors::from(error)), Vec::new()),
+    let read::Inputs { manifest, package_json: read_package_json, read_files } = inputs;
+    let package_json = read_package_json.as_ref();
+    let (all, lowering, missing) = match manifest {
+        Ok(read::Parsed { manifest, declarations, missing }) => {
+            let (all, lowering) = model::elements(&manifest, Some(&declarations));
+            (Ok(all), lowering, missing)
+        }
+        Err(error) => (Err(Errors::from(error)), Vec::new(), Vec::new()),
     };
     let rules = rename.parse();
     let known: Vec<&str> = all
@@ -589,8 +575,9 @@ fn generate_core(inputs: &read::Inputs, generation: &Generation<'_>) -> Result<G
     let origin = codegen::Origin { source, imports: &imports };
     let (printed, structs) =
         codegen::file(&elements, &dependencies.iter().collect::<Vec<_>>(), backend, origin)?;
-    let read_files = inputs.read_files.clone();
-    Ok(Generated { diagnostics, read_files, parts: Parts::new(printed, elements, &structs) })
+    let generated =
+        Generated { diagnostics, read_files, parts: Parts::new(printed, elements, &structs) };
+    Ok(generated.also(missing).watching(read_package_json.map(|package| package.path)))
 }
 
 /// [`Diagnostic::Unresolved`] for the attributes and writable properties of
@@ -751,7 +738,7 @@ mod tests {
         assert_eq!(
             text,
             Err(
-                r#"nothing to generate: no element of "tests/fixtures/button.json" is left after only and except; did you mean "sl-button"?"#
+                r#"nothing to generate, no element of "tests/fixtures/button.json" is left after only and except, did you mean "sl-button"?"#
                     .to_owned()
             )
         );

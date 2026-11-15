@@ -197,7 +197,7 @@ fn a_tarball_the_registry_changed_under_a_pinned_version_stops_the_update() -> T
     // the served digest and says so
     let text = stderr(&refused);
     assert!(!refused.status.success(), "{text}");
-    assert!(text.contains("registry changed the tarball of lit@3.3.1"), "{text}");
+    assert!(text.contains("error: the registry changed the tarball of lit 3.3.1\n  help: check the new tarball, then rerun with --accept-tarball-change"), "{text}");
     assert_eq!(kept, before);
     assert!(accepted.status.success(), "{}", stderr(&accepted));
     assert_eq!(value(dir, "/pins/lit/integrity")?, Some(served));

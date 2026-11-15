@@ -115,7 +115,7 @@ fn removing_without_the_registry_drops_the_entry_and_keeps_the_pins() -> TestRes
     assert_eq!(at("/pins/@acme~1ui-kit/version")?.as_deref(), Some("1.1.0"));
     assert_eq!(at("/pins/lit/version")?.as_deref(), Some("3.3.1"));
     let said = stdout(&removed);
-    assert!(said.contains("pins not pruned: "), "{said}");
-    assert!(said.contains("; run sofi update"), "{said}");
+    assert!(said.contains("warning: cannot prune the pins"), "{said}");
+    assert!(said.contains("help: run sofi update"), "{said}");
     Ok(())
 }

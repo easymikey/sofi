@@ -7,14 +7,16 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     ops::ControlFlow,
+    path::PathBuf,
     rc::Rc,
 };
 
 use super::{
     config_file::Pin,
     registry::{Packument, Release},
-    types::{PackageName, Range, Version},
+    types::{PackageName, ParseError, Range, Version},
 };
+use crate::render::{Advice, Help};
 
 /// How many versions the search tries before it gives up, so an unsatisfiable range ends.
 const MAX_STEPS: u32 = 10_000;
@@ -34,16 +36,19 @@ pub(crate) enum Requester {
         name: PackageName,
         version: Version,
     },
-    /// A library directory of the project, as `name@version (path dir)`.
-    Library(String),
+    /// A library directory of the project, by its path as the config file
+    /// writes it.
+    Library {
+        path: PathBuf,
+    },
 }
 
 impl fmt::Display for Requester {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Root => write!(f, "the project"),
-            Self::Package { name, version } => write!(f, "{name}@{version}"),
-            Self::Library(label) => write!(f, "{label}"),
+            Self::Package { name, version } => write!(f, "{name} {version}"),
+            Self::Library { path } => write!(f, "the library at {}", path.display()),
         }
     }
 }
@@ -57,7 +62,7 @@ pub(crate) struct Ask {
 
 impl fmt::Display for Ask {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} (asked by {})", self.range, self.by)
+        write!(f, "{} asked by {}", self.range, self.by)
     }
 }
 
@@ -70,11 +75,22 @@ pub(crate) enum Error {
         .asks.iter().map(ToString::to_string).collect::<Vec<_>>().join(" and ")
     )]
     Conflict { name: PackageName, asks: Vec<Ask> },
-    /// A range that cannot be read, of `name` as written.
-    #[error("{name}: cannot read the range {range} (asked by {by}): {message}")]
-    Range { name: String, range: String, by: Box<Requester>, message: String },
-    #[error("no set of versions that agree was found within the search limit")]
+    /// A dependency of `by`, as written, whose name or range cannot be read.
+    #[error("{by} has a dependency {dependency} that cannot be read")]
+    Dependency {
+        by: Requester,
+        dependency: String,
+        #[source]
+        source: ParseError,
+    },
+    #[error("no set of versions agrees within the search limit")]
     Unsettled,
+}
+
+impl Advice for Error {
+    fn help(&self) -> Option<Help> {
+        None
+    }
 }
 
 /// Where a search stands: it needs the packument of a package it has not
@@ -359,11 +375,10 @@ fn requests(name: &PackageName, picked: &Picked) -> Result<Vec<(PackageName, Ask
                 (dependency.clone(), Ask { range: range.clone(), by: by.clone() })
             })
             .collect()),
-        Err(bad) => Err(Error::Range {
-            name: bad.dependency.clone(),
-            range: bad.range.clone(),
-            by: Box::new(by),
-            message: bad.message.clone(),
+        Err(bad) => Err(Error::Dependency {
+            by,
+            dependency: bad.dependency.clone(),
+            source: bad.source.clone(),
         }),
     }
 }
@@ -419,6 +434,7 @@ mod tests {
         },
         *,
     };
+    use crate::{commands::generate::report::Format, render::render};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
     type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
@@ -445,8 +461,8 @@ mod tests {
                     .map(|&(name, range)| (name.to_owned(), range.to_owned()))
                     .map(registry::dependency)
                     .collect(),
-                tarball: TarballUrl::parse(&format!("https://r/{version}.tgz"))?,
-                integrity: Integrity::parse(&format!("sha512-{version}"))?,
+                tarball: TarballUrl::try_from(format!("https://r/{version}.tgz").as_str())?,
+                integrity: Integrity::try_from(format!("sha512-{version}"))?,
             }),
         ))
     }
@@ -471,7 +487,7 @@ mod tests {
     ];
 
     fn name(text: &str) -> Fallible<PackageName> {
-        Ok(PackageName::parse(text)?)
+        Ok(PackageName::try_from(text)?)
     }
 
     fn packument_of(package: &str) -> Fallible<Packument> {
@@ -548,7 +564,7 @@ mod tests {
     }
 
     fn ask(range: &str, by: Requester) -> Fallible<Ask> {
-        Ok(Ask { range: Range::parse(range)?, by })
+        Ok(Ask { range: Range::try_from(range)?, by })
     }
 
     fn by(package: &str, version: &str) -> Fallible<Requester> {
@@ -670,7 +686,7 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            "no version of c satisfies ^2 (asked by a@2.0.0) and ^1 (asked by b@1.0.0)"
+            "no version of c satisfies ^2 asked by a 2.0.0 and ^1 asked by b 1.0.0"
         );
         assert_eq!(settle(&[("a", "^2"), ("b", "*")], &[])?, Search::Done(Err(error)));
         Ok(())
@@ -703,7 +719,7 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            "no version of lib satisfies ^1.1.0 (asked by the project) and ^2 (asked by util@1.0.0)"
+            "no version of lib satisfies ^1.1.0 asked by the project and ^2 asked by util 1.0.0"
         );
         assert_eq!(settle(&[("lib", "^1.1.0"), ("util", "^1")], &[])?, Search::Done(Err(error)));
         Ok(())
@@ -719,18 +735,26 @@ mod tests {
 
     #[test]
     fn a_release_with_a_range_it_cannot_read_fails_when_it_is_tried() -> TestResult {
-        let error = Error::Range {
-            name: "lib".to_owned(),
-            range: "banana".to_owned(),
-            by: Box::new(by("odd", "1.0.0")?),
-            message: Range::parse("banana").err().ok_or("banana is a range")?,
+        let error = Error::Dependency {
+            by: by("odd", "1.0.0")?,
+            dependency: "lib".to_owned(),
+            source: ParseError::Range { text: "banana".to_owned() },
         };
-        assert!(
-            error
-                .to_string()
-                .starts_with("lib: cannot read the range banana (asked by odd@1.0.0): ")
+        assert_eq!(
+            render(&error, Format::Text),
+            [
+                "error: odd 1.0.0 has a dependency lib that cannot be read",
+                "  cause: banana is not an npm range",
+            ]
         );
         assert_eq!(settle(&[("odd", "*")], &[])?, Search::Done(Err(error)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_library_asks_by_its_path() -> TestResult {
+        let by = Requester::Library { path: PathBuf::from("../kit") };
+        assert_eq!(ask("^1", by)?.to_string(), "^1 asked by the library at ../kit");
         Ok(())
     }
 

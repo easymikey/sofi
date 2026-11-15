@@ -4,6 +4,7 @@ use std::{io::Write as _, process::ExitCode};
 
 mod commands;
 mod dependencies;
+mod render;
 mod shell;
 
 use clap::{Parser, Subcommand};
@@ -11,10 +12,11 @@ use commands::{
     add, diff, fetch,
     generate::{
         self, Gen,
-        report::{self, Format, Report},
+        report::{Format, Report},
     },
     init, lint, remove, update, vendor,
 };
+use render::Advice;
 
 /// The top-level help: commands grouped by job, as `gh` groups them.
 const HELP: &str = "\
@@ -165,16 +167,12 @@ Exit status: 0 done, 2 error."
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Gen(args) => gen_command(&args),
-        Command::Init(args) => exit_code(
-            init::run(&args, &mut std::io::stdout().lock())
-                .map_or_else(|error| init_failed(&error), |()| Outcome::Clean),
-        ),
+        Command::Init(args) => exit_code(finish(init::run(&args, &mut std::io::stdout().lock()))),
         Command::Diff(args) => exit_code(diff::diff(&args, &mut std::io::stderr().lock())),
         Command::Lint(args) => exit_code(lint::lint(&args, &mut std::io::stderr().lock())),
-        Command::Vendor(args) => exit_code(
-            vendor::run(&args, &mut std::io::stdout().lock())
-                .map_or_else(failed, |()| Outcome::Clean),
-        ),
+        Command::Vendor(args) => {
+            exit_code(finish(vendor::run(&args, &mut std::io::stdout().lock())))
+        }
         Command::Add(args) => exit_code(finish(add::add(&args, &mut std::io::stdout().lock()))),
         Command::Remove(args) => {
             exit_code(finish(remove::remove(&args, &mut std::io::stdout().lock())))
@@ -182,40 +180,17 @@ fn main() -> ExitCode {
         Command::Update(args) => {
             exit_code(finish(update::update(&args, &mut std::io::stdout().lock())))
         }
-        Command::Fetch(args) => exit_code(
-            fetch::fetch(&args, &mut std::io::stdout().lock())
-                .map_or_else(failed, |()| Outcome::Clean),
-        ),
+        Command::Fetch(args) => {
+            exit_code(finish(fetch::fetch(&args, &mut std::io::stdout().lock())))
+        }
     }
 }
 
-/// Prints the error of `sofi init` with its help; a cancel prints only the help.
-fn init_failed(error: &dependencies::init::Error) -> Outcome {
-    let message =
-        (!matches!(error, dependencies::init::Error::Cancelled)).then(|| error.to_string());
-    print_error(message, error.help())
-}
-
-/// Prints `error: message` and, when there is one, the `help:` line with the
-/// next step.
-fn print_error(message: Option<String>, help: Option<String>) -> Outcome {
-    let errors = report::errors(message, Format::Text);
-    print(&Report {
-        stderr: errors.stderr.into_iter().chain(help.map(|help| format!("help: {help}"))).collect(),
-        ..errors
-    });
-    Outcome::Failed
-}
-
-/// Prints the error of a command.
-fn failed(error: impl std::fmt::Display) -> Outcome {
-    print_error(Some(error.to_string()), None)
-}
-
-/// Prints the error of a registry command, with its `.npmrc` help.
-fn finish(result: Result<(), dependencies::program::Error>) -> Outcome {
+/// Prints the error of a command as `render` lays it out: `error:`, a
+/// `cause:` per source and the `help:` line.
+fn finish(result: Result<(), impl Advice>) -> Outcome {
     result.map_or_else(
-        |error| print_error(Some(error.to_string()), error.help()),
+        |error| render::fail(&mut std::io::stderr().lock(), [error], Format::Text),
         |()| Outcome::Clean,
     )
 }

@@ -15,6 +15,15 @@ use sofi_core::{Effect, Errors, Plan, html::Elements};
 
 type Test = Result<(), Box<dyn Error>>;
 
+/// The texts of the causes of each error of `errors`, one per line.
+fn causes(errors: Errors) -> String {
+    errors
+        .into_iter()
+        .filter_map(|error| error.source().map(ToString::to_string))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// What the child printed, and whether it succeeded.
 struct Ran {
     success: bool,
@@ -171,7 +180,7 @@ fn a_failed_build_still_watches_the_manifest() -> Test {
     assert!(!ran.success);
     assert_eq!(ran.cargo, ["cargo::rerun-if-changed=tests/fixtures/missing.json"]);
     assert!(ran.output.contains("cannot read"), "{}", ran.output);
-    assert!(ran.output.contains("tag glob"), "{}", ran.output);
+    assert!(ran.output.contains("cannot generate from"), "{}", ran.output);
     Ok(())
 }
 
@@ -188,7 +197,7 @@ fn a_rejected_plan_writes_nothing() -> Test {
             "cargo::rerun-if-changed=tests/fixtures/missing.json",
         ]
     );
-    let errors = [r#"cannot place "/abs.rs": is absolute"#, "overlaps a.rs", "cannot read"];
+    let errors = [r#"cannot place "/abs.rs""#, r#"cannot place "a.rs""#, "cannot read"];
     assert!(errors.iter().all(|error| ran.output.contains(error)), "{}", ran.output);
     assert!(std::fs::read_dir(out)?.next().is_none());
     Ok(())
@@ -224,7 +233,8 @@ fn every_bad_placement_is_reported_together() -> Test {
     assert_eq!(text.lines().count(), 5, "{text}");
     assert!(text.starts_with("4 errors:\n"), "{text}");
     let problems = ["is absolute", "has a `..` component", "is empty", "overlaps lib"];
-    assert!(problems.iter().all(|problem| text.contains(problem)), "{text}");
+    let causes = causes(errors);
+    assert!(problems.iter().all(|problem| causes.contains(problem)), "{causes}");
     assert!(std::fs::read_dir(root)?.next().is_none());
     Ok(())
 }
@@ -394,7 +404,8 @@ fn a_hand_written_file_is_not_overwritten() -> Test {
     std::fs::write(root.join("a.rs"), "// mine")?;
     let plan = Plan::file("a.rs", Elements::new("tests/fixtures/button.json"));
     let errors = plan.write_to(root).err().ok_or("write_to succeeded")?;
-    assert!(errors.to_string().contains("was not written by sofi"), "{errors}");
+    let causes = causes(errors);
+    assert!(causes.contains("was not written by sofi"), "{causes}");
     assert_eq!(plan.check(root).ok(), None);
     assert_eq!(std::fs::read_to_string(root.join("a.rs"))?, "// mine");
     Ok(())
@@ -416,13 +427,11 @@ fn each_error_names_its_manifest() -> Test {
     assert!(
         lines
             .get(1)
-            .is_some_and(|line| line.starts_with("  tests/fixtures/button.json: tag glob \"X Y\"")),
+            .is_some_and(|line| line == &"  cannot generate from tests/fixtures/button.json"),
         "{text}"
     );
     assert!(
-        lines
-            .get(2)
-            .is_some_and(|line| line.starts_with("  tests/fixtures/css.json: tag glob \"\"")),
+        lines.get(2).is_some_and(|line| line == &"  cannot generate from tests/fixtures/css.json"),
         "{text}"
     );
     Ok(())
@@ -445,7 +454,8 @@ fn placement_generation_and_hand_written_errors_come_together() -> Test {
     assert_eq!(text.lines().count(), 4, "{text}");
     assert!(text.starts_with("3 errors:\n"), "{text}");
     assert!(text.contains(r#"cannot place "/abs.rs""#), "{text}");
-    assert!(text.contains("tests/fixtures/button.json: tag glob \"X Y\""), "{text}");
-    assert!(text.contains("hand.rs exists and was not written by sofi"), "{text}");
+    assert!(text.contains("cannot generate from tests/fixtures/button.json"), "{text}");
+    let causes = causes(errors);
+    assert!(causes.contains("hand.rs exists and was not written by sofi"), "{causes}");
     Ok(())
 }

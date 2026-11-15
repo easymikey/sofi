@@ -67,7 +67,7 @@ fn two_libraries_that_need_different_lit_majors_conflict_naming_both() -> TestRe
     // then nothing is pinned and the error names lit and both requesters
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains(
-        "no version of lit satisfies ^2.0.0 (asked by @acme/legacy@1.0.0) and ^3.1.0 (asked by @acme/ui-kit@1.1.0)"
+        "no version of lit satisfies ^2.0.0 asked by @acme/legacy 1.0.0 and ^3.1.0 asked by @acme/ui-kit 1.1.0"
     ));
     Ok(())
 }
@@ -83,7 +83,7 @@ fn a_registry_that_wants_a_token_is_named_when_there_is_none_or_it_is_wrong() ->
     let right = registry.add(&["lit"], Some("s3cret"))?;
 
     // then the first two fail naming the registry host, the last one resolves
-    let refusal = format!("{} needs a token for lit", registry.host());
+    let refusal = format!("the registry {} refused to send lit without a token", registry.host());
     assert_eq!(without.status.code(), Some(2));
     assert!(stderr(&without).contains(&refusal));
     assert!(stderr(&wrong).contains(&refusal));
@@ -148,7 +148,7 @@ fn a_scope_without_a_token_line_says_which_line_to_add() -> TestResult {
     assert_eq!(
         stderr(&output),
         format!(
-            "error: {host} needs a token for @acme/ui-kit\nhelp: add this line to .npmrc: //{host}/:_authToken=${{NPM_TOKEN}}\n",
+            "error: cannot look up @acme/ui-kit\n  cause: the registry {host} refused to send @acme/ui-kit without a token\n  help: add the line //{host}/:_authToken=${{NPM_TOKEN}} to .npmrc\n",
             host = private.host()
         )
     );
@@ -168,6 +168,9 @@ fn a_token_variable_that_is_not_set_is_named() -> TestResult {
     // then the error names the variable and nothing was requested
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("ACME_TOKEN"));
+    assert!(
+        stderr(&output).contains("  help: set ACME_TOKEN, or remove the .npmrc line that uses it")
+    );
     assert_eq!(public.authorizations(), Vec::<Option<String>>::new());
     Ok(())
 }
@@ -200,8 +203,9 @@ fn an_unknown_scoped_package_on_the_default_registry_hints_at_a_scope_line() -> 
 
     // then the help gives the line to add
     assert_eq!(output.status.code(), Some(2));
-    assert!(stderr(&output).contains(
-        "help: if @nope is a private scope, add this line to .npmrc: @nope:registry=https://…"
-    ));
+    assert!(
+        stderr(&output)
+            .contains("help: if @nope is private, add the line @nope:registry=<URL> to .npmrc")
+    );
     Ok(())
 }

@@ -91,7 +91,7 @@ fn several_manifests_write_one_file_each() -> TestResult {
 }
 
 #[test]
-fn file_output_with_several_manifests_fails_in_one_line() -> TestResult {
+fn file_output_with_several_manifests_fails_with_its_cause() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let out = tmp.path();
     let output = sofi(&[
@@ -101,24 +101,37 @@ fn file_output_with_several_manifests_fails_in_one_line() -> TestResult {
         out.join("x.rs").as_os_str(),
     ])?;
     assert!(!output.status.success());
-    assert_eq!(stderr(&output).lines().count(), 1);
+    assert_eq!(
+        stderr(&output).lines().collect::<Vec<_>>(),
+        [
+            "error: cannot generate from the flags given".to_owned(),
+            format!(
+                "  cause: the output {} is one file but 2 manifests are given",
+                out.join("x.rs").display()
+            ),
+        ]
+    );
     Ok(())
 }
 
 #[test]
-fn bad_input_fails_in_one_line() -> TestResult {
+fn bad_input_fails_with_its_cause() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let out = tmp.path();
     let bad = out.join("bad.json");
     std::fs::write(&bad, "{ not json")?;
-    [bad, out.join("missing.json")].iter().try_for_each(|input| -> TestResult {
-        let output = sofi(&[input.as_os_str(), "-o".as_ref(), out.as_os_str()])?;
-        assert!(!output.status.success());
-        let text = stderr(&output);
-        assert_eq!(text.lines().count(), 1, "{text}");
-        assert!(text.starts_with("error: "), "{text}");
-        Ok(())
-    })
+    [(bad, "cannot parse the manifest"), (out.join("missing.json"), "cannot read")]
+        .iter()
+        .try_for_each(|(input, head)| -> TestResult {
+            let output = sofi(&[input.as_os_str(), "-o".as_ref(), out.as_os_str()])?;
+            assert!(!output.status.success());
+            let text = stderr(&output);
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines.len(), 2, "{text}");
+            assert_eq!(lines.first(), Some(&format!("error: {head} {}", input.display()).as_str()));
+            assert!(lines.get(1).is_some_and(|line| line.starts_with("  cause: ")), "{text}");
+            Ok(())
+        })
 }
 
 #[test]
@@ -147,7 +160,14 @@ fn check_reports_drift_and_writes_nothing() -> TestResult {
     std::fs::write(&file, "// mine\n")?;
     let foreign = run(&[])?;
     assert_eq!(foreign.status.code(), Some(2));
-    assert!(stderr(&foreign).contains("was not written by sofi"));
+    assert_eq!(
+        stderr(&foreign),
+        format!(
+            "error: cannot place {:?}\n  cause: {} exists and was not written by sofi; move it or pick another path\n",
+            "button.rs",
+            file.display()
+        )
+    );
     assert_eq!(std::fs::read_to_string(&file)?, "// mine\n");
     Ok(())
 }
@@ -383,7 +403,7 @@ fn vendor_refuses_a_locked_package_the_cache_holds_with_another_integrity() -> T
     // then it fails and says to fetch, writing nothing
     assert!(!output.status.success());
     assert!(
-        stderr(&output).contains("lit@3.3.1: not in the cache; run `sofi fetch`"),
+        stderr(&output).contains("error: lit 3.3.1 is not in the cache\n  help: run sofi fetch"),
         "{}",
         stderr(&output)
     );
@@ -483,7 +503,12 @@ fn warnings_one_line_each_unless_quiet() -> TestResult {
     let lines: Vec<String> = stderr(&loud).lines().map(str::to_owned).collect();
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(lines.iter().all(|line| line.starts_with("warning: ")));
-    assert!(lines.iter().any(|line| line.contains("duplicate tag <x-a>")));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("warning: in ") && line.contains("duplicate tag <x-a>")),
+        "{lines:?}"
+    );
     assert!(lines.iter().any(|line| line.contains("package.json")));
     let json = sofi(&[
         manifest.as_os_str(),
@@ -625,7 +650,8 @@ fn entries_with_overlapping_outputs_fail_naming_both() -> TestResult {
     )?;
     assert_eq!(same.status.code(), Some(2), "{}", stderr(&same));
     let text = stderr(&same);
-    assert!(text.contains("\"a\"") && text.contains("\"b\"") && text.contains("out.rs"), "{text}");
+    assert!(text.contains("the entries a and b both write") && text.contains("out.rs"), "{text}");
+    assert!(text.contains("  help: give each entry its own output"), "{text}");
     assert!(!dir.join("src/out.rs").exists());
     let inside = gen_config(
         dir,
@@ -691,8 +717,10 @@ fn unknown_config_key_names_key_and_file() -> TestResult {
     let output = sofi(&["--config".as_ref(), config.as_os_str()])?;
     assert!(!output.status.success());
     let text = stderr(&output);
-    assert_eq!(text.lines().count(), 1, "{text}");
-    assert!(text.contains("colour") && text.contains("sofi.toml"), "{text}");
+    let first = format!("error: cannot read {}", config.display());
+    assert_eq!(text.lines().next(), Some(first.as_str()), "{text}");
+    assert_eq!(text.lines().filter(|line| line.starts_with("error: ")).count(), 1, "{text}");
+    assert!(text.contains("colour"), "{text}");
     Ok(())
 }
 
@@ -905,8 +933,9 @@ fn bad_flags_are_reported_together() -> TestResult {
     ])?;
     assert_eq!(output.status.code(), Some(2));
     let text = stderr(&output);
-    assert_eq!(text.lines().count(), 2, "{text}");
-    assert!(text.lines().all(|line| line.starts_with("error: ")), "{text}");
+    let heads = text.lines().filter(|line| *line == "error: cannot generate from the flags given");
+    let causes = text.lines().filter(|line| line.starts_with("  cause: "));
+    assert_eq!((heads.count(), causes.count(), text.lines().count()), (2, 2, 4), "{text}");
     Ok(())
 }
 
@@ -924,7 +953,9 @@ fn bad_glob_and_bad_rename_pattern_arrive_together() -> TestResult {
         "sl-*=a-*-*".as_ref(),
     ])?;
     assert_eq!(output.status.code(), Some(2));
-    assert_eq!(stderr(&output).lines().count(), 2, "{}", stderr(&output));
+    let text = stderr(&output);
+    assert_eq!(text.lines().filter(|line| line.starts_with("error: ")).count(), 2, "{text}");
+    assert_eq!(text.lines().count(), 6, "{text}");
     assert!(!out.join("x.rs").exists());
     Ok(())
 }
@@ -1087,16 +1118,13 @@ fn config_problems_name_their_entry() -> TestResult {
     assert_eq!(
         lines,
         [
+            format!("error: cannot use the entry a of {}", config.display()),
             format!(
-                "error: {} [dependencies] \"a\": layout modules writes a directory, not {}",
-                config.display(),
+                "  cause: the layout modules writes a directory, not the file {}",
                 dir.join("x.rs").display()
             ),
-            format!(
-                "error: {} [dependencies] \"c\": {} names \"a\", not \"c\"",
-                config.display(),
-                dir.join("a/package.json").display()
-            ),
+            format!("error: cannot use the entry c of {}", config.display()),
+            format!("  cause: {} names a, not c", dir.join("a/package.json").display()),
         ],
         "{text}"
     );
@@ -1138,7 +1166,7 @@ fn a_config_without_dependencies_says_how_to_add_one() -> TestResult {
     assert_eq!(
         stderr(&output),
         format!(
-            "error: {} has no [dependencies]: run `sofi add <package>` to add a library\n",
+            "error: {} has no [dependencies] table\n  help: run sofi add <package> to add a library\n",
             config.display()
         )
     );
@@ -1169,5 +1197,48 @@ fn help_screens_group_the_commands_and_show_examples() -> TestResult {
     assert!(generate.contains("$ sofi gen custom-elements.json"), "{generate}");
     assert!(generate.contains("`version`"), "{generate}");
     assert!(generate.contains("`?` one character"), "{generate}");
+    Ok(())
+}
+
+#[rstest::rstest]
+#[case::fetch(&["fetch", "--cache", "unused"])]
+#[case::remove(&["remove", "@acme/ui"])]
+fn a_config_that_is_a_folder_prints_why_it_cannot_be_read(#[case] args: &[&str]) -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .args(args)
+        .arg("--config")
+        .arg(tmp.path())
+        .current_dir(tmp.path())
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        stderr(&output),
+        format!("error: cannot read {}\n  cause: is a directory\n", tmp.path().display())
+    );
+    Ok(())
+}
+
+#[test]
+fn removing_beside_a_broken_entry_warns_that_the_pins_stay() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let config = tmp.path().join("sofi.toml");
+    std::fs::write(
+        &config,
+        "[dependencies]\nkit = { path = \"p\", version = \"^1\", output = \"k.rs\" }\nicons = { version = \"^1.0.0\", output = \"i.rs\" }\n",
+    )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .args(["remove", "icons", "--config"])
+        .arg(&config)
+        .current_dir(tmp.path())
+        .output()?;
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "warning: cannot prune the pins\n  cause: cannot use the entry kit of {path}\n  cause: it has both path and version\n  help: fix the entry, then run sofi update\ni.rs is no longer generated; delete it if unused\n",
+            path = config.display()
+        )
+    );
     Ok(())
 }

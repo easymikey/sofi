@@ -16,7 +16,7 @@ use crate::{
         add::{Spec, parse_spec},
         config_file,
         init::{Answer, Error, Init as Core, Input, Origin, PromptFailure, Question, Use},
-        npmrc, program,
+        program,
         types::RegistryUrl,
     },
     shell::{self, Shell},
@@ -35,10 +35,10 @@ pub(crate) struct Init {
     backend: Option<BackendChoice>,
     /// A `.rs` file, or a directory [default: src/<package name>.rs]
     #[arg(long, value_name = "PATH", conflicts_with = "build_rs")]
-    output: Option<PathBuf>,
+    output: Option<String>,
     /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file
-    #[arg(long, value_name = "URL")]
-    registry: Option<String>,
+    #[arg(long, value_name = "URL", value_parser = |url: &str| RegistryUrl::try_from(url))]
+    registry: Option<RegistryUrl>,
     /// Let build.rs regenerate the code
     #[arg(long, conflicts_with = "commit")]
     build_rs: bool,
@@ -72,7 +72,7 @@ impl From<clacky::prelude::Error> for PromptFailure {
         match (no_default, cancelled) {
             (true, _) => Self::NoDefault,
             (false, true) => Self::Cancelled,
-            (false, false) => Self::Terminal(error.to_string()),
+            (false, false) => Self::Terminal(error),
         }
     }
 }
@@ -96,7 +96,7 @@ fn asked(ui: &Session<impl Terminal>, question: &Question) -> Result<Answer, Pro
             let name = ui
                 .ask(text("Package name").validate(|name: &str| parse_spec(name).map(drop)))
                 .map_err(PromptFailure::from)?;
-            parse_spec(&name).map(Answer::Spec).map_err(PromptFailure::Terminal)
+            parse_spec(&name).map(Answer::Spec).map_err(|_| PromptFailure::Unparsable)
         }
         Question::Folder { dir } => {
             let named = |path: &str| config_file::library_name_at(&dir.join(path)).map(drop);
@@ -108,10 +108,12 @@ fn asked(ui: &Session<impl Terminal>, question: &Question) -> Result<Answer, Pro
             let url = ui
                 .ask(
                     text(format!("Registry URL for {scope}"))
-                        .validate(|url: &str| RegistryUrl::parse(url).map(drop)),
+                        .validate(|url: &str| RegistryUrl::try_from(url).map(drop)),
                 )
                 .map_err(PromptFailure::from)?;
-            RegistryUrl::parse(&url).map(Answer::RegistryUrl).map_err(PromptFailure::Terminal)
+            RegistryUrl::try_from(url.as_str())
+                .map(Answer::RegistryUrl)
+                .map_err(|_| PromptFailure::Unparsable)
         }
         Question::Backend { given } => ui
             .ask(
@@ -146,27 +148,11 @@ fn asked(ui: &Session<impl Terminal>, question: &Question) -> Result<Answer, Pro
 pub(crate) fn run(args: &Init, out: &mut impl Write) -> Result<(), Error> {
     let ui = Session::detect().map_err(PromptFailure::from)?;
     let ui = if std::io::stdin().is_terminal() { ui } else { ui.defaults(Defaults::Take) };
-    let output = args
-        .output
-        .as_ref()
-        .map(|path| {
-            path.to_str().map(str::to_owned).ok_or_else(|| program::Error::NotUtf8(path.clone()))
-        })
-        .transpose()?;
-    let registry = args
-        .registry
-        .as_deref()
-        .map(|url| {
-            RegistryUrl::parse(url)
-                .map_err(|message| npmrc::Error::Url { key: "--registry".to_owned(), message })
-        })
-        .transpose()
-        .map_err(program::Error::from)?;
     let input = Input {
         spec: args.spec.clone(),
         backend: args.backend,
-        output,
-        registry,
+        output: args.output.clone(),
+        registry: args.registry.clone(),
         usage: args.usage(),
         config: args.config.clone(),
     };
@@ -210,7 +196,7 @@ mod tests {
         let answer = asked(&session(keys), &Question::Folder { dir: dir.path().to_owned() });
 
         // then the second answer is taken
-        assert_eq!(answer, Ok(Answer::Folder("kit".into())));
+        assert_eq!(answer.ok(), Some(Answer::Folder("kit".into())));
         Ok(())
     }
 
@@ -220,7 +206,7 @@ mod tests {
         let answer = asked(&session([Key::Interrupt]), &Question::Backend { given: None });
 
         // then the question is cancelled
-        assert_eq!(answer, Err(PromptFailure::Cancelled));
+        assert!(matches!(answer, Err(PromptFailure::Cancelled)));
     }
 
     #[test]
@@ -236,6 +222,6 @@ mod tests {
         let answer = asked(&ui, &Question::Origin);
 
         // then there is no default to take
-        assert_eq!(answer, Err(PromptFailure::NoDefault));
+        assert!(matches!(answer, Err(PromptFailure::NoDefault)));
     }
 }

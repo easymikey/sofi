@@ -18,17 +18,23 @@ use crate::{
 
 /// What [`Elements::generate`](crate::Elements::generate) reads.
 pub(crate) struct Inputs {
-    pub(crate) manifest: String,
+    /// The manifest parsed once, or why it is malformed, which generation
+    /// reports.
+    pub(crate) manifest: Result<Parsed, Error>,
     /// The package.json next to the manifest, when it was read.
     pub(crate) package_json: Option<PackageJson>,
-    /// The `.d.ts` files the manifest's types come from; none when the
-    /// manifest is malformed, which generation reports.
-    pub(crate) declarations: Option<Declarations>,
-    /// Locked packages the cache lacks, reported once generation ran.
-    pub(crate) missing: Vec<Diagnostic>,
     /// The `.d.ts` files, the lock and the cached package.json files read,
     /// sorted, as a run reports them.
     pub(crate) read_files: Vec<Input>,
+}
+
+/// A manifest that parsed, with what depends on it.
+pub(crate) struct Parsed {
+    pub(crate) manifest: Manifest,
+    /// The `.d.ts` files the manifest's types come from.
+    pub(crate) declarations: Declarations,
+    /// Locked packages the cache lacks, reported once generation ran.
+    pub(crate) missing: Vec<Diagnostic>,
 }
 
 /// A package.json that was read, parsed once.
@@ -84,32 +90,31 @@ pub(crate) fn read(
         .zip(library_root.as_deref())
         .and_then(|((_, value), root)| Some(Library { root, package_json: value.as_ref().ok()? }));
     let scope = Scope { library, lock: lock.as_ref(), cache: cache.as_ref() };
-    let (declarations, missing) = serde_json::from_str(&text)
-        .ok()
-        .map(|parsed: Manifest| {
-            exports::declarations(&package, &dir, declarations::entries(&package, &parsed), &scope)
+    let parsed = serde_json::from_str(&text)
+        .map(|cem: Manifest| {
+            let (declarations, missing) = exports::declarations(
+                &package,
+                &dir,
+                declarations::entries(&package, &cem),
+                &scope,
+            );
+            Parsed { manifest: cem, declarations, missing }
         })
-        .unzip();
+        .map_err(|source| Error::Json { path: manifest.to_path_buf(), source });
     let package_json = owning.map(|(path, value)| PackageJson {
         path: places.shown(&path),
         value,
         imports: lock_imports(lock.as_ref(), base, cache.as_ref()),
     });
-    let read_files = declarations
+    let read_files = parsed
         .iter()
-        .flat_map(Declarations::read_files)
+        .flat_map(|parsed| parsed.declarations.read_files())
         .chain(package_json.iter().flat_map(|found| found.imports.read_files.iter().cloned()))
         .map(|file| places.input(&file))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    Ok(Inputs {
-        declarations,
-        manifest: text,
-        package_json,
-        missing: missing.unwrap_or_default(),
-        read_files,
-    })
+    Ok(Inputs { manifest: parsed, package_json, read_files })
 }
 
 /// How a run names the files it read, so its report holds no path of the

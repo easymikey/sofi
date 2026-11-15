@@ -66,12 +66,12 @@ use std::{collections::BTreeSet, path::PathBuf};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use sofi_core::{
-    Backend, Interop, Scripts, Setters,
+    Backend, Interop, Scripts, Setters, Written,
     backend::{
         Access, AttributeKind, BackendOutput, Bodies, Children, Element, ElementCode, Helper,
-        ModuleCode, Names, PropertyStorage, Slot, UnionMember, Unsupported, doc_attributes as docs,
-        field_base, field_ident, indent_lines, invalid_markup_tag, json_value_expression,
-        markup_expr, property_type, slot_base,
+        ModuleCode, Names, PropertyStorage, Slot, Unsupported, doc_attributes as docs, field_base,
+        field_ident, indent_lines, invalid_markup_tag, json_value_expression, markup_expr,
+        property_type, slot_base,
     },
 };
 pub use sofi_core::{Errors, Plan};
@@ -130,15 +130,11 @@ fn components(module: &ModuleCode<'_>) -> BackendOutput {
         module.elements.iter().map(component).fold(BackendOutput::default(), BackendOutput::merge);
     let components = &items.tokens;
     // Only these kinds put a type or a helper of the parent module in a component.
-    let from_super = module.elements.iter().flat_map(|code| &code.element.attributes).any(|a| {
-        !matches!(
-            a.ty.kind,
-            AttributeKind::Boolean
-                | AttributeKind::String
-                | AttributeKind::JsOnly(_)
-                | AttributeKind::Unknown(_)
-        )
-    });
+    let from_super = module
+        .elements
+        .iter()
+        .flat_map(|code| &code.element.attributes)
+        .any(|a| !matches!(a.ty.kind.written(), Written::Flag | Written::Text));
     let import = from_super.then(|| quote! { use super::*; });
     let tokens = quote! {
         /// Leptos components wrapping the elements, for client-side rendering.
@@ -387,15 +383,11 @@ fn events(element: &Element, taken: Names) -> (Names, Vec<Entry>) {
 /// The expression turning `value: T` into `Option<String>`, `None` for an
 /// absent boolean attribute, and the helpers it calls.
 fn attribute_value(kind: &AttributeKind) -> (TokenStream, BTreeSet<Helper>) {
-    match kind {
-        AttributeKind::Boolean => (quote! { value.then(String::new) }, BTreeSet::new()),
-        AttributeKind::String | AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => {
-            (quote! { Some(value) }, BTreeSet::new())
-        }
-        AttributeKind::Number => {
-            (quote! { Some(js_number(value)) }, BTreeSet::from([Helper::JsNumber]))
-        }
-        AttributeKind::Json(shape) => {
+    match kind.written() {
+        Written::Flag => (quote! { value.then(String::new) }, BTreeSet::new()),
+        Written::Text => (quote! { Some(value) }, BTreeSet::new()),
+        Written::Number => (quote! { Some(js_number(value)) }, BTreeSet::from([Helper::JsNumber])),
+        Written::Json(shape) => {
             let BackendOutput { tokens: write, helpers, .. } =
                 json_value_expression(shape, &format_ident!("value"));
             (
@@ -403,16 +395,8 @@ fn attribute_value(kind: &AttributeKind) -> (TokenStream, BTreeSet<Helper>) {
                 helpers,
             )
         }
-        AttributeKind::Union(members) | AttributeKind::Alias { members, .. }
-            if members.iter().any(|member| {
-                matches!(member, UnionMember::String | UnionMember::Number | UnionMember::Boolean)
-            }) =>
-        {
-            (quote! { Some(value.to_string()) }, BTreeSet::new())
-        }
-        AttributeKind::Union(_) | AttributeKind::Alias { .. } => {
-            (quote! { Some(value.as_str().to_owned()) }, BTreeSet::new())
-        }
+        Written::Open => (quote! { Some(value.to_string()) }, BTreeSet::new()),
+        Written::Literals => (quote! { Some(value.as_str().to_owned()) }, BTreeSet::new()),
     }
 }
 

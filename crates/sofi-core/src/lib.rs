@@ -40,6 +40,7 @@ pub use custom_data::{CustomDataData, CustomDataElement, CustomDataName, EditorA
 pub use error::{Diagnostic, Error, Errors, GlobProblem, PlacementProblem, RenameProblem};
 pub use lint::{Finding, FindingKind, Linter, Syntax};
 pub use manifest::tag::{InvalidTagName, TagName};
+pub use model::Written;
 #[doc(hidden)]
 pub use packages::exports::{is_type_only, package_file};
 pub use packages::{Cache, PackageDir, Pin};

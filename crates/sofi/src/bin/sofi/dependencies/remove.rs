@@ -4,13 +4,14 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use super::{
-    config_file::{ConfigDoc, Pin},
+    config_file::{ConfigDoc, Pin, Problem},
     npmrc::Routes,
     program::{Cmd, Error, Failure, Msg, Next, Outcome, Program, Write},
     project::{self, Asked, Gathering, Resolving, config_dir},
     resolve::{Packuments, Resolution, Roots},
     types::PackageName,
 };
+use crate::render::{self, Advice, Help};
 
 /// A run of `sofi remove`: the flags.
 #[derive(Debug)]
@@ -76,7 +77,7 @@ fn answered(model: Model, msg: Msg) -> Step {
             gathered(kept, project::gathered(gathering, msg))
         }
         (Model::Resolving { kept, asked }, msg) => resolved(kept, project::resolved(asked, msg)),
-        (Model::Config(_), _) => Next::Done(Err(Error::Unexpected("sofi remove"))),
+        (Model::Config(_), _) => Next::Done(Err(Error::Internal { step: "sofi remove" })),
     }
 }
 
@@ -99,9 +100,9 @@ fn configured(input: Input, text: Result<Option<String>, Failure>) -> Step {
 /// `doc` without the entry `input` names; an error listing the entries when
 /// it has none by that name.
 fn without(input: Input, doc: ConfigDoc) -> Result<Kept, Error> {
-    let names: Vec<String> = doc.dependencies().into_iter().map(|(name, _)| name).collect();
+    let names = doc.names();
     if !names.contains(&input.name) {
-        return Err(unknown(input.name, &names));
+        return Err(Error::NotAnEntry { name: input.name, known: names });
     }
     Ok(Kept {
         note: doc
@@ -111,12 +112,6 @@ fn without(input: Input, doc: ConfigDoc) -> Result<Kept, Error> {
         trimmed: doc.without_dependency(&input.name)?,
         config: input.config,
     })
-}
-
-/// The error of the entry `name` that the config file lacks, listing `known`.
-fn unknown(name: String, known: &[String]) -> Error {
-    let known = Some(known.join(", ")).filter(|known| !known.is_empty());
-    Error::UnknownDependency { name, known: known.unwrap_or_else(|| "nothing".to_owned()) }
 }
 
 /// `next` of the gathering, as a step of `sofi remove`; the resolution holds
@@ -162,6 +157,57 @@ fn with_stored_integrity(
         .collect()
 }
 
+/// Why the pins stay as they were: a warning, as the run did not fail.
+#[derive(Debug, thiserror::Error)]
+enum Unpruned {
+    /// The roots could not be resolved.
+    #[error("cannot prune the pins")]
+    Failed(#[source] Error),
+    /// An entry of the config file is broken; `sofi update` fails on it too.
+    #[error("cannot prune the pins")]
+    Entry(#[source] Problem),
+}
+
+impl Advice for Unpruned {
+    fn help(&self) -> Option<Help> {
+        Some(match self {
+            Self::Failed(_) => Help::RunUpdate,
+            Self::Entry(_) => Help::FixEntryThenUpdate,
+        })
+    }
+}
+
+/// The warnings of `error`: one per broken entry, else one.
+fn unpruned(error: Error) -> Vec<Unpruned> {
+    match error {
+        Error::Problems(problems) => problems.into_iter().map(Unpruned::Entry).collect(),
+        error @ (Error::LookUp { .. }
+        | Error::Resolve(_)
+        | Error::Npmrc(_)
+        | Error::File(_)
+        | Error::Library(_)
+        | Error::NotCached { .. }
+        | Error::Download { .. }
+        | Error::LockEntry { .. }
+        | Error::NoLock { .. }
+        | Error::NoCache
+        | Error::RegistryWithPath
+        | Error::NoScope { .. }
+        | Error::DependenciesNotATable
+        | Error::ScriptWithCode { .. }
+        | Error::ScriptWithOutput { .. }
+        | Error::UnknownPackage { .. }
+        | Error::TarballChanged { .. }
+        | Error::Internal { .. }
+        | Error::Missing { .. }
+        | Error::LockSyntax { .. }
+        | Error::Vendor { .. }
+        | Error::VendorLibrary { .. }
+        | Error::NotAVersion { .. }
+        | Error::NotAnEntry { .. }) => vec![Unpruned::Failed(error)],
+    }
+}
+
 /// The outcome: the config file with the pins that are still needed, a line
 /// per pin dropped, and the note on the output file. When the pins could not
 /// be pruned they stay, and it says why.
@@ -172,7 +218,10 @@ fn view(kept: Kept, pruned: Result<BTreeMap<PackageName, Pin>, Error>) -> Outcom
             let lines = project::pin_lines(&project::versions(&stored), &pins);
             (trimmed.with_pins(&pins), lines)
         }
-        Err(error) => (trimmed, vec![format!("pins not pruned: {error}; run sofi update")]),
+        Err(error) => {
+            let lines = unpruned(error).iter().flat_map(|warning| render::warn(warning)).collect();
+            (trimmed, lines)
+        }
     };
     Outcome {
         writes: vec![Write { path: config, text: doc.text() }],
@@ -184,6 +233,7 @@ fn view(kept: Kept, pruned: Result<BTreeMap<PackageName, Pin>, Error>) -> Outcom
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::generate::report::Format;
     use crate::dependencies::{
         program::{
             feed,
@@ -202,7 +252,7 @@ mod tests {
     fn config(entries: &str, pins: &[(&str, Pin)]) -> Fallible<String> {
         let pins = pins
             .iter()
-            .map(|(name, pin)| Ok((PackageName::parse(name)?, pin.clone())))
+            .map(|(name, pin)| Ok((PackageName::try_from(*name)?, pin.clone())))
             .collect::<Fallible<BTreeMap<_, _>>>()?;
         let text = format!("[dependencies]\n{entries}");
         Ok(ConfigDoc::parse(&PathBuf::from("sofi.toml"), &text)?.with_pins(&pins).text())
@@ -266,10 +316,32 @@ mod tests {
             feed::<Remove>(input("lit"), vec![read(&config(&entries, &[])?), routes()]);
         assert_eq!(cmds, [Cmd::Read("sofi.toml".into())]);
         assert_eq!(
-            ended(next)?.map(|outcome| outcome.writes),
-            Err("lit is not in [dependencies]; it has: @acme/ui-kit, @acme/icons".to_owned())
+            failed(next)?,
+            [
+                "error: lit is not in [dependencies]",
+                "  help: the entries are @acme/ui-kit, @acme/icons",
+            ]
         );
         Ok(())
+    }
+
+    #[test]
+    fn an_unknown_entry_of_an_empty_config_file_says_to_add_one() -> Fallible<()> {
+        let (_, next) = feed::<Remove>(input("lit"), vec![read(&config("", &[])?)]);
+        assert_eq!(
+            failed(next)?,
+            [
+                "error: lit is not in [dependencies]",
+                "  help: run sofi add <package> to add a library"
+            ]
+        );
+        Ok(())
+    }
+
+    /// The lines of the error a run ended with.
+    fn failed(next: Step) -> Fallible<Vec<String>> {
+        let error = next.step().err().ok_or("still running")?.err().ok_or("no error")?;
+        Ok(render::render(&error, Format::Text))
     }
 
     #[test]
@@ -281,7 +353,7 @@ mod tests {
                 Cmd::Read("sofi.toml".into()),
                 Cmd::LoadNpmrc(".".into()),
                 Cmd::Packument {
-                    name: PackageName::parse("@acme/icons")?,
+                    name: PackageName::try_from("@acme/icons")?,
                     registry: RegistryUrl::npmjs()
                 },
             ]
@@ -310,12 +382,60 @@ mod tests {
         Ok(())
     }
 
+    /// An entry with both a `path` and a `version`.
+    const BROKEN_ENTRY: &str = "kit = { path = \"p\", version = \"^1\", output = \"k.rs\" }\n";
+
+    #[test]
+    fn a_broken_entry_can_be_removed_and_the_rest_stays() -> Fallible<()> {
+        let entries = format!("{BROKEN_ENTRY}{ICONS_ENTRY}");
+        let text = config(&entries, &pins()?)?;
+        let (_, next) = feed::<Remove>(input("kit"), vec![read(&text), routes(), icons()?]);
+        assert_eq!(
+            ended(next)?,
+            Ok(Outcome {
+                writes: vec![Write {
+                    path: "sofi.toml".into(),
+                    text: config(ICONS_ENTRY, &pins()?[1..2])?
+                }],
+                say: vec![
+                    "- @acme/ui-kit 1.0.0".to_owned(),
+                    "- lit 3.0.0".to_owned(),
+                    "k.rs is no longer generated; delete it if unused".to_owned(),
+                ],
+                done: ()
+            })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn another_broken_entry_stays_and_the_hint_names_it() -> Fallible<()> {
+        let entries = format!("{BROKEN_ENTRY}{ICONS_ENTRY}");
+        let text = config(&entries, &pins()?)?;
+        let (_, next) = feed::<Remove>(input("@acme/icons"), vec![read(&text)]);
+        assert_eq!(
+            ended(next)?,
+            Ok(Outcome {
+                writes: vec![Write {
+                    path: "sofi.toml".into(),
+                    text: config(BROKEN_ENTRY, &pins()?)?
+                }],
+                say: vec![
+                    "warning: cannot prune the pins".to_owned(),
+                    "  cause: cannot use the entry kit of sofi.toml".to_owned(),
+                    "  cause: it has both path and version".to_owned(),
+                    "  help: fix the entry, then run sofi update".to_owned(),
+                    "src/icons.rs is no longer generated; delete it if unused".to_owned(),
+                ],
+                done: ()
+            })
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_registry_that_fails_still_removes_the_entry_and_keeps_the_pins() -> Fallible<()> {
-        let down = registry::Error::Request {
-            url: "http://down".to_owned(),
-            message: "no route".to_owned(),
-        };
+        let down = registry::Error::Timeout { host: "down".to_owned() };
         let (_, ended) = removing_the_kit(Msg::Packument(Err(down)))?;
         assert_eq!(
             ended,
@@ -325,7 +445,10 @@ mod tests {
                     text: config(ICONS_ENTRY, &pins()?)?
                 }],
                 say: vec![
-                    "pins not pruned: http://down: no route; run sofi update".to_owned(),
+                    "warning: cannot prune the pins".to_owned(),
+                    "  cause: cannot look up @acme/icons".to_owned(),
+                    "  cause: the registry down did not answer in time".to_owned(),
+                    "  help: run sofi update".to_owned(),
                     "src/kit.rs is no longer generated; delete it if unused".to_owned(),
                 ],
                 done: ()

@@ -5,13 +5,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi_core::Error;
+use sofi_core::{Error, Errors, Generated};
 
-use super::generate::{
-    job::RenameRule,
-    report::{Format, fail},
-};
-use crate::Outcome;
+use super::generate::{job::RenameRule, report::Format};
+use crate::{Outcome, render};
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct Lint {
@@ -35,25 +32,16 @@ pub(crate) struct Lint {
 /// Prints every finding on stdout; failure when there is one or a file
 /// cannot be read.
 pub(crate) fn lint(args: &Lint, stderr: &mut impl std::io::Write) -> Outcome {
-    let elements = args
-        .rename
-        .iter()
-        .fold(sofi_core::html::Elements::new(&args.manifest), |elements, rule| {
-            elements.rename(&rule.from, &rule.to)
-        });
-    let described = args.types.iter().fold(elements, sofi_core::Elements::types).generate();
-    let generated = match described {
+    let generated = match described(args) {
         Ok(generated) => generated,
-        Err(errors) => {
-            return fail(stderr, errors.to_string(), args.format);
-        }
+        Err(errors) => return render::fail(stderr, errors, args.format),
     };
     let linter = sofi_core::Linter::new(&generated);
     let stdout = &mut std::io::stdout().lock();
     let ended = args.files.iter().try_fold(Outcome::Clean, |code, file| {
         let findings = match read(file) {
             Ok(source) => linter.check(&source, syntax_of(file)),
-            Err(error) => return ControlFlow::Break(fail(stderr, error.to_string(), args.format)),
+            Err(error) => return ControlFlow::Break(render::fail(stderr, [error], args.format)),
         };
         findings
             .iter()
@@ -63,6 +51,17 @@ pub(crate) fn lint(args: &Lint, stderr: &mut impl std::io::Write) -> Outcome {
     match ended {
         ControlFlow::Break(code) | ControlFlow::Continue(code) => code,
     }
+}
+
+/// The elements of `args.manifest`, renamed as `args.rename` says.
+fn described(args: &Lint) -> Result<Generated, Errors> {
+    let elements = args
+        .rename
+        .iter()
+        .fold(sofi_core::html::Elements::new(&args.manifest), |elements, rule| {
+            elements.rename(&rule.from, &rule.to)
+        });
+    args.types.iter().fold(elements, sofi_core::Elements::types).generate()
 }
 
 /// Which markup `file` holds: maud in `.rs` files, else HTML.
@@ -100,4 +99,38 @@ fn print_line(stdout: &mut impl std::io::Write, line: &str) -> ControlFlow<Outco
 
 fn read(path: &Path) -> Result<String, Error> {
     std::fs::read_to_string(path).map_err(|source| Error::Read { path: path.to_path_buf(), source })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{Format, Lint, described};
+    use crate::render::render;
+
+    #[test]
+    fn each_tag_a_rename_breaks_is_its_own_error() -> Result<(), Box<dyn std::error::Error>> {
+        let args = Lint {
+            manifest: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../sofi-core/tests/fixtures/diff-old.json"),
+            types: None,
+            rename: vec!["x-*=X-*".parse()?],
+            format: Format::Text,
+            files: Vec::new(),
+        };
+        let lines: Vec<String> = described(&args)
+            .err()
+            .into_iter()
+            .flatten()
+            .flat_map(|error| render(&error, Format::Text))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                r#"error: renaming <x-button> with "x-*" = "X-*" gives "X-button", which is not a custom element name"#,
+                r#"error: renaming <x-old> with "x-*" = "X-*" gives "X-old", which is not a custom element name"#,
+            ]
+        );
+        Ok(())
+    }
 }

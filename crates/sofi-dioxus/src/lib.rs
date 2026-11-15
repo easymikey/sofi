@@ -66,12 +66,12 @@ use std::{collections::BTreeSet, path::PathBuf};
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use sofi_core::{
-    Backend, Interop, Scripts, Setters,
+    Backend, Interop, Scripts, Setters, Written,
     backend::{
-        Access, Attribute, AttributeKind, BackendOutput, Bodies, Children, Element, ElementCode,
-        Helper, ModuleCode, Names, Slot, UnionMember, Unsupported, doc_attributes as docs,
-        field_base, field_ident, indent_lines, invalid_markup_tag, json_value_expression,
-        markup_expr, property_type, slot_base,
+        Access, Attribute, BackendOutput, Bodies, Children, Element, ElementCode, Helper,
+        ModuleCode, Names, Slot, Unsupported, doc_attributes as docs, field_base, field_ident,
+        indent_lines, invalid_markup_tag, json_value_expression, markup_expr, property_type,
+        slot_base,
     },
 };
 pub use sofi_core::{Errors, Plan};
@@ -137,21 +137,10 @@ impl Backend for Dioxus {
             .elements
             .iter()
             .flat_map(|code| &code.element.attributes)
-            .any(|attribute| names_parent(&attribute.ty.kind));
+            .any(|a| !matches!(a.ty.kind.written(), Written::Flag | Written::Text));
         let tokens = components_module(&items.tokens, events, properties, from_super);
         BackendOutput { tokens, ..items }
     }
-}
-
-/// Whether an attribute of `kind` puts a type or a helper of the parent module in a component.
-fn names_parent(kind: &AttributeKind) -> bool {
-    !matches!(
-        kind,
-        AttributeKind::Boolean
-            | AttributeKind::String
-            | AttributeKind::JsOnly(_)
-            | AttributeKind::Unknown(_)
-    )
 }
 
 /// The `components` module holding the element components; their props
@@ -477,15 +466,11 @@ fn attributes(
 /// The `rsx!` attribute value for the prop `field` and the helpers it calls:
 /// `None` leaves the attribute out.
 fn value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<Helper>) {
-    match &attribute.ty.kind {
-        AttributeKind::Boolean => (quote! { #field.filter(|on| *on).map(|_| "") }, BTreeSet::new()),
-        AttributeKind::String | AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => {
-            (quote! { #field }, BTreeSet::new())
-        }
-        AttributeKind::Number => {
-            (quote! { #field.map(js_number) }, BTreeSet::from([Helper::JsNumber]))
-        }
-        AttributeKind::Json(shape) => {
+    match attribute.ty.kind.written() {
+        Written::Flag => (quote! { #field.filter(|on| *on).map(|_| "") }, BTreeSet::new()),
+        Written::Text => (quote! { #field }, BTreeSet::new()),
+        Written::Number => (quote! { #field.map(js_number) }, BTreeSet::from([Helper::JsNumber])),
+        Written::Json(shape) => {
             let BackendOutput { tokens: write, helpers, .. } =
                 json_value_expression(shape, &format_ident!("value"));
             (
@@ -499,14 +484,8 @@ fn value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<Helper>
                 helpers,
             )
         }
-        AttributeKind::Union(members) | AttributeKind::Alias { members, .. }
-            if members.iter().any(|member| {
-                matches!(member, UnionMember::String | UnionMember::Number | UnionMember::Boolean)
-            }) =>
-        {
-            (quote! { #field.as_ref().map(ToString::to_string) }, BTreeSet::new())
-        }
-        AttributeKind::Union(_) | AttributeKind::Alias { .. } => {
+        Written::Open => (quote! { #field.as_ref().map(ToString::to_string) }, BTreeSet::new()),
+        Written::Literals => {
             (quote! { #field.as_ref().map(|value| value.as_str().to_owned()) }, BTreeSet::new())
         }
     }

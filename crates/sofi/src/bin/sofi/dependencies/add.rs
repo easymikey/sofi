@@ -5,13 +5,13 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use super::{
-    config_file::{self, ConfigDoc, Edit, Kind, Pin, Problem, Source},
+    config_file::{self, ConfigDoc, Edit, Kind, Pin, Problem, Source, SourceEdit},
     fetch::{self, Installs, Label, Tally},
     npmrc::Routes,
     program::{Cmd, Error, Failure, Msg, Next, Outcome, Package, Program, Write},
     project::{self, Asked, Gathering, Resolving, TarballChange, config_dir},
-    resolve::{Packuments, Requester, Resolution, Roots},
-    types::{PackageName, RegistryUrl},
+    resolve::{Ask, Packuments, Requester, Resolution, Roots},
+    types::{PackageName, ParseError, Range, RegistryUrl},
 };
 use crate::commands::generate::job::BackendChoice;
 
@@ -19,14 +19,15 @@ use crate::commands::generate::job::BackendChoice;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Spec {
     /// A registry package and the range asked, if any.
-    Registry(String, Option<String>),
-    /// A library directory.
-    Path(PathBuf),
+    Registry(PackageName, Option<Range>),
+    /// A library directory, as given.
+    Path(String),
 }
 
 /// A path when it starts like one, else `name@range` split at the last `@` that
-/// is not a scope's; the range is optional.
-pub(crate) fn parse_spec(text: &str) -> Result<Spec, String> {
+/// is not a scope's; the range is optional. A text without a range that is no
+/// package name, such as `libs/kit`, is a path too.
+pub(crate) fn parse_spec(text: &str) -> Result<Spec, ParseError> {
     if text.starts_with(['.', '/', '~']) {
         return Ok(Spec::Path(text.into()));
     }
@@ -34,10 +35,10 @@ pub(crate) fn parse_spec(text: &str) -> Result<Spec, String> {
         .rsplit_once('@')
         .filter(|(name, _)| !name.is_empty())
         .map_or((text, None), |(name, range)| (name, Some(range)));
-    if name.is_empty() {
-        Err(format!("{text}: no package name"))
-    } else {
-        Ok(Spec::Registry(name.to_owned(), range.map(str::to_owned)))
+    match (PackageName::try_from(name), range) {
+        // A scope or an empty text can only mean a package.
+        (Err(_), None) if !text.is_empty() && !text.starts_with('@') => Ok(Spec::Path(text.into())),
+        (name, range) => Ok(Spec::Registry(name?, range.map(Range::try_from).transpose()?)),
     }
 }
 
@@ -89,7 +90,7 @@ pub(crate) enum Model {
     /// Reading `<dir>/<name>/package.json`: is the bare name a library folder?
     Probing {
         input: Input,
-        name: String,
+        name: PackageName,
     },
     /// Reading the library's package.json for its name.
     Naming {
@@ -124,6 +125,7 @@ pub(crate) enum Model {
     Classifying {
         finish: Finish,
         tally: Tally,
+        name: PackageName,
     },
 }
 
@@ -132,14 +134,22 @@ pub(crate) enum Model {
 pub(crate) enum Target {
     Registry {
         name: PackageName,
-        range: Option<String>,
+        /// The range asked on the command line.
+        range: Option<Range>,
         route: Option<Route>,
     },
     /// A library `name`d by its package.json, in the directory `path`.
-    Path {
-        name: String,
-        path: String,
-    },
+    Path { name: String, path: String },
+}
+
+impl Target {
+    /// The key of the entry this adds.
+    fn name(&self) -> &str {
+        match self {
+            Self::Registry { name, .. } => name.as_str(),
+            Self::Path { name, .. } => name,
+        }
+    }
 }
 
 /// A scope and the registry `--registry` sends it to.
@@ -155,6 +165,8 @@ pub(crate) struct Plan {
     input: Input,
     target: Target,
     doc: ConfigDoc,
+    /// The range the config file's entry of the package added has, if it has a valid one.
+    existing: Option<Range>,
     npmrc: Option<Write>,
 }
 
@@ -200,19 +212,16 @@ fn start(input: Input) -> Step {
     let dir = config_dir(&input.config).to_owned();
     match input.spec.clone() {
         Spec::Path(_) if input.registry.is_some() => Next::Done(Err(Error::RegistryWithPath)),
-        Spec::Path(path) => match path.to_str() {
-            Some(text) => ask(
-                Model::Naming { path: text.to_owned(), input },
-                Cmd::Read(dir.join(&path).join("package.json")),
-            ),
-            None => Next::Done(Err(Error::NotUtf8(path))),
-        },
+        Spec::Path(path) => {
+            let cmd = Cmd::Read(dir.join(&path).join("package.json"));
+            ask(Model::Naming { path, input }, cmd)
+        }
         // A bare name of a directory beside the config file is a path, as in `cargo add`.
         Spec::Registry(name, None) => {
-            let cmd = Cmd::Read(dir.join(&name).join("package.json"));
+            let cmd = Cmd::Read(dir.join(name.as_str()).join("package.json"));
             ask(Model::Probing { input, name }, cmd)
         }
-        Spec::Registry(name, range) => registry(input, &name, range),
+        Spec::Registry(name, range) => registry(input, name, range),
     }
 }
 
@@ -223,7 +232,7 @@ fn answered(model: Model, msg: Msg) -> Step {
         (Model::Naming { input, path }, Msg::Read(text)) => named(input, path, text),
         (Model::Config { input, target }, Msg::Read(text)) => configured(input, target, text),
         (Model::Npmrc { input, target, doc }, Msg::Read(text)) => match text {
-            Ok(text) => routed(Plan { npmrc: None, input, target, doc }, &text.unwrap_or_default()),
+            Ok(text) => routed(planned(input, target, doc, None), &text.unwrap_or_default()),
             Err(failure) => Next::Done(Err(failure.into())),
         },
         (Model::Gathering { plan, gathering }, msg) => {
@@ -233,8 +242,10 @@ fn answered(model: Model, msg: Msg) -> Step {
         (Model::Installing { finish, installs }, msg) => {
             installing(finish, fetch::installed(installs, msg))
         }
-        (Model::Classifying { finish, tally }, Msg::Read(text)) => classified(finish, tally, text),
-        (_, _) => Next::Done(Err(Error::Unexpected("sofi add"))),
+        (Model::Classifying { finish, tally, name }, Msg::Read(text)) => {
+            classified(finish, tally, name, text)
+        }
+        (_, _) => Next::Done(Err(Error::Internal { step: "sofi add" })),
     }
 }
 
@@ -244,13 +255,9 @@ fn ask(model: Model, cmd: Cmd) -> Step {
 
 /// The registry package `name` with `range`; a `--registry` needs a scope to
 /// route.
-fn registry(input: Input, name: &str, range: Option<String>) -> Step {
-    let target = PackageName::parse(name).map_err(Error::NotAName).and_then(|name| {
-        let route = input.registry.clone().map(|url| route_of(&name, url)).transpose()?;
-        Ok(Target::Registry { name, range, route })
-    });
-    match target {
-        Ok(target) => configuring(input, target),
+fn registry(input: Input, name: PackageName, range: Option<Range>) -> Step {
+    match input.registry.clone().map(|url| route_of(&name, url)).transpose() {
+        Ok(route) => configuring(input, Target::Registry { name, range, route }),
         Err(error) => Next::Done(Err(error)),
     }
 }
@@ -259,16 +266,16 @@ fn registry(input: Input, name: &str, range: Option<String>) -> Step {
 fn route_of(name: &PackageName, url: RegistryUrl) -> Result<Route, Error> {
     name.scope()
         .map(|scope| Route { scope: scope.to_owned(), url })
-        .ok_or_else(|| Error::NoScope(name.to_string()))
+        .ok_or_else(|| Error::NoScope { name: name.clone() })
 }
 
 /// The bare `name` probed: a library folder when it has a package.json.
-fn probed(input: Input, name: String, text: Read) -> Step {
+fn probed(input: Input, name: PackageName, text: Read) -> Step {
     match text {
         Ok(Some(_)) if input.registry.is_some() => Next::Done(Err(Error::RegistryWithPath)),
-        Ok(Some(text)) => library(input, name, Ok(text)),
+        Ok(Some(text)) => library(input, name.to_string(), Ok(text)),
         // A file of that name, or a folder that cannot be read, is no library: the registry decides.
-        Ok(None) | Err(_) => registry(input, &name, None),
+        Ok(None) | Err(_) => registry(input, name, None),
     }
 }
 
@@ -280,13 +287,7 @@ fn named(input: Input, path: String, text: Read) -> Step {
 
 /// The text read of the package.json at `package_json`, which must be there.
 pub(crate) fn package_json_text(text: Read, package_json: PathBuf) -> Result<String, Problem> {
-    text.map_err(|failure| Problem::PackageJson { path: failure.path, message: failure.message })
-        .and_then(|text| {
-            text.ok_or_else(|| Problem::PackageJson {
-                path: package_json,
-                message: "no such file".to_owned(),
-            })
-        })
+    text.map_err(Problem::File).and_then(|text| text.ok_or(Problem::Missing { path: package_json }))
 }
 
 /// The library at `path` with the package.json `text`, named by it.
@@ -315,10 +316,28 @@ fn configured(input: Input, target: Target, text: Read) -> Step {
             ask(Model::Npmrc { input, target, doc }, cmd)
         }
         (Ok(doc), Target::Registry { route: None, .. } | Target::Path { .. }) => {
-            gathering(Plan { input, target, doc, npmrc: None })
+            gathering(planned(input, target, doc, None))
         }
         (Err(error), _) => Next::Done(Err(error)),
     }
+}
+
+/// The plan to add `target` to `doc`.
+fn planned(input: Input, target: Target, doc: ConfigDoc, npmrc: Option<Write>) -> Plan {
+    let existing = match &target {
+        Target::Registry { name, .. } => entry_range(&doc, name),
+        Target::Path { .. } => None,
+    };
+    Plan { input, target, doc, existing, npmrc }
+}
+
+/// The range the config file's entry `name` has. An entry that has no valid
+/// source is the one being repaired, or a problem `gathering` reports.
+fn entry_range(doc: &ConfigDoc, name: &PackageName) -> Option<Range> {
+    doc.dependencies().ok()?.into_iter().find_map(|(entry, source)| match source {
+        Source::Registry(range) if entry == name.as_str() => Some(range),
+        Source::Registry(_) | Source::Path(_) => None,
+    })
 }
 
 /// Gathers next, with the `.npmrc` whose `text` is read and the
@@ -335,14 +354,26 @@ fn routed(plan: Plan, text: &str) -> Step {
     gathering(Plan { npmrc, ..plan })
 }
 
-/// Gathers the roots of the config file, the new library's included.
+/// Gathers the roots of the config file but the entry this adds, which the
+/// edit replaces whatever is wrong with it, the new library's included.
 fn gathering(plan: Plan) -> Step {
     let extra = match &plan.target {
-        Target::Path { path, .. } => Some(path.clone()),
+        Target::Path { path, .. } => Some(PathBuf::from(path)),
         Target::Registry { .. } => None,
     };
-    let next = project::gather(&plan.doc, config_dir(&plan.input.config), extra);
-    gathered(plan, next)
+    let name = plan.target.name();
+    let kept = if plan.doc.names().iter().any(|entry| entry == name) {
+        plan.doc.clone().without_dependency(name)
+    } else {
+        Ok(plan.doc.clone())
+    };
+    match kept {
+        Ok(kept) => {
+            let next = project::gather(&kept, config_dir(&plan.input.config), extra);
+            gathered(plan, next)
+        }
+        Err(error) => Next::Done(Err(error)),
+    }
 }
 
 /// `next` of the gathering, as a step of `sofi add`.
@@ -359,30 +390,20 @@ fn gathered(plan: Plan, next: Next<Gathering, (Roots, Routes), Error>) -> Step {
     }
 }
 
-/// The roots to resolve: the config file's, with the entry of the package
-/// added replaced by its new ask.
+/// The roots to resolve: the config file's, which lack the entry of the
+/// package added, and its new ask.
 fn asked(plan: &Plan, roots: Roots) -> Result<Roots, Error> {
-    let (name, wanted) = match &plan.target {
+    let wanted = match &plan.target {
         Target::Registry { name, range, .. } => {
-            let range = range.clone().or_else(|| entry_range(&plan.doc, name));
-            let range = range.as_deref().unwrap_or("*");
-            (name.as_str(), Some(project::root(name.as_str(), range, Requester::Root)?))
+            let range = match range.clone().or_else(|| plan.existing.clone()) {
+                Some(range) => range,
+                None => project::range_of(name.as_str(), "*", &Requester::Root)?,
+            };
+            Some((name.clone(), Ask { range, by: Requester::Root }))
         }
-        Target::Path { name, .. } => (name.as_str(), None),
+        Target::Path { .. } => None,
     };
-    Ok(roots
-        .into_iter()
-        .filter(|(root, ask)| root.as_str() != name || ask.by != Requester::Root)
-        .chain(wanted)
-        .collect())
-}
-
-/// The range the config file's entry `name` has.
-fn entry_range(doc: &ConfigDoc, name: &PackageName) -> Option<String> {
-    doc.dependencies().into_iter().find_map(|(entry, source)| match source {
-        Source::Range(range) if entry == name.as_str() => Some(range),
-        Source::Range(_) | Source::Path(_) | Source::Neither => None,
-    })
+    Ok(roots.into_iter().chain(wanted).collect())
 }
 
 /// Resolves `roots` preferring the stored pins, but for a package asked with
@@ -426,7 +447,7 @@ fn finish(
     plan: Plan,
     resolution: &Resolution,
 ) -> Result<(Finish, BTreeMap<PackageName, Pin>), Error> {
-    let Plan { input, target, doc, npmrc } = plan;
+    let Plan { input, target, doc, existing, npmrc } = plan;
     let stored = doc.pins();
     let pins = resolution.pins();
     let accepted = project::tarball_changes(&stored, &pins, input.change)?;
@@ -440,7 +461,7 @@ fn finish(
         }
         Target::Path { .. } => None,
     };
-    let (name, source, note) = entry(target, &doc, resolution)?;
+    let (name, source, note) = entry(target, existing, resolution)?;
     let report =
         project::changes(&project::versions(&stored), &pins).into_iter().chain(note).collect();
     let kind = Kind::Library { backend: input.backend, output: input.output };
@@ -463,21 +484,27 @@ fn finish(
 /// a registry entry keeps its range, else gets `^` and the version picked.
 fn entry(
     target: Target,
-    doc: &ConfigDoc,
+    existing: Option<Range>,
     resolution: &Resolution,
-) -> Result<(String, Source, Option<String>), Error> {
+) -> Result<(String, SourceEdit, Option<String>), Error> {
     match target {
         Target::Registry { name, range, .. } => {
-            let picked =
-                resolution.get(&name).ok_or_else(|| Error::Unresolved(name.to_string()))?;
-            let existing = entry_range(doc, &name);
-            let version =
-                range.or_else(|| existing.is_none().then(|| format!("^{}", picked.version)));
-            Ok((name.to_string(), version.map_or(Source::Neither, Source::Range), None))
+            let picked = resolution.get(&name).ok_or(Error::Internal { step: "sofi add" })?;
+            let caret = format!("^{}", picked.version);
+            let source = match (range, existing) {
+                (Some(asked), _) => SourceEdit::Set(Source::Registry(asked)),
+                (None, Some(_)) => SourceEdit::Keep,
+                (None, None) => SourceEdit::Set(Source::Registry(project::range_of(
+                    name.as_str(),
+                    &caret,
+                    &Requester::Root,
+                )?)),
+            };
+            Ok((name.to_string(), source, None))
         }
         Target::Path { name, path } => {
             let note = format!("+ {name} (path {path})");
-            Ok((name, Source::Path(path), Some(note)))
+            Ok((name, SourceEdit::Set(Source::Path(PathBuf::from(path))), Some(note)))
         }
     }
 }
@@ -498,7 +525,8 @@ fn installing(finish: Finish, next: Next<Installs, Tally, Error>) -> Step {
 /// script, a path library is a library.
 fn installed(finish: Finish, tally: Tally) -> Step {
     if let Some(package) = finish.package.clone() {
-        ask(Model::Classifying { finish, tally }, Cmd::ReadPackageJson(package))
+        let name = package.name.clone();
+        ask(Model::Classifying { finish, tally, name }, Cmd::ReadPackageJson(package))
     } else {
         let kind = finish.edit.kind.clone();
         Next::Done(view(finish, tally, kind))
@@ -508,18 +536,17 @@ fn installed(finish: Finish, tally: Tally) -> Step {
 /// The package.json `text` of the added package read: a package without
 /// `customElements` is a script, which `--backend` and `--output` cannot ask
 /// code of.
-fn classified(finish: Finish, tally: Tally, text: Read) -> Step {
-    let name = finish.edit.name.clone();
-    let text = package_json_text(text, PathBuf::from(&name).join("package.json"));
-    let asks_code = finish.doc.output_of(&name).is_some();
+fn classified(finish: Finish, tally: Tally, name: PackageName, text: Read) -> Step {
+    let text = package_json_text(text, PathBuf::from(name.as_str()).join("package.json"));
+    let asks_code = finish.doc.output_of(name.as_str()).is_some();
     let kind = text.map_err(Error::Library).and_then(|text| {
         match (&finish.edit.kind, super::package_field(Some(&text), &["customElements"])) {
             (kind, Some(_)) => Ok(kind.clone()),
             // The entry already asks for code, which the new version cannot give.
-            (Kind::Library { .. }, None) if asks_code => Err(Error::ScriptWithOutput(name)),
+            (Kind::Library { .. }, None) if asks_code => Err(Error::ScriptWithOutput { name }),
             (Kind::Library { backend: None, output: None }, None) => Ok(Kind::Script),
             (Kind::Library { .. }, None) if finish.given == Given::Prompts => Ok(Kind::Script),
-            (Kind::Library { .. } | Kind::Script, None) => Err(Error::ScriptWithCode(name)),
+            (Kind::Library { .. } | Kind::Script, None) => Err(Error::ScriptWithCode { name }),
         }
     });
     Next::Done(kind.and_then(|kind| view(finish, tally, kind)))
@@ -558,17 +585,18 @@ mod tests {
         },
         registry::{self, Packument},
     };
+    use crate::render::Advice;
 
     fn lit() -> Fallible<Packument> {
         packument(LIT, "lit", &RegistryUrl::npmjs())
     }
 
     fn acme() -> Fallible<RegistryUrl> {
-        Ok(RegistryUrl::parse("https://npm.acme.dev")?)
+        Ok(RegistryUrl::try_from("https://npm.acme.dev")?)
     }
 
     fn package(name: &str, pin: Pin) -> Fallible<Package> {
-        Ok(Package { name: PackageName::parse(name)?, pin })
+        Ok(Package { name: PackageName::try_from(name)?, pin })
     }
 
     /// A config file with lit `^3.0.0`, pinned at `version` with `integrity`.
@@ -609,9 +637,10 @@ mod tests {
         Msg::Npmrc(Ok(Routes::default()))
     }
 
-    /// How a run ended: its outcome, or its error's text.
-    fn ended(next: Step) -> Fallible<Result<Outcome<Added>, String>> {
-        Ok(next.step().err().ok_or("still running")?.map_err(|error| error.to_string()))
+    /// How a run ended: its outcome, or the lines its error prints.
+    fn ended(next: Step) -> Fallible<Result<Outcome<Added>, Vec<String>>> {
+        let lines = |error: Error| crate::dependencies::program::printed(&error);
+        Ok(next.step().err().ok_or("still running")?.map_err(lines))
     }
 
     /// The files an outcome writes, by path.
@@ -620,17 +649,36 @@ mod tests {
     }
 
     #[rstest]
-    #[case("lit@^3", Ok(Spec::Registry("lit".into(), Some("^3".into()))))]
-    #[case("@acme/ui-kit@~1.0.0", Ok(Spec::Registry("@acme/ui-kit".into(), Some("~1.0.0".into()))))]
-    #[case("@acme/icons", Ok(Spec::Registry("@acme/icons".into(), None)))]
-    #[case("lit", Ok(Spec::Registry("lit".into(), None)))]
-    #[case("../ui", Ok(Spec::Path("../ui".into())))]
-    #[case("", Err(": no package name".to_owned()))]
+    #[case("lit@^3", "lit", Some("^3"))]
+    #[case("@acme/ui-kit@~1.0.0", "@acme/ui-kit", Some("~1.0.0"))]
+    #[case("@acme/icons", "@acme/icons", None)]
+    #[case("lit", "lit", None)]
     fn a_spec_splits_at_the_last_at_sign_but_not_a_scope(
         #[case] text: &str,
-        #[case] spec: Result<Spec, String>,
-    ) {
-        assert_eq!(parse_spec(text), spec);
+        #[case] name: &str,
+        #[case] range: Option<&str>,
+    ) -> Fallible<()> {
+        let range = range.map(Range::try_from).transpose()?;
+        assert_eq!(parse_spec(text)?, Spec::Registry(PackageName::try_from(name)?, range));
+        Ok(())
+    }
+
+    #[rstest]
+    #[case("../ui")]
+    #[case("libs/kit")]
+    fn a_spec_that_is_no_package_name_and_has_no_range_is_a_path(
+        #[case] text: &str,
+    ) -> Fallible<()> {
+        assert_eq!(parse_spec(text)?, Spec::Path(text.into()));
+        Ok(())
+    }
+
+    #[rstest]
+    #[case("@", "@ is not a package name")]
+    #[case("a/b@^3", "a/b is not a package name")]
+    #[case("lit@^x", "^x is not an npm range")]
+    fn a_spec_that_does_not_parse_names_the_part(#[case] text: &str, #[case] message: &str) {
+        assert_eq!(parse_spec(text).map_err(|error| error.to_string()), Err(message.to_owned()));
     }
 
     #[test]
@@ -653,7 +701,10 @@ mod tests {
                 Cmd::Read("./lit/package.json".into()),
                 Cmd::Read("sofi.toml".into()),
                 Cmd::LoadNpmrc(".".into()),
-                Cmd::Packument { name: PackageName::parse("lit")?, registry: RegistryUrl::npmjs() },
+                Cmd::Packument {
+                    name: PackageName::try_from("lit")?,
+                    registry: RegistryUrl::npmjs()
+                },
                 Cmd::Cached(package("lit", pin(&lit, "3.3.1")?)?),
                 Cmd::ReadPackageJson(package("lit", pin(&lit, "3.3.1")?)?),
             ]
@@ -701,10 +752,10 @@ mod tests {
         let error = lit_without_elements(flagged)?.step().err().ok_or("still running")?.err();
         assert_eq!(
             error.as_ref().map(Error::to_string).as_deref(),
-            Some("lit has no customElements, so there is no Rust to generate")
+            Some("lit has no customElements so there is no Rust to generate")
         );
         assert_eq!(
-            error.and_then(|error| error.help()).as_deref(),
+            error.and_then(|error| Advice::help(&error)).map(|help| help.to_string()).as_deref(),
             Some("drop --backend and --output to vendor it")
         );
         let answered = Input {
@@ -745,12 +796,18 @@ mod tests {
                 Cmd::Read("sofi.toml".into()),
                 Cmd::Read("./../kit/package.json".into()),
                 Cmd::LoadNpmrc(".".into()),
-                Cmd::Packument { name: PackageName::parse("lit")?, registry: RegistryUrl::npmjs() },
+                Cmd::Packument {
+                    name: PackageName::try_from("lit")?,
+                    registry: RegistryUrl::npmjs()
+                },
             ]
         );
         assert_eq!(
             ended(next)?.map(|outcome| outcome.say),
-            Err("no version of lit satisfies ^9.0.0 (asked by kit@1.0.0 (path ../kit))".to_owned())
+            Err(vec![
+                "error: no version of lit satisfies ^9.0.0 asked by the library at ../kit"
+                    .to_owned()
+            ])
         );
         Ok(())
     }
@@ -792,7 +849,10 @@ mod tests {
         assert_eq!(cmds.len(), 3);
         assert_eq!(
             ended(next)?.map(|outcome| outcome.writes),
-            Err("registry changed the tarball of lit@3.3.1; check it, then rerun with --accept-tarball-change".to_owned())
+            Err(vec![
+                "error: the registry changed the tarball of lit 3.3.1".to_owned(),
+                "  help: check the new tarball, then rerun with --accept-tarball-change".to_owned(),
+            ])
         );
         Ok(())
     }
@@ -817,7 +877,7 @@ mod tests {
                 Cmd::Read("sofi.toml".into()),
                 Cmd::Read("./.npmrc".into()),
                 Cmd::LoadNpmrc(".".into()),
-                Cmd::Packument { name: PackageName::parse("@acme/icons")?, registry: acme()? },
+                Cmd::Packument { name: PackageName::try_from("@acme/icons")?, registry: acme()? },
                 Cmd::Cached(package("@acme/icons", pin(&icons, "1.2.0")?)?),
                 Cmd::ReadPackageJson(package("@acme/icons", pin(&icons, "1.2.0")?)?),
             ]
@@ -843,7 +903,7 @@ mod tests {
         let (cmds, next) = feed::<Add>(input("lit@^3")?, vec![read(config), routes()]);
         assert_eq!(cmds.len(), 1);
         let error = ended(next)?.map(|outcome| outcome.writes).err().ok_or("it wrote")?;
-        assert!(error.starts_with("sofi.toml: line 5: "), "{error}");
+        assert_eq!(error.first().map(String::as_str), Some("error: cannot read sofi.toml"));
         Ok(())
     }
 
@@ -858,26 +918,84 @@ mod tests {
         let error = next.step().err().ok_or("still running")?.err();
         assert_eq!(
             error.as_ref().map(Error::to_string).as_deref(),
-            Some("lit has no customElements, so there is no Rust to generate")
+            Some("lit has no customElements so there is no Rust to generate")
         );
         assert!(
             error
-                .and_then(|error| error.help())
-                .is_some_and(|help| help.contains("remove `output`"))
+                .and_then(|error| Advice::help(&error))
+                .is_some_and(|help| help.to_string().contains("remove `output`"))
         );
         Ok(())
     }
 
     #[test]
     fn an_unknown_package_is_a_registry_not_found() -> Fallible<()> {
-        let lit = PackageName::parse("lit")?;
+        let lit = PackageName::try_from("lit")?;
         let not_found = registry::answer(&RegistryUrl::npmjs(), &lit, 404, Ok(Vec::new()));
         let (_, next) =
             feed::<Add>(input("lit@^3")?, vec![missing(), routes(), Msg::Packument(not_found)]);
         assert_eq!(
             ended(next)?.map(|outcome| outcome.say),
-            Err("package lit was not found on registry.npmjs.org".to_owned())
+            Err(vec![
+                "error: cannot look up lit".to_owned(),
+                "  cause: package lit was not found on registry.npmjs.org".to_owned(),
+            ])
         );
+        Ok(())
+    }
+
+    /// The text of the config file an outcome writes first.
+    fn config_written(outcome: &Result<Outcome<Added>, Vec<String>>) -> Option<String> {
+        outcome.as_ref().ok()?.writes.first().map(|write| write.text.clone())
+    }
+
+    #[test]
+    fn a_path_added_repairs_an_entry_with_both_sources() -> Fallible<()> {
+        let kit = r#"{"name": "kit", "version": "1.0.0", "customElements": "cem.json"}"#;
+        let config = "[dependencies]\nkit = { path = \"../kit\", version = \"^1\", output = \"src/kit.rs\" }\n";
+        let (_, next) =
+            feed::<Add>(input("../kit")?, vec![read(kit), read(config), read(kit), routes()]);
+        let outcome = ended(next)?;
+        assert_eq!(
+            config_written(&outcome),
+            Some(
+                "[dependencies]\nkit = { path = \"../kit\", output = \"src/kit.rs\" }\n".to_owned()
+            )
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_range_added_repairs_an_entry_with_both_sources() -> Fallible<()> {
+        let config = "[dependencies]\nlit = { path = \"../lit\", version = \"^3\", output = \"src/lit.rs\" }\n";
+        let (_, next) = feed::<Add>(
+            input("lit@^3")?,
+            vec![
+                read(config),
+                routes(),
+                Msg::Packument(Ok(lit()?)),
+                Msg::Cached(true),
+                read(LIBRARY),
+            ],
+        );
+        let outcome = ended(next)?;
+        assert_eq!(
+            config_written(&outcome).map(|text| text
+                .lines()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join("\n")),
+            Some("[dependencies]\nlit = { version = \"^3\", output = \"src/lit.rs\" }".to_owned())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn another_broken_entry_still_stops_the_run() -> Fallible<()> {
+        let config = "[dependencies]\nkit = { path = \"../kit\", version = \"^1\" }\n";
+        let (_, next) = feed::<Add>(input("lit@^3")?, vec![read(config)]);
+        let error = ended(next)?.map(|outcome| outcome.writes).err().ok_or("it wrote")?;
+        assert!(error.iter().any(|line| line.contains("kit")), "{error:?}");
         Ok(())
     }
 }

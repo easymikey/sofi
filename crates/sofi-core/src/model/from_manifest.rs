@@ -45,17 +45,14 @@ fn first_by<T, K: Ord>(items: impl Iterator<Item = T>, key: impl Fn(&T) -> K) ->
         .collect()
 }
 
-/// The slots of `declaration` whose names are markup names, or the default
-/// slot when it declares none, so `children` exists; with the diagnostics of
-/// the others.
-pub(super) fn declared_slots(
-    tag: &TagName,
-    declaration: &cem::Declaration,
-) -> (Vec<Slot>, Vec<crate::Diagnostic>) {
-    if declaration.slots.is_empty() {
+/// The slots of `slots` whose names are markup names, or the default slot
+/// when there are none, so `children` exists; with the diagnostics of the
+/// others.
+fn checked_slots(tag: &TagName, slots: Vec<Slot>) -> (Vec<Slot>, Vec<crate::Diagnostic>) {
+    if slots.is_empty() {
         return (vec![Slot::Default], Vec::new());
     }
-    split(declaration.slots.iter().map(slot).map(|slot| {
+    split(slots.into_iter().map(|slot| {
         let invalid = match &slot {
             Slot::Default => None,
             Slot::Named { name, .. } => invalid_name(tag, name),
@@ -150,7 +147,7 @@ fn candidate_element(
             .into_iter()
             .map(|attribute| invalid_name(tag, &attribute.name).map_or(Ok(attribute), Err)),
     );
-    let (slots, bad_slots) = declared_slots(tag, declaration);
+    let (slots, bad_slots) = checked_slots(tag, members.slots);
     let (dependencies, bad_dependencies) = parsed_dependencies(tag, declaration);
     let element = Element {
         summary: declaration.summary.clone(),
@@ -161,7 +158,6 @@ fn candidate_element(
         properties: members.properties,
         events: members.events,
         style: members.style,
-        // No declared slots: the default one, so `children` exists.
         slots,
         module: Module::Path(ModulePath(
             definitions.get(tag.as_str()).copied().unwrap_or(path).to_owned(),
@@ -181,13 +177,14 @@ pub(crate) fn is_markup_name(name: &str) -> bool {
         && !name.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c))
 }
 
-/// Attributes and properties collected along the inheritance walk; the first
-/// of each name wins.
+/// Attributes, properties, events, methods and slots collected along the
+/// inheritance walk; the first of each name wins.
 pub(super) struct Members {
     attributes: Vec<Attribute>,
     properties: Vec<Property>,
     events: Vec<Event>,
     methods: Vec<Named>,
+    slots: Vec<Slot>,
     style: Style,
 }
 
@@ -380,6 +377,12 @@ fn members<'m>(index: &Index<'m>, path: &'m str, declaration: &'m cem::Declarati
                 deprecated: member.deprecated.clone(),
             })
             .collect(),
+        slots: first_by(lineage.iter().flat_map(|(_, node)| &node.slots).map(slot), |slot| {
+            match slot {
+                Slot::Default => None,
+                Slot::Named { name, .. } => Some(name.clone()),
+            }
+        }),
         style: style(&lineage),
     }
 }
@@ -662,5 +665,52 @@ mod tests {
             .flat_map(|element| element.attributes.iter().map(|a| a.name.as_str()))
             .collect();
         assert_eq!(names, ["size", "tabbable"]);
+    }
+
+    /// The slots of the first element of `json`, as their debug text.
+    fn slots_of(json: &str) -> Result<Vec<String>, serde_json::Error> {
+        let manifest = serde_json::from_str::<crate::manifest::cem::Manifest>(json)?;
+        Ok(super::elements(&manifest, None)
+            .0
+            .first()
+            .iter()
+            .flat_map(|element| element.slots.iter().map(|slot| format!("{slot:?}")))
+            .collect())
+    }
+
+    #[test]
+    fn a_subclass_keeps_the_slots_it_inherits() -> Result<(), serde_json::Error> {
+        let json = r#"{"modules": [{"path": "a.js", "declarations": [
+            {"name": "Base", "slots": [{"name": "header"}, {"name": ""}]},
+            {"name": "Sub", "customElement": true, "tagName": "x-sub",
+             "superclass": {"name": "Base", "module": "a.js"},
+             "slots": [{"name": "footer"}, {"name": "header", "description": "Shadowed."}]}
+        ]}]}"#;
+        assert_eq!(
+            slots_of(json)?,
+            [
+                r#"Named { name: "footer", description: None }"#,
+                r#"Named { name: "header", description: Some("Shadowed.") }"#,
+                "Default",
+            ]
+        );
+        let bare = r#"{"modules": [{"path": "a.js", "declarations": [
+            {"name": "Base", "slots": [{"name": "header"}]},
+            {"name": "Sub", "customElement": true, "tagName": "x-sub",
+             "superclass": {"name": "Base", "module": "a.js"}}
+        ]}]}"#;
+        assert_eq!(slots_of(bare)?, [r#"Named { name: "header", description: None }"#]);
+        Ok(())
+    }
+
+    #[test]
+    fn no_slot_in_the_lineage_leaves_the_default_one() -> Result<(), serde_json::Error> {
+        let json = r#"{"modules": [{"path": "a.js", "declarations": [
+            {"name": "Base"},
+            {"name": "Sub", "customElement": true, "tagName": "x-sub",
+             "superclass": {"name": "Base", "module": "a.js"}}
+        ]}]}"#;
+        assert_eq!(slots_of(json)?, ["Default"]);
+        Ok(())
     }
 }

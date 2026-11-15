@@ -138,15 +138,17 @@ mod elements {
             ),
             "{shown}"
         );
-        assert!(
-            shown.contains(
-                "cannot rename \"sl-*\" to \"acme\": the patterns need the same number of `*`"
-            ),
-            "{shown}"
-        );
-        assert!(
-            shown.contains("cannot rename \"a-*-*\" to \"b-*\": a pattern has more than one `*`"),
-            "{shown}"
+        assert!(shown.contains("cannot rename \"sl-*\" to \"acme\""), "{shown}");
+        assert!(shown.contains("cannot rename \"a-*-*\" to \"b-*\""), "{shown}");
+        let causes: Vec<String> =
+            kinds.iter().filter_map(|kind| kind.source().map(ToString::to_string)).collect();
+        assert_eq!(
+            causes,
+            [
+                "the glob has 'X', which a custom element name cannot have",
+                "a pattern has more than one `*`",
+                "the patterns need the same number of `*`",
+            ]
         );
         assert_eq!(shown.lines().count(), 4, "{shown}");
         assert!(shown.starts_with("3 errors:\n"), "{shown}");

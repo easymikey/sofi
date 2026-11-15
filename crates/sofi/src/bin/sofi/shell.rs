@@ -18,9 +18,9 @@ use crate::dependencies::{
     config_file::Pin,
     init::{PromptFailure, Question},
     npmrc::{self, Routes, Tokens, token_key},
-    program::{Cmd, Error, Failure, Installed, Msg, NextOf, Package, Program},
+    program::{Cmd, Error, Failure, Installed, IoCause, Msg, NextOf, Package, Program, Uncompared},
     registry::{self, Packument},
-    types::{PackageName, RegistryUrl, TarballUrl},
+    types::{Integrity, PackageName, RegistryUrl, TarballUrl},
 };
 
 /// The largest tarball taken from the registry, so one response cannot fill memory.
@@ -134,11 +134,12 @@ fn compared(
     name: &PackageName,
     old: &Pin,
     new: &Pin,
-) -> Result<Vec<String>, String> {
-    let before = manifest(&shell.cache, name, old)?;
-    let after = manifest(&shell.cache, name, new)?;
+) -> Result<Vec<String>, Vec<Uncompared>> {
+    let before = manifest(&shell.cache, name, old).map_err(|why| vec![why])?;
+    let after = manifest(&shell.cache, name, new).map_err(|why| vec![why])?;
     diff::changed_elements(&before, &after, &shell.cache)
         .map(|changes| changes.iter().map(diff::change_text).collect())
+        .map_err(|errors| errors.into_iter().map(Uncompared::Elements).collect())
 }
 
 /// The custom-elements.json of the cached package `name` at `pin`, read only
@@ -147,16 +148,18 @@ fn manifest(
     cache: &Cache,
     name: &PackageName,
     Pin { version, integrity }: &Pin,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Uncompared> {
+    let (name, version) = (name.clone(), version.clone());
     let library = cache
         .package(name.as_str(), &version.to_string())
         .filter(|library| library.verified(integrity.as_str()))
-        .ok_or_else(|| format!("{name}@{version} is not in the cache; run `sofi fetch`"))?;
-    let text = std::fs::read_to_string(library.path().join("package.json"))
-        .map_err(|error| format!("{name}@{version}: {error}"))?;
+        .ok_or_else(|| Uncompared::NotCached { name: name.clone(), version: version.clone() })?;
+    let text = std::fs::read_to_string(library.path().join("package.json")).map_err(|source| {
+        Uncompared::PackageJson { name: name.clone(), version: version.clone(), source }
+    })?;
     crate::dependencies::package_field(Some(&text), &["customElements"])
         .and_then(|field| sofi_core::package_file(library.path(), &field))
-        .ok_or_else(|| format!("{name}@{version} has no customElements"))
+        .ok_or(Uncompared::NoCustomElements { name, version })
 }
 
 /// The text of the file at `path`; none when it is missing.
@@ -164,7 +167,7 @@ fn read(path: &Path) -> Result<Option<String>, Failure> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(Failure { path: path.to_owned(), message: error.to_string() }),
+        Err(error) => Err(Failure::Read { path: path.to_owned(), cause: IoCause(error.kind()) }),
     }
 }
 
@@ -184,18 +187,18 @@ fn installed(
     tokens: &Tokens,
     package: &Package,
     tarball: &TarballUrl,
-) -> Result<Installed, String> {
-    let integrity = package.pin.integrity.as_str();
+) -> Result<Installed, registry::Error> {
     let dir = shell
         .cache
         .package(package.name.as_str(), &package.pin.version.to_string())
-        .ok_or("the name or version is not a plain path")?;
-    if dir.verified(integrity) {
+        .ok_or(registry::Error::Uncacheable)?;
+    if dir.verified(package.pin.integrity.as_str()) {
         return Ok(Installed::AlreadyCached);
     }
     let bytes = download(tokens, &package.name, tarball)?;
-    let integrity = verified(&bytes, integrity)?;
-    dir.install(&integrity, |into| unpack(&bytes, into)).map_err(|error| error.to_string())?;
+    let integrity = verified(&bytes, &package.pin.integrity)?;
+    dir.install(&integrity, |into| unpack(&bytes, into))
+        .map_err(|error| registry::Error::Unpack { cause: IoCause(error.kind()) })?;
     Ok(Installed::Downloaded)
 }
 
@@ -217,7 +220,7 @@ pub(crate) fn write_file(path: &Path, text: &str) -> Result<(), Failure> {
         .and_then(|()| std::fs::rename(&temporary, &target))
         .map_err(|error| {
             drop(std::fs::remove_file(&temporary));
-            Failure { path: path.to_owned(), message: error.to_string() }
+            Failure::Write { path: path.to_owned(), cause: IoCause(error.kind()) }
         })
 }
 
@@ -227,7 +230,7 @@ fn npmrc_text(dir: &Path) -> Result<String, npmrc::Error> {
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(npmrc::Error::Unreadable { path, message: error.to_string() }),
+        Err(error) => Err(npmrc::Error::Unreadable { path, cause: IoCause(error.kind()) }),
     }
 }
 
@@ -260,14 +263,14 @@ fn packument(
         .timeout_global(Some(Duration::from_secs(60)))
         .build()
         .call()
-        .map_err(|error| registry::Error::Request { url, message: error.to_string() })?;
+        .map_err(|error| no_answer(registry.host(), error))?;
     let status = response.status().as_u16();
     let body = response
         .into_body()
         .with_config()
         .limit(MAX_PACKUMENT)
         .read_to_vec()
-        .map_err(|error| error.to_string());
+        .map_err(|error| no_answer(registry.host(), error));
     registry::answer(registry, name, status, body)
 }
 
@@ -282,7 +285,10 @@ pub(crate) fn lock_of(manifest: &Path) -> Result<Option<PathBuf>, Failure> {
     let dir = manifest.parent().unwrap_or_else(|| Path::new(""));
     let absolute =
         std::path::absolute(if dir.as_os_str().is_empty() { Path::new(".") } else { dir })
-            .map_err(|error| Failure { path: dir.to_owned(), message: error.to_string() })?;
+            .map_err(|error| Failure::Locate {
+                path: dir.to_owned(),
+                cause: IoCause(error.kind()),
+            })?;
     Ok(absolute
         .ancestors()
         .map(|ancestor| ancestor.join("package-lock.json"))
@@ -290,19 +296,15 @@ pub(crate) fn lock_of(manifest: &Path) -> Result<Option<PathBuf>, Failure> {
 }
 
 /// The `sha512-<base64>` digest of `bytes` when it is one of those in
-/// `integrity`, else why not.
-fn verified(bytes: &[u8], integrity: &str) -> Result<String, &'static str> {
+/// `integrity`; a weaker digest there is never compared.
+fn verified(bytes: &[u8], integrity: &Integrity) -> Result<String, registry::Error> {
     let digest = format!("sha512-{}", STANDARD.encode(Sha512::digest(bytes)));
-    let sha512: Vec<&str> =
-        integrity.split_whitespace().filter(|hash| hash.starts_with("sha512-")).collect();
-    // A weaker digest would weaken the check, so it is not read at all.
-    if sha512.is_empty() {
-        Err("only sha512 integrity is supported")
-    } else if sha512.contains(&digest.as_str()) {
-        Ok(digest)
-    } else {
-        Err("the tarball does not match its integrity hash")
-    }
+    integrity
+        .as_str()
+        .split_whitespace()
+        .any(|hash| hash == digest)
+        .then_some(digest)
+        .ok_or(registry::Error::Mismatch)
 }
 
 /// Writes the files of the `.tgz` `bytes` into `into`, without their leading
@@ -340,46 +342,65 @@ fn request(tokens: &Tokens, url: &str) -> ureq::RequestBuilder<ureq::typestate::
         .fold(ureq::get(url), |request, token| request.header("Authorization", token.bearer()))
 }
 
-/// What a refused (401 or 403) tarball of `name` says, with the `.npmrc` line
-/// to add.
-fn refusal(name: &PackageName, tarball: &TarballUrl) -> String {
-    let host = registry::host(tarball.as_str());
-    let refused = registry::Error::Refused {
-        host: host.to_owned(),
-        name: name.to_string(),
-        key: token_key(host),
-    };
-    format!("{refused}; {}", refused.help().unwrap_or_default())
-}
+/// Why a request got no answer, in ureq's words.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub(crate) struct Unanswered(Box<ureq::Error>);
 
-/// What a failed request for the tarball of `name` says.
-fn failure(name: &PackageName, tarball: &TarballUrl, error: &ureq::Error) -> String {
-    if matches!(error, ureq::Error::StatusCode(401 | 403)) {
-        refusal(name, tarball)
+/// The error of a request to `host` that `source` ended before any status
+/// came.
+fn no_answer(host: &str, source: ureq::Error) -> registry::Error {
+    let host = host.to_owned();
+    if matches!(source, ureq::Error::Timeout(_)) {
+        registry::Error::Timeout { host }
     } else {
-        error.to_string()
+        registry::Error::Transport { host, source: Unanswered(Box::new(source)) }
     }
 }
 
 /// The tarball of `name` at `tarball`.
-fn download(tokens: &Tokens, name: &PackageName, tarball: &TarballUrl) -> Result<Vec<u8>, String> {
-    request(tokens, tarball.as_str())
+fn download(
+    tokens: &Tokens,
+    name: &PackageName,
+    tarball: &TarballUrl,
+) -> Result<Vec<u8>, registry::Error> {
+    let host = registry::host(tarball.as_str());
+    let response = request(tokens, tarball.as_str())
         .config()
+        .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(300)))
         .build()
         .call()
-        .map_err(|error| failure(name, tarball, &error))?
-        .into_body()
-        .with_config()
-        .limit(MAX_TARBALL)
-        .read_to_vec()
-        .map_err(|error| error.to_string())
+        .map_err(|error| no_answer(host, error))?;
+    let status = response.status().as_u16();
+    tarball_in(name, host, status, || {
+        response.into_body().with_config().limit(MAX_TARBALL).read_to_vec()
+    })
+}
+
+/// The tarball of `name` in the answer of `host`: its HTTP `status` and its
+/// `body`, read only on success; a 401 or 403 names the `.npmrc` token line.
+fn tarball_in(
+    name: &PackageName,
+    host: &str,
+    status: u16,
+    body: impl FnOnce() -> Result<Vec<u8>, ureq::Error>,
+) -> Result<Vec<u8>, registry::Error> {
+    match status {
+        200..=299 => body().map_err(|error| no_answer(host, error)),
+        401 | 403 => Err(registry::Error::Refused {
+            host: host.to_owned(),
+            name: name.clone(),
+            key: token_key(host),
+        }),
+        status => Err(registry::Error::Status { host: host.to_owned(), status }),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dependencies::types::{Integrity, Version};
+    use crate::dependencies::types::Version;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -395,10 +416,57 @@ mod tests {
         let path = dir.path().join(".npmrc");
         std::fs::write(&path, "//h/:_authToken=secret\n")?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        write_file(&path, "registry=https://h/\n").map_err(|failure| failure.message)?;
+        write_file(&path, "registry=https://h/\n")?;
         assert_eq!(std::fs::read_to_string(&path)?, "registry=https://h/\n");
         assert_eq!(std::fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
+    /// `error` and each error of its `source()` chain, as the user reads them.
+    fn chain(error: &dyn std::error::Error) -> Vec<String> {
+        std::iter::successors(Some(error), |error| error.source())
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_names_its_path_then_the_kind_alone() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let error = Error::from(read(dir.path()).err().ok_or("a directory was read")?);
+        assert_eq!(
+            chain(&error),
+            [format!("cannot read {}", dir.path().display()), "is a directory".to_owned()]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_package_json_that_cannot_be_read_keeps_one_line() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let problem =
+            crate::dependencies::add::package_json_text(read(dir.path()), dir.path().to_owned())
+                .err()
+                .ok_or("a directory was read")?;
+        assert_eq!(
+            chain(&problem),
+            [format!("cannot read {}", dir.path().display()), "is a directory".to_owned()]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_npmrc_that_cannot_be_read_names_its_path_then_the_kind_alone() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir(dir.path().join(".npmrc"))?;
+        let error = npmrc_text(dir.path()).err().ok_or("a directory was read")?;
+        assert_eq!(
+            chain(&error),
+            [
+                format!("cannot read {}", dir.path().join(".npmrc").display()),
+                "is a directory".to_owned()
+            ]
+        );
         Ok(())
     }
 
@@ -428,32 +496,67 @@ mod tests {
 
     #[test]
     fn a_refused_tarball_says_which_npmrc_line_is_missing() -> TestResult {
-        let tarball = TarballUrl::parse("https://npm.acme.dev/lit/-/lit-3.3.1.tgz")?;
+        let refused =
+            tarball_in(&PackageName::try_from("lit")?, "npm.acme.dev", 403, || Ok(Vec::new()))
+                .err()
+                .ok_or("no error")?;
         assert_eq!(
-            refusal(&PackageName::parse("lit")?, &tarball),
-            "npm.acme.dev needs a token for lit; add this line to .npmrc: //npm.acme.dev/:_authToken=${NPM_TOKEN}"
+            lines(&refused),
+            [
+                "error: the registry npm.acme.dev refused to send lit without a token",
+                "  help: add the line //npm.acme.dev/:_authToken=${NPM_TOKEN} to .npmrc",
+            ]
         );
         Ok(())
     }
 
-    fn lit(integrity: &str) -> Result<Package, String> {
-        let pin = Pin {
-            version: Version::parse("3.3.1").map_err(|error| error.to_string())?,
-            integrity: Integrity::parse(integrity)?,
-        };
-        Ok(Package { name: PackageName::parse("lit")?, pin })
+    fn lit(integrity: &str) -> Result<Package, Box<dyn std::error::Error>> {
+        let pin =
+            Pin { version: Version::parse("3.3.1")?, integrity: Integrity::try_from(integrity)? };
+        Ok(Package { name: PackageName::try_from("lit")?, pin })
+    }
+
+    fn lines(error: &registry::Error) -> Vec<String> {
+        crate::render::render(error, crate::commands::generate::report::Format::Text)
     }
 
     #[test]
-    fn a_tarball_matches_only_its_own_sha512_digest() {
-        let tiny = Ok(TINY_INTEGRITY.to_owned());
-        assert_eq!(verified(TINY, TINY_INTEGRITY), tiny);
-        assert_eq!(verified(TINY, &format!("sha1-x {TINY_INTEGRITY}")), tiny);
+    fn a_request_without_an_answer_says_why() {
+        let reset = ureq::Error::Io(io::Error::from(ErrorKind::ConnectionReset));
         assert_eq!(
-            verified(b"tampered", TINY_INTEGRITY),
-            Err("the tarball does not match its integrity hash")
+            lines(&no_answer("registry.npmjs.org", reset)),
+            [
+                "error: the request to registry.npmjs.org failed",
+                "  cause: io: connection reset",
+                "  help: check the network and run again",
+            ]
         );
-        assert_eq!(verified(TINY, "sha1-x"), Err("only sha512 integrity is supported"));
+        let timeout = ureq::Error::Timeout(ureq::Timeout::Global);
+        assert_eq!(
+            lines(&no_answer("npm.acme.dev", timeout)),
+            [
+                "error: the registry npm.acme.dev did not answer in time",
+                "  help: check the network and run again",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tarball_matches_only_its_own_sha512_digest() -> TestResult {
+        let text =
+            |result: Result<String, registry::Error>| result.map_err(|error| error.to_string());
+        let tiny = Ok(TINY_INTEGRITY.to_owned());
+        let integrity = Integrity::try_from(TINY_INTEGRITY)?;
+        assert_eq!(text(verified(TINY, &integrity)), tiny);
+        assert_eq!(
+            text(verified(TINY, &Integrity::try_from(format!("sha1-x {TINY_INTEGRITY}"))?)),
+            tiny
+        );
+        assert_eq!(
+            text(verified(b"tampered", &integrity)),
+            Err("the tarball does not match its pinned integrity".to_owned())
+        );
+        Ok(())
     }
 
     #[test]
@@ -480,7 +583,7 @@ mod tests {
         let cache = tempfile::tempdir()?;
         let shell = Shell::new(Cache::new(cache.path()));
         let lit = lit("sha512-real")?;
-        let tarball = TarballUrl::parse("http://127.0.0.1:1/lit.tgz")?;
+        let tarball = TarballUrl::try_from("http://127.0.0.1:1/lit.tgz")?;
         let dir = shell.cache.package("lit", "3.3.1").ok_or("not a plain name")?;
         dir.install("sha512-evil", |_| Ok(()))?;
         let tokens = Tokens::default();
@@ -489,7 +592,7 @@ mod tests {
         assert_eq!(installed(&shell, &tokens, &lit, &tarball).ok(), None);
         assert_eq!(cached_dir(&shell, &lit), None);
         dir.install("sha512-real", |_| Ok(()))?;
-        assert_eq!(installed(&shell, &tokens, &lit, &tarball), Ok(Installed::AlreadyCached));
+        assert_eq!(installed(&shell, &tokens, &lit, &tarball).ok(), Some(Installed::AlreadyCached));
         assert_eq!(cached_dir(&shell, &lit), Some(dir));
         Ok(())
     }

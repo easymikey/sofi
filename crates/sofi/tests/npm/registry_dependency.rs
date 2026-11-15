@@ -138,7 +138,12 @@ fn a_tarball_that_does_not_match_its_pin_is_refused_and_not_installed() -> TestR
     // then it fails naming the package and the cache holds nothing of it
     let text = stderr(&fetched);
     assert_eq!(fetched.status.code(), Some(2), "{text}");
-    assert!(text.contains("@acme/ui-kit@1.1.0") && text.contains("integrity"), "{text}");
+    assert!(
+        text.contains(
+            "error: cannot download @acme/ui-kit 1.1.0\n  cause: the tarball does not match its pinned integrity\n"
+        ),
+        "{text}"
+    );
     assert!(!project.path().join("cache/npm/@acme/ui-kit@1.1.0").exists());
     Ok(())
 }
@@ -165,17 +170,17 @@ fn a_cached_pin_generates_without_any_registry() -> TestResult {
 }
 
 #[test]
-fn a_registry_dependency_without_a_pin_says_to_add_it() -> TestResult {
+fn a_registry_dependency_without_a_pin_says_how_to_pin_it() -> TestResult {
     // given a dependency with a version and no pins
     let project = project(None, "")?;
 
     // when sofi gen runs
     let output = sofi(project.path(), "gen", &[])?;
 
-    // then the problem names the dependency and the commands that pin it
+    // then the problem names the dependency and the command that pins it
     let text = stderr(&output);
     assert_eq!(output.status.code(), Some(2), "{text}");
-    assert!(text.contains(KIT) && text.contains("sofi add"), "{text}");
+    assert!(text.contains(KIT) && text.contains("  help: run sofi update"), "{text}");
     Ok(())
 }
 

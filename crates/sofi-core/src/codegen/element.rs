@@ -3,10 +3,11 @@
 use super::{
     Access, Attribute, AttributeKind, Children, Detail, Element, ElementCode, ElementContent, Emit,
     Erased, Event, FieldCode, Globals, Helper, Ident, Interop, Json, Names, RESERVED_METHODS,
-    Setters, Slot, SlotTypes, TokenStream, TypeNames, Types, UnionMember, deprecation, docs,
-    element_docs, field_base, field_ident, format_ident, from_event, globals, pascal, quote,
-    slot_base, typed, union_enum, write,
+    Setters, Slot, SlotTypes, TokenStream, TypeNames, Types, deprecation, docs, element_docs,
+    field_base, field_ident, format_ident, from_event, globals, pascal, quote, slot_base, typed,
+    union_enum, write,
 };
+use crate::Written;
 
 /// The element views ports build on: `fields` holds the field names and Rust
 /// types of each element's attributes, `built` what [`element`] left of it.
@@ -514,31 +515,21 @@ pub(super) fn render_attribute(
 ) -> TokenStream {
     let bare = format!(" {}", attribute.name);
     let open = format!(" {}=\"", attribute.name);
-    let (write, helper) = match &attribute.ty.kind {
-        AttributeKind::Boolean => {
+    let (write, helper) = match attribute.ty.kind.written() {
+        Written::Flag => {
             return quote! { if self.#field { f.write_str(#bare)?; } };
         }
-        AttributeKind::String | AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => {
-            (quote! { write_escaped(f, value)?; }, Helper::WriteEscaped)
-        }
-        AttributeKind::Number => (quote! { f.write_str(&js_number(*value))?; }, Helper::JsNumber),
-        AttributeKind::Json(shape) => {
+        Written::Text => (quote! { write_escaped(f, value)?; }, Helper::WriteEscaped),
+        Written::Number => (quote! { f.write_str(&js_number(*value))?; }, Helper::JsNumber),
+        Written::Json(shape) => {
             let write = write(json, shape, &format_ident!("value"));
             (
                 quote! { let out = &mut String::new(); #write write_escaped(f, out)?; },
                 Helper::WriteEscaped,
             )
         }
-        AttributeKind::Union(members) | AttributeKind::Alias { members, .. }
-            if members.iter().any(|member| {
-                matches!(member, UnionMember::String | UnionMember::Number | UnionMember::Boolean)
-            }) =>
-        {
-            (quote! { write_escaped(f, &value.to_string())?; }, Helper::WriteEscaped)
-        }
-        AttributeKind::Union(_) | AttributeKind::Alias { .. } => {
-            (quote! { write_escaped(f, value.as_str())?; }, Helper::WriteEscaped)
-        }
+        Written::Open => (quote! { write_escaped(f, &value.to_string())?; }, Helper::WriteEscaped),
+        Written::Literals => (quote! { write_escaped(f, value.as_str())?; }, Helper::WriteEscaped),
     };
     json.helpers.insert(helper);
     let body = quote! { f.write_str(#open)?; #write f.write_str("\"")?; };

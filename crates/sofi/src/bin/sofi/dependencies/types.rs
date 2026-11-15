@@ -6,16 +6,57 @@ use std::{borrow::Borrow, fmt};
 // Already parsed and `Ord`; a wrapper would only forward.
 pub(crate) use nodejs_semver::Version;
 
+/// Why a text is not a name, range, digest or URL of this module.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum ParseError {
+    #[error("{text} is not a package name")]
+    PackageName { text: String },
+    #[error("{text} is not an npm range")]
+    Range { text: String },
+    #[error("{text} has no sha512 digest")]
+    Integrity { text: String },
+    #[error("{url} is not an https URL")]
+    NotHttps { url: Anonymous },
+    #[error("{url} would send the token unencrypted")]
+    Insecure { url: Anonymous },
+    #[error("the URL {url} carries a user name or password")]
+    Credentials { url: Anonymous },
+}
+
+/// A URL text without the user name and password of its authority, so an
+/// error never prints a credential.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Anonymous(String);
+
+impl From<&str> for Anonymous {
+    fn from(url: &str) -> Self {
+        let start = url.find("://").map_or(0, |at| at + 3);
+        let rest = url.get(start..).unwrap_or_default();
+        let userinfo = authority(rest).rsplit_once('@').map_or(0, |(user, _)| user.len() + 1);
+        Self(format!(
+            "{}{}",
+            url.get(..start).unwrap_or_default(),
+            rest.get(userinfo..).unwrap_or_default()
+        ))
+    }
+}
+
+impl fmt::Display for Anonymous {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// An npm package name: `name` or `@scope/name`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 #[serde(try_from = "String")]
 pub(crate) struct PackageName(String);
 
 impl TryFrom<String> for PackageName {
-    type Error = String;
+    type Error = ParseError;
 
-    fn try_from(text: String) -> Result<Self, String> {
-        Self::parse(&text)
+    fn try_from(text: String) -> Result<Self, ParseError> {
+        Self::try_from(text.as_str())
     }
 }
 
@@ -26,17 +67,21 @@ impl Borrow<str> for PackageName {
     }
 }
 
-impl PackageName {
-    /// `name` or `@scope/name`; each part non-empty, not `.` or `..`, without
-    /// `/` or `\`, so `sofi_core::package_dir` never leaves the cache.
-    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+/// `name` or `@scope/name`; each part non-empty, not `.` or `..`, without
+/// `/` or `\`, so `sofi_core::package_dir` never leaves the cache.
+impl TryFrom<&str> for PackageName {
+    type Error = ParseError;
+
+    fn try_from(text: &str) -> Result<Self, ParseError> {
         let parts = text.strip_prefix('@').map_or(Some((None, text)), scope_and_name);
         parts
             .filter(|(scope, name)| scope.iter().chain([name]).all(|part| is_plain(part)))
             .map(|_| Self(text.to_owned()))
-            .ok_or_else(|| format!("{text} is not a package name"))
+            .ok_or_else(|| ParseError::PackageName { text: text.to_owned() })
     }
+}
 
+impl PackageName {
     /// The `@scope` of a scoped name.
     pub(crate) fn scope(&self) -> Option<&str> {
         self.0.split_once('/').map(|(scope, _)| scope)
@@ -71,13 +116,17 @@ pub(crate) struct Range {
     parsed: nodejs_semver::Range,
 }
 
-impl Range {
-    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+impl TryFrom<&str> for Range {
+    type Error = ParseError;
+
+    fn try_from(text: &str) -> Result<Self, ParseError> {
         nodejs_semver::Range::parse(text)
             .map(|parsed| Self { text: text.to_owned(), parsed })
-            .map_err(|error| error.to_string())
+            .map_err(|_| ParseError::Range { text: text.to_owned() })
     }
+}
 
+impl Range {
     pub(crate) fn allows(&self, version: &Version) -> bool {
         version.satisfies(&self.parsed)
     }
@@ -109,21 +158,25 @@ impl fmt::Display for Range {
 pub(crate) struct Integrity(String);
 
 impl TryFrom<String> for Integrity {
-    type Error = String;
+    type Error = ParseError;
 
-    fn try_from(text: String) -> Result<Self, String> {
-        Self::parse(&text)
+    fn try_from(text: String) -> Result<Self, ParseError> {
+        Self::try_from(text.as_str())
+    }
+}
+
+impl TryFrom<&str> for Integrity {
+    type Error = ParseError;
+
+    fn try_from(text: &str) -> Result<Self, ParseError> {
+        text.split_whitespace()
+            .any(|digest| digest.strip_prefix("sha512-").is_some_and(|hash| !hash.is_empty()))
+            .then(|| Self(text.to_owned()))
+            .ok_or_else(|| ParseError::Integrity { text: text.to_owned() })
     }
 }
 
 impl Integrity {
-    pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        text.split_whitespace()
-            .any(|digest| digest.strip_prefix("sha512-").is_some_and(|hash| !hash.is_empty()))
-            .then(|| Self(text.to_owned()))
-            .ok_or_else(|| format!("{text} has no sha512 digest"))
-    }
-
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
@@ -134,24 +187,28 @@ impl Integrity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RegistryUrl(String);
 
-impl RegistryUrl {
-    /// `text` without its trailing `/`; `http://` only to this machine, since
-    /// the token and the packument (with the integrity that gets pinned) would
-    /// travel unencrypted.
-    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+/// `text` without its trailing `/`; `http://` only to this machine, since
+/// the token and the packument (with the integrity that gets pinned) would
+/// travel unencrypted.
+impl TryFrom<&str> for RegistryUrl {
+    type Error = ParseError;
+
+    fn try_from(text: &str) -> Result<Self, ParseError> {
         let url = text.trim_end_matches('/');
         let secure = url.strip_prefix("https://").map(authority);
         let plain = url.strip_prefix("http://").map(authority);
         let host = secure
             .or(plain)
             .filter(|host| !host.is_empty())
-            .ok_or_else(|| format!("`{}` is not a registry URL: start it with https://, for example https://npm.acme.dev/", without_userinfo(text)))?;
-        anonymous(host)?;
+            .ok_or_else(|| ParseError::NotHttps { url: Anonymous::from(text) })?;
+        anonymous(host, text)?;
         (secure.is_some() || is_loopback(host))
             .then(|| Self(url.to_owned()))
-            .ok_or_else(|| insecure(url))
+            .ok_or_else(|| ParseError::Insecure { url: Anonymous::from(url) })
     }
+}
 
+impl RegistryUrl {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
@@ -182,17 +239,21 @@ impl RegistryUrl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TarballUrl(String);
 
-impl TarballUrl {
-    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+impl TryFrom<&str> for TarballUrl {
+    type Error = ParseError;
+
+    fn try_from(text: &str) -> Result<Self, ParseError> {
         let secure = text.strip_prefix("https://").map(authority);
         let local = text.strip_prefix("http://").map(authority).filter(|host| is_loopback(host));
         let host = secure
             .or(local)
             .filter(|host| !host.is_empty())
-            .ok_or_else(|| format!("{} is not an https URL", without_userinfo(text)))?;
-        anonymous(host).map(|()| Self(text.to_owned()))
+            .ok_or_else(|| ParseError::NotHttps { url: Anonymous::from(text) })?;
+        anonymous(host, text).map(|()| Self(text.to_owned()))
     }
+}
 
+impl TarballUrl {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
@@ -208,28 +269,11 @@ fn authority(rest: &str) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
-/// The error of an `http://` registry `url` to another machine.
-fn insecure(url: &str) -> String {
-    format!(
-        "`{url}` is not a secure registry URL: http sends the token and the package list unencrypted\nhelp: use https://, or http only for localhost, 127.0.0.1 or [::1]"
-    )
-}
-
-/// `url` without the user name and password of its authority, so an error
-/// never prints a credential.
-fn without_userinfo(url: &str) -> String {
-    let start = url.find("://").map_or(0, |at| at + 3);
-    let rest = url.get(start..).unwrap_or_default();
-    let userinfo = authority(rest).rsplit_once('@').map_or(0, |(user, _)| user.len() + 1);
-    format!("{}{}", url.get(..start).unwrap_or_default(), rest.get(userinfo..).unwrap_or_default())
-}
-
 /// `Ok` unless `host` of the URL `text` carries a user name or password.
-fn anonymous(host: &str) -> Result<(), String> {
-    (!host.contains('@')).then_some(()).ok_or_else(|| {
-        "a registry URL carries a user name or password: remove it, and put a token in .npmrc"
-            .to_owned()
-    })
+fn anonymous(host: &str, text: &str) -> Result<(), ParseError> {
+    (!host.contains('@'))
+        .then_some(())
+        .ok_or_else(|| ParseError::Credentials { url: Anonymous::from(text) })
 }
 
 /// Whether `host` is this machine, with a numeric port if any.
@@ -263,7 +307,7 @@ mod tests {
     #[case("@../x", false)]
     #[case("a\\b", false)]
     fn a_package_name_is_a_plain_name_or_a_scoped_one(#[case] text: &str, #[case] valid: bool) {
-        assert_eq!(PackageName::parse(text).is_ok(), valid);
+        assert_eq!(PackageName::try_from(text).is_ok(), valid);
     }
 
     #[rstest]
@@ -272,8 +316,8 @@ mod tests {
     fn only_a_scoped_name_has_a_scope(
         #[case] text: &str,
         #[case] scope: Option<&str>,
-    ) -> Result<(), String> {
-        assert_eq!(PackageName::parse(text)?.scope(), scope);
+    ) -> Result<(), ParseError> {
+        assert_eq!(PackageName::try_from(text)?.scope(), scope);
         Ok(())
     }
 
@@ -283,7 +327,7 @@ mod tests {
     #[case("*", true)]
     #[case("banana", false)]
     fn a_range_is_what_npm_reads(#[case] text: &str, #[case] valid: bool) {
-        assert_eq!(Range::parse(text).is_ok(), valid);
+        assert_eq!(Range::try_from(text).is_ok(), valid);
     }
 
     #[rstest]
@@ -293,29 +337,32 @@ mod tests {
     #[case("sha512-", false)]
     #[case("", false)]
     fn an_integrity_needs_a_sha512_digest(#[case] text: &str, #[case] valid: bool) {
-        assert_eq!(Integrity::parse(text).is_ok(), valid);
+        assert_eq!(Integrity::try_from(text).is_ok(), valid);
     }
 
     #[rstest]
-    #[case("https://npm.acme.dev/private/", Ok("https://npm.acme.dev/private".to_owned()))]
-    #[case("http://127.0.0.1:4873", Ok("http://127.0.0.1:4873".to_owned()))]
-    #[case("http://localhost:4873/", Ok("http://localhost:4873".to_owned()))]
-    #[case("http://[::1]:4873", Ok("http://[::1]:4873".to_owned()))]
-    #[case(
-        "http://registry.acme.dev/",
-        Err("`http://registry.acme.dev` is not a secure registry URL: http sends the token and the package list unencrypted\nhelp: use https://, or http only for localhost, 127.0.0.1 or [::1]".to_owned())
-    )]
-    #[case("ftp://acme.dev", Err("`ftp://acme.dev` is not a registry URL: start it with https://, for example https://npm.acme.dev/".to_owned()))]
-    #[case("https:///x", Err("`https:///x` is not a registry URL: start it with https://, for example https://npm.acme.dev/".to_owned()))]
-    #[case(
-        "https://me:pw@npm.acme.dev",
-        Err("a registry URL carries a user name or password: remove it, and put a token in .npmrc".to_owned())
-    )]
-    fn a_registry_url_is_https_or_local_http_without_a_user_or_trailing_slash(
+    #[case("https://npm.acme.dev/private/", "https://npm.acme.dev/private")]
+    #[case("http://127.0.0.1:4873", "http://127.0.0.1:4873")]
+    #[case("http://localhost:4873/", "http://localhost:4873")]
+    #[case("http://[::1]:4873", "http://[::1]:4873")]
+    fn a_registry_url_is_https_or_local_http_without_a_trailing_slash(
         #[case] text: &str,
-        #[case] parsed: Result<String, String>,
+        #[case] kept: &str,
+    ) -> Result<(), ParseError> {
+        assert_eq!(RegistryUrl::try_from(text)?.0, kept);
+        Ok(())
+    }
+
+    #[rstest]
+    #[case("http://registry.acme.dev/", ParseError::Insecure { url: "http://registry.acme.dev".into() })]
+    #[case("ftp://acme.dev", ParseError::NotHttps { url: "ftp://acme.dev".into() })]
+    #[case("https:///x", ParseError::NotHttps { url: "https:///x".into() })]
+    #[case("https://me:pw@npm.acme.dev", ParseError::Credentials { url: "https://npm.acme.dev".into() })]
+    fn a_registry_url_is_refused_for_what_is_wrong_with_it(
+        #[case] text: &str,
+        #[case] error: ParseError,
     ) {
-        assert_eq!(RegistryUrl::parse(text).map(|url| url.0), parsed);
+        assert_eq!(RegistryUrl::try_from(text).err(), Some(error));
     }
 
     #[rstest]
@@ -330,33 +377,43 @@ mod tests {
     #[case("https://me@npm.acme.dev/lit.tgz", false)]
     #[case("file:///lit.tgz", false)]
     fn a_tarball_url_is_https_or_local_http(#[case] text: &str, #[case] valid: bool) {
-        assert_eq!(TarballUrl::parse(text).is_ok(), valid);
+        assert_eq!(TarballUrl::try_from(text).is_ok(), valid);
     }
 
     #[rstest]
     #[case("http://ci:TOKEN@nexus.corp/lit.tgz")]
     #[case("ftp://ci:TOKEN@nexus.corp/lit.tgz")]
     #[case("ci:TOKEN@nexus.corp/lit.tgz")]
+    #[case("https://ci:TOKEN@nexus.corp/lit.tgz")]
     fn a_url_error_never_shows_the_password(#[case] text: &str) {
-        let shown = [TarballUrl::parse(text).err(), RegistryUrl::parse(text).err()]
-            .map(Option::unwrap_or_default)
+        let shown = [TarballUrl::try_from(text).err(), RegistryUrl::try_from(text).err()]
+            .into_iter()
+            .flatten()
+            .map(|error| error.to_string())
+            .collect::<Vec<_>>()
             .join("\n");
         assert!(shown.contains("nexus.corp") && !shown.contains("TOKEN"), "{shown}");
     }
 
-    #[test]
-    fn a_url_error_keeps_the_host() {
-        let error = TarballUrl::parse("http://ci:TOKEN@nexus.corp/lit.tgz").err();
-        assert_eq!(error.as_deref(), Some("http://nexus.corp/lit.tgz is not an https URL"));
+    #[rstest]
+    #[case(PackageName::try_from("a/b").err(), "a/b is not a package name")]
+    #[case(Range::try_from("banana").err(), "banana is not an npm range")]
+    #[case(Integrity::try_from("sha1-x").err(), "sha1-x has no sha512 digest")]
+    #[case(RegistryUrl::try_from("ftp://ci:pw@acme.dev").err(), "ftp://acme.dev is not an https URL")]
+    #[case(TarballUrl::try_from("http://ci:pw@nexus.corp/a.tgz").err(), "http://nexus.corp/a.tgz is not an https URL")]
+    #[case(RegistryUrl::try_from("http://acme.dev/").err(), "http://acme.dev would send the token unencrypted")]
+    #[case(RegistryUrl::try_from("https://me:pw@acme.dev").err(), "the URL https://acme.dev carries a user name or password")]
+    fn a_parse_error_names_what_was_refused(#[case] error: Option<ParseError>, #[case] text: &str) {
+        assert_eq!(error.map(|error| error.to_string()).as_deref(), Some(text));
     }
 
     #[test]
-    fn a_registry_url_names_its_host_key_and_packuments() -> Result<(), String> {
-        let url = RegistryUrl::parse("https://npm.acme.dev:8443/private/")?;
+    fn a_registry_url_names_its_host_key_and_packuments() -> Result<(), ParseError> {
+        let url = RegistryUrl::try_from("https://npm.acme.dev:8443/private/")?;
         assert_eq!(url.host(), "npm.acme.dev:8443");
         assert_eq!(url.token_key(), "//npm.acme.dev:8443/private/");
         assert_eq!(
-            url.packument(&PackageName::parse("@acme/ui")?),
+            url.packument(&PackageName::try_from("@acme/ui")?),
             "https://npm.acme.dev:8443/private/@acme%2fui"
         );
         assert_eq!(RegistryUrl::npmjs().host(), "registry.npmjs.org");

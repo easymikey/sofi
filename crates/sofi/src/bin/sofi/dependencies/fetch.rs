@@ -12,7 +12,7 @@ use super::{
     program::{Cmd, Error, Failure, Installed, Msg, Next, Outcome, Package, Program},
     project::config_dir,
     registry::{self, Packument},
-    types::{Integrity, PackageName, TarballUrl, Version},
+    types::{Integrity, PackageName, ParseError, TarballUrl, Version},
 };
 
 /// What `sofi fetch` installs.
@@ -129,14 +129,18 @@ pub(crate) fn installed(model: Installs, msg: Msg) -> Next<Installs, Tally, Erro
             downloading(routes, todo, tally, (package, tarball))
         }
         (Current::Downloading(package), Msg::Installed(Ok(Installed::Downloaded))) => {
-            let line = format!("fetched {}@{}", package.name, package.pin.version);
+            let line = format!("fetched {} {}", package.name, package.pin.version);
             let report = tally.report.into_iter().chain([line]).collect();
             next_install(routes, &todo, Tally { fetched: tally.fetched + 1, report, ..tally })
         }
-        (Current::Downloading(package), Msg::Installed(Err(message))) => {
-            Next::Done(Err(failed(&package, message)))
+        (Current::Downloading(package), Msg::Installed(Err(source))) => {
+            Next::Done(Err(Error::Download {
+                name: package.name,
+                version: package.pin.version,
+                source: Box::new(source),
+            }))
         }
-        (_, _) => Next::Done(Err(Error::Unexpected("an install"))),
+        (_, _) => Next::Done(Err(Error::Internal { step: "an install" })),
     }
 }
 
@@ -162,27 +166,28 @@ fn tarball_of(
     package: &Package,
     answer: Result<Packument, registry::Error>,
 ) -> Result<TarballUrl, Error> {
-    let packument = answer.map_err(|error| {
-        let error = match package.name.scope().filter(|_| !routes.is_routed(&package.name)) {
+    let host = routes.registry_for(&package.name).host().to_owned();
+    answer
+        .map_err(|error| match package.name.scope().filter(|_| !routes.is_routed(&package.name)) {
             Some(scope) => error.unrouted(scope),
             None => error,
-        };
-        failed(package, format!("{error}; {}", error.help().unwrap_or_default()))
-    })?;
-    packument
-        .releases
-        .get(&package.pin.version)
-        .map(|release| release.tarball.clone())
-        .ok_or_else(|| failed(package, "the registry has no such version"))
-}
-
-/// The error of `package` failing with `message`.
-fn failed(package: &Package, message: impl Into<String>) -> Error {
-    Error::Package {
-        name: package.name.clone(),
-        version: package.pin.version.clone(),
-        message: message.into(),
-    }
+        })
+        .and_then(|packument| {
+            packument
+                .releases
+                .get(&package.pin.version)
+                .map(|release| release.tarball.clone())
+                .ok_or(registry::Error::NoRelease {
+                    host,
+                    name: package.name.clone(),
+                    version: package.pin.version.clone(),
+                })
+        })
+        .map_err(|source| Error::Download {
+            name: package.name.clone(),
+            version: package.pin.version.clone(),
+            source: Box::new(source),
+        })
 }
 
 /// The packages of `pins`.
@@ -209,19 +214,19 @@ pub(crate) fn locked(lock: &serde_json::Value) -> Vec<Result<Locked, Error>> {
 }
 
 /// A package of a lock, with its tarball URL or why that URL is refused.
-pub(crate) type Locked = (Package, Result<TarballUrl, String>);
+pub(crate) type Locked = (Package, Result<TarballUrl, ParseError>);
 
 /// The lock entry `entry` under `key`, unless it lacks a part.
 fn lock_entry(key: &str, entry: &serde_json::Value) -> Option<Result<Locked, Error>> {
     let text = |field: &str| entry.get(field)?.as_str();
-    let name = PackageName::parse(key.rsplit_once("node_modules/")?.1).ok()?;
+    let name = PackageName::try_from(key.rsplit_once("node_modules/")?.1).ok()?;
     let version = Version::parse(text("version")?).ok()?;
-    let tarball = TarballUrl::parse(text("resolved")?);
+    let tarball = TarballUrl::try_from(text("resolved")?);
     // A weaker digest would weaken the check, so the entry fails instead.
-    let integrity = Integrity::parse(text("integrity")?).map_err(|_| Error::Package {
+    let integrity = Integrity::try_from(text("integrity")?).map_err(|source| Error::LockEntry {
         name: name.clone(),
         version: version.clone(),
-        message: "only sha512 integrity is supported".to_owned(),
+        source,
     });
     Some(integrity.map(|integrity| (Package { name, pin: Pin { version, integrity } }, tarball)))
 }
@@ -233,9 +238,14 @@ fn lock_todo(lock: &serde_json::Value) -> Result<Vec<Todo>, Error> {
         .into_iter()
         .map(|entry| {
             let (package, tarball) = entry?;
-            tarball
-                .map_err(|message| failed(&package, message))
-                .map(|tarball| Todo::Located(package, tarball))
+            match tarball {
+                Ok(tarball) => Ok(Todo::Located(package, tarball)),
+                Err(source) => Err(Error::LockEntry {
+                    name: package.name,
+                    version: package.pin.version,
+                    source,
+                }),
+            }
         })
         .collect()
 }
@@ -325,13 +335,13 @@ fn answered(model: Model, msg: Msg) -> Next<Model, Outcome<()>, Error> {
             Err(error) => Next::Done(Err(error.into())),
         },
         (Model::Installing { label, installs }, msg) => installing(label, installed(installs, msg)),
-        (_, _) => Next::Done(Err(Error::Unexpected("sofi fetch"))),
+        (_, _) => Next::Done(Err(Error::Internal { step: "sofi fetch" })),
     }
 }
 
 /// The text of the file at `path` that `answer` brings.
 fn present(path: &Path, answer: Result<Option<String>, Failure>) -> Result<String, Error> {
-    answer?.ok_or_else(|| Error::config(path, &"no such file"))
+    answer?.ok_or_else(|| Error::Missing { path: path.to_owned() })
 }
 
 /// The config file read: its path libraries to check, or its problems.
@@ -379,7 +389,7 @@ fn library_read(
             config,
             pins,
         }),
-        None => Next::Done(Err(Error::Unexpected("a library check"))),
+        None => Next::Done(Err(Error::Internal { step: "a library check" })),
     }
 }
 
@@ -392,13 +402,8 @@ fn named(
     text: Result<Option<String>, Failure>,
 ) -> Result<(), Problem> {
     let path = library.join("package.json");
-    text.map_err(|failure| Problem::PackageJson { path: failure.path, message: failure.message })
-        .and_then(|text| {
-            text.ok_or_else(|| Problem::PackageJson {
-                path: path.clone(),
-                message: "no such file".to_owned(),
-            })
-        })
+    text.map_err(Problem::File)
+        .and_then(|text| text.ok_or_else(|| Problem::Missing { path: path.clone() }))
         .and_then(|text| config_file::library_name(&path, &text))
         .and_then(|found| {
             (found == name).then_some(()).ok_or_else(|| Problem::NameMismatch {
@@ -440,7 +445,7 @@ fn lock_read(
     let todo = present(lock, text)
         .and_then(|text| {
             serde_json::from_str::<serde_json::Value>(&text)
-                .map_err(|error| Error::config(lock, &error))
+                .map_err(|source| Error::LockSyntax { path: lock.to_owned(), source })
         })
         .and_then(|value| lock_todo(&value));
     match todo {
@@ -482,7 +487,11 @@ pub(crate) fn view(label: &Label, tally: Tally) -> Outcome<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dependencies::{npmrc, program::feed, types::RegistryUrl};
+    use crate::{
+        commands::generate::report::Format,
+        dependencies::{npmrc, program::feed, types::RegistryUrl},
+        render::render,
+    };
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -496,18 +505,31 @@ mod tests {
 
     const TARBALL: &str = "https://npm.acme.dev/@acme/ui/-/ui-1.0.0.tgz";
 
-    fn ui() -> Result<Package, String> {
+    #[test]
+    fn a_library_without_package_json_says_it_does_not_exist() {
+        let library = Path::new("kit");
+        let problem = named(Path::new("sofi.toml"), "kit", library, Ok(None)).err();
+        assert_eq!(
+            problem.map(|problem| render(&problem, Format::Text)),
+            Some(vec![
+                "error: cannot use the entry kit of sofi.toml".to_owned(),
+                format!("  cause: {} does not exist", library.join("package.json").display())
+            ])
+        );
+    }
+
+    fn ui() -> Result<Package, Box<dyn std::error::Error>> {
         Ok(Package {
-            name: PackageName::parse("@acme/ui")?,
+            name: PackageName::try_from("@acme/ui")?,
             pin: Pin {
                 version: Version::parse("1.0.0").map_err(|error| error.to_string())?,
-                integrity: Integrity::parse("sha512-ui")?,
+                integrity: Integrity::try_from("sha512-ui")?,
             },
         })
     }
 
-    fn acme() -> Result<RegistryUrl, String> {
-        RegistryUrl::parse("https://npm.acme.dev")
+    fn acme() -> Result<RegistryUrl, ParseError> {
+        RegistryUrl::try_from("https://npm.acme.dev")
     }
 
     /// The routes of an `.npmrc` that sends `@acme` to npm.acme.dev.
@@ -523,7 +545,7 @@ mod tests {
         );
         Ok(registry::answer(
             &acme()?,
-            &PackageName::parse("@acme/ui")?,
+            &PackageName::try_from("@acme/ui")?,
             200,
             Ok(body.into_bytes()),
         )?)
@@ -533,11 +555,10 @@ mod tests {
         Msg::Read(Ok(Some(text.to_owned())))
     }
 
-    /// How a run ended: its lines, or its error's text; none while it runs.
-    fn ended(next: Next<Model, Outcome<()>, Error>) -> Option<Result<Vec<String>, String>> {
-        next.step()
-            .err()
-            .map(|done| done.map(|outcome| outcome.say).map_err(|error| error.to_string()))
+    /// How a run ended: its lines, or the lines of its error; none while it runs.
+    fn ended(next: Next<Model, Outcome<()>, Error>) -> Option<Result<Vec<String>, Vec<String>>> {
+        let done = next.step().err()?;
+        Some(done.map(|outcome| outcome.say).map_err(|error| render(&error, Format::Text)))
     }
 
     fn pins_of(config: &str) -> Input {
@@ -562,14 +583,14 @@ mod tests {
                 Cmd::Read("app/sofi.toml".into()),
                 Cmd::LoadNpmrc("app".into()),
                 Cmd::Cached(ui()?),
-                Cmd::Packument { name: PackageName::parse("@acme/ui")?, registry: acme()? },
-                Cmd::Install { package: ui()?, tarball: TarballUrl::parse(TARBALL)? },
+                Cmd::Packument { name: PackageName::try_from("@acme/ui")?, registry: acme()? },
+                Cmd::Install { package: ui()?, tarball: TarballUrl::try_from(TARBALL)? },
             ]
         );
         assert_eq!(
             ended(next),
             Some(Ok(vec![
-                "fetched @acme/ui@1.0.0".to_owned(),
+                "fetched @acme/ui 1.0.0".to_owned(),
                 "[pins]: 1 fetched, 0 already cached".to_owned()
             ]))
         );
@@ -612,6 +633,39 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_config_file_says_it_does_not_exist() {
+        let (_, next) = feed::<Fetch>(pins_of("sofi.toml"), vec![Msg::Read(Ok(None))]);
+        assert_eq!(ended(next), Some(Err(vec!["error: sofi.toml does not exist".to_owned()])));
+    }
+
+    #[test]
+    fn a_lock_that_is_not_json_names_the_lock_then_the_fault() {
+        let (_, next) = feed::<Fetch>(
+            Input::Lock { manifest: "kit/custom-elements.json".into() },
+            vec![Msg::Lock(Ok(Some("kit/package-lock.json".into()))), read("x")],
+        );
+        assert_eq!(
+            ended(next),
+            Some(Err(vec![
+                "error: cannot read the lock kit/package-lock.json".to_owned(),
+                "  cause: expected value at line 1 column 1".to_owned(),
+            ]))
+        );
+    }
+
+    #[test]
+    fn an_answer_to_another_request_is_an_internal_error() {
+        let (_, next) = feed::<Fetch>(pins_of("sofi.toml"), vec![Msg::Cached(true)]);
+        assert_eq!(
+            ended(next),
+            Some(Err(vec![
+                "error: internal error, sofi fetch got the answer to another request".to_owned(),
+                "  help: this is a bug of sofi; please report it".to_owned(),
+            ]))
+        );
+    }
+
+    #[test]
     fn a_lock_is_found_read_then_installed_entry_by_entry() -> TestResult {
         let lock = format!(
             r#"{{"packages": {{"": {{"name": "kit"}},
@@ -633,7 +687,7 @@ mod tests {
                 Cmd::FindLock("kit/custom-elements.json".into()),
                 Cmd::Read("kit/package-lock.json".into()),
                 Cmd::LoadNpmrc("kit".into()),
-                Cmd::Install { package: ui()?, tarball: TarballUrl::parse(TARBALL)? },
+                Cmd::Install { package: ui()?, tarball: TarballUrl::try_from(TARBALL)? },
             ]
         );
         assert_eq!(
@@ -651,8 +705,10 @@ mod tests {
         );
         assert_eq!(
             ended(next),
-            Some(Err("the library at kit has no package-lock.json; run npm install there once"
-                .to_owned()))
+            Some(Err(vec![
+                "error: the library at kit has no package-lock.json; run npm install there once"
+                    .to_owned()
+            ]))
         );
     }
 
@@ -665,12 +721,58 @@ mod tests {
                 Msg::Npmrc(Ok(routes()?)),
                 Msg::Cached(false),
                 Msg::Packument(Ok(packument()?)),
-                Msg::Installed(Err("the tarball does not match its integrity hash".to_owned())),
+                Msg::Installed(Err(registry::Error::Mismatch)),
             ],
         );
         assert_eq!(
             ended(next),
-            Some(Err("@acme/ui@1.0.0: the tarball does not match its integrity hash".to_owned()))
+            Some(Err(vec![
+                "error: cannot download @acme/ui 1.0.0".to_owned(),
+                "  cause: the tarball does not match its pinned integrity".to_owned(),
+            ]))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_registry_error_names_the_package_then_the_cause_and_the_help() -> TestResult {
+        let (_, next) = feed::<Fetch>(
+            pins_of("sofi.toml"),
+            vec![
+                read(CONFIG),
+                Msg::Npmrc(Ok(routes()?)),
+                Msg::Cached(false),
+                Msg::Packument(Err(registry::Error::Timeout { host: "npm.acme.dev".to_owned() })),
+            ],
+        );
+        assert_eq!(
+            ended(next),
+            Some(Err(vec![
+                "error: cannot download @acme/ui 1.0.0".to_owned(),
+                "  cause: the registry npm.acme.dev did not answer in time".to_owned(),
+                "  help: check the network and run again".to_owned(),
+            ]))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_pin_the_registry_has_no_release_of_names_both() -> TestResult {
+        let (_, next) = feed::<Fetch>(
+            pins_of("sofi.toml"),
+            vec![
+                read(&CONFIG.replace("1.0.0", "1.0.1")),
+                Msg::Npmrc(Ok(routes()?)),
+                Msg::Cached(false),
+                Msg::Packument(Ok(packument()?)),
+            ],
+        );
+        assert_eq!(
+            ended(next),
+            Some(Err(vec![
+                "error: cannot download @acme/ui 1.0.1".to_owned(),
+                "  cause: the registry npm.acme.dev has no release 1.0.1 of @acme/ui".to_owned(),
+            ]))
         );
         Ok(())
     }
@@ -681,12 +783,12 @@ mod tests {
         version: &str,
         url: &str,
         integrity: &str,
-    ) -> Result<Result<Locked, String>, String> {
+    ) -> Result<Result<Locked, String>, Box<dyn std::error::Error>> {
         let pin = Pin {
             version: Version::parse(version).map_err(|error| error.to_string())?,
-            integrity: Integrity::parse(integrity)?,
+            integrity: Integrity::try_from(integrity)?,
         };
-        Ok(Ok((Package { name: PackageName::parse(name)?, pin }, TarballUrl::parse(url))))
+        Ok(Ok((Package { name: PackageName::try_from(name)?, pin }, TarballUrl::try_from(url))))
     }
 
     #[test]
@@ -705,7 +807,10 @@ mod tests {
         assert_eq!(cmds.len(), 2);
         assert_eq!(
             ended(next),
-            Some(Err("lit@3.3.1: only sha512 integrity is supported".to_owned()))
+            Some(Err(vec![
+                "error: cannot use the lock entry lit 3.3.1".to_owned(),
+                "  cause: sha1-a has no sha512 digest".to_owned(),
+            ]))
         );
     }
 

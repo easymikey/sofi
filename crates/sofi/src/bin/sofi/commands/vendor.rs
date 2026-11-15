@@ -13,7 +13,7 @@ use crate::{
     dependencies::{
         config_file::{self, Pin},
         fetch::locked,
-        program::Error,
+        program::{Error, Failure, IoCause},
         types::{PackageName, Version},
     },
     shell::{cache_dir, lock_of},
@@ -22,8 +22,10 @@ use crate::{
 /// The library directories of the path dependencies and the pins of the
 /// config file.
 fn inputs(config_path: &Path) -> Result<config_file::FetchInputs, Error> {
-    let text =
-        std::fs::read_to_string(config_path).map_err(|error| Error::config(config_path, &error))?;
+    let text = std::fs::read_to_string(config_path).map_err(|error| Failure::Read {
+        path: config_path.to_owned(),
+        cause: IoCause(error.kind()),
+    })?;
     config_file::fetch_inputs(config_path, &text).map_err(Error::Problems)
 }
 
@@ -51,17 +53,20 @@ pub(crate) struct Vendor {
 
 /// The files under `dir` a browser may need, without following symlinks or
 /// entering `vendor`, the canonical directory being written.
-fn files(dir: &Path, vendor: Option<&Path>) -> Vec<PathBuf> {
+fn files(dir: &Path, vendor: Option<&Path>) -> Result<Vec<PathBuf>, Failure> {
+    let unreadable = |error: std::io::Error| Failure::Read {
+        path: dir.to_owned(),
+        cause: IoCause(error.kind()),
+    };
     std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .flat_map(|entry| entry_files(&entry, vendor))
-        .collect()
+        .map_err(unreadable)?
+        .map(|entry| entry.map_err(unreadable).and_then(|entry| entry_files(&entry, vendor)))
+        .collect::<Result<Vec<_>, _>>()
+        .map(|found| found.concat())
 }
 
 /// The served files of one directory `entry`: itself, or those under it.
-fn entry_files(entry: &std::fs::DirEntry, vendor: Option<&Path>) -> Vec<PathBuf> {
+fn entry_files(entry: &std::fs::DirEntry, vendor: Option<&Path>) -> Result<Vec<PathBuf>, Failure> {
     let path = entry.path();
     let kind = entry.file_type().ok();
     let skipped = entry.file_name().to_str().is_some_and(|name| SKIPPED.contains(&name))
@@ -72,21 +77,59 @@ fn entry_files(entry: &std::fs::DirEntry, vendor: Option<&Path>) -> Vec<PathBuf>
     if kind.is_some_and(|kind| kind.is_dir()) && !skipped {
         files(&path, vendor)
     } else if kind.is_some_and(|kind| kind.is_file()) && served {
-        vec![path]
+        Ok(vec![path])
     } else {
-        Vec::new()
+        Ok(Vec::new())
     }
 }
 
-/// Copies the served files of `from` to `label` in `dir`, leaving those that
-/// are already equal; the count of files written.
-fn copy_tree(from: &Path, dir: &Path, label: &str) -> std::io::Result<usize> {
-    let to = dir.join(label);
+/// The `name@version` directory a package is vendored under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Label {
+    name: PackageName,
+    version: Version,
+}
+
+impl std::fmt::Display for Label {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}@{}", self.name, self.version)
+    }
+}
+
+/// One source directory and where it goes under the vendor directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Package {
+    from: PathBuf,
+    label: Label,
+}
+
+/// Splits `packages` into those to copy and the count of type-only ones left
+/// out; `type_only` says which `from` holds no JavaScript.
+fn decide(packages: Vec<Package>, type_only: impl Fn(&Path) -> bool) -> (Vec<Package>, usize) {
+    let (skipped, kept): (Vec<_>, Vec<_>) =
+        packages.into_iter().partition(|package| type_only(&package.from));
+    (kept, skipped.len())
+}
+
+/// Copies the served files of `package.from` to its label in `dir`, leaving those
+/// that are already equal; the count of files written.
+fn vendor_package(package: &Package, dir: &Path) -> Result<usize, Error> {
+    let to = dir.join(package.label.to_string());
     // A vendor directory inside a library would otherwise be copied into itself.
     let vendor = std::fs::canonicalize(dir).ok();
-    files(from, vendor.as_deref())
-        .iter()
-        .try_fold(0, |count, file| copy_file(file, from, &to).map(|copied| count + copied))
+    files(&package.from, vendor.as_deref())
+        .and_then(|found| copy_files(&found, &package.from, &to))
+        .map_err(|source| Error::Vendor {
+            name: package.label.name.clone(),
+            version: package.label.version.clone(),
+            source,
+        })
+}
+
+/// Copies each of `found`, files of `from`, to its place under `to`; the count
+/// of files written.
+fn copy_files(found: &[PathBuf], from: &Path, to: &Path) -> Result<usize, Failure> {
+    found.iter().try_fold(0, |count, file| copy_file(file, from, to).map(|copied| count + copied))
 }
 
 /// The directory in `cache` of `name` at `pin`, unless the cache lacks it or
@@ -96,20 +139,15 @@ fn cached(cache: &Cache, name: &PackageName, pin: &Pin) -> Result<PathBuf, Error
         .package(name.as_str(), &pin.version.to_string())
         .filter(|from| from.verified(pin.integrity.as_str()))
         .map(|from| from.path().to_path_buf())
-        .ok_or_else(|| Error::Package {
-            name: name.clone(),
-            version: pin.version.clone(),
-            message: "not in the cache; run `sofi fetch`".to_owned(),
-        })
+        .ok_or_else(|| Error::NotCached { name: name.clone(), version: pin.version.clone() })
 }
 
 /// Copies `file` of `from` to its place under `to` unless it is equal there;
 /// how many files that wrote.
-fn copy_file(file: &Path, from: &Path, to: &Path) -> std::io::Result<usize> {
+fn copy_file(file: &Path, from: &Path, to: &Path) -> Result<usize, Failure> {
     let target = file.strip_prefix(from).map_or_else(|_| to.to_path_buf(), |rel| to.join(rel));
-    let source = std::fs::read(file).map_err(|error| {
-        std::io::Error::new(error.kind(), format!("{}: {error}", file.display()))
-    })?;
+    let source = std::fs::read(file)
+        .map_err(|error| Failure::Read { path: file.to_owned(), cause: IoCause(error.kind()) })?;
     if std::fs::read(&target).is_ok_and(|current| current == source) {
         return Ok(0);
     }
@@ -118,12 +156,13 @@ fn copy_file(file: &Path, from: &Path, to: &Path) -> std::io::Result<usize> {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::copy(file, &target))
         .map(|_| 1)
+        .map_err(move |error| Failure::Write { path: target, cause: IoCause(error.kind()) })
 }
 
-/// The library's `name@version` from the package.json in `root`; `None` when
-/// it has none, an error when its name or version is not one, because the
-/// label becomes a path under the vendor directory.
-fn library(root: &Path) -> Result<Option<(PathBuf, String)>, Error> {
+/// The library in `root` as a `Package` from its package.json; `None` when it
+/// has none, an error when its name or version is not one, because the label
+/// becomes a path under the vendor directory.
+fn library(root: &Path) -> Result<Option<Package>, Error> {
     let path = root.join("package.json");
     let value: Option<serde_json::Value> =
         std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str(&text).ok());
@@ -131,46 +170,49 @@ fn library(root: &Path) -> Result<Option<(PathBuf, String)>, Error> {
     let (Some(name), Some(version)) = (field("name"), field("version")) else {
         return Ok(None);
     };
-    let failed = |message: String| Error::config(&path, &message);
-    PackageName::parse(name).map_err(failed)?;
-    Version::parse(version).map_err(|error| failed(format!("{version}: {error}")))?;
-    Ok(Some((root.to_path_buf(), format!("{name}@{version}"))))
+    let name = PackageName::try_from(name)
+        .map_err(|source| Error::VendorLibrary { path: root.to_owned(), source })?;
+    // The semver error says only that it failed, which the head already says.
+    let version = Version::parse(version)
+        .map_err(|_| Error::NotAVersion { path: path.clone(), text: version.to_owned() })?;
+    Ok(Some(Package { from: root.to_path_buf(), label: Label { name, version } }))
+}
+
+/// The cached directory of each pin, as a `Package`.
+fn pinned(pins: &BTreeMap<PackageName, Pin>, cache: &Cache) -> Result<Vec<Package>, Error> {
+    pins.iter()
+        .map(|(name, pin)| {
+            cached(cache, name, pin).map(|from| Package {
+                from,
+                label: Label { name: name.clone(), version: pin.version.clone() },
+            })
+        })
+        .collect()
 }
 
 /// Vendors the packages of one lock and its library into `dir`; the count of
 /// files written and of type-only packages left out.
 fn copy_package_files(lock: &Path, cache: &Cache, dir: &Path) -> Result<(usize, usize), Error> {
-    let failed = |message: String| Error::config(lock, &message);
-    let value = std::fs::read_to_string(lock)
-        .map_err(|error| failed(error.to_string()))
-        .and_then(|text| serde_json::from_str(&text).map_err(|error| failed(error.to_string())))?;
+    let text = std::fs::read_to_string(lock)
+        .map_err(|error| Failure::Read { path: lock.to_owned(), cause: IoCause(error.kind()) })?;
+    let value = serde_json::from_str(&text)
+        .map_err(|source| Error::LockSyntax { path: lock.to_owned(), source })?;
     let packages = locked(&value)
         .into_iter()
         .map(|entry| {
             let (package, _) = entry?;
-            cached(cache, &package.name, &package.pin)
-                .map(|from| (from, format!("{}@{}", package.name, package.pin.version)))
+            cached(cache, &package.name, &package.pin).map(|from| Package {
+                from,
+                label: Label { name: package.name, version: package.pin.version },
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let (type_only, packages): (Vec<_>, Vec<_>) =
-        packages.into_iter().partition(|(from, _)| is_type_only(from));
     let own = lock.parent().map(library).transpose()?.flatten();
-    packages
-        .into_iter()
-        .chain(own)
-        .try_fold(0, |count, (from, label)| {
-            copy_tree(&from, dir, &label).map(|copied| count + copied)
-        })
-        .map(|copied| (copied, type_only.len()))
-        .map_err(|error| failed(error.to_string()))
-}
-
-/// Copies the library in `root` to `<name>@<version>` in `dir`; the count of
-/// files written.
-fn vendor_library(root: &Path, dir: &Path) -> Result<usize, Error> {
-    library(root)?
-        .map_or(Ok(0), |(from, name)| copy_tree(&from, dir, &name))
-        .map_err(|error| Error::config(root, &error))
+    let (kept, skipped) = decide(packages, is_type_only);
+    kept.iter()
+        .chain(&own)
+        .try_fold(0, |count, source| vendor_package(source, dir).map(|copied| count + copied))
+        .map(|copied| (copied, skipped))
 }
 
 /// Copies the pinned packages into `dir`, one line each, except the type-only
@@ -181,30 +223,11 @@ fn vendor_pins(
     dir: &Path,
     out: &mut impl Write,
 ) -> Result<usize, Error> {
-    let done = pins
-        .iter()
-        .map(|(name, pin)| vendor_pin(name, pin, cache, dir))
-        .collect::<Result<Vec<_>, _>>()?;
-    done.iter().flatten().for_each(|(label, copied)| note_written(out, label, *copied, dir));
-    Ok(done.iter().filter(|copied| copied.is_none()).count())
-}
-
-/// Copies one pinned package; its label and the count of files written, or
-/// `None` when it was left out as type-only.
-fn vendor_pin(
-    name: &PackageName,
-    pin: &Pin,
-    cache: &Cache,
-    dir: &Path,
-) -> Result<Option<(String, usize)>, Error> {
-    let label = format!("{name}@{}", pin.version);
-    let from = cached(cache, name, pin)?;
-    if is_type_only(&from) {
-        return Ok(None);
-    }
-    copy_tree(&from, dir, &label)
-        .map_err(|error| Error::config(&label, &error))
-        .map(|copied| Some((label, copied)))
+    let (kept, skipped) = decide(pinned(pins, cache)?, is_type_only);
+    kept.iter().try_for_each(|source| {
+        vendor_package(source, dir).map(|copied| note_written(out, &source.label, copied, dir))
+    })?;
+    Ok(skipped)
 }
 
 /// Notes that `copied` files of `what` went to `dir`.
@@ -247,7 +270,9 @@ fn vendor_config(
 ) -> Result<(), Error> {
     let (libraries, pins) = inputs(config)?;
     libraries.iter().try_for_each(|root| {
-        vendor_library(root, dir).map(|copied| note_written(out, root.display(), copied, dir))
+        library(root)?
+            .map_or(Ok(0), |own| vendor_package(&own, dir))
+            .map(|copied| note_written(out, root.display(), copied, dir))
     })?;
     vendor_pins(&pins, cache, dir, out).map(|skipped| note_skipped(out, skipped))
 }
@@ -258,5 +283,129 @@ pub(crate) fn run(args: &Vendor, out: &mut impl Write) -> Result<(), Error> {
     match &args.manifest {
         Some(manifest) => vendor_lock(manifest, &cache, &args.dir, out),
         None => vendor_config(&args.config, &cache, &args.dir, out),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{commands::generate::report::Format, render::render};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn source(from: &str, name: &str) -> Result<Package, Box<dyn std::error::Error>> {
+        Ok(Package {
+            from: PathBuf::from(from),
+            label: Label { name: PackageName::try_from(name)?, version: Version::parse("1.0.0")? },
+        })
+    }
+
+    #[test]
+    fn decide_leaves_out_type_only_sources_and_counts_them() -> TestResult {
+        let packages = vec![source("/a", "a")?, source("/types", "t")?];
+
+        let (kept, skipped) = decide(packages, |from| from == Path::new("/types"));
+
+        assert_eq!(kept, vec![source("/a", "a")?]);
+        assert_eq!(skipped, 1);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn vendoring_fails_on_a_directory_it_cannot_read() -> TestResult {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir()?;
+        let from = root.path().join("lib");
+        let hidden = from.join("hidden");
+        std::fs::create_dir_all(&hidden)?;
+        std::fs::write(from.join("a.js"), "a")?;
+        std::fs::write(hidden.join("b.js"), "b")?;
+        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o000))?;
+
+        let copied = vendor_package(
+            &Package { from, label: source("/a", "a")?.label },
+            &root.path().join("out"),
+        );
+
+        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o755))?;
+        assert_eq!(
+            copied.err().map(|error| render(&error, Format::Text)),
+            Some(vec![
+                "error: cannot vendor a 1.0.0".to_owned(),
+                format!("  cause: cannot read {}", hidden.display()),
+                "  cause: permission denied".to_owned(),
+            ])
+        );
+        Ok(())
+    }
+
+    /// The lines of the error of vendoring the library at `root` whose
+    /// package.json is `json`.
+    fn library_error(root: &Path, json: &str) -> Result<Option<Vec<String>>, std::io::Error> {
+        std::fs::write(root.join("package.json"), json)?;
+        Ok(library(root).err().map(|error| render(&error, Format::Text)))
+    }
+
+    #[test]
+    fn a_library_whose_name_is_not_one_is_not_vendored() -> TestResult {
+        let root = tempfile::tempdir()?;
+        assert_eq!(
+            library_error(root.path(), r#"{"name": "a/b/c", "version": "1.0.0"}"#)?,
+            Some(vec![
+                format!("error: cannot vendor the library at {}", root.path().display()),
+                "  cause: a/b/c is not a package name".to_owned(),
+            ])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_library_whose_version_is_not_one_is_not_vendored() -> TestResult {
+        let root = tempfile::tempdir()?;
+        let json = root.path().join("package.json");
+        assert_eq!(
+            library_error(root.path(), r#"{"name": "a", "version": "one"}"#)?,
+            Some(vec![format!("error: one in {} is not a version", json.display())])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_config_file_gives_the_io_kind() -> TestResult {
+        let root = tempfile::tempdir()?;
+        let config = root.path().join("sofi.toml");
+        assert_eq!(
+            inputs(&config).err().map(|error| render(&error, Format::Text)),
+            Some(vec![
+                format!("error: cannot read {}", config.display()),
+                "  cause: entity not found".to_owned(),
+            ])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_lock_that_is_not_json_names_the_lock_then_the_fault() -> TestResult {
+        let root = tempfile::tempdir()?;
+        let lock = root.path().join("package-lock.json");
+        std::fs::write(&lock, "x")?;
+        let cache = Cache::new(root.path().join("cache"));
+        assert_eq!(
+            copy_package_files(&lock, &cache, &root.path().join("out"))
+                .err()
+                .map(|error| render(&error, Format::Text)),
+            Some(vec![
+                format!("error: cannot read the lock {}", lock.display()),
+                "  cause: expected value at line 1 column 1".to_owned(),
+            ])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_label_displays_as_name_at_version() -> TestResult {
+        assert_eq!(source("/a", "@acme/ui")?.label.to_string(), "@acme/ui@1.0.0");
+        Ok(())
     }
 }

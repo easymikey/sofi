@@ -97,7 +97,7 @@ fn a_path_dependency_generates_what_its_manifest_generates() -> TestResult {
 }
 
 #[test]
-fn a_library_dependency_without_a_pin_says_to_add_it() -> TestResult {
+fn a_library_dependency_without_a_pin_says_how_to_pin_it() -> TestResult {
     // given a path library that depends on lit and a config without pins
     let library = ui_kit();
     let project = project(&format!(
@@ -107,10 +107,11 @@ fn a_library_dependency_without_a_pin_says_to_add_it() -> TestResult {
     // when sofi gen runs
     let output = gen_in(project.path(), &[])?;
 
-    // then the problem names lit and the commands that pin it
+    // then the problem names lit and the command that pins it
     let text = stderr(&output);
     assert_eq!(output.status.code(), Some(2), "{text}");
-    assert!(text.contains("lit") && text.contains("sofi add"), "{text}");
+    assert!(text.contains("  cause: lit has no pin in [pins]"), "{text}");
+    assert!(text.contains("  help: run sofi update"), "{text}");
     assert!(!project.path().join("src/ui.rs").exists());
     Ok(())
 }
@@ -202,7 +203,7 @@ fn vendor_refuses_a_pin_the_cache_lacks() -> TestResult {
     // then it fails and says to fetch
     assert!(!output.status.success());
     assert!(
-        stderr(&output).contains("lit@3.3.1: not in the cache; run `sofi fetch`"),
+        stderr(&output).contains("error: lit 3.3.1 is not in the cache\n  help: run sofi fetch"),
         "{}",
         stderr(&output)
     );

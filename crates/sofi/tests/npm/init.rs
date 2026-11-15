@@ -91,7 +91,7 @@ fn init_refuses_a_build_script_for_a_registry_package() -> TestResult {
     assert_eq!(
         stderr(&output),
         format!(
-            "error: build.rs can only generate from a library folder: run `sofi init {KIT} --commit`\n"
+            "error: build.rs can only generate from a library folder\n  help: run sofi init {KIT} --commit\n"
         )
     );
     assert!(!project.path().join("sofi.toml").exists());
@@ -111,7 +111,7 @@ fn init_without_a_package_and_without_a_terminal_says_what_to_run() -> TestResul
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         stderr(&output),
-        "error: no package or folder given: run `sofi init <package>`, or run it in a terminal\n"
+        "error: no package or folder was given\n  help: run sofi init <package>, or run it in a terminal\n"
     );
     assert!(!project.path().join("sofi.toml").exists());
     Ok(())

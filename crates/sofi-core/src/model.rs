@@ -243,7 +243,60 @@ pub enum AttributeKind {
     Unknown(String),
 }
 
+/// How an attribute value is written into markup; every backend writes the
+/// same kinds the same way.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_core::{Written, backend::AttributeKind};
+///
+/// assert_eq!(AttributeKind::Boolean.written(), Written::Flag);
+/// assert_eq!(AttributeKind::Unknown("Foo".to_owned()).written(), Written::Text);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Written<'a> {
+    /// Present or absent, no value (`boolean`).
+    Flag,
+    /// The text as it is (`string`, JS-only and unmodelled types).
+    Text,
+    /// A JS number.
+    Number,
+    /// JSON text of this shape.
+    Json(&'a JsonShape),
+    /// A union of literals only: the variant's name as text.
+    Literals,
+    /// A union that also takes `string`, `number` or `boolean`: displayed.
+    Open,
+}
+
 impl AttributeKind {
+    /// How a value of this type is written as an attribute.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_core::{Written, backend::{AttributeKind, UnionMember}};
+    ///
+    /// let literals = AttributeKind::Union(vec![UnionMember::StringLiteral {
+    ///     value: "a".to_owned(),
+    ///     label: None,
+    /// }]);
+    /// assert_eq!(literals.written(), Written::Literals);
+    /// let open = AttributeKind::Union(vec![UnionMember::String]);
+    /// assert_eq!(open.written(), Written::Open);
+    /// ```
+    #[must_use]
+    pub fn written(&self) -> Written<'_> {
+        match self {
+            Self::Boolean => Written::Flag,
+            Self::String | Self::JsOnly(_) | Self::Unknown(_) => Written::Text,
+            Self::Number => Written::Number,
+            Self::Json(shape) => Written::Json(shape),
+            Self::Union(members) | Self::Alias { members, .. } => UnionMember::written(members),
+        }
+    }
+
     /// The members of a union, declared or not; `None` for any other type.
     pub(crate) fn union_members(&self) -> Option<&[UnionMember]> {
         match self {
@@ -339,6 +392,15 @@ pub enum UnionMember {
 }
 
 impl UnionMember {
+    /// How a union of these members is written: displayed when any member is
+    /// a keyword (`string`, `number`, `boolean`), else by variant name.
+    fn written(members: &[Self]) -> Written<'static> {
+        members
+            .iter()
+            .find(|member| member.literal_text().is_none())
+            .map_or(Written::Literals, |_| Written::Open)
+    }
+
     /// The text of a string or number literal, unquoted; `None` for a
     /// keyword.
     pub(crate) fn literal_text(&self) -> Option<&str> {

@@ -9,8 +9,9 @@ use super::{
     npmrc::{self, Routes},
     registry::{self, Packument},
     resolve,
-    types::{PackageName, RegistryUrl, TarballUrl, Version},
+    types::{PackageName, ParseError, RegistryUrl, TarballUrl, Version},
 };
+use crate::render::{Advice, Help};
 
 /// One request of a core to the shell.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,13 +57,42 @@ pub(crate) enum Msg {
     Packument(Result<Packument, registry::Error>),
     /// Whether the package is in the cache with its pin's integrity.
     Cached(bool),
-    Installed(Result<Installed, String>),
+    Installed(Result<Installed, registry::Error>),
     Lock(Result<Option<PathBuf>, Failure>),
     /// The lines of the element changes, or why they were not compared.
-    Compared(Result<Vec<String>, String>),
+    Compared(Result<Vec<String>, Vec<Uncompared>>),
     Answered(Answer),
     /// The question could not be answered.
     Unanswered(PromptFailure),
+}
+
+/// Why the elements of two pins of a package were not compared.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Uncompared {
+    /// The cache lacks the pin, or holds it with another integrity.
+    #[error("{name} {version} is not in the cache")]
+    NotCached { name: PackageName, version: Version },
+    #[error("cannot read the package.json of {name} {version}")]
+    PackageJson {
+        name: PackageName,
+        version: Version,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{name} {version} has no customElements")]
+    NoCustomElements { name: PackageName, version: Version },
+    /// A manifest of the pins cannot be read or described.
+    #[error(transparent)]
+    Elements(sofi_core::Error),
+}
+
+impl Advice for Uncompared {
+    fn help(&self) -> Option<Help> {
+        match self {
+            Self::NotCached { .. } => Some(Help::RunFetch),
+            Self::PackageJson { .. } | Self::NoCustomElements { .. } | Self::Elements(_) => None,
+        }
+    }
 }
 
 /// A pinned package.
@@ -79,11 +109,34 @@ pub(crate) enum Installed {
     AlreadyCached,
 }
 
-/// A file that could not be read or written, and why.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Failure {
-    pub(crate) path: PathBuf,
-    pub(crate) message: String,
+/// What went wrong with a file, as its kind alone (`permission denied`), so
+/// no `(os error 13)` reaches the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct IoCause(pub(crate) std::io::ErrorKind);
+
+/// The shell's answer to a [`Cmd::Read`], a write or a [`Cmd::FindLock`]
+/// that failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Failure {
+    #[error("cannot read {}", path.display())]
+    Read {
+        path: PathBuf,
+        #[source]
+        cause: IoCause,
+    },
+    #[error("cannot write {}", path.display())]
+    Write {
+        path: PathBuf,
+        #[source]
+        cause: IoCause,
+    },
+    #[error("cannot find the folder of {}", path.display())]
+    Locate {
+        path: PathBuf,
+        #[source]
+        cause: IoCause,
+    },
 }
 
 /// A whole file to write, replacing what is there.
@@ -140,97 +193,256 @@ pub(crate) type NextOf<P> =
 /// The error of a dependency command.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
-    #[error(transparent)]
-    Registry(#[from] registry::Error),
+    #[error("cannot look up {name}")]
+    LookUp {
+        name: PackageName,
+        #[source]
+        source: registry::Error,
+    },
     #[error(transparent)]
     Resolve(#[from] resolve::Error),
     #[error(transparent)]
     Npmrc(#[from] npmrc::Error),
-    #[error("{}: {message}", path.display())]
-    Config { path: PathBuf, message: String },
-    #[error("{}", lines(.0))]
+    #[error(transparent)]
+    File(#[from] Failure),
+    /// Printed as one block per problem, see [`Advice::blocks`].
+    #[error("the entries of the config file have problems")]
     Problems(Vec<Problem>),
     #[error(transparent)]
     Library(#[from] Problem),
-    #[error("{name}@{version}: {message}")]
-    Package { name: PackageName, version: Version, message: String },
+    /// A pin the cache lacks, or holds with another integrity.
+    #[error("{name} {version} is not in the cache")]
+    NotCached { name: PackageName, version: Version },
+    #[error("cannot download {name} {version}")]
+    Download {
+        name: PackageName,
+        version: Version,
+        #[source]
+        source: Box<registry::Error>,
+    },
+    #[error("cannot use the lock entry {name} {version}")]
+    LockEntry {
+        name: PackageName,
+        version: Version,
+        #[source]
+        source: ParseError,
+    },
     #[error("the library at {} has no package-lock.json; run npm install there once", dir.display())]
     NoLock { dir: PathBuf },
-    #[error("no cache directory: set XDG_CACHE_HOME or HOME")]
+    #[error("there is no cache directory")]
     NoCache,
-    #[error("{0}")]
-    NotAName(String),
-    #[error("{} is not valid UTF-8", .0.display())]
-    NotUtf8(PathBuf),
-    #[error("--registry is for a registry package, not a path")]
+    #[error("--registry needs a registry package, not a path")]
     RegistryWithPath,
-    #[error("--registry needs a scoped package like @scope/name, not {0}")]
-    NoScope(String),
-    #[error("`{0}` of the config file is not a table")]
-    NotATable(&'static str),
-    #[error("{0} has no customElements, so there is no Rust to generate")]
-    ScriptWithCode(String),
-    #[error("{0} has no customElements, so there is no Rust to generate")]
-    ScriptWithOutput(String),
-    #[error("{0} is not in the resolved tree")]
-    Unresolved(String),
-    #[error("{name} is not in [dependencies]; it has: {known}")]
-    UnknownDependency { name: String, known: String },
-    #[error("{0} is not in [dependencies] or [pins]")]
-    UnknownPackage(String),
-    #[error(
-        "registry changed the tarball of {0}; check it, then rerun with --accept-tarball-change"
-    )]
-    TarballChanged(String),
+    #[error("{name} has no scope for --registry to route")]
+    NoScope { name: PackageName },
+    /// `[dependencies]` is a value, so no entry can be written into it.
+    #[error("[dependencies] of the config file is not a table")]
+    DependenciesNotATable,
+    /// A script given `--backend` or `--output`.
+    #[error("{name} has no customElements so there is no Rust to generate")]
+    ScriptWithCode { name: PackageName },
+    /// A script whose entry keeps the `output` of the library it was.
+    #[error("{name} has no customElements so there is no Rust to generate")]
+    ScriptWithOutput { name: PackageName },
+    /// A name `sofi update` was given, as written: it may be no package name.
+    #[error("{name} is not in [dependencies] or [pins]")]
+    UnknownPackage { name: String },
+    #[error("the registry changed the tarball of {name} {version}")]
+    TarballChanged { name: PackageName, version: Version },
     /// The shell answered another request than the one asked; a bug.
-    #[error("internal error: {0} got the answer to another request")]
-    Unexpected(&'static str),
+    #[error("internal error, {step} got the answer to another request")]
+    Internal { step: &'static str },
+    #[error("{} does not exist", path.display())]
+    Missing { path: PathBuf },
+    #[error("cannot read the lock {}", path.display())]
+    LockSyntax {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("cannot vendor {name} {version}")]
+    Vendor {
+        name: PackageName,
+        version: Version,
+        #[source]
+        source: Failure,
+    },
+    /// The name of the library's package.json, which names its vendor
+    /// directory, is not a package name.
+    #[error("cannot vendor the library at {}", path.display())]
+    VendorLibrary {
+        path: PathBuf,
+        #[source]
+        source: ParseError,
+    },
+    /// The `version` of a package.json is not a version.
+    #[error("{text} in {} is not a version", path.display())]
+    NotAVersion { path: PathBuf, text: String },
+    /// `sofi remove` was given a name the config file has no entry of.
+    #[error("{name} is not in [dependencies]")]
+    NotAnEntry { name: String, known: Vec<String> },
 }
 
-impl Error {
-    /// The line to add to `.npmrc` that fixes the error, if one would.
-    pub(crate) fn help(&self) -> Option<String> {
+impl Advice for Error {
+    fn help(&self) -> Option<Help> {
         match self {
-            Self::Registry(error) => error.help(),
-            Self::ScriptWithCode(_) => Some("drop --backend and --output to vendor it".to_owned()),
-            Self::ScriptWithOutput(name) => Some(format!(
-                "remove `output` from {name} in the config file to vendor it, or add the old version that has customElements"
-            )),
+            Self::LookUp { source, .. } => source.help(),
+            Self::Download { source, .. } => source.help(),
+            Self::Npmrc(error) => error.help(),
+            Self::Library(problem) => problem.help(),
+            Self::NoCache => Some(Help::SetCache),
+            Self::RegistryWithPath => Some(Help::DropRegistry),
+            Self::NoScope { .. } => Some(Help::ScopedName),
+            Self::ScriptWithCode { .. } => Some(Help::DropCodeFlags),
+            Self::ScriptWithOutput { .. } => Some(Help::RemoveOutput),
+            Self::Internal { .. } => Some(Help::ReportBug),
+            Self::NotCached { .. } => Some(Help::RunFetch),
+            Self::TarballChanged { .. } => Some(Help::AcceptTarball),
             Self::Resolve(_)
-            | Self::Npmrc(_)
-            | Self::Config { .. }
+            | Self::File(_)
             | Self::Problems(_)
-            | Self::Library(_)
-            | Self::Package { .. }
+            | Self::LockEntry { .. }
             | Self::NoLock { .. }
-            | Self::NoCache
-            | Self::NotAName(_)
-            | Self::NotUtf8(_)
-            | Self::RegistryWithPath
-            | Self::NoScope(_)
-            | Self::NotATable(_)
-            | Self::Unresolved(_)
-            | Self::UnknownDependency { .. }
-            | Self::UnknownPackage(_)
-            | Self::TarballChanged(_)
-            | Self::Unexpected(_) => None,
+            | Self::DependenciesNotATable
+            | Self::UnknownPackage { .. }
+            | Self::Missing { .. }
+            | Self::LockSyntax { .. }
+            | Self::Vendor { .. }
+            | Self::VendorLibrary { .. }
+            | Self::NotAVersion { .. } => None,
+            Self::NotAnEntry { known, .. } if known.is_empty() => Some(Help::RunAdd),
+            Self::NotAnEntry { known, .. } => Some(Help::Entries { names: known.clone() }),
         }
     }
 
-    pub(crate) fn config(path: impl Into<PathBuf>, message: &impl ToString) -> Self {
-        Self::Config { path: path.into(), message: message.to_string() }
+    fn blocks(&self) -> Vec<&dyn Advice> {
+        match self {
+            Self::Problems(all) if !all.is_empty() => all.iter().map(block).collect(),
+            Self::LookUp { .. }
+            | Self::Resolve(_)
+            | Self::Npmrc(_)
+            | Self::File(_)
+            | Self::Problems(_)
+            | Self::Library(_)
+            | Self::NotCached { .. }
+            | Self::Download { .. }
+            | Self::LockEntry { .. }
+            | Self::NoLock { .. }
+            | Self::NoCache
+            | Self::RegistryWithPath
+            | Self::NoScope { .. }
+            | Self::DependenciesNotATable
+            | Self::ScriptWithCode { .. }
+            | Self::ScriptWithOutput { .. }
+            | Self::UnknownPackage { .. }
+            | Self::TarballChanged { .. }
+            | Self::Internal { .. }
+            | Self::Missing { .. }
+            | Self::LockSyntax { .. }
+            | Self::Vendor { .. }
+            | Self::VendorLibrary { .. }
+            | Self::NotAVersion { .. }
+            | Self::NotAnEntry { .. } => vec![self],
+        }
     }
 }
 
-impl From<Failure> for Error {
-    fn from(Failure { path, message }: Failure) -> Self {
-        Self::Config { path, message }
+// A function, not a closure or an `as`, for the coercion the nesting and cast lints allow.
+/// `problem` as a block to print.
+fn block(problem: &Problem) -> &dyn Advice {
+    problem
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::{Error, PackageName, ParseError, Problem};
+    use crate::{
+        commands::generate::report::Format,
+        render::{Advice, render},
+    };
+
+    #[rstest]
+    #[case::no_cache(
+        Error::NoCache,
+        &["error: there is no cache directory", "  help: set XDG_CACHE_HOME or HOME"]
+    )]
+    #[case::registry_with_path(
+        Error::RegistryWithPath,
+        &[
+            "error: --registry needs a registry package, not a path",
+            "  help: drop --registry to add a library folder",
+        ]
+    )]
+    #[case::internal(
+        Error::Internal { step: "sofi add" },
+        &[
+            "error: internal error, sofi add got the answer to another request",
+            "  help: this is a bug of sofi; please report it",
+        ]
+    )]
+    fn a_command_error_renders_its_help_apart(#[case] error: Error, #[case] lines: &[&str]) {
+        assert_eq!(render(&error, Format::Text), lines);
+    }
+
+    #[rstest]
+    #[case::no_scope(
+        |name| Error::NoScope { name },
+        &[
+            "error: lit has no scope for --registry to route",
+            "  help: give a scoped name such as @scope/name",
+        ]
+    )]
+    #[case::script_with_output(
+        |name| Error::ScriptWithOutput { name },
+        &[
+            "error: lit has no customElements so there is no Rust to generate",
+            "  help: remove `output` from its entry in the config file to vendor it, or add the old version that has customElements",
+        ]
+    )]
+    #[case::script_with_code(
+        |name| Error::ScriptWithCode { name },
+        &[
+            "error: lit has no customElements so there is no Rust to generate",
+            "  help: drop --backend and --output to vendor it",
+        ]
+    )]
+    fn a_package_error_renders_its_help_apart(
+        #[case] error: fn(PackageName) -> Error,
+        #[case] lines: &[&str],
+    ) -> Result<(), ParseError> {
+        assert_eq!(render(&error(PackageName::try_from("lit")?), Format::Text), lines);
+        Ok(())
+    }
+
+    #[test]
+    fn each_problem_is_a_block_of_its_own() {
+        let error = Error::Problems(vec![Problem::NoSource, Problem::NoManifests]);
+        let blocks = error
+            .blocks()
+            .into_iter()
+            .flat_map(|block| render(block, Format::Text))
+            .collect::<Vec<_>>();
+        let alone = [Problem::NoSource, Problem::NoManifests]
+            .iter()
+            .flat_map(|problem| render(problem, Format::Text))
+            .collect::<Vec<_>>();
+        assert_eq!(blocks, alone);
+    }
+
+    #[test]
+    fn a_library_problem_gives_its_own_help() {
+        assert!(Problem::NoSource.help().is_some());
+        assert_eq!(Error::Library(Problem::NoSource).help(), Problem::NoSource.help());
     }
 }
 
-/// `problems`, one per line.
-fn lines(problems: &[Problem]) -> String {
-    problems.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
+/// The lines `error` prints, block by block.
+#[cfg(test)]
+pub(crate) fn printed(error: &impl Advice) -> Vec<String> {
+    let format = crate::commands::generate::report::Format::Text;
+    error.blocks().into_iter().flat_map(|block| crate::render::render(block, format)).collect()
 }
 
 /// The requests `P` makes for `msgs`, one per answer, and its step after the last.
@@ -266,7 +478,7 @@ pub(crate) mod fixtures {
     /// The fixture packument `text` of `name`, served by `registry`.
     pub(crate) fn packument(text: &str, name: &str, registry: &RegistryUrl) -> Fallible<Packument> {
         let body = text.replace("{registry}", registry.as_str()).into_bytes();
-        Ok(registry::answer(registry, &PackageName::parse(name)?, 200, Ok(body))?)
+        Ok(registry::answer(registry, &PackageName::try_from(name)?, 200, Ok(body))?)
     }
 
     /// The pin of `version` in `packument`.

@@ -14,7 +14,7 @@ use crate::manifest::tag::TagName;
 #[non_exhaustive]
 pub enum Error {
     /// The manifest file could not be read.
-    #[error("cannot read {}: {source}", path.display())]
+    #[error("cannot read {}", path.display())]
     Read {
         /// The manifest path.
         path: PathBuf,
@@ -22,7 +22,7 @@ pub enum Error {
         source: std::io::Error,
     },
     /// The output file could not be written.
-    #[error("cannot write {}: {source}", path.display())]
+    #[error("cannot write {}", path.display())]
     Write {
         /// The output path.
         path: PathBuf,
@@ -30,10 +30,10 @@ pub enum Error {
         source: std::io::Error,
     },
     /// The build script output could not be printed.
-    #[error("cannot write to stdout: {0}")]
-    Stdout(std::io::Error),
+    #[error("cannot write to stdout")]
+    Stdout(#[source] std::io::Error),
     /// The manifest is not valid JSON of the expected shape.
-    #[error("invalid manifest {}: {source}", path.display())]
+    #[error("cannot parse the manifest {}", path.display())]
     Json {
         /// The manifest path, or a stand-in such as `<manifest>` when the
         /// JSON came as text.
@@ -44,15 +44,16 @@ pub enum Error {
     /// An error of the placement of one manifest in a plan, with the manifest
     /// it is about. [`Json`](Self::Json) and [`Read`](Self::Read) name their
     /// path themselves and are not wrapped.
-    #[error("{}: {error}", manifest.display())]
+    #[error("cannot generate from {}", manifest.display())]
     In {
         /// The manifest as given.
         manifest: PathBuf,
         /// What went wrong with it.
+        #[source]
         error: Box<Error>,
     },
     /// A name in the manifest produced Rust that does not parse.
-    #[error("cannot emit Rust: {0}")]
+    #[error("cannot emit Rust")]
     Emit(#[from] syn::Error),
     /// `OUT_DIR` is not set: the build was not started by cargo's build script
     /// runner.
@@ -60,34 +61,37 @@ pub enum Error {
     OutDir,
     /// A tag glob of `only` or `except` can match no custom element name.
     #[error(
-        "tag glob {glob:?} {problem}{}",
-        suggestion.as_ref().map_or_else(String::new, |tag| format!("; did you mean {tag:?}?"))
+        "tag glob {glob:?} cannot match a tag{}",
+        suggestion.as_ref().map_or_else(String::new, |tag| format!(", did you mean {tag:?}?"))
     )]
     Glob {
         /// The glob as given.
         glob: String,
         /// What is wrong with it.
+        #[source]
         problem: GlobProblem,
         /// For a glob with an upper-case letter: the lower-case glob, when it
         /// matches a tag of the manifest.
         suggestion: Option<String>,
     },
     /// A pair of patterns given to `rename` cannot rename tags.
-    #[error("cannot rename {from:?} to {to:?}: {problem}")]
+    #[error("cannot rename {from:?} to {to:?}")]
     Rename {
         /// The pattern a tag must match, as given.
         from: String,
         /// The pattern of the new tag, as given.
         to: String,
         /// What is wrong with the pair.
+        #[source]
         problem: RenameProblem,
     },
     /// A module path of a plan cannot be placed under an output root.
-    #[error("cannot place {:?}: {problem}", path.display().to_string())]
+    #[error("cannot place {:?}", path.display().to_string())]
     Placement {
         /// The path as given.
         path: PathBuf,
         /// What is wrong with it.
+        #[source]
         problem: PlacementProblem,
     },
     /// Renaming produced a tag that is not a valid custom element name.
@@ -105,16 +109,16 @@ pub enum Error {
         renamed: String,
     },
     /// The manifest declares no custom element at all.
-    #[error("nothing to generate: {:?} declares no custom element", manifest.display().to_string())]
+    #[error("nothing to generate, {:?} declares no custom element", manifest.display().to_string())]
     NoElements {
         /// The manifest as given.
         manifest: PathBuf,
     },
     /// `only` and `except` leave no element to generate.
     #[error(
-        "nothing to generate: no element of {:?} is left after only and except{}",
+        "nothing to generate, no element of {:?} is left after only and except{}",
         manifest.display().to_string(),
-        hint.as_ref().map_or_else(String::new, |tag| format!("; did you mean {tag:?}?"))
+        hint.as_ref().map_or_else(String::new, |tag| format!(", did you mean {tag:?}?"))
     )]
     NothingSelected {
         /// The manifest as given.
@@ -124,7 +128,7 @@ pub enum Error {
     },
     /// A shared item names an element struct, so it cannot stay when the
     /// element's feature is off.
-    #[error("cannot put elements behind features: {0} names them")]
+    #[error("cannot put elements behind features as {0} names them")]
     SharedNamesElement(String),
     /// A port emitted two markup bodies under one placeholder.
     #[error("two markup bodies for {0}")]
@@ -143,11 +147,11 @@ pub enum Error {
 #[non_exhaustive]
 pub enum GlobProblem {
     /// The glob is empty, so it matches no tag.
-    #[error("is empty")]
+    #[error("the glob is empty")]
     Empty,
     /// The glob has a character that no custom element name has: anything
     /// but a lower-case ASCII letter, a digit, `-`, `.`, `_` or `*`.
-    #[error("has {0:?}, which a custom element name cannot have")]
+    #[error("the glob has {0:?}, which a custom element name cannot have")]
     Character(char),
 }
 
@@ -172,20 +176,20 @@ pub enum RenameProblem {
 #[non_exhaustive]
 pub enum PlacementProblem {
     /// The path is absolute; placements are relative to the output root.
-    #[error("is absolute, give a path relative to the output root")]
+    #[error("the path is absolute, give a path relative to the output root")]
     Absolute,
     /// A component of the path is not valid UTF-8, so no generated text can name it.
-    #[error("is not valid UTF-8")]
+    #[error("the path is not valid UTF-8")]
     NotUtf8,
     /// The path has a `..` component, so it could leave the output root.
-    #[error("has a `..` component")]
+    #[error("the path has a `..` component")]
     Parent,
     /// The path is empty, so it would be the output root itself.
-    #[error("is empty")]
+    #[error("the path is empty")]
     Empty,
     /// The path equals or contains another placement's path, or is contained
     /// in it.
-    #[error("overlaps {}", .0.display())]
+    #[error("the path overlaps {}", .0.display())]
     Overlaps(PathBuf),
     /// A file the placement writes exists without the generated header, so
     /// sofi did not write it and will not overwrite it.

@@ -17,20 +17,28 @@ pub(crate) struct RenameRule {
     pub(crate) to: String,
 }
 
-impl std::str::FromStr for RenameRule {
-    type Err = String;
+/// A rename rule written without `=`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{text} is not FROM=TO")]
+pub(crate) struct NotARule {
+    /// The rule as written.
+    text: String,
+}
 
-    fn from_str(rule: &str) -> Result<Self, String> {
+impl std::str::FromStr for RenameRule {
+    type Err = NotARule;
+
+    fn from_str(rule: &str) -> Result<Self, NotARule> {
         rule.split_once('=')
             .map(|(from, to)| Self { from: from.to_owned(), to: to.to_owned() })
-            .ok_or_else(|| format!("rename {rule:?} is not FROM=TO"))
+            .ok_or_else(|| NotARule { text: rule.to_owned() })
     }
 }
 
 impl TryFrom<String> for RenameRule {
-    type Error = String;
+    type Error = NotARule;
 
-    fn try_from(rule: String) -> Result<Self, String> {
+    fn try_from(rule: String) -> Result<Self, NotARule> {
         rule.parse()
     }
 }
@@ -435,6 +443,14 @@ mod tests {
             Target::Dir { root: "src".into(), dir: "gen".into(), split: Split::Features }
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_rule_without_an_equals_sign_is_refused_with_its_text() {
+        assert_eq!(
+            "sl-x".parse::<super::RenameRule>().map_err(|error| error.to_string()),
+            Err("sl-x is not FROM=TO".to_owned())
+        );
     }
 
     #[test]

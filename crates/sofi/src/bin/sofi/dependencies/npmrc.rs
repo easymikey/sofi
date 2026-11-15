@@ -3,17 +3,46 @@
 
 use std::{collections::BTreeMap, fmt, path::PathBuf};
 
-use super::types::{PackageName, RegistryUrl};
+use super::{
+    program::IoCause,
+    types::{PackageName, ParseError, RegistryUrl},
+};
+use crate::render::{Advice, Help};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
-    #[error("{}: {message}", path.display())]
-    Unreadable { path: PathBuf, message: String },
-    #[error("the environment variable {name}, used by an .npmrc line, is not set")]
+    #[error("cannot read {}", path.display())]
+    Unreadable {
+        path: PathBuf,
+        #[source]
+        cause: IoCause,
+    },
+    #[error("the variable {name} that .npmrc uses is not set")]
     MissingVariable { name: String },
     /// `key` is the `.npmrc` key whose value is not a registry URL.
-    #[error("{key}: {message}")]
-    Url { key: String, message: String },
+    #[error("the value of {key} in .npmrc is not a registry URL")]
+    Url {
+        key: String,
+        #[source]
+        source: ParseError,
+    },
+}
+
+impl Advice for Error {
+    fn help(&self) -> Option<Help> {
+        match self {
+            Self::Unreadable { .. } => None,
+            Self::MissingVariable { name } => Some(Help::SetVariable { name: name.clone() }),
+            Self::Url { source, .. } => match source {
+                ParseError::NotHttps { .. } => Some(Help::Https),
+                ParseError::Insecure { .. } => Some(Help::LocalHttp),
+                ParseError::Credentials { .. } => Some(Help::TokenInNpmrc),
+                ParseError::PackageName { .. }
+                | ParseError::Range { .. }
+                | ParseError::Integrity { .. } => None,
+            },
+        }
+    }
 }
 
 /// A registry token; never printed.
@@ -126,7 +155,7 @@ fn picked(
 
 /// The registry URL of the `.npmrc` line `key=url`.
 fn registry_url(key: &str, url: &str) -> Result<RegistryUrl, Error> {
-    RegistryUrl::parse(url).map_err(|message| Error::Url { key: key.to_owned(), message })
+    RegistryUrl::try_from(url).map_err(|source| Error::Url { key: key.to_owned(), source })
 }
 
 /// Whether the token `key` applies to the `request` key: a prefix that ends
@@ -168,7 +197,10 @@ pub(crate) fn parse(
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
+    use crate::{commands::generate::report::Format, render::render};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -181,8 +213,8 @@ mod tests {
         tokens.for_url(url).map(Token::bearer)
     }
 
-    fn registry_of(routes: &Routes, name: &str) -> Result<RegistryUrl, String> {
-        PackageName::parse(name).map(|name| routes.registry_for(&name))
+    fn registry_of(routes: &Routes, name: &str) -> Result<RegistryUrl, ParseError> {
+        PackageName::try_from(name).map(|name| routes.registry_for(&name))
     }
 
     #[test]
@@ -196,9 +228,9 @@ mod tests {
         )?;
         assert_eq!(
             registry_of(&routes, "@acme/ui")?,
-            RegistryUrl::parse("https://npm.acme.dev/private")?
+            RegistryUrl::try_from("https://npm.acme.dev/private")?
         );
-        assert_eq!(registry_of(&routes, "lit")?, RegistryUrl::parse("https://npm.acme.dev")?);
+        assert_eq!(registry_of(&routes, "lit")?, RegistryUrl::try_from("https://npm.acme.dev")?);
         assert_eq!(bearer(&tokens, "https://npm.acme.dev/lit"), Some("Bearer s3cret".to_owned()));
         Ok(())
     }
@@ -210,41 +242,59 @@ mod tests {
             "registry=https://project/\n",
             &env,
         )?;
-        assert_eq!(registry_of(&routes, "lit")?, RegistryUrl::parse("https://project")?);
+        assert_eq!(registry_of(&routes, "lit")?, RegistryUrl::try_from("https://project")?);
         assert_eq!(bearer(&tokens, "https://home/lit"), Some("Bearer h".to_owned()));
         Ok(())
     }
 
-    #[test]
-    fn a_missing_variable_is_named() {
-        let error = parse("", "//h/:_authToken=${NOPE}", &env).err();
-        assert_eq!(
-            error.map(|error| error.to_string()).as_deref(),
-            Some("the environment variable NOPE, used by an .npmrc line, is not set")
-        );
+    /// The text lines the user reads for the failure of `parse` on `project`.
+    fn printed(project: &str) -> Option<Vec<String>> {
+        parse("", project, &env).err().map(|error| render(&error, Format::Text))
     }
 
     #[test]
-    fn a_registry_with_a_user_in_its_url_is_refused() {
-        let error = parse("", "@acme:registry=https://me:pw@npm.acme.dev/\n", &env).err();
+    fn a_missing_variable_is_named() {
         assert_eq!(
-            error.map(|error| error.to_string()).as_deref(),
-            Some(
-                "@acme:registry: a registry URL carries a user name or password: remove it, and put a token in .npmrc"
-            )
+            printed("//h/:_authToken=${NOPE}"),
+            Some(vec![
+                "error: the variable NOPE that .npmrc uses is not set".to_owned(),
+                "  help: set NOPE, or remove the .npmrc line that uses it".to_owned(),
+            ])
         );
+    }
+
+    #[rstest]
+    #[case::user("https://me:pw@npm.acme.dev/", &[
+        "  cause: the URL https://npm.acme.dev/ carries a user name or password",
+        "  help: remove the user name and password, and put a token in .npmrc",
+    ])]
+    #[case::no_scheme("npm.acme.dev", &[
+        "  cause: npm.acme.dev is not an https URL",
+        "  help: start the URL with https, as in https://npm.acme.dev",
+    ])]
+    #[case::plain_http("http://npm.acme.dev", &[
+        "  cause: http://npm.acme.dev would send the token unencrypted",
+        "  help: use https, or http only for localhost, 127.0.0.1 or [::1]",
+    ])]
+    fn a_registry_that_is_not_one_is_refused(#[case] url: &str, #[case] rest: &[&str]) {
+        let expected = ["error: the value of @acme:registry in .npmrc is not a registry URL"]
+            .into_iter()
+            .chain(rest.iter().copied())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        assert_eq!(printed(&format!("@acme:registry={url}\n")), Some(expected));
     }
 
     #[test]
     fn a_package_goes_to_its_scope_then_the_default_then_npmjs() -> TestResult {
         let (both, _) =
             parse("", "registry=https://public/\n@acme:registry=https://private/\n", &env)?;
-        assert_eq!(registry_of(&both, "@acme/ui")?, RegistryUrl::parse("https://private")?);
-        assert_eq!(registry_of(&both, "@other/ui")?, RegistryUrl::parse("https://public")?);
-        assert_eq!(registry_of(&both, "lit")?, RegistryUrl::parse("https://public")?);
+        assert_eq!(registry_of(&both, "@acme/ui")?, RegistryUrl::try_from("https://private")?);
+        assert_eq!(registry_of(&both, "@other/ui")?, RegistryUrl::try_from("https://public")?);
+        assert_eq!(registry_of(&both, "lit")?, RegistryUrl::try_from("https://public")?);
         assert_eq!(registry_of(&Routes::default(), "lit")?, RegistryUrl::npmjs());
-        assert!(both.is_routed(&PackageName::parse("@acme/ui")?));
-        assert!(!both.is_routed(&PackageName::parse("@other/ui")?));
+        assert!(both.is_routed(&PackageName::try_from("@acme/ui")?));
+        assert!(!both.is_routed(&PackageName::try_from("@other/ui")?));
         Ok(())
     }
 
