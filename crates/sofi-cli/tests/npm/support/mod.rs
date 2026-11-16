@@ -3,7 +3,7 @@
 //! over HTTP on a free local port, with an optional required bearer token.
 
 use std::{
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     ops::Deref,
     path::Path,
@@ -102,7 +102,7 @@ pub(crate) fn add(
     Ok(Added { output, project: project_dir })
 }
 
-/// Answers every connection to `listener` until the process ends.
+/// Responses every connection to `listener` until the process ends.
 fn serve_all(
     listener: &TcpListener,
     base: &str,
@@ -121,11 +121,17 @@ fn serve(
     token: Option<&str>,
     seen: &Sender<Option<String>>,
 ) -> io::Result<()> {
-    let head: Vec<String> = BufReader::new(stream.try_clone()?)
-        .lines()
-        .map_while(Result::ok)
-        .take_while(|line| !line.is_empty())
-        .collect();
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let head: Vec<String> =
+        reader.by_ref().lines().map_while(Result::ok).take_while(|line| !line.is_empty()).collect();
+    // The body of a POST is read and dropped: closing on it would reset the client.
+    let length = head
+        .iter()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    io::copy(&mut reader.take(length), &mut io::sink())?;
     let path = head.first().and_then(|line| line.split_whitespace().nth(1)).unwrap_or("/");
     let authorization = head
         .iter()
@@ -144,6 +150,12 @@ fn serve(
     stream.write_all(&body)
 }
 
+/// The bulk advisory endpoint of npm, which every test registry answers the same way.
+const BULK: &str = "-/npm/v1/security/advisories/bulk";
+
+/// What it says: one advisory of `lit`, whatever release is asked for.
+const ADVISORIES: &str = r#"{"lit":[{"id":1,"url":"https://github.com/advisories/GHSA-lit1","title":"prototype pollution","severity":"high"}]}"#;
+
 /// The status line and body for `path`: `/name` (a scoped name as
 /// `@scope%2fname`) is a packument, `/tarballs/...` a tarball.
 fn answer(path: &str, authorized: bool, base: &str) -> (&'static str, Vec<u8>) {
@@ -160,6 +172,9 @@ fn answer(path: &str, authorized: bool, base: &str) -> (&'static str, Vec<u8>) {
             file.strip_prefix("tarballs/")
                 .map_or_else(packument, |_| std::fs::read(root.join(&file)))
         });
+    let found = Some(&file)
+        .filter(|file| *file == BULK)
+        .map_or(found, |_| Ok(ADVISORIES.as_bytes().to_vec()));
     authorized.then_some(found).map_or(("401 Unauthorized", Vec::new()), |found| {
         found.map_or(("404 Not Found", Vec::new()), |body| ("200 OK", body))
     })

@@ -41,7 +41,7 @@ frozen=$(values FROZEN | tr ' ' '\n' | sed '/^$/d')
 if [ "$(values API | head -1)" = frozen ]; then
   # `diff A..B` checks out both commits; put the branch back even if it fails.
   branch=$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)
-  api=$(cargo bin cargo-public-api -p sofi-codegen diff "$skeleton..$(git rev-parse HEAD)" 2>&1 | grep -E '^[-+]' || true)
+  api=$(cargo bin cargo-public-api -p sofi diff "$skeleton..$(git rev-parse HEAD)" 2>&1 | grep -E '^[-+]' || true)
   git checkout -q "$branch"
   [ -z "$api" ] && pass "public API frozen" || fail "public API changed:
 $api"

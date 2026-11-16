@@ -20,7 +20,7 @@ Each command lives once, as a `just` recipe (`just --list`). The git hooks (`pre
 |---|---|
 | commit | whitespace, TOML and YAML checks, `just fmt-check`, `just spell` |
 | commit message | `committed` (Conventional Commits) |
-| push | `just lint`, `just test`, `just doc`, `just style`, `just regen-check`, `just unused-deps`, and `just deps` when a `Cargo.toml` or `Cargo.lock` changed |
+| push | `just lint`, `just test`, `just doc`, `just style`, `just unused-deps`, and `just deps` when a `Cargo.toml` or `Cargo.lock` changed |
 | CI extra | `just check-leptos` and `just check-dioxus`, which build the framework test targets, and `just e2e-registry`, which runs sofi against a private Verdaccio in Docker (under Colima, `colima start` first) |
 | weekly (CI) | `just audit`, `just msrv` |
 | release (by hand) | `just release-check` |

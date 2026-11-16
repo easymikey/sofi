@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- Breaking: the generator and the maud, leptos and dioxus backends ship inside `sofi`; the crates `sofi-codegen`, `sofi-maud`, `sofi-leptos` and `sofi-dioxus` are gone, and the backends are the features `maud`, `leptos` and `dioxus` of `sofi`.
 - Breaking: the build-script type `sofi::Plan` (`sofi_codegen::Plan`) is renamed `Codegen`; its constructors keep their names.
 - Breaking: crate `sofi-core` is renamed `sofi-codegen`; the name `sofi-core` now holds the pure core of the command line.
 - Breaking: the binary moves to crate `sofi-cli` (`cargo install sofi-cli`); `sofi` is the library for build scripts.

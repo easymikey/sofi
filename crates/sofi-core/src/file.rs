@@ -1,0 +1,163 @@
+//! Files as values: what a value wants read or listed, and what came back.
+
+use core::fmt;
+use std::path::PathBuf;
+
+use crate::package::{PackageName, Version};
+
+/// The kind of an IO failure alone, so no `(os error 13)` reaches the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct Cause(pub std::io::ErrorKind);
+
+/// Why a file or a directory could not be used.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+pub enum Error {
+    /// The world could not read the file.
+    #[error("cannot read {}", path.display())]
+    Read {
+        /// The file.
+        path: PathBuf,
+        /// What the world said.
+        #[source]
+        cause: Cause,
+    },
+    /// The world could not write the file.
+    #[error("cannot write {}", path.display())]
+    Write {
+        /// The file.
+        path: PathBuf,
+        /// What the world said.
+        #[source]
+        cause: Cause,
+    },
+    /// A file that has to be there is not.
+    #[error("{} does not exist", path.display())]
+    Missing {
+        /// The file.
+        path: PathBuf,
+    },
+    /// A file that has to be text is not UTF-8.
+    #[error("{} is not UTF-8 text", path.display())]
+    NotText {
+        /// The file.
+        path: PathBuf,
+    },
+    /// A package is not unpacked in the cache.
+    #[error("{name} {version} is not in the cache")]
+    #[diagnostic(help("run sofi fetch"))]
+    Uncached {
+        /// The package.
+        name: PackageName,
+        /// The release.
+        version: Version,
+    },
+}
+
+/// A file as the world read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum File {
+    /// A file that is there.
+    Found {
+        /// Where it is.
+        path: PathBuf,
+        /// The content as stored, text or not.
+        bytes: Vec<u8>,
+        /// Its Unix permission bits, which `vendor` copies over as
+        /// `std::fs::copy` does; none on a system without them.
+        mode: Option<u32>,
+    },
+    /// A file that is not there.
+    Missing {
+        /// Where it would be.
+        path: PathBuf,
+    },
+}
+
+impl File {
+    /// The path and the text of a file that has to be there.
+    ///
+    /// # Errors
+    ///
+    /// The file is missing, or is not UTF-8 text.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_core::file::{Error, File};
+    /// # fn main() -> Result<(), Error> {
+    /// let file = File::Found { path: "a.txt".into(), bytes: b"hi".to_vec(), mode: None };
+    /// assert_eq!(file.found()?.1, "hi");
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn found(self) -> Result<(PathBuf, String), Error> {
+        match self {
+            Self::Missing { path } => Err(Error::Missing { path }),
+            Self::Found { path, bytes, .. } => String::from_utf8(bytes)
+                .map(|text| (path.clone(), text))
+                .map_err(|_| Error::NotText { path }),
+        }
+    }
+
+    /// The path and the bytes; a file that is not there yet is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_core::file::File;
+    /// assert!(File::Missing { path: "a".into() }.or_empty().1.is_empty());
+    /// ```
+    #[must_use]
+    pub fn or_empty(self) -> (PathBuf, Vec<u8>) {
+        match self {
+            Self::Found { path, bytes, .. } => (path, bytes),
+            Self::Missing { path } => (path, Vec::new()),
+        }
+    }
+}
+
+/// A directory of files: an unpacked package of the cache, or a folder.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Dir {
+    /// An unpacked package of the cache.
+    Cached {
+        /// The package.
+        name: PackageName,
+        /// The release.
+        version: Version,
+    },
+    /// A folder of the project.
+    Folder(PathBuf),
+}
+
+impl fmt::Display for Dir {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cached { name, version } => write!(f, "{name}@{version}"),
+            Self::Folder(dir) => write!(f, "{}", dir.display()),
+        }
+    }
+}
+
+/// A value that can be followed by `.read()`: it names the files it wants.
+#[diagnostic::on_unimplemented(
+    message = "`read` needs paths: `{Self}` names no files",
+    label = "this value has no files to read",
+    note = "`.read()` goes on a value with `impl file::Paths`, at a value that holds one"
+)]
+pub trait Paths {
+    /// The files to read.
+    fn paths(&self) -> Vec<PathBuf>;
+}
+
+/// A value that can be followed by `.list()`: it names directories.
+#[diagnostic::on_unimplemented(
+    message = "`list` needs directories: `{Self}` names none",
+    label = "this value has no directories to list",
+    note = "`.list()` goes on a value with `impl file::Dirs`, at a value that holds one"
+)]
+pub trait Dirs {
+    /// The directories to list.
+    fn dirs(&self) -> Vec<Dir>;
+}

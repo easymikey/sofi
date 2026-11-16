@@ -1549,37 +1549,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "generated-core"
-version = "0.0.0"
-
-[[package]]
-name = "generated-dioxus"
-version = "0.0.0"
-dependencies = [
- "dioxus",
- "js-sys",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "generated-leptos"
-version = "0.0.0"
-dependencies = [
- "js-sys",
- "leptos",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "generated-maud"
-version = "0.0.0"
-dependencies = [
- "maud",
-]
-
-[[package]]
 name = "generational-box"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3717,14 +3686,28 @@ dependencies = [
 name = "sofi"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "cargo_metadata",
+ "deunicode",
+ "heck",
+ "insta",
+ "maud",
+ "prettyplease 0.2.37",
+ "proc-macro2",
+ "quote",
  "rstest",
- "sofi-codegen",
- "sofi-dioxus",
- "sofi-leptos",
- "sofi-maud",
- "syn 3.0.9",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sofi-compile-tests",
+ "strsim",
+ "swc_common",
+ "swc_ecma_ast",
+ "swc_ecma_parser",
+ "syn 2.0.119",
  "tempfile",
+ "thiserror 2.0.21",
+ "wildmatch",
 ]
 
 [[package]]
@@ -3741,11 +3724,8 @@ dependencies = [
  "serde_json",
  "sha2",
  "similar",
- "sofi-codegen",
+ "sofi",
  "sofi-core",
- "sofi-dioxus",
- "sofi-leptos",
- "sofi-maud",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -3754,29 +3734,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "sofi-codegen"
-version = "0.1.0"
+name = "sofi-compile-tests"
+version = "0.0.0"
 dependencies = [
- "base64 0.22.1",
- "deunicode",
- "generated-core",
- "heck",
- "insta",
- "prettyplease 0.2.37",
- "proc-macro2",
- "quote",
- "rstest",
- "serde",
- "serde_json",
- "sha2",
- "strsim",
- "swc_common",
- "swc_ecma_ast",
- "swc_ecma_parser",
- "syn 2.0.119",
- "tempfile",
- "thiserror 2.0.21",
- "wildmatch",
+ "dioxus",
+ "js-sys",
+ "leptos",
+ "maud",
+ "sofi",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -3788,44 +3755,10 @@ dependencies = [
  "nodejs-semver",
  "rstest",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "toml",
  "toml_edit",
-]
-
-[[package]]
-name = "sofi-dioxus"
-version = "0.1.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "rstest",
- "serde_json",
- "sofi-codegen",
-]
-
-[[package]]
-name = "sofi-leptos"
-version = "0.1.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "rstest",
- "serde_json",
- "sofi-codegen",
-]
-
-[[package]]
-name = "sofi-maud"
-version = "0.1.0"
-dependencies = [
- "generated-maud",
- "insta",
- "maud",
- "quote",
- "rstest",
- "serde_json",
- "sofi-codegen",
 ]
 
 [[package]]

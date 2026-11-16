@@ -1,6 +1,6 @@
 //! The side of the dependency commands that touches the world: files, the
-//! environment, the network and the cache directory. It runs a command's
-//! [`Program`], performing each request and printing what the core says.
+//! environment, the network and the cache directory. It performs the requests
+//! the core's plans make.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -11,17 +11,21 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest as _, Sha512};
-use sofi_codegen::{Cache, PackageDir};
-
-use crate::commands::diff;
-use crate::dependencies::{
-    config_file::Pin,
-    init::{PromptFailure, Question},
-    npmrc::{self, Routes, Tokens, token_key},
-    program::{Cmd, Error, Failure, Installed, IoCause, Msg, NextOf, Package, Program, Uncompared},
-    registry::{self, Packument},
-    types::{Integrity, PackageName, RegistryUrl, TarballUrl},
+use sofi::{Cache, PackageDir};
+use sofi_core::{
+    elements::{
+        self, Change, Check, Finding, Impact, Kept, Manifest, Module, Request, Selection, Tag,
+    },
+    exchange::{Auth, InCache, Release, Route},
+    fetch::{self as wanted, RegistryError},
+    file::{Cause, Error as FileError, File},
+    npmrc::interpolate,
+    registry::Packument as Parsed,
+    secret::Text,
 };
+
+use crate::{dependencies::package_field, error::Error};
+use sofi_core::package::{Integrity, PackageName, TarballUrl, Version};
 
 /// The largest tarball taken from the registry, so one response cannot fill memory.
 const MAX_TARBALL: u64 = 256 * 1024 * 1024;
@@ -32,179 +36,298 @@ const MAX_PACKUMENT: u64 = 64 * 1024 * 1024;
 /// The abbreviated packument is enough, and far smaller; npm asks the same way.
 const ACCEPT: &str = "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8";
 
-/// What the shell needs besides the requests: the cache to fill, and who
-/// answers the questions.
-pub(crate) struct Shell<'a> {
-    cache: Cache,
-    prompt: &'a dyn Fn(&Question) -> Msg,
+/// What the elements changed from `request.since` to `request.manifest`, as
+/// the generated Rust sees it.
+pub(crate) fn described(
+    cache: Option<&Cache>,
+    request: &Request,
+) -> Result<Module, elements::Error> {
+    let old = generated(cache, &request.since, &request.select)?;
+    let new = generated(cache, &request.manifest, &request.select)?;
+    let kept = old.as_ref().or(new.as_ref()).map_or(Kept::Nothing, |_| Kept::Elements);
+    let changes = sofi::diff(old.as_ref(), new.as_ref())
+        .into_iter()
+        .map(|change| Change {
+            impact: match change.impact {
+                sofi::Impact::Breaking => Impact::Breaking,
+                sofi::Impact::Additive => Impact::Additive,
+            },
+            tag: Tag(change.tag),
+            what: change.what,
+        })
+        .collect();
+    Ok(Module { manifest: request.manifest.clone(), changes, kept })
 }
 
-/// The prompt of the commands that ask nothing.
-fn unanswered(_: &Question) -> Msg {
-    Msg::Unanswered(PromptFailure::NoDefault)
-}
-
-impl<'a> Shell<'a> {
-    pub(crate) fn new(cache: Cache) -> Self {
-        Self { cache, prompt: &unanswered }
-    }
-
-    /// The shell that puts its questions to `prompt`.
-    pub(crate) fn prompting(self, prompt: &'a dyn Fn(&Question) -> Msg) -> Self {
-        Self { prompt, ..self }
-    }
-}
-
-/// Runs `P` to its end: prints every line it says as it comes, performs
-/// every request, then prints the lines of its outcome.
-pub(crate) fn run<P: Program>(
-    input: P::Input,
-    shell: &Shell<'_>,
-    out: &mut impl io::Write,
-) -> Result<P::Done, P::Error> {
-    drive::<P>(P::init(input), Tokens::default(), shell, out)
-}
-
-/// Runs `P` on from `next`, asking registries with `tokens`.
-fn drive<P: Program>(
-    next: NextOf<P>,
-    tokens: Tokens,
-    shell: &Shell<'_>,
-    out: &mut impl io::Write,
-) -> Result<P::Done, P::Error> {
-    match next.step() {
-        Ok((model, say, cmd)) => {
-            print(out, &say);
-            let (loaded, msg) = perform(shell, &tokens, cmd);
-            drive::<P>(P::update(model, msg), loaded.unwrap_or(tokens), shell, out)
-        }
-        Err(done) => {
-            let outcome = done?;
-            outcome
-                .writes
-                .iter()
-                .try_for_each(|write| write_file(&write.path, &write.text))
-                .map_err(P::Error::from)?;
-            print(out, &outcome.say);
-            Ok(outcome.done)
-        }
-    }
-}
-
-fn print(out: &mut impl io::Write, lines: &[String]) {
-    // A closed stream only loses the notes, not the run.
-    drop(lines.iter().try_for_each(|line| writeln!(out, "{line}")));
-}
-
-/// One request: its answer, and the tokens to keep from now on when it
-/// loaded new ones.
-fn perform(shell: &Shell<'_>, tokens: &Tokens, cmd: Cmd) -> (Option<Tokens>, Msg) {
-    match cmd {
-        Cmd::Ask(question) => (None, (shell.prompt)(&question)),
-        Cmd::Read(path) => (None, Msg::Read(read(&path))),
-        Cmd::LoadNpmrc(dir) => match load_npmrc(&dir) {
-            Ok((routes, loaded)) => (Some(loaded), Msg::Npmrc(Ok(routes))),
-            Err(error) => (None, Msg::Npmrc(Err(error))),
-        },
-        Cmd::Packument { name, registry } => {
-            (None, Msg::Packument(packument(tokens, &registry, &name)))
-        }
-        Cmd::Cached(package) => (None, Msg::Cached(cached_dir(shell, &package).is_some())),
-        Cmd::ReadPackageJson(package) => (
-            None,
-            Msg::Read(
-                cached_dir(shell, &package)
-                    .map_or(Ok(None), |dir| read(&dir.path().join("package.json"))),
-            ),
-        ),
-        Cmd::Install { package, tarball } => {
-            (None, Msg::Installed(installed(shell, tokens, &package, &tarball)))
-        }
-        Cmd::FindLock(manifest) => (None, Msg::Lock(lock_of(&manifest))),
-        Cmd::CompareElements { name, old, new } => {
-            (None, Msg::Compared(compared(shell, &name, &old, &new)))
-        }
-    }
-}
-
-/// The lines `sofi diff` prints from the cached `name` at `old` to `new`, or
-/// why they could not be compared.
-fn compared(
-    shell: &Shell<'_>,
-    name: &PackageName,
-    old: &Pin,
-    new: &Pin,
-) -> Result<Vec<String>, Vec<Uncompared>> {
-    let before = manifest(&shell.cache, name, old).map_err(|why| vec![why])?;
-    let after = manifest(&shell.cache, name, new).map_err(|why| vec![why])?;
-    diff::changed_elements(&before, &after, &shell.cache)
-        .map(|changes| changes.iter().map(diff::change_text).collect())
-        .map_err(|errors| errors.into_iter().map(Uncompared::Elements).collect())
-}
-
-/// The custom-elements.json of the cached package `name` at `pin`, read only
-/// when the cache holds it with the pin's integrity.
-fn manifest(
-    cache: &Cache,
-    name: &PackageName,
-    Pin { version, integrity }: &Pin,
-) -> Result<PathBuf, Uncompared> {
-    let (name, version) = (name.clone(), version.clone());
-    let library = cache
-        .package(name.as_str(), &version.to_string())
-        .filter(|library| library.verified(integrity.as_str()))
-        .ok_or_else(|| Uncompared::NotCached { name: name.clone(), version: version.clone() })?;
-    let text = std::fs::read_to_string(library.path().join("package.json")).map_err(|source| {
-        Uncompared::PackageJson { name: name.clone(), version: version.clone(), source }
+/// The `custom-elements.json` of `manifest`, and the cache the generator
+/// needs for it: a file is its own path; a cached manifest is found through
+/// the `customElements` of its package.json, in the cache only when it holds
+/// the release with the integrity `manifest` names.
+fn manifest_path<'c>(
+    cache: Option<&'c Cache>,
+    manifest: &Manifest,
+) -> Result<(PathBuf, Option<&'c Cache>), elements::Error> {
+    let unreadable = |source| elements::Error::Unreadable { manifest: manifest.clone(), source };
+    let (name, version, integrity) = match manifest {
+        Manifest::File(path) => return Ok((path.clone(), None)),
+        Manifest::Cached { name, version, integrity } => (name, version, integrity),
+    };
+    let uncached =
+        || unreadable(FileError::Uncached { name: name.clone(), version: version.clone() });
+    let cache = cache.ok_or_else(uncached)?;
+    let library =
+        verified_dir(cache, name.as_str(), version, integrity.as_str()).ok_or_else(uncached)?;
+    let package_json = library.path().join("package.json");
+    let text = std::fs::read_to_string(&package_json).map_err(|error| {
+        unreadable(FileError::Read { path: package_json.clone(), cause: Cause(error.kind()) })
     })?;
-    crate::dependencies::package_field(Some(&text), &["customElements"])
-        .and_then(|field| sofi_codegen::package_file(library.path(), &field))
-        .ok_or(Uncompared::NoCustomElements { name, version })
+    let path = package_field(&text, "customElements")
+        .and_then(|field| sofi::package_file(library.path(), &field))
+        .ok_or_else(|| elements::Error::NoElements { manifest: manifest.clone() })?;
+    Ok((path, Some(cache)))
 }
 
-/// The text of the file at `path`; none when it is missing.
-fn read(path: &Path) -> Result<Option<String>, Failure> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(Failure::Read { path: path.to_owned(), cause: IoCause(error.kind()) }),
+/// The elements of `manifest` that `select` keeps. None when the selection
+/// keeps no element.
+fn generated(
+    cache: Option<&Cache>,
+    manifest: &Manifest,
+    select: &Selection,
+) -> Result<Option<sofi::Generated>, elements::Error> {
+    let (path, cache) = manifest_path(cache, manifest)?;
+    let elements = sofi::html::Elements::new(&path).only(&select.only).except(&select.except);
+    let elements = select.types.iter().fold(elements, sofi::Elements::types);
+    let elements =
+        cache.into_iter().fold(elements, |elements, cache| elements.cache(cache.clone()));
+    let empties = |error: &sofi::Error| {
+        matches!(error, sofi::Error::NothingSelected { .. } | sofi::Error::NoElements { .. })
+    };
+    elements.generate().map(Some).or_else(|errors| {
+        let errors: Vec<sofi::Error> = errors.into_iter().collect();
+        let reasons = errors.iter().map(chained).collect();
+        errors
+            .iter()
+            .all(empties)
+            .then_some(None)
+            .ok_or_else(|| elements::Error::Generator { manifest: manifest.clone(), reasons })
+    })
+}
+
+/// What the generator said of the manifest `manifest`: no element, or each
+/// of its errors.
+fn refused(manifest: &Manifest, errors: sofi::Errors) -> elements::Error {
+    let errors: Vec<sofi::Error> = errors.into_iter().collect();
+    if errors.iter().all(|error| matches!(error, sofi::Error::NoElements { .. })) {
+        return elements::Error::NoElements { manifest: manifest.clone() };
+    }
+    elements::Error::Generator {
+        manifest: manifest.clone(),
+        reasons: errors.iter().map(chained).collect(),
     }
 }
 
-/// Where the cache keeps `package`, when it is there with its pin's integrity.
-fn cached_dir(shell: &Shell<'_>, package: &Package) -> Option<PackageDir> {
-    let version = package.pin.version.to_string();
-    shell
-        .cache
-        .package(package.name.as_str(), &version)
-        .filter(|dir| dir.verified(package.pin.integrity.as_str()))
+/// The text of `error` and of each error under it, as `a: b: c`.
+fn chained(error: &sofi::Error) -> String {
+    let error: &dyn std::error::Error = error;
+    std::iter::successors(Some(error), |error| error.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
-/// Puts `package` into the cache unless it is there with its pin's integrity,
-/// from `tarball`, which must match that integrity whatever the registry says.
-fn installed(
-    shell: &Shell<'_>,
-    tokens: &Tokens,
-    package: &Package,
-    tarball: &TarballUrl,
-) -> Result<Installed, registry::Error> {
-    let dir = shell
-        .cache
-        .package(package.name.as_str(), &package.pin.version.to_string())
-        .ok_or(registry::Error::Uncacheable)?;
-    if dir.verified(package.pin.integrity.as_str()) {
-        return Ok(Installed::AlreadyCached);
+/// The mistakes in the sources of `check`, under the tags the generator
+/// emits for its manifest.
+pub(crate) fn linted(check: &Check) -> Result<Vec<Finding>, elements::Error> {
+    let elements =
+        check.rename.iter().fold(sofi::html::Elements::new(&check.manifest), |elements, rule| {
+            elements.rename(&rule.from, &rule.to)
+        });
+    let generated = check
+        .types
+        .iter()
+        .fold(elements, sofi::Elements::types)
+        .generate()
+        .map_err(|errors| refused(&Manifest::File(check.manifest.clone()), errors))?;
+    let linter = sofi::Linter::new(&generated);
+    Ok(check
+        .sources
+        .iter()
+        .flat_map(|source| {
+            let syntax = match source.syntax {
+                elements::Syntax::Html => sofi::Syntax::Html,
+                elements::Syntax::Maud => sofi::Syntax::Maud,
+            };
+            linter.check(&source.text, syntax).into_iter().map(|finding| Finding {
+                file: source.path.clone(),
+                line: finding.line,
+                message: finding.to_string(),
+                tag: Tag(finding.tag),
+            })
+        })
+        .collect())
+}
+
+/// The directory in `cache` of the package `name` at `version`, when it is
+/// there with the digest `integrity`.
+pub(crate) fn verified_dir(
+    cache: &Cache,
+    name: &str,
+    version: &Version,
+    integrity: &str,
+) -> Option<PackageDir> {
+    cache.package(name, &version.to_string()).filter(|dir| dir.verified(integrity))
+}
+
+/// Where `cache` keeps `release`, when it has it with the release's digest.
+pub(crate) fn in_cache(cache: Option<&Cache>, release: &Release) -> InCache {
+    cache.map_or(InCache::NoCache, |cache| {
+        verified_dir(cache, release.name.as_str(), &release.version, release.integrity.as_str())
+            .map_or(InCache::Absent, |dir| InCache::Dir(dir.path().to_path_buf()))
+    })
+}
+
+/// `package` in `cache`, unless it is there with the digest its check names:
+/// the pin's or the lock's, else the one its registry gives now; what it is, by
+/// the `customElements` of its package.json.
+pub(crate) fn install(
+    cache: Option<&Cache>,
+    package: &wanted::Package,
+) -> Result<wanted::Unpacked, wanted::Error> {
+    let dir = cache
+        .ok_or(wanted::Error::NoCache)?
+        .package(package.name.as_str(), &package.version.to_string())
+        .ok_or_else(|| stalled(package, ErrorKind::Unsupported))?;
+    let fresh = placed(&dir, package)?;
+    let elements = std::fs::read_to_string(dir.path().join("package.json"))
+        .ok()
+        .and_then(|json| package_field(&json, "customElements"));
+    let kind = elements.map_or(wanted::Kind::Script, |_| wanted::Kind::Library);
+    Ok(wanted::Unpacked { fresh, kind })
+}
+
+/// `package` could not be put into the cache because of `source`.
+fn failure(package: &wanted::Package, source: RegistryError) -> wanted::Error {
+    wanted::Error::Download { name: package.name.clone(), version: package.version.clone(), source }
+}
+
+/// `package` could not be put into the cache: the world said `kind`.
+fn stalled(package: &wanted::Package, kind: ErrorKind) -> wanted::Error {
+    failure(
+        package,
+        RegistryError::NoAnswer {
+            name: package.name.clone(),
+            registry: package.route.registry.clone(),
+            cause: Cause(kind),
+        },
+    )
+}
+
+/// The digest the tarball of `package` must have and where it is served: a
+/// lock entry says both, the registry says the rest.
+fn target(package: &wanted::Package) -> Result<(Integrity, TarballUrl), wanted::Error> {
+    if let wanted::Check::Locked(located) = &package.check {
+        let (tarball, integrity) = &**located;
+        return Ok((integrity.clone(), tarball.clone()));
     }
-    let bytes = download(tokens, &package.name, tarball)?;
-    let integrity = verified(&bytes, &package.pin.integrity)?;
-    dir.install(&integrity, |into| unpack(&bytes, into))
-        .map_err(|error| registry::Error::Unpack { cause: IoCause(error.kind()) })?;
-    Ok(Installed::Downloaded)
+    let text = packument_text(&package.name, &package.route).map_err(|e| failure(package, e))?;
+    let packument: Parsed = text.parse().map_err(|_| stalled(package, ErrorKind::InvalidData))?;
+    let release = packument
+        .releases
+        .get(&package.version)
+        .ok_or_else(|| stalled(package, ErrorKind::NotFound))?;
+    let integrity = package.check.digest().unwrap_or(&release.integrity).clone();
+    Ok((integrity, release.tarball.clone()))
 }
 
-/// Writes `text` to `path` through a temporary file beside it and a rename,
+/// `package` in `dir`: left alone when it is there with its digest, else
+/// downloaded, which only a tarball with the digest it must have is.
+fn placed(dir: &PackageDir, package: &wanted::Package) -> Result<wanted::Fresh, wanted::Error> {
+    let cached = |integrity: &Integrity| dir.verified(integrity.as_str());
+    // The pin or the lock names the digest, so a cached package needs no registry.
+    if package.check.digest().is_some_and(cached) {
+        return Ok(wanted::Fresh::Cached);
+    }
+    let (integrity, tarball) = target(package)?;
+    if cached(&integrity) {
+        return Ok(wanted::Fresh::Cached);
+    }
+    let bytes = tarball_bytes(package, tarball.as_str()).map_err(|e| failure(package, e))?;
+    let digest =
+        verified(&bytes, &integrity).ok_or_else(|| failure(package, RegistryError::Mismatch))?;
+    dir.install(&digest, |into| unpack(&bytes, into))
+        .map_err(|error| stalled(package, error.kind()))?;
+    Ok(wanted::Fresh::Downloaded)
+}
+
+/// The registry did not answer `name`, for `kind`.
+fn no_answer(name: &PackageName, route: &Route, kind: ErrorKind) -> RegistryError {
+    RegistryError::NoAnswer {
+        name: name.clone(),
+        registry: route.registry.clone(),
+        cause: Cause(kind),
+    }
+}
+
+/// `request` with the registry's token and a limit of `seconds` for the whole call;
+/// a status of 400 or more is an answer, not an error.
+fn timed<B>(
+    request: ureq::RequestBuilder<B>,
+    auth: &Auth,
+    seconds: u64,
+) -> ureq::RequestBuilder<B> {
+    let request = match auth {
+        Auth::Bearer(token) => request.header("Authorization", token.expose()),
+        Auth::Anonymous => request,
+    };
+    request
+        .config()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(seconds)))
+        .build()
+}
+
+/// The body of a successful answer; a missing `name` is `not_found`, which the
+/// three requests word each their own way.
+fn answered(
+    sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    name: &PackageName,
+    route: &Route,
+    not_found: RegistryError,
+) -> Result<ureq::Body, RegistryError> {
+    let response = sent.map_err(|error| no_answer(name, route, kind_of(&error)))?;
+    match response.status().as_u16() {
+        200..=299 => Ok(response.into_body()),
+        401 | 403 => Err(RegistryError::Unauthorized {
+            name: name.clone(),
+            registry: route.registry.clone(),
+        }),
+        404 => Err(not_found),
+        _ => Err(no_answer(name, route, ErrorKind::Other)),
+    }
+}
+
+/// The tarball at `url` of `package`; the registry's token goes only to the
+/// registry's own address.
+fn tarball_bytes(package: &wanted::Package, url: &str) -> Result<Vec<u8>, RegistryError> {
+    let (name, route) = (&package.name, &package.route);
+    let own = url.strip_prefix(route.registry.as_str()).is_some_and(|rest| rest.starts_with('/'));
+    let anonymous = Auth::Anonymous;
+    let auth = if own { &route.auth } else { &anonymous };
+    answered(
+        timed(ureq::get(url), auth, 300).call(),
+        name,
+        route,
+        no_answer(name, route, ErrorKind::NotFound),
+    )?
+    .with_config()
+    .limit(MAX_TARBALL)
+    .read_to_vec()
+    .map_err(|error| no_answer(name, route, kind_of(&error)))
+}
+
+/// Writes `bytes` to `path` through a temporary file beside it and a rename,
 /// so an interrupted write leaves the old file whole; its permissions stay.
-pub(crate) fn write_file(path: &Path, text: &str) -> Result<(), Failure> {
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     // A symlinked file keeps its link: the file it points at is replaced.
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let temporary =
@@ -214,64 +337,111 @@ pub(crate) fn write_file(path: &Path, text: &str) -> Result<(), Failure> {
         .and_then(|file| {
             // Set before the text goes in, so a token in `.npmrc` is never readable by others.
             permissions.map_or(Ok(()), |permissions| file.set_permissions(permissions))?;
-            (&file).write_all(text.as_bytes())?;
+            (&file).write_all(bytes)?;
             file.sync_all()
         })
         .and_then(|()| std::fs::rename(&temporary, &target))
-        .map_err(|error| {
-            drop(std::fs::remove_file(&temporary));
-            Failure::Write { path: path.to_owned(), cause: IoCause(error.kind()) }
-        })
+        .inspect_err(|_| drop(std::fs::remove_file(&temporary)))
+}
+
+/// The file at `path` as the plan asks for it; a missing file is an answer,
+/// not an error.
+pub(crate) fn found(path: &Path) -> Result<File, FileError> {
+    match std::fs::read(path) {
+        // shortcut: no Unix mode is read, until `vendor` is ported and copies it.
+        Ok(bytes) => Ok(File::Found { path: path.to_owned(), bytes, mode: None }),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            Ok(File::Missing { path: path.to_owned() })
+        }
+        Err(error) => Err(FileError::Read { path: path.to_owned(), cause: Cause(error.kind()) }),
+    }
 }
 
 /// The text of the `.npmrc` in `dir`; a missing file is an empty one.
-fn npmrc_text(dir: &Path) -> Result<String, npmrc::Error> {
+fn npmrc_file(dir: &Path) -> Result<String, FileError> {
     let path = dir.join(".npmrc");
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(npmrc::Error::Unreadable { path, cause: IoCause(error.kind()) }),
+        Err(error) => Err(FileError::Read { path, cause: Cause(error.kind()) }),
     }
 }
 
-/// The routes and tokens of the `.npmrc` of the project in `dir` over those
-/// of the one in the home directory.
-fn load_npmrc(dir: &Path) -> Result<(Routes, Tokens), npmrc::Error> {
-    let home_text = std::env::var_os("HOME")
-        .map(|home| npmrc_text(Path::new(&home)))
+/// The `.npmrc` of the project in `dir` over the one of the home directory,
+/// with each `${NAME}` the environment has filled in; one it has not stays,
+/// and the plan names it when a line it routes by uses it.
+pub(crate) fn npmrc_beside(dir: &Path) -> Result<Text, FileError> {
+    let home = std::env::var_os("HOME")
+        .map(|home| npmrc_file(Path::new(&home)))
         .transpose()?
         .unwrap_or_default();
-    npmrc::parse(&home_text, &npmrc_text(dir)?, &|variable| std::env::var(variable).ok())
+    let text = format!("{home}\n{}", npmrc_file(dir)?);
+    // The lookup always answers, so `interpolate` has no error to give.
+    let filled = interpolate(&text, &|name| {
+        Some(std::env::var(name).unwrap_or_else(|_| format!("${{{name}}}")))
+    });
+    Ok(Text::new(filled.unwrap_or(text)))
 }
 
-/// The packument of `name` asked of `registry`, with the token its URL gets.
-fn packument(
-    tokens: &Tokens,
-    registry: &RegistryUrl,
-    name: &PackageName,
-) -> Result<Packument, registry::Error> {
-    let url = registry.packument(name);
-    let request = tokens
-        .for_url(&url)
-        .iter()
-        .fold(ureq::get(&url).header("Accept", ACCEPT), |request, token| {
-            request.header("Authorization", token.bearer())
-        });
-    let response = request
-        .config()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(60)))
-        .build()
-        .call()
-        .map_err(|error| no_answer(registry.host(), error))?;
-    let status = response.status().as_u16();
-    let body = response
-        .into_body()
+/// The packument of `name` as `route`'s registry sends it.
+pub(crate) fn packument_text(name: &PackageName, route: &Route) -> Result<String, RegistryError> {
+    let request = ureq::get(&route.registry.packument(name)).header("Accept", ACCEPT);
+    let missing = RegistryError::NotFound { name: name.clone(), registry: route.registry.clone() };
+    answered(timed(request, &route.auth, 60).call(), name, route, missing)?
         .with_config()
         .limit(MAX_PACKUMENT)
-        .read_to_vec()
-        .map_err(|error| no_answer(registry.host(), error));
-    registry::answer(registry, name, status, body)
+        .read_to_string()
+        .map_err(|error| no_answer(name, route, kind_of(&error)))
+}
+
+/// What `route`'s registry warns of `name` at `version`, an advisory per line
+/// as `id title`: npm's bulk advisory endpoint, asked for this release alone.
+pub(crate) fn advisory_text(
+    name: &PackageName,
+    version: &Version,
+    route: &Route,
+) -> Result<String, RegistryError> {
+    let asked = serde_json::json!({ name.as_str(): [version.to_string()] }).to_string();
+    let url = format!("{}/-/npm/v1/security/advisories/bulk", route.registry.as_str());
+    let request = ureq::post(&url).header("Content-Type", "application/json");
+    let sent = timed(request, &route.auth, 60).send(asked.as_str());
+    answered(sent, name, route, no_answer(name, route, ErrorKind::NotFound))?
+        .with_config()
+        .limit(MAX_PACKUMENT)
+        .read_to_string()
+        .map_err(|error| no_answer(name, route, kind_of(&error)))
+        .and_then(|body| {
+            serde_json::from_str(&body).map_err(|_| no_answer(name, route, ErrorKind::InvalidData))
+        })
+        .map(|answer| advisory_lines(name.as_str(), &answer))
+}
+
+/// The advisories of `name` in npm's answer, a line `id title` each: the id is the
+/// last segment of the advisory's URL, the title has its whitespace squeezed to one line.
+fn advisory_lines(name: &str, answer: &serde_json::Value) -> String {
+    answer
+        .get(name)
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|advisory| {
+            let id = advisory.get("url")?.as_str()?.rsplit('/').next()?;
+            let title = advisory.get("title")?.as_str()?;
+            Some(format!("{id} {}", title.split_whitespace().collect::<Vec<_>>().join(" ")))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The kind of IO failure `error` is the closest to.
+fn kind_of(error: &ureq::Error) -> ErrorKind {
+    if let ureq::Error::Io(error) = error {
+        error.kind()
+    } else if matches!(error, ureq::Error::Timeout(_)) {
+        ErrorKind::TimedOut
+    } else {
+        ErrorKind::Other
+    }
 }
 
 /// The cache `explicit` names, else the default root the library reads.
@@ -281,13 +451,13 @@ pub(crate) fn cache_dir(explicit: Option<&PathBuf>) -> Result<Cache, Error> {
 
 /// The nearest package-lock.json above (or in) the directory of `manifest`;
 /// none when there is none.
-pub(crate) fn lock_of(manifest: &Path) -> Result<Option<PathBuf>, Failure> {
+pub(crate) fn lock_of(manifest: &Path) -> Result<Option<PathBuf>, FileError> {
     let dir = manifest.parent().unwrap_or_else(|| Path::new(""));
     let absolute =
         std::path::absolute(if dir.as_os_str().is_empty() { Path::new(".") } else { dir })
-            .map_err(|error| Failure::Locate {
+            .map_err(|error| FileError::Read {
                 path: dir.to_owned(),
-                cause: IoCause(error.kind()),
+                cause: Cause(error.kind()),
             })?;
     Ok(absolute
         .ancestors()
@@ -295,16 +465,20 @@ pub(crate) fn lock_of(manifest: &Path) -> Result<Option<PathBuf>, Failure> {
         .find(|lock| lock.is_file()))
 }
 
+/// The nearest package-lock.json above `manifest` as the plan asks for it; a
+/// missing lock is an answer, not an error.
+pub(crate) fn lock_found(manifest: &Path) -> Result<File, FileError> {
+    match lock_of(manifest)? {
+        Some(lock) => found(&lock),
+        None => Ok(File::Missing { path: manifest.with_file_name("package-lock.json") }),
+    }
+}
+
 /// The `sha512-<base64>` digest of `bytes` when it is one of those in
 /// `integrity`; a weaker digest there is never compared.
-fn verified(bytes: &[u8], integrity: &Integrity) -> Result<String, registry::Error> {
+fn verified(bytes: &[u8], integrity: &Integrity) -> Option<String> {
     let digest = format!("sha512-{}", STANDARD.encode(Sha512::digest(bytes)));
-    integrity
-        .as_str()
-        .split_whitespace()
-        .any(|hash| hash == digest)
-        .then_some(digest)
-        .ok_or(registry::Error::Mismatch)
+    integrity.as_str().split_whitespace().any(|hash| hash == digest).then_some(digest)
 }
 
 /// Writes the files of the `.tgz` `bytes` into `into`, without their leading
@@ -334,73 +508,9 @@ fn extract(mut entry: tar::Entry<'_, impl Read>, into: &Path) -> io::Result<()> 
     }
 }
 
-/// A GET of the tarball at `url`, with the `.npmrc` token of its host.
-fn request(tokens: &Tokens, url: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
-    tokens
-        .for_url(url)
-        .iter()
-        .fold(ureq::get(url), |request, token| request.header("Authorization", token.bearer()))
-}
-
-/// Why a request got no answer, in ureq's words.
-#[derive(Debug, thiserror::Error)]
-#[error(transparent)]
-pub(crate) struct Unanswered(Box<ureq::Error>);
-
-/// The error of a request to `host` that `source` ended before any status
-/// came.
-fn no_answer(host: &str, source: ureq::Error) -> registry::Error {
-    let host = host.to_owned();
-    if matches!(source, ureq::Error::Timeout(_)) {
-        registry::Error::Timeout { host }
-    } else {
-        registry::Error::Transport { host, source: Unanswered(Box::new(source)) }
-    }
-}
-
-/// The tarball of `name` at `tarball`.
-fn download(
-    tokens: &Tokens,
-    name: &PackageName,
-    tarball: &TarballUrl,
-) -> Result<Vec<u8>, registry::Error> {
-    let host = registry::host(tarball.as_str());
-    let response = request(tokens, tarball.as_str())
-        .config()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(300)))
-        .build()
-        .call()
-        .map_err(|error| no_answer(host, error))?;
-    let status = response.status().as_u16();
-    tarball_in(name, host, status, || {
-        response.into_body().with_config().limit(MAX_TARBALL).read_to_vec()
-    })
-}
-
-/// The tarball of `name` in the answer of `host`: its HTTP `status` and its
-/// `body`, read only on success; a 401 or 403 names the `.npmrc` token line.
-fn tarball_in(
-    name: &PackageName,
-    host: &str,
-    status: u16,
-    body: impl FnOnce() -> Result<Vec<u8>, ureq::Error>,
-) -> Result<Vec<u8>, registry::Error> {
-    match status {
-        200..=299 => body().map_err(|error| no_answer(host, error)),
-        401 | 403 => Err(registry::Error::Refused {
-            host: host.to_owned(),
-            name: name.clone(),
-            key: token_key(host),
-        }),
-        status => Err(registry::Error::Status { host: host.to_owned(), status }),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dependencies::types::Version;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -416,10 +526,29 @@ mod tests {
         let path = dir.path().join(".npmrc");
         std::fs::write(&path, "//h/:_authToken=secret\n")?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        write_file(&path, "registry=https://h/\n")?;
+        replace(&path, b"registry=https://h/\n")?;
         assert_eq!(std::fs::read_to_string(&path)?, "registry=https://h/\n");
         assert_eq!(std::fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn each_tag_a_rename_breaks_is_its_own_reason() -> TestResult {
+        let check = Check {
+            manifest: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../sofi/tests/fixtures/diff-old.json"),
+            types: None,
+            rename: vec!["x-*=X-*".parse()?],
+            sources: Vec::new(),
+        };
+        let said = linted(&check).err().ok_or("the rename was accepted")?.to_string();
+        assert!(
+            said.ends_with(
+                r#": renaming <x-button> with "x-*" = "X-*" gives "X-button", which is not a custom element name; renaming <x-old> with "x-*" = "X-*" gives "X-old", which is not a custom element name"#
+            ),
+            "{said}"
+        );
         Ok(())
     }
 
@@ -431,35 +560,10 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_cannot_be_read_names_its_path_then_the_kind_alone() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let error = Error::from(read(dir.path()).err().ok_or("a directory was read")?);
-        assert_eq!(
-            chain(&error),
-            [format!("cannot read {}", dir.path().display()), "is a directory".to_owned()]
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn a_package_json_that_cannot_be_read_keeps_one_line() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let problem =
-            crate::dependencies::add::package_json_text(read(dir.path()), dir.path().to_owned())
-                .err()
-                .ok_or("a directory was read")?;
-        assert_eq!(
-            chain(&problem),
-            [format!("cannot read {}", dir.path().display()), "is a directory".to_owned()]
-        );
-        Ok(())
-    }
-
-    #[test]
     fn an_npmrc_that_cannot_be_read_names_its_path_then_the_kind_alone() -> TestResult {
         let dir = tempfile::tempdir()?;
         std::fs::create_dir(dir.path().join(".npmrc"))?;
-        let error = npmrc_text(dir.path()).err().ok_or("a directory was read")?;
+        let error = npmrc_file(dir.path()).err().ok_or("a directory was read")?;
         assert_eq!(
             chain(&error),
             [
@@ -470,92 +574,13 @@ mod tests {
         Ok(())
     }
 
-    fn tokens_of(npmrc: &str) -> Result<Tokens, npmrc::Error> {
-        npmrc::parse("", npmrc, &|_| None).map(|(_, tokens)| tokens)
-    }
-
-    /// The `Authorization` header a tarball request at `url` carries.
-    fn authorization(tokens: &Tokens, url: &str) -> Option<String> {
-        request(tokens, url)
-            .headers_ref()
-            .and_then(|headers| headers.get("Authorization"))
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned)
-    }
-
-    #[test]
-    fn a_tarball_on_a_private_registry_is_fetched_with_its_npmrc_token() -> TestResult {
-        let tokens = tokens_of("//npm.acme.dev/:_authToken=s3cret\n")?;
-        assert_eq!(
-            authorization(&tokens, "https://npm.acme.dev/lit/-/lit-3.3.1.tgz"),
-            Some("Bearer s3cret".to_owned())
-        );
-        assert_eq!(authorization(&tokens, "https://registry.npmjs.org/lit/-/lit-3.3.1.tgz"), None);
-        Ok(())
-    }
-
-    #[test]
-    fn a_refused_tarball_says_which_npmrc_line_is_missing() -> TestResult {
-        let refused =
-            tarball_in(&PackageName::try_from("lit")?, "npm.acme.dev", 403, || Ok(Vec::new()))
-                .err()
-                .ok_or("no error")?;
-        assert_eq!(
-            lines(&refused),
-            [
-                "the registry npm.acme.dev refused to send lit without a token",
-                "help: add the line //npm.acme.dev/:_authToken=${NPM_TOKEN} to .npmrc",
-            ]
-        );
-        Ok(())
-    }
-
-    fn lit(integrity: &str) -> Result<Package, Box<dyn std::error::Error>> {
-        let pin =
-            Pin { version: Version::parse("3.3.1")?, integrity: Integrity::try_from(integrity)? };
-        Ok(Package { name: PackageName::try_from("lit")?, pin })
-    }
-
-    fn lines(error: &registry::Error) -> Vec<String> {
-        crate::render::words(error)
-    }
-
-    #[test]
-    fn a_request_without_an_answer_says_why() {
-        let reset = ureq::Error::Io(io::Error::from(ErrorKind::ConnectionReset));
-        assert_eq!(
-            lines(&no_answer("registry.npmjs.org", reset)),
-            [
-                "the request to registry.npmjs.org failed",
-                "io: connection reset",
-                "help: check the network and run again",
-            ]
-        );
-        let timeout = ureq::Error::Timeout(ureq::Timeout::Global);
-        assert_eq!(
-            lines(&no_answer("npm.acme.dev", timeout)),
-            [
-                "the registry npm.acme.dev did not answer in time",
-                "help: check the network and run again",
-            ]
-        );
-    }
-
     #[test]
     fn a_tarball_matches_only_its_own_sha512_digest() -> TestResult {
-        let text =
-            |result: Result<String, registry::Error>| result.map_err(|error| error.to_string());
-        let tiny = Ok(TINY_INTEGRITY.to_owned());
+        let tiny = Some(TINY_INTEGRITY.to_owned());
         let integrity = Integrity::try_from(TINY_INTEGRITY)?;
-        assert_eq!(text(verified(TINY, &integrity)), tiny);
-        assert_eq!(
-            text(verified(TINY, &Integrity::try_from(format!("sha1-x {TINY_INTEGRITY}"))?)),
-            tiny
-        );
-        assert_eq!(
-            text(verified(b"tampered", &integrity)),
-            Err("the tarball does not match its pinned integrity".to_owned())
-        );
+        assert_eq!(verified(TINY, &integrity), tiny);
+        assert_eq!(verified(TINY, &Integrity::try_from(format!("sha1-x {TINY_INTEGRITY}"))?), tiny);
+        assert_eq!(verified(b"tampered", &integrity), None);
         Ok(())
     }
 
@@ -573,27 +598,6 @@ mod tests {
         assert!(tiny.verified(TINY_INTEGRITY));
         // Nothing but the package is left in its parent.
         assert_eq!(std::fs::read_dir(tmp.path().join("npm"))?.count(), 1);
-        Ok(())
-    }
-
-    #[test]
-    fn a_cached_package_with_another_integrity_is_fetched_again() -> TestResult {
-        // given lit in the cache, installed by a lock with another integrity,
-        // and a tarball URL nothing listens on
-        let cache = tempfile::tempdir()?;
-        let shell = Shell::new(Cache::new(cache.path()));
-        let lit = lit("sha512-real")?;
-        let tarball = TarballUrl::try_from("http://127.0.0.1:1/lit.tgz")?;
-        let dir = shell.cache.package("lit", "3.3.1").ok_or("not a plain name")?;
-        dir.install("sha512-evil", |_| Ok(()))?;
-        let tokens = Tokens::default();
-
-        // then it is downloaded again, until it holds the lock's integrity
-        assert_eq!(installed(&shell, &tokens, &lit, &tarball).ok(), None);
-        assert_eq!(cached_dir(&shell, &lit), None);
-        dir.install("sha512-real", |_| Ok(()))?;
-        assert_eq!(installed(&shell, &tokens, &lit, &tarball).ok(), Some(Installed::AlreadyCached));
-        assert_eq!(cached_dir(&shell, &lit), Some(dir));
         Ok(())
     }
 

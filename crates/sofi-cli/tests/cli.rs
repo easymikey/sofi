@@ -12,7 +12,7 @@ mod support;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../sofi-codegen/tests/fixtures").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../sofi/tests/fixtures").join(name)
 }
 
 /// Copies the directory tree `from` to `to`.
@@ -37,23 +37,18 @@ fn library(dir: &Path, name: &str, manifest: &Path) -> TestResult {
     Ok(())
 }
 
-fn sofi(args: &[&OsStr]) -> io::Result<Output> {
+/// The built `sofi` binary, to give arguments to.
+fn bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_sofi"))
-        .arg("gen")
-        .args(args)
-        .arg("--cache")
-        .arg(fixture("cache"))
-        .output()
+}
+
+fn sofi(args: &[&OsStr]) -> io::Result<Output> {
+    bin().arg("gen").args(args).arg("--cache").arg(fixture("cache")).output()
 }
 
 /// `sofi fetch --manifest {manifest}` with the cache at `cache`.
 fn fetch(manifest: &Path, cache: &Path) -> io::Result<Output> {
-    Command::new(env!("CARGO_BIN_EXE_sofi"))
-        .args(["fetch", "--manifest"])
-        .arg(manifest)
-        .arg("--cache")
-        .arg(cache)
-        .output()
+    bin().args(["fetch", "--manifest"]).arg(manifest).arg("--cache").arg(cache).output()
 }
 
 fn stderr(output: &Output) -> String {
@@ -283,7 +278,7 @@ fn fetch_reads_the_npmrc_beside_the_config() -> TestResult {
     std::fs::write(app.join(".npmrc"), "registry=http://127.0.0.1:1/\n")?;
 
     // when sofi fetch runs from the directory above
-    let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
+    let output = bin()
         .args(["fetch", "--config", "app/sofi.toml", "--cache"])
         .arg(tmp.path().join("cache"))
         .env("HOME", tmp.path())
@@ -293,6 +288,175 @@ fn fetch_reads_the_npmrc_beside_the_config() -> TestResult {
     // then it asks that registry
     assert!(stderr(&output).contains("127.0.0.1:1"), "{}", stderr(&output));
     Ok(())
+}
+
+/// `sofi fetch` run in `dir`, whose `sofi.toml` it reads, with the cache beside it.
+fn fetch_in(dir: &Path) -> io::Result<Output> {
+    bin()
+        .args(["fetch", "--cache"])
+        .arg(dir.join("cache"))
+        .env("HOME", dir)
+        .current_dir(dir)
+        .output()
+}
+
+#[test]
+fn fetch_without_a_cache_directory_says_so() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    std::fs::write(
+        tmp.path().join("sofi.toml"),
+        format!(
+            "[dependencies]\n[pins]\nlit = {{ version = \"3.3.1\", integrity = \"{}\" }}\n",
+            support::tarball_integrity("lit/lit-3.3.1.tgz")?
+        ),
+    )?;
+    let output = bin()
+        .arg("fetch")
+        .env_remove("HOME")
+        .env_remove("XDG_CACHE_HOME")
+        .current_dir(tmp.path())
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("there is no cache directory"), "{}", stderr(&output));
+    assert!(stderr(&output).contains("set XDG_CACHE_HOME or HOME"), "{}", stderr(&output));
+    Ok(())
+}
+
+#[test]
+fn fetch_without_pins_says_nothing() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    std::fs::write(tmp.path().join("sofi.toml"), "[dependencies]\n")?;
+    let output = fetch_in(tmp.path())?;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    Ok(())
+}
+
+#[test]
+fn fetch_without_a_config_file_says_it_does_not_exist() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let output = fetch_in(tmp.path())?;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("sofi.toml does not exist"), "{}", stderr(&output));
+    Ok(())
+}
+
+#[test]
+fn fetch_names_a_path_library_that_is_not_called_as_its_entry() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    std::fs::write(
+        tmp.path().join("sofi.toml"),
+        "[dependencies]\nkit = { path = \"kit\", output = \"src/kit.rs\" }\n",
+    )?;
+    std::fs::create_dir(tmp.path().join("kit"))?;
+    std::fs::write(
+        tmp.path().join("kit/package.json"),
+        r#"{ "name": "other", "customElements": "c.json" }"#,
+    )?;
+    let output = fetch_in(tmp.path())?;
+    let said = stderr(&output);
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    assert!(said.contains("cannot use the entry kit of sofi.toml"), "{said}");
+    assert!(said.contains("names other, not kit"), "{said}");
+    Ok(())
+}
+
+/// `sofi fetch` of a manifest beside a lock with the text `lock`.
+fn fetch_with_lock(lock: &str) -> TestResult<Output> {
+    let tmp = tempfile::tempdir()?;
+    let manifest = tmp.path().join("custom-elements.json");
+    std::fs::copy(fixture("button.json"), &manifest)?;
+    std::fs::write(tmp.path().join("package-lock.json"), lock)?;
+    Ok(fetch(&manifest, &tmp.path().join("cache"))?)
+}
+
+#[test]
+fn fetch_refuses_a_lock_entry_without_a_sha512_digest() -> TestResult {
+    let output = fetch_with_lock(
+        r#"{"packages": {"node_modules/lit": {"version": "3.3.1",
+            "resolved": "https://registry.npmjs.org/lit/-/lit-3.3.1.tgz", "integrity": "sha1-a"}}}"#,
+    )?;
+    let said = stderr(&output);
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    assert!(said.contains("cannot use the lock entry lit 3.3.1"), "{said}");
+    assert!(said.contains("sha1-a has no sha512 digest"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn fetch_refuses_a_lock_that_is_not_json() -> TestResult {
+    let output = fetch_with_lock("not json")?;
+    let said = stderr(&output);
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    assert!(said.contains("cannot read the lock"), "{said}");
+    Ok(())
+}
+
+/// The base URL of a loopback server that answers its first request with
+/// `body`, and the thread that does.
+fn serve_once(body: Vec<u8>) -> TestResult<(String, std::thread::JoinHandle<io::Result<()>>)> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept()?;
+        io::BufRead::lines(io::BufReader::new(&stream))
+            .take_while(|line| line.as_ref().is_ok_and(|line| !line.is_empty()))
+            .for_each(drop);
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        io::Write::write_all(&mut &stream, head.as_bytes())?;
+        io::Write::write_all(&mut &stream, &body)
+    });
+    Ok((url, server))
+}
+
+/// `sofi fetch` of a library whose lock names a lit tarball at `url` with `integrity`.
+fn fetch_lit_by_lock(url: &str, integrity: &str) -> TestResult<(tempfile::TempDir, Output)> {
+    let tmp = tempfile::tempdir()?;
+    let manifest = tmp.path().join("custom-elements.json");
+    std::fs::copy(fixture("button.json"), &manifest)?;
+    std::fs::write(
+        tmp.path().join("package-lock.json"),
+        format!(
+            r#"{{"packages": {{"node_modules/lit": {{"version": "3.3.1",
+            "resolved": "{url}/lit-3.3.1.tgz", "integrity": "{integrity}"}}}}}}"#
+        ),
+    )?;
+    let output = fetch(&manifest, &tmp.path().join("cache"))?;
+    Ok((tmp, output))
+}
+
+#[test]
+fn fetch_downloads_the_tarball_a_lock_entry_names() -> TestResult {
+    let tarball = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/registry/tarballs/lit/lit-3.3.1.tgz"),
+    )?;
+    let (url, server) = serve_once(tarball)?;
+    let (tmp, output) = fetch_lit_by_lock(&url, &support::tarball_integrity("lit/lit-3.3.1.tgz")?)?;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("fetched lit 3.3.1\n"), "{}", stdout(&output));
+    assert!(stdout(&output).contains("1 fetched, 0 already cached"), "{}", stdout(&output));
+    assert!(tmp.path().join("cache/npm/lit@3.3.1/package.json").is_file());
+    Ok(server.join().map_err(|_| "the server panicked")??)
+}
+
+#[test]
+fn fetch_refuses_a_lock_tarball_that_does_not_match_its_digest() -> TestResult {
+    let tarball = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/registry/tarballs/lit/lit-3.3.1.tgz"),
+    )?;
+    let (url, server) = serve_once(tarball)?;
+    let (tmp, output) = fetch_lit_by_lock(&url, "sha512-x")?;
+    let said = stderr(&output);
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    assert!(said.contains("cannot download lit 3.3.1"), "{said}");
+    assert!(said.contains("the tarball does not match its pinned integrity"), "{said}");
+    assert!(!tmp.path().join("cache/npm/lit@3.3.1").exists());
+    Ok(server.join().map_err(|_| "the server panicked")??)
 }
 
 fn utf8_name(entry: &std::fs::DirEntry) -> TestResult<String> {
@@ -336,7 +500,7 @@ fn vendor_copies_the_files_the_import_map_reaches_once() -> TestResult {
     std::fs::write(
         lib.join("package-lock.json"),
         r#"{"lockfileVersion": 3, "packages": {"": {}, "node_modules/lit": {
-            "version": "3.3.1", "resolved": "x", "integrity": "sha512-x"}}}"#,
+            "version": "3.3.1", "resolved": "https://registry.npmjs.org/lit/-/lit-3.3.1.tgz", "integrity": "sha512-x"}}}"#,
     )?;
     let package = tmp.path().join("cache/npm/lit@3.3.1");
     std::fs::create_dir_all(package.join("node_modules/inner"))?;
@@ -345,7 +509,7 @@ fn vendor_copies_the_files_the_import_map_reaches_once() -> TestResult {
         .try_for_each(|file| std::fs::write(package.join(file), "{}"))?;
     std::fs::write(package.join(".sofi-integrity"), "sha512-x")?;
     let run = || {
-        Command::new(env!("CARGO_BIN_EXE_sofi"))
+        bin()
             .arg("vendor")
             .arg(tmp.path().join("out"))
             .arg("--manifest")
@@ -384,7 +548,7 @@ fn vendor_refuses_a_locked_package_the_cache_holds_with_another_integrity() -> T
     std::fs::write(
         tmp.path().join("package-lock.json"),
         r#"{"lockfileVersion": 3, "packages": {"": {}, "node_modules/lit": {
-            "version": "3.3.1", "resolved": "x", "integrity": "sha512-real"}}}"#,
+            "version": "3.3.1", "resolved": "https://registry.npmjs.org/lit/-/lit-3.3.1.tgz", "integrity": "sha512-real"}}}"#,
     )?;
     let package = tmp.path().join("cache/npm/lit@3.3.1");
     std::fs::create_dir_all(&package)?;
@@ -392,7 +556,7 @@ fn vendor_refuses_a_locked_package_the_cache_holds_with_another_integrity() -> T
     std::fs::write(package.join(".sofi-integrity"), "sha512-evil")?;
 
     // when vendor runs
-    let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
+    let output = bin()
         .arg("vendor")
         .arg(tmp.path().join("out"))
         .arg("--manifest")
@@ -770,9 +934,7 @@ fn editor_custom_data_uses_renamed_tags() -> TestResult {
 fn diff_classifies_changes_and_fails_on_breaking() -> TestResult {
     let old = fixture("diff-old.json");
     let new = fixture("diff-new.json");
-    let diff = |extra: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_sofi")).arg("diff").args([&old, &new]).args(extra).output()
-    };
+    let diff = |extra: &[&str]| bin().arg("diff").args([&old, &new]).args(extra).output();
     let output = diff(&[])?;
     assert_eq!(output.status.code(), Some(1));
     let text = stdout(&output);
@@ -803,14 +965,53 @@ fn diff_classifies_changes_and_fails_on_breaking() -> TestResult {
 }
 
 #[test]
+fn diff_names_a_glob_that_cannot_match_and_why() -> TestResult {
+    let output = bin()
+        .arg("diff")
+        .args([fixture("diff-old.json"), fixture("diff-new.json")])
+        .args(["--only", "X-Button"])
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    let said = stderr(&output);
+    assert!(said.contains("tag glob \"X-Button\" cannot match a tag"), "{said}");
+    assert!(said.contains("the glob has 'X'"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn diff_names_the_manifest_it_cannot_read_and_why() -> TestResult {
+    let output =
+        bin().arg("diff").args([fixture("diff-old.json"), fixture("missing.json")]).output()?;
+    assert_eq!(output.status.code(), Some(2));
+    let said = stderr(&output);
+    assert!(said.contains("missing.json"), "{said}");
+    let why = std::fs::read(fixture("missing.json")).err().map(|error| error.to_string());
+    assert!(why.is_some_and(|why| said.contains(&why)), "{said}");
+    Ok(())
+}
+
+#[test]
+fn diff_with_a_types_directory_compares_the_same_elements() -> TestResult {
+    let diff = |extra: &[&OsStr]| {
+        bin()
+            .arg("diff")
+            .args([fixture("diff-old.json"), fixture("diff-new.json")])
+            .args(extra)
+            .output()
+    };
+    let types = fixture("");
+    let with = diff(&["--types".as_ref(), types.as_os_str()])?;
+    let without = diff(&[])?;
+    assert_eq!(with.status.code(), without.status.code());
+    assert_eq!(stdout(&with), stdout(&without));
+    Ok(())
+}
+
+#[test]
 fn lint_prints_findings_and_fails() -> TestResult {
     let page = fixture("lint/page.html");
-    let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
-        .arg("lint")
-        .arg("--manifest")
-        .arg(fixture("button.json"))
-        .arg(&page)
-        .output()?;
+    let output =
+        bin().arg("lint").arg("--manifest").arg(fixture("button.json")).arg(&page).output()?;
     assert!(!output.status.success());
     let text = stdout(&output);
     assert_eq!(text.lines().count(), 4, "{text}");
@@ -827,7 +1028,7 @@ fn lint_prints_findings_and_fails() -> TestResult {
 #[test]
 fn lint_json_lines_are_findings_with_a_kind() -> TestResult {
     let page = fixture("lint/page.html");
-    let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
+    let output = bin()
         .arg("lint")
         .arg("--manifest")
         .arg(fixture("button.json"))
@@ -855,7 +1056,7 @@ fn lint_json_lines_are_findings_with_a_kind() -> TestResult {
 
 #[test]
 fn lint_rejects_a_rename_without_to() -> TestResult {
-    let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
+    let output = bin()
         .arg("lint")
         .arg("--manifest")
         .arg(fixture("button.json"))
@@ -1058,7 +1259,7 @@ fn json_errors_are_one_object_each() -> TestResult {
 /// The exit code and the `message` of the one JSON object `sofi` prints on
 /// stderr for `args`.
 fn json_error(args: &[&OsStr]) -> TestResult<(Option<i32>, String)> {
-    let output = Command::new(env!("CARGO_BIN_EXE_sofi")).args(args).output()?;
+    let output = bin().args(args).output()?;
     let object: serde_json::Value = serde_json::from_str(stderr(&output).trim())?;
     let kind = object.pointer("/severity").and_then(serde_json::Value::as_str);
     let message = object.pointer("/message").and_then(serde_json::Value::as_str);
@@ -1190,7 +1391,7 @@ fn an_entry_without_a_source_says_what_to_set() -> TestResult {
 #[test]
 fn help_screens_group_the_commands_and_show_examples() -> TestResult {
     let help = |args: &[&str]| -> TestResult<String> {
-        let output = Command::new(env!("CARGO_BIN_EXE_sofi")).args(args).output()?;
+        let output = bin().args(args).output()?;
         Ok(String::from_utf8(output.stdout)?)
     };
     let top = help(&["--help"])?;
@@ -1205,20 +1406,73 @@ fn help_screens_group_the_commands_and_show_examples() -> TestResult {
 
 #[rstest::rstest]
 #[case::fetch(&["fetch", "--cache", "unused"])]
-#[case::remove(&["remove", "@acme/ui"])]
 fn a_config_that_is_a_folder_prints_why_it_cannot_be_read(#[case] args: &[&str]) -> TestResult {
     let tmp = tempfile::tempdir()?;
-    let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
-        .args(args)
-        .arg("--config")
+    let output =
+        bin().args(args).arg("--config").arg(tmp.path()).current_dir(tmp.path()).output()?;
+    assert_eq!(output.status.code(), Some(2));
+    let said = stderr(&output);
+    assert!(said.contains(&format!("cannot read {}", tmp.path().display())), "{said}");
+    assert!(said.contains("is a directory"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn removing_with_a_config_that_is_a_folder_says_why_and_writes_nothing() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let output = bin()
+        .args(["remove", "@acme/ui", "--config"])
         .arg(tmp.path())
         .current_dir(tmp.path())
         .output()?;
-    assert_eq!(output.status.code(), Some(2));
+    let said = stderr(&output);
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    assert!(said.contains(&format!("cannot read {}", tmp.path().display())), "{said}");
+    assert!(said.contains("is a directory"), "{said}");
+    assert_eq!(stdout(&output), "");
+    Ok(())
+}
+
+const KIT_ONLY: &str = "[dependencies]\nkit = { version = \"^1\", output = \"kit.rs\" }\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-k\" }\n";
+
+#[rstest::rstest]
+#[case::told(&[], "wrote ")]
+#[case::quiet(&["-q"], "")]
+fn removing_the_last_entry_drops_its_pins_and_tells_the_write_unless_quiet(
+    #[case] flags: &[&str],
+    #[case] told: &str,
+) -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let config = tmp.path().join("sofi.toml");
+    std::fs::write(&config, KIT_ONLY)?;
+    let output = bin()
+        .args(flags)
+        .args(["remove", "kit", "--config"])
+        .arg(&config)
+        .current_dir(tmp.path())
+        .output()?;
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(
-        stderr(&output),
-        format!("  × cannot read {}\n  ╰─▶ is a directory\n", tmp.path().display())
+        stdout(&output),
+        "- kit 1.0.0\nkit.rs is no longer generated; delete it if unused\n"
     );
+    assert!(stderr(&output).starts_with(told), "{}", stderr(&output));
+    assert!(!std::fs::read_to_string(&config)?.contains("kit"));
+    Ok(())
+}
+
+#[test]
+fn removing_a_name_that_is_not_there_lists_the_entries_and_writes_nothing() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let config = tmp.path().join("sofi.toml");
+    std::fs::write(&config, KIT_ONLY)?;
+    let output =
+        bin().args(["remove", "nope", "--config"]).arg(&config).current_dir(tmp.path()).output()?;
+    let said = stderr(&output);
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    assert!(said.contains("nope is not in [dependencies]"), "{said}");
+    assert!(said.contains("the entries are kit"), "{said}");
+    assert_eq!(std::fs::read_to_string(&config)?, KIT_ONLY);
     Ok(())
 }
 
@@ -1230,7 +1484,7 @@ fn removing_beside_a_broken_entry_warns_that_the_pins_stay() -> TestResult {
         &config,
         "[dependencies]\nkit = { path = \"p\", version = \"^1\", output = \"k.rs\" }\nicons = { version = \"^1.0.0\", output = \"i.rs\" }\n",
     )?;
-    let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
+    let output = bin()
         .args(["remove", "icons", "--config"])
         .arg(&config)
         .current_dir(tmp.path())
@@ -1239,7 +1493,7 @@ fn removing_beside_a_broken_entry_warns_that_the_pins_stay() -> TestResult {
     assert_eq!(
         stdout(&output),
         format!(
-            "  ⚠ cannot prune the pins\n  ├─▶ cannot use the entry kit of {path}\n  ╰─▶ it has both path and version\n  help: fix the entry, then run sofi update\ni.rs is no longer generated; delete it if unused\n",
+            "warning: cannot prune the pins: {path}: the entry kit cannot be used\nhelp: fix the entry, then run sofi update\ni.rs is no longer generated; delete it if unused\n",
             path = config.display()
         )
     );

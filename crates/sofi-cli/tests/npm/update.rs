@@ -85,6 +85,73 @@ fn updating_moves_a_pin_within_its_range_and_says_what_changed() -> TestResult {
 }
 
 #[test]
+fn updating_lists_the_attribute_changes_of_an_element_that_stays() -> TestResult {
+    // given the kit pinned at 1.0.0 under ^1.0.0, whose cached 1.0.0 manifest
+    // calls the attribute `count` by another name
+    let registry = MiniRegistry::start(None)?;
+    let added = added(&registry, &["@acme/ui-kit@~1.0.0"])?;
+    let dir = added.project.path();
+    loosen_ranges(dir)?;
+    let old = dir.join("cache/npm/@acme/ui-kit@1.0.0/dist/custom-elements.json");
+    let text = std::fs::read_to_string(&old)?;
+    std::fs::write(&old, text.replace("\"name\": \"count\"", "\"name\": \"tally\""))?;
+
+    // when everything is updated
+    let updated = update(dir, &[])?;
+
+    // then the output lists the attribute change, not only added elements
+    assert!(updated.status.success(), "{}", stderr(&updated));
+    let said = stdout(&updated);
+    assert!(said.contains("breaking <ui-button> attribute `tally` removed"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_manifest_the_generator_refuses_keeps_the_generators_text() -> TestResult {
+    // given the kit pinned at 1.0.0 under ^1.0.0, whose cached 1.0.0 manifest
+    // is no JSON
+    let registry = MiniRegistry::start(None)?;
+    let added = added(&registry, &["@acme/ui-kit@~1.0.0"])?;
+    let dir = added.project.path();
+    loosen_ranges(dir)?;
+    std::fs::write(dir.join("cache/npm/@acme/ui-kit@1.0.0/dist/custom-elements.json"), "{")?;
+
+    // when everything is updated
+    let updated = update(dir, &[])?;
+
+    // then the warning carries what the generator said of the manifest
+    assert!(updated.status.success(), "{}", stderr(&updated));
+    let said = stdout(&updated);
+    assert!(said.contains("cannot generate from @acme/ui-kit@1.0.0: "), "{said}");
+    assert!(said.contains("cannot parse the manifest"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_cached_old_version_that_fails_its_integrity_is_not_described() -> TestResult {
+    // given the kit pinned at 1.0.0 under ^1.0.0, whose cached 1.0.0 holds
+    // another digest than its pin
+    let registry = MiniRegistry::start(None)?;
+    let added = added(&registry, &["@acme/ui-kit@~1.0.0"])?;
+    let dir = added.project.path();
+    loosen_ranges(dir)?;
+    std::fs::write(dir.join("cache/npm/@acme/ui-kit@1.0.0/.sofi-integrity"), "sha512-tampered")?;
+
+    // when everything is updated
+    let updated = update(dir, &[])?;
+
+    // then the pin moves and the elements are not compared, as a warning that
+    // says the old version is not in the cache
+    assert!(updated.status.success(), "{}", stderr(&updated));
+    let said = stdout(&updated);
+    assert!(said.contains("~ @acme/ui-kit 1.0.0 -> 1.1.0"), "{said}");
+    assert!(said.contains("⚠ cannot compare the elements of @acme/ui-kit"), "{said}");
+    assert!(said.contains("@acme/ui-kit 1.0.0 is not in the cache"), "{said}");
+    assert!(!said.contains("element added"), "{said}");
+    Ok(())
+}
+
+#[test]
 fn updating_within_a_range_that_excludes_the_newer_version_changes_nothing() -> TestResult {
     // given the kit pinned at 1.0.0 under ~1.0.0
     let registry = MiniRegistry::start(None)?;
@@ -197,7 +264,7 @@ fn a_tarball_the_registry_changed_under_a_pinned_version_stops_the_update() -> T
     // the served digest and says so
     let text = stderr(&refused);
     assert!(!refused.status.success(), "{text}");
-    assert!(text.contains("  × the registry changed the tarball of lit 3.3.1\n  help: check the new tarball, then rerun with --accept-tarball-change"), "{text}");
+    assert!(text.contains("  × the registry changed the tarball of lit 3.3.1\n  help: check it, then run again with --accept-tarball-change"), "{text}");
     assert_eq!(kept, before);
     assert!(accepted.status.success(), "{}", stderr(&accepted));
     assert_eq!(value(dir, "/pins/lit/integrity")?, Some(served));

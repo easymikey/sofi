@@ -3,7 +3,7 @@
 //! writing and printing are `commands/generate.rs`.
 use std::path::{Path, PathBuf};
 
-use sofi_codegen::{Backend, Codegen, Elements};
+use sofi::{Backend, Codegen, Elements};
 
 use crate::error::Error;
 
@@ -41,7 +41,7 @@ pub(crate) struct Entry {
     /// The (name, exact version, integrity) of every pinned package, which
     /// stand in for the library's package-lock.json; none for a manifest given
     /// as a flag.
-    pub pins: Option<Vec<sofi_codegen::Pin>>,
+    pub pins: Option<Vec<sofi::Pin>>,
 }
 
 /// Which module directory layout a [`Target::Dir`] has.
@@ -148,8 +148,8 @@ pub(crate) struct Job {
     except: Vec<String>,
     rename: Vec<RenameRule>,
     types: Option<PathBuf>,
-    cache: Option<sofi_codegen::Cache>,
-    pins: Option<Vec<sofi_codegen::Pin>>,
+    cache: Option<sofi::Cache>,
+    pins: Option<Vec<sofi::Pin>>,
     target: Target,
 }
 
@@ -202,7 +202,7 @@ impl Job {
     }
 
     /// This job reading dependency types from `cache` instead of the default.
-    pub(crate) fn cache(self, cache: Option<sofi_codegen::Cache>) -> Self {
+    pub(crate) fn cache(self, cache: Option<sofi::Cache>) -> Self {
         Self { cache, ..self }
     }
 
@@ -231,18 +231,18 @@ impl Job {
         self.manifests
             .iter()
             .map(|manifest| match self.backend {
-                config::Backend::Html => self.place::<sofi_codegen::Html>(manifest, &module),
-                config::Backend::Maud => self.place::<sofi_maud::Maud>(manifest, &module),
-                config::Backend::Dioxus => self.place::<sofi_dioxus::Dioxus>(manifest, &module),
-                config::Backend::Leptos => self.place::<sofi_leptos::Leptos>(manifest, &module),
+                config::Backend::Html => self.place::<sofi::Html>(manifest, &module),
+                config::Backend::Maud => self.place::<sofi::maud::Maud>(manifest, &module),
+                config::Backend::Dioxus => self.place::<sofi::dioxus::Dioxus>(manifest, &module),
+                config::Backend::Leptos => self.place::<sofi::leptos::Leptos>(manifest, &module),
             })
             .collect()
     }
 
     /// The elements of `manifest` for editors: the settings of the job on
     /// the HTML backend, which every backend shares.
-    pub(crate) fn editor_elements(&self, manifest: &Path) -> Elements<sofi_codegen::Html> {
-        self.described(sofi_codegen::html::Elements::new(manifest))
+    pub(crate) fn editor_elements(&self, manifest: &Path) -> Elements<sofi::Html> {
+        self.described(sofi::html::Elements::new(manifest))
     }
 
     /// `elements` with the selection, rename rules and `.d.ts` directory of
@@ -271,7 +271,7 @@ mod tests {
     use std::{collections::BTreeSet, error::Error, fmt::Debug};
 
     use clap::ValueEnum as _;
-    use sofi_codegen::Backend;
+    use sofi::Backend;
 
     use super::{Entry, Error as JobError, Job, Layout, Split, Target, config};
 
@@ -282,8 +282,7 @@ mod tests {
         format!("{failure:?}")
     }
 
-    const BUTTON: &str =
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../sofi-codegen/tests/fixtures/button.json");
+    const BUTTON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sofi/tests/fixtures/button.json");
 
     fn entry(manifests: &[&str], output: &str, layout: Layout) -> Entry {
         Entry {
@@ -302,10 +301,10 @@ mod tests {
     #[test]
     fn port_names_are_the_backend_values() {
         let ports = [
-            (config::Backend::Html, <sofi_codegen::Html as Backend>::NAME),
-            (config::Backend::Maud, <sofi_maud::Maud as Backend>::NAME),
-            (config::Backend::Dioxus, <sofi_dioxus::Dioxus as Backend>::NAME),
-            (config::Backend::Leptos, <sofi_leptos::Leptos as Backend>::NAME),
+            (config::Backend::Html, <sofi::Html as Backend>::NAME),
+            (config::Backend::Maud, <sofi::maud::Maud as Backend>::NAME),
+            (config::Backend::Dioxus, <sofi::dioxus::Dioxus as Backend>::NAME),
+            (config::Backend::Leptos, <sofi::leptos::Leptos as Backend>::NAME),
         ];
         assert_eq!(ports.len(), config::Backend::value_variants().len());
         let cli: Vec<String> = ports
@@ -330,7 +329,7 @@ mod tests {
     }
 
     /// The first new file text among `effects`, or nothing.
-    fn new_text(effects: &[sofi_codegen::Effect]) -> String {
+    fn new_text(effects: &[sofi::Effect]) -> String {
         effects
             .iter()
             .filter_map(|effect| serde_json::to_value(effect).ok())

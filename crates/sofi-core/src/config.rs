@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
-use crate::package::{PackageName, ParseError, Pin, Range};
+use crate::{
+    package::{PackageName, ParseError, Pin, Range},
+    resolve::{self, Requester, Requirement},
+};
 
 /// A rename rule written `FROM=TO`, as a command line or config value.
 ///
@@ -23,7 +26,7 @@ use crate::package::{PackageName, ParseError, Pin, Range};
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 #[serde(try_from = "String")]
 pub struct RenameRule {
     /// The pattern of the tags to rename.
@@ -157,20 +160,13 @@ pub fn default_output(name: &str) -> String {
     format!("src/{}.rs", rust_name(name.rsplit('/').next().unwrap_or(name)))
 }
 
-/// The table of the dependencies.
-pub const DEPENDENCIES: &str = "dependencies";
-/// The table of the pins.
-pub const PINS: &str = "pins";
-/// The key of a range or a pinned version.
-pub const VERSION: &str = "version";
-/// The key of a library directory.
-pub const PATH: &str = "path";
-/// The key of the generated code's path.
-pub const OUTPUT: &str = "output";
-/// The key of the backend.
-pub const BACKEND: &str = "backend";
-/// The key of a pin's integrity.
-pub const INTEGRITY: &str = "integrity";
+const DEPENDENCIES: &str = "dependencies";
+const PINS: &str = "pins";
+const VERSION: &str = "version";
+const PATH: &str = "path";
+const OUTPUT: &str = "output";
+const BACKEND: &str = "backend";
+const INTEGRITY: &str = "integrity";
 
 /// One `[dependencies]` entry of the config file as written.
 #[derive(Debug)]
@@ -178,8 +174,9 @@ pub enum Dependency {
     /// A library with a Custom Elements Manifest, whose code `sofi gen` writes
     /// to its `output`.
     Library(Library),
-    /// A package without one (htmx, Alpine): pinned and vendored, no code.
-    Script,
+    /// A package without one (htmx, Alpine): pinned and vendored, no code. It
+    /// is a root of the resolution with the range it is written with.
+    Script(Range),
 }
 
 impl Dependency {
@@ -188,7 +185,7 @@ impl Dependency {
     pub fn into_library(self) -> Option<Library> {
         match self {
             Self::Library(library) => Some(library),
-            Self::Script => None,
+            Self::Script(_) => None,
         }
     }
 }
@@ -260,8 +257,10 @@ impl TryFrom<RawDependency> for Dependency {
                 except: raw.except,
                 rename: raw.rename,
             })),
-            None if script => Ok(Self::Script),
-            None => Err(Error::NoOutput),
+            None => match (script, source) {
+                (true, Source::Registry(range)) => Ok(Self::Script(range)),
+                (true, Source::Path(_)) | (false, _) => Err(Error::NoOutput),
+            },
         }
     }
 }
@@ -351,17 +350,22 @@ pub enum Error {
 }
 
 /// A problem of the text of the config file, and where it is.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum Problem {
     /// Of the file as a whole.
+    #[error(transparent)]
+    #[diagnostic(transparent)]
     File(Error),
     /// Of one `[dependencies]` entry.
+    #[error("{}: the entry {name} cannot be used", path.display())]
     Entry {
         /// The config file.
         path: PathBuf,
         /// The dependency key.
         name: String,
         /// What is wrong with it.
+        #[source]
+        #[diagnostic_source]
         cause: Error,
     },
 }
@@ -370,9 +374,8 @@ pub enum Problem {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WrittenFile {
-    // Absent is told apart from empty by `read_file`, for a clearer error.
-    #[serde(default)]
-    dependencies: BTreeMap<String, Written>,
+    // Absent is told apart from empty, for a clearer error.
+    dependencies: Option<BTreeMap<String, Written>>,
     #[serde(default)]
     pins: BTreeMap<PackageName, Pin>,
 }
@@ -408,20 +411,16 @@ pub struct File {
 /// # Ok::<(), String>(())
 /// ```
 pub fn read_file(path: &Path, text: &str) -> Result<(PathBuf, File), Vec<Problem>> {
-    let has_dependencies =
-        text.parse::<toml::Table>().is_ok_and(|table| table.contains_key("dependencies"));
     let written: WrittenFile = toml::from_str(text).map_err(|source| {
         vec![Problem::File(Error::Toml { path: path.to_path_buf(), source: Box::new(source) })]
     })?;
     let WrittenFile { dependencies, pins } = written;
+    let dependencies = dependencies
+        .ok_or_else(|| vec![Problem::File(Error::NoDependencies { path: path.to_path_buf() })])?;
     let dependencies =
         together(dependencies.into_iter().map(|(name, Written(raw))| checked(path, name, raw)))?;
-    has_dependencies
-        .then(|| {
-            let file = File { dependencies: dependencies.into_iter().collect(), pins };
-            (path.parent().map_or_else(PathBuf::new, Path::to_path_buf), file)
-        })
-        .ok_or_else(|| vec![Problem::File(Error::NoDependencies { path: path.to_path_buf() })])
+    let file = File { dependencies: dependencies.into_iter().collect(), pins };
+    Ok((path.parent().map_or_else(PathBuf::new, Path::to_path_buf), file))
 }
 
 /// The entry `name` of the config file `path` written as `raw`, checked.
@@ -497,6 +496,98 @@ pub fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Proble
 /// The path dependencies, by key and library directory, and the pins of a
 /// config file.
 pub type FetchEntries = (Vec<(String, PathBuf)>, BTreeMap<PackageName, Pin>);
+
+/// A config file read for the resolver: the directory its paths and its
+/// `.npmrc` are relative to, the registry packages its libraries ask for, and
+/// its pins.
+///
+/// A script entry (`htmx = "^2"`) is kept by neither: the config file reader
+/// drops its range.
+#[derive(Debug)]
+#[must_use = "a config does nothing until the plan goes on from it"]
+pub struct Config {
+    dir: PathBuf,
+    roots: resolve::Roots,
+    pins: resolve::Pins,
+}
+
+impl Config {
+    /// A config with no entries, for a project whose file is not there yet.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_core::config::Config;
+    /// assert!(Config::empty("app".into()).roots().is_empty());
+    /// ```
+    pub const fn empty(dir: PathBuf) -> Self {
+        Self { dir, roots: Vec::new(), pins: BTreeMap::new() }
+    }
+
+    /// The config file `path` with `text`.
+    ///
+    /// # Errors
+    ///
+    /// Every problem [`read_file`] finds, and the entries whose key is no package name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use std::path::Path;
+    /// # use sofi_core::config::Config;
+    /// let text = "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\" }\n";
+    /// let config = Config::read(Path::new("app/sofi.toml"), text).map_err(|p| format!("{p:?}"))?;
+    /// assert_eq!(config.roots().len(), 1);
+    /// # Ok::<(), String>(())
+    /// ```
+    pub fn read(path: &Path, text: &str) -> Result<Self, Vec<Problem>> {
+        let (dir, file) = read_file(path, text)?;
+        let roots = together(
+            file.dependencies.into_iter().filter_map(registry_entry).map(|entry| root(path, entry)),
+        )?;
+        let pins = file.pins.into_iter().map(|(name, pin)| (name, pin.version)).collect();
+        Ok(Self { dir, roots, pins })
+    }
+
+    /// The directory the file is in.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The asks the resolution starts from.
+    #[must_use]
+    pub fn roots(&self) -> &[(PackageName, Requirement)] {
+        &self.roots
+    }
+
+    /// The versions the file pins.
+    #[must_use]
+    pub const fn pins(&self) -> &resolve::Pins {
+        &self.pins
+    }
+}
+
+/// The entry of a library that comes from a registry: its key and range.
+fn registry_entry((key, dependency): (String, Dependency)) -> Option<(String, Range)> {
+    match dependency {
+        Dependency::Library(Library { source: Source::Registry(range), .. })
+        | Dependency::Script(range) => Some((key, range)),
+        Dependency::Library(Library { source: Source::Path(_), .. }) => None,
+    }
+}
+
+/// The ask of the registry package the key of a library names.
+fn root(
+    path: &Path,
+    (key, range): (String, Range),
+) -> Result<(PackageName, Requirement), Vec<Problem>> {
+    PackageName::try_from(key.as_str())
+        .map(|name| (name, Requirement { range, by: Requester::Root }))
+        .map_err(|cause| {
+            vec![Problem::Entry { path: path.to_path_buf(), name: key, cause: Error::from(cause) }]
+        })
+}
 
 /// Where a `[dependencies]` entry takes its library from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -828,6 +919,16 @@ mod tests {
         };
         let pins = BTreeMap::from([(PackageName::try_from("lit")?, pin("3.3.1", "sha512-x")?)]);
         Ok((doc.with_dependency(&edit)?.with_pins(&pins), pins))
+    }
+
+    #[test]
+    fn a_script_is_a_root_of_the_resolution() -> Outcome {
+        let text =
+            "[dependencies]\nhtmx = \"^2\"\nlit = { version = \"^3\", output = \"lit.rs\" }\n";
+        let config = Config::read(Path::new("sofi.toml"), text).map_err(|p| format!("{p:?}"))?;
+        let names: Vec<_> = config.roots().iter().map(|(name, _)| name.to_string()).collect();
+        assert_eq!(names, ["htmx", "lit"]);
+        Ok(())
     }
 
     #[test]

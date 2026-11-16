@@ -1,4 +1,5 @@
+# latest stable; bump when a new one ships
 [toolchain]
 channel = "1.99.1"
-components = ["clippy", "rust-src", "rustfmt"]
+components = ["clippy", "rustfmt"]
 profile = "minimal"

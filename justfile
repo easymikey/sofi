@@ -3,7 +3,7 @@ default:
     @just --list
 
 # every check of the commit and push stages
-gate: fmt-check spell lint style test doc regen-check deps audit unused-deps msrv
+gate: fmt-check spell lint style test doc deps audit unused-deps msrv
 
 # install git hooks and pinned tools, once after clone
 setup:
@@ -15,11 +15,11 @@ setup:
 
 # format the code
 fmt:
-    cargo fmt --all
+    cargo fmt
 
 # check formatting
 fmt-check:
-    cargo fmt --all --check
+    cargo fmt --check
 
 # check spelling
 spell:
@@ -27,28 +27,23 @@ spell:
 
 # push stage
 
-# run clippy with every feature; generated-dioxus and generated-leptos build dioxus and leptos, `check-dioxus` and `check-leptos` run them
+# run clippy with every feature; `sofi-compile-tests` generates and compiles the code of every backend, so it has its own line
 lint:
-    cargo clippy --workspace --exclude generated-dioxus --exclude generated-leptos --all-targets --all-features --locked -- -D warnings
-    cargo clippy -p generated-dioxus -p generated-leptos --lib --all-features --locked -- -D warnings
+    cargo clippy --workspace --exclude sofi-compile-tests --all-targets --all-features --locked -- -D warnings
+    cargo clippy -p sofi-compile-tests --all-targets --all-features --locked -- -D warnings
 
-# run the tests of the crates `check-dioxus` and `check-leptos` do not cover
+# run the tests and doctests of the crates `check-dioxus` and `check-leptos` do not cover
 test:
-    cargo bin cargo-nextest run --workspace --exclude generated-dioxus --exclude generated-leptos --all-features --locked
+    cargo bin cargo-nextest run --workspace --exclude sofi-compile-tests --all-features --locked --no-tests=warn
+    cargo test --doc --workspace --exclude sofi-compile-tests --all-features --locked
 
-# run the doctests and build the docs with rustdoc lints as errors; the generated-* crates only compile checked-in files, upstream docs included
+# build the docs with rustdoc lints as errors; sofi-compile-tests only compiles generated code, upstream docs included
 doc:
-    cargo test --doc --workspace --exclude generated-core --exclude generated-maud --exclude generated-dioxus --exclude generated-leptos --all-features --locked
-    RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace --exclude sofi-cli --exclude generated-core --exclude generated-maud --exclude generated-dioxus --exclude generated-leptos --all-features --locked
+    RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace --exclude sofi-cli --exclude sofi-compile-tests --all-features --locked
 
 # check what clippy cannot (scripts/style.sh)
 style:
     sh scripts/style.sh
-
-# fail when a checked-in generated file differs from what the CLI emits
-regen-check:
-    sh scripts/regen.sh
-    git diff --exit-code -- 'crates/*/tests/generated/*'
 
 # licenses, bans, sources; runs when Cargo files change
 deps:
@@ -58,15 +53,15 @@ deps:
 unused-deps:
     cargo bin cargo-machete
 
-# lint and test generated-dioxus, which compiles the checked-in dioxus-backend files; slow, so not in `gate`
+# lint and test the code generated for dioxus, compiled against dioxus; slow, so not in `gate`
 check-dioxus:
-    cargo clippy -p generated-dioxus --all-targets --all-features --locked -- -D warnings
-    cargo bin cargo-nextest run -p generated-dioxus --all-features --locked
+    cargo clippy -p sofi-compile-tests --features dioxus --all-targets --locked -- -D warnings
+    cargo bin cargo-nextest run -p sofi-compile-tests --features dioxus --locked
 
-# lint and test generated-leptos, which compiles the checked-in leptos-backend files; slow, so not in `gate`
+# lint and test the code generated for leptos, compiled against leptos; slow, so not in `gate`
 check-leptos:
-    cargo clippy -p generated-leptos --all-targets --all-features --locked -- -D warnings
-    cargo bin cargo-nextest run -p generated-leptos --all-features --locked
+    cargo clippy -p sofi-compile-tests --features leptos --all-targets --locked -- -D warnings
+    cargo bin cargo-nextest run -p sofi-compile-tests --features leptos --locked
 
 # run sofi against a private Verdaccio in Docker; slow, so not in `gate`
 e2e-registry:
@@ -84,7 +79,7 @@ msrv:
     set -euo pipefail
     version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')"
     rustup toolchain install "$version" --profile minimal
-    cargo "+$version" check -p sofi --features maud,leptos,dioxus --locked
+    cargo "+$version" check -p sofi --all-features --locked
     cargo "+$version" check -p sofi-cli --locked
 
 # release
@@ -126,10 +121,6 @@ release-notes tag:
         exit 1
     fi
     printf '%s\n' "$notes" | awk 'NF { started = 1 } started'
-
-# regenerate every checked-in generated file
-regen:
-    sh scripts/regen.sh
 
 # serve every ui-kit component rendered by the generated maud code; prints the URL
 demo:

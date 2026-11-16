@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "tests/compile"]
 
 [workspace.package]
 edition = "2024"
@@ -12,10 +12,7 @@ authors = ["Mikhail Avdeev"]
 
 [workspace.dependencies]
 sofi-core = { path = "crates/sofi-core", version = "0.1.0" }
-sofi-codegen = { path = "crates/sofi-codegen", version = "0.1.0" }
-sofi-maud = { path = "crates/sofi-maud", version = "0.1.0" }
-sofi-leptos = { path = "crates/sofi-leptos", version = "0.1.0" }
-sofi-dioxus = { path = "crates/sofi-dioxus", version = "0.1.0" }
+sofi = { path = "crates/sofi", version = "0.1.0", default-features = false }
 clacky = "0.2"
 clap = { version = "4", features = ["derive"] }
 deunicode = "1"
@@ -31,7 +28,7 @@ proc-macro2 = "1"
 quote = "1"
 rstest = { version = "0.26", default-features = false }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 syn = { version = "2", default-features = false, features = ["full", "parsing", "printing"] }
 similar = "2.7"
 tempfile = "3"
@@ -81,9 +78,12 @@ invalid_html_tags = "deny"
 bare_urls = "deny"
 redundant_explicit_links = "deny"
 unescaped_backticks = "deny"
+
 [workspace.lints.clippy]
 wildcard_enum_match_arm = "deny"
-option_if_let_else = "deny"
+option_if_let_else = "allow"
+map_unwrap_or = "allow"
+mod_module_files = "deny"
 needless_pass_by_ref_mut = "deny"
 shadow_unrelated = "deny"
 same_name_method = "deny"

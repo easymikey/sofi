@@ -32,7 +32,7 @@ hits=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |
       if (rule != "") print file ":" num ": " rule
     }')
 # Tests (STYLE 24, 25): no control flow, no panics; checked-in generated files excluded.
-flow=$(rg -n --no-heading --glob 'crates/*/tests/**/*.rs' --glob '!crates/*/tests/generated/**' --glob '!crates/*/tests/fixtures/**' -e '.' crates |
+flow=$(rg -n --no-heading --glob 'crates/*/tests/**/*.rs' --glob '!crates/*/tests/**/generated/**' --glob '!crates/*/tests/fixtures/**' -e '.' crates |
   awk '
     {
       split($0, p, ":")
@@ -42,7 +42,7 @@ flow=$(rg -n --no-heading --glob 'crates/*/tests/**/*.rs' --glob '!crates/*/test
       if (text ~ /^[ \t]*(unsafe )?impl[ <]/) next
       if (text ~ /(^|[^A-Za-z0-9_])(if|else|match|for|while|loop)([^A-Za-z0-9_]|$)/) print p[1] ":" p[2] ": control flow in a test"
     }')
-panics=$(rg -n --no-heading --glob 'crates/*/tests/**/*.rs' --glob '!crates/*/tests/generated/**' --glob '!crates/*/tests/fixtures/**' \
+panics=$(rg -n --no-heading --glob 'crates/*/tests/**/*.rs' --glob '!crates/*/tests/**/generated/**' --glob '!crates/*/tests/fixtures/**' \
   -e 'panic!|\.unwrap\(\)|\.expect\(|unreachable!|clippy::(panic|unwrap_used|expect_used)\b' crates |
   sed 's/^\([^:]*:[0-9]*\):.*/\1: panic in a test/')
 tests=$(printf '%s\n%s\n' "$flow" "$panics")
@@ -62,8 +62,8 @@ inline=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |
       if (text ~ /^[ \t]*(unsafe )?impl[ <]/) next
       if (text ~ /(^|[^A-Za-z0-9_-])(if|else|match|for|while|loop)([^A-Za-z0-9_-]|$)/) print file ":" num ": control flow in an inline test"
     }')
-# Sources may not assert (panic_in_result_fn is allowed for tests); same test-module cut-off as above. The generated-* crates are test crates.
-asserts=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' --glob '!crates/generated-*/**' -e '.' crates |
+# Sources may not assert (panic_in_result_fn is allowed for tests); same test-module cut-off as above.
+asserts=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |
   awk '
     {
       split($0, p, ":")
@@ -77,12 +77,12 @@ asserts=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' --glob '!crates/gener
       if (text ~ /(^|[^A-Za-z0-9_])(debug_)?assert(_eq|_ne)?!/) print file ":" num ": assert in a source"
     }')
 # The layer rules on paths live in crates/sofi/tests/architecture.rs; what stays here are method calls and constructors it cannot see by path.
-io=$(rg -n --no-heading --glob 'crates/{sofi-codegen,sofi-maud,sofi-dioxus,sofi-leptos}/src/**/*.rs' \
-  --glob '!crates/sofi-codegen/src/{files,packages}.rs' --glob '!crates/sofi-codegen/src/{files,packages}/*.rs' \
+io=$(rg -n --no-heading --glob 'crates/sofi/src/**/*.rs' \
+  --glob '!crates/sofi/src/{files,packages}.rs' --glob '!crates/sofi/src/{files,packages}/*.rs' \
   -e '\.(exists|try_exists|is_file|is_dir|read_dir|canonicalize)\(\)|Resolver(Generic)?::new' crates |
   sed 's/^\([^:]*:[0-9]*\):.*/\1: IO outside the files and packages modules/')
 # Size: no hand-written source file above 1600 lines.
-long=$(find crates/*/src crates/*/tests -name '*.rs' -not -path '*/tests/generated/*' -exec wc -l {} + |
+long=$(find crates/*/src crates/*/tests -name '*.rs' -not -path '*/generated/*' -exec wc -l {} + |
   awk '$2 != "total" && $1 > 1600 { print $2 ": " $1 " lines, over 1600" }')
 hits=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$hits" "$tests" "$inline" "$asserts" "$io" "$long" | sed '/^$/d')
 if [ -n "$hits" ]; then

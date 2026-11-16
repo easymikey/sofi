@@ -1,0 +1,847 @@
+//! `sofi add`: a registry package and the pins of its tree, or a library
+//! folder, into `sofi.toml`, without touching the rest of the file.
+
+use alloc::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use crate::{
+    command::{Command, Libraries},
+    config::{self, Backend, Config, ConfigDoc, Edit, Problem, Source, SourceEdit},
+    error,
+    fetch::{self, Check, Fresh, Kind, Package, Packages, Tarball, Unpacked},
+    file::{self, File, Paths},
+    npmrc::Routing,
+    package::{PackageName, ParseError, Pin, Range, RegistryUrl},
+    plan::{
+        Plan, Project, Resolvable,
+        answer::{Fetched, Read, Resolved, Routed},
+    },
+    report::Report,
+    resolve::{self, Pins, Requester, Requirement, Roots},
+};
+
+/// What `sofi add` is asked to add.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Spec {
+    /// A registry package and the range asked, if any.
+    Registry(PackageName, Option<Range>),
+    /// A library directory, as given.
+    Path(String),
+}
+
+/// A path when it starts like one, else `name@range` split at the last `@` that
+/// is not a scope's; the range is optional. A text without a range that is no
+/// package name, such as `libs/kit`, is a path too.
+pub(crate) fn parse_spec(text: &str) -> Result<Spec, ParseError> {
+    if text.starts_with(['.', '/', '~']) {
+        return Ok(Spec::Path(text.into()));
+    }
+    let (name, range) = text
+        .rsplit_once('@')
+        .filter(|(name, _)| !name.is_empty())
+        .map_or((text, None), |(name, range)| (name, Some(range)));
+    match (PackageName::try_from(name), range) {
+        // A scope or an empty text can only mean a package.
+        (Err(_), None) if !text.is_empty() && !text.starts_with('@') => Ok(Spec::Path(text.into())),
+        (name, range) => Ok(Spec::Registry(name?, range.map(Range::try_from).transpose()?)),
+    }
+}
+
+/// Adds a library from an npm registry or a folder.
+#[derive(Debug, Clone, clap::Args)]
+pub struct Add {
+    /// `name` or `name@range` (`@scope/name@range` for a scoped package), or a library folder (starting with `.`, `/` or `~`, or an existing one beside the config file). No range keeps the entry's range, else `^` and the version picked is written
+    #[arg(value_parser = parse_spec)]
+    pub spec: Spec,
+    /// What the generated code plugs into [default: the entry's, else html]
+    #[arg(long, value_enum)]
+    pub backend: Option<Backend>,
+    /// Where the generated code is written.
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "A `.rs` file, or a directory [default: the entry's, else src/<package name>.rs]"
+    )]
+    pub output: Option<String>,
+    /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file, never a token
+    #[arg(long, value_name = "URL", value_parser = |url: &str| RegistryUrl::try_from(url))]
+    pub registry: Option<RegistryUrl>,
+    /// The config file to write; created when missing
+    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
+    pub config: PathBuf,
+    /// Pin the new integrity of a version whose tarball the registry changed, instead of stopping
+    #[arg(long)]
+    pub accept_tarball_change: bool,
+    /// The cache to fill; for tests.
+    #[arg(long, hide = true)]
+    pub cache: Option<PathBuf>,
+    /// What the command that runs this one says and writes once it is done.
+    #[arg(skip)]
+    pub(crate) after: After,
+}
+
+/// What a command that runs `sofi add` says and writes after it, by what was added.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct After {
+    /// Lines for an added library.
+    pub(crate) library: Vec<String>,
+    /// Lines for an added script, which has no code to generate.
+    pub(crate) script: Vec<String>,
+    /// A file for an added library: its path and whole content.
+    pub(crate) file: Option<(PathBuf, Vec<u8>)>,
+}
+
+impl After {
+    /// The lines and the file for what `kind` says was added.
+    fn of(self, kind: &config::Kind) -> (Vec<String>, Option<(PathBuf, Vec<u8>)>) {
+        match kind {
+            config::Kind::Library { .. } => (self.library, self.file),
+            config::Kind::Script => (self.script, None),
+        }
+    }
+}
+
+impl Command for Add {
+    fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
+        project
+            .ready(self) //                       pure:   the flags
+            .read() //                            effect: sofi.toml, and the folder's package.json when the spec may be one
+            .try_map(Entered::of) //              pure:   what is added, and the config without it
+            .read() //                            effect: the package.json of every other path library
+            .try_map(Entered::rooted) //          pure:   every requirement the search starts from
+            .routes() //                          effect: .npmrc
+            .map(Routed::scoped) //               pure:   --registry joins the routes
+            .resolve() //                         effect: packuments of the tree
+            .try_map(Pinned::of) //               pure:   the search -> the pins and the entry
+            .fetch() //                           effect: tarballs into the cache
+            .try_map(Added::of) //                pure:   what the cache says -> the config text
+            .read() //                            effect: .npmrc, when --registry adds a line
+            .try_map(Added::written) //           pure:   Read<Added> -> Report
+            .report() //                          pure:   Report -> Report
+    }
+}
+
+/// Why the library cannot be added.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+pub enum Error {
+    /// `--registry` with a folder.
+    #[error("--registry routes a registry package, not the path {dir}")]
+    #[diagnostic(help("drop --registry to add a library folder"))]
+    RegistryWithPath {
+        /// The folder.
+        dir: String,
+    },
+    /// `--registry` with a package that has no scope to route.
+    #[error("{name} has no scope for --registry to route")]
+    #[diagnostic(help("give a scoped name such as @scope/name"))]
+    NoScope {
+        /// The package.
+        name: PackageName,
+    },
+    /// The library's package.json is not JSON.
+    #[error("{} is not JSON at line {line} column {column}", path.display())]
+    NotJson {
+        /// The package.json.
+        path: PathBuf,
+        /// The line where the JSON breaks.
+        line: usize,
+        /// The column where the JSON breaks.
+        column: usize,
+    },
+    /// The package.json has no `name`.
+    #[error("{} has no name field", path.display())]
+    NoName {
+        /// The package.json.
+        path: PathBuf,
+    },
+    /// The package.json has no `customElements` field.
+    #[error("{} has no customElements field inside the package", path.display())]
+    NoCustomElements {
+        /// The package.json.
+        path: PathBuf,
+    },
+    /// A script given `--backend` or `--output`.
+    #[error("{name} has no customElements so there is no Rust to generate")]
+    #[diagnostic(help("drop --backend and --output to vendor it"))]
+    ScriptWithCode {
+        /// The package.
+        name: PackageName,
+    },
+    /// A script whose entry keeps the `output` of the library it was.
+    #[error("{name} has no customElements so there is no Rust to generate")]
+    #[diagnostic(help(
+        "remove `output` from its entry in the config file to vendor it, or add the old version that has customElements"
+    ))]
+    ScriptWithOutput {
+        /// The package.
+        name: PackageName,
+    },
+    /// The search picked no version of the package asked for.
+    #[error("the search picked no version of {name}")]
+    Unpicked {
+        /// The package.
+        name: PackageName,
+    },
+}
+
+/// The config file as one problem, for an error that is not of an entry.
+pub(super) fn whole_file(error: config::Error) -> error::Error {
+    error::Error::Config { problems: vec![Problem::File(error)] }
+}
+
+/// The files `add` wants first: the config file, then the folder that the
+/// spec may name; a bare name is probed as a folder beside the config file.
+impl Paths for Add {
+    fn paths(&self) -> Vec<PathBuf> {
+        let folder = match &self.spec {
+            Spec::Path(dir) => Some(dir.as_str()),
+            Spec::Registry(name, None) => Some(name.as_str()),
+            Spec::Registry(_, Some(_)) => None,
+        };
+        let dir = self.config.parent().unwrap_or_else(|| Path::new(""));
+        let package_json = folder.map(|folder| dir.join(folder).join("package.json"));
+        [self.config.clone()].into_iter().chain(package_json).collect()
+    }
+}
+
+/// Where the scope of the added package goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Scope {
+    /// Where `.npmrc` sends it already.
+    AsRouted,
+    /// To the registry of `--registry`, by a new line in `.npmrc`.
+    To { scope: String, registry: RegistryUrl },
+}
+
+impl Scope {
+    /// What `--registry` says of the scope of `name`.
+    fn new(name: &PackageName, registry: Option<RegistryUrl>) -> Result<Self, Error> {
+        match (registry, name.scope()) {
+            (None, _) => Ok(Self::AsRouted),
+            (Some(registry), Some(scope)) => Ok(Self::To { scope: scope.to_owned(), registry }),
+            (Some(_), None) => Err(Error::NoScope { name: name.clone() }),
+        }
+    }
+}
+
+/// What is added.
+#[derive(Debug)]
+enum Entry {
+    /// A registry package; its source when the flags and the file decide it,
+    /// else `^` and the version picked.
+    Package { name: PackageName, source: Option<SourceEdit> },
+    /// A library folder named by its package.json.
+    Library { name: String, dir: String },
+}
+
+impl Entry {
+    /// The key of the `[dependencies]` entry.
+    fn key(&self) -> String {
+        match self {
+            Self::Package { name, .. } => name.to_string(),
+            Self::Library { name, .. } => name.clone(),
+        }
+    }
+}
+
+/// What the spec turned into, before the config file is looked at again.
+struct Target {
+    entry: Entry,
+    scope: Scope,
+    /// What the search starts from for it: the requirement of a package, the dependencies of a library.
+    roots: Roots,
+    /// The package whose stored pin the search must not keep.
+    moving: Option<PackageName>,
+}
+
+/// The target of `spec`; `library` is the package.json read beside the
+/// config file, when the spec may be a folder.
+fn target(
+    spec: Spec,
+    registry: Option<RegistryUrl>,
+    library: Option<&File>,
+    doc: &ConfigDoc,
+) -> Result<Target, error::Error> {
+    match (spec, registry, library) {
+        (Spec::Path(dir), None, file) => folder(dir, file),
+        (Spec::Path(dir), Some(_), _) => Err(Error::RegistryWithPath { dir }.into()),
+        (Spec::Registry(name, None), None, Some(file @ File::Found { .. })) => {
+            folder(name.to_string(), Some(file))
+        }
+        (Spec::Registry(name, None), Some(_), Some(File::Found { .. })) => {
+            Err(Error::RegistryWithPath { dir: name.to_string() }.into())
+        }
+        (Spec::Registry(name, range), registry, _) => package(name, range, registry, doc),
+    }
+}
+
+/// The library folder `dir`, named by its package.json.
+fn folder(dir: String, file: Option<&File>) -> Result<Target, error::Error> {
+    let missing = || File::Missing { path: Path::new(&dir).join("package.json") };
+    let (path, text) = file.cloned().unwrap_or_else(missing).found()?;
+    let value = json(&path, &text)?;
+    let name = library_name(&path, &value)?;
+    let roots = roots_of(&dir, &value)?;
+    Ok(Target { entry: Entry::Library { name, dir }, scope: Scope::AsRouted, roots, moving: None })
+}
+
+/// The registry package `name` in `range`, or the range its entry has.
+fn package(
+    name: PackageName,
+    range: Option<Range>,
+    registry: Option<RegistryUrl>,
+    doc: &ConfigDoc,
+) -> Result<Target, error::Error> {
+    let scope = Scope::new(&name, registry)?;
+    // An entry that has no valid source is the one being repaired.
+    let existing = doc.dependencies().ok().and_then(|entries| {
+        entries.into_iter().find_map(|(entry, source)| match source {
+            Source::Registry(found) if entry == name.as_str() => Some(found),
+            Source::Registry(_) | Source::Path(_) => None,
+        })
+    });
+    let wanted = match range.clone().or_else(|| existing.clone()) {
+        Some(wanted) => wanted,
+        None => any_range(&name)?,
+    };
+    let source = match (&range, &existing) {
+        (Some(given), _) => Some(SourceEdit::Set(Source::Registry(given.clone()))),
+        (None, Some(_)) => Some(SourceEdit::Keep),
+        (None, None) => None,
+    };
+    let moving = range.map(|_| name.clone());
+    let roots = vec![(name.clone(), Requirement { range: wanted, by: Requester::Root })];
+    Ok(Target { entry: Entry::Package { name, source }, scope, roots, moving })
+}
+
+/// The range that allows any version, asked of the root for `name`.
+pub(super) fn any_range(name: &PackageName) -> Result<Range, resolve::Error> {
+    Range::try_from("*").map_err(|source| resolve::Error::Dependency {
+        by: Requester::Root,
+        dependency: name.to_string(),
+        source,
+    })
+}
+
+/// The package.json `text` of `path` as JSON.
+pub(super) fn json(path: &Path, text: &str) -> Result<serde_json::Value, Error> {
+    serde_json::from_str(text).map_err(|error| Error::NotJson {
+        path: path.to_owned(),
+        line: error.line(),
+        column: error.column(),
+    })
+}
+
+/// The `name` of a library, which must have `customElements` too.
+pub(super) fn library_name(path: &Path, package: &serde_json::Value) -> Result<String, Error> {
+    let field = |key| package.get(key).and_then(serde_json::Value::as_str);
+    field("customElements").ok_or_else(|| Error::NoCustomElements { path: path.to_owned() })?;
+    field("name").map(str::to_owned).ok_or_else(|| Error::NoName { path: path.to_owned() })
+}
+
+/// What the library in `dir` depends on at run time, asked by the library.
+fn roots_of(dir: &str, package: &serde_json::Value) -> Result<Roots, resolve::Error> {
+    let by = Requester::Library { path: PathBuf::from(dir) };
+    ["dependencies", "peerDependencies"]
+        .iter()
+        .filter_map(|field| package.get(field)?.as_object())
+        .flatten()
+        .filter_map(|(name, range)| Some((name.as_str(), range.as_str()?)))
+        .map(|(name, range)| {
+            let wrong = |source| resolve::Error::Dependency {
+                by: by.clone(),
+                dependency: name.to_owned(),
+                source,
+            };
+            let requirement =
+                Requirement { range: Range::try_from(range).map_err(wrong)?, by: by.clone() };
+            Ok((PackageName::try_from(name).map_err(wrong)?, requirement))
+        })
+        .collect()
+}
+
+/// The requirements of the library in `dir`, whose package.json is `file`.
+pub(super) fn library_roots(dir: &str, file: File) -> Result<Roots, error::Error> {
+    let (path, text) = file.found()?;
+    Ok(roots_of(dir, &json(&path, &text)?)?)
+}
+
+/// The config of `doc`; one with no `[dependencies]` table has no entries.
+pub(super) fn config_of(path: &Path, doc: &ConfigDoc) -> Result<Config, error::Error> {
+    Config::read(path, &doc.text()).or_else(|problems| match problems.as_slice() {
+        [Problem::File(config::Error::NoDependencies { .. })] => {
+            Ok(Config::empty(path.parent().map_or_else(PathBuf::new, Path::to_path_buf)))
+        }
+        _ => Err(error::Error::Config { problems }),
+    })
+}
+
+/// What is added to which config file, and what the search starts from.
+#[derive(Debug)]
+#[must_use = "a value does nothing until the plan goes on from it"]
+struct Entered {
+    path: PathBuf,
+    doc: ConfigDoc,
+    /// The entries that stay: the config file without the one added.
+    config: Config,
+    entry: Entry,
+    scope: Scope,
+    roots: Roots,
+    /// The other path libraries, whose dependencies the search needs too.
+    libraries: Libraries,
+    moving: Option<PackageName>,
+    backend: Option<Backend>,
+    output: Option<String>,
+    tarball: Tarball,
+    after: After,
+}
+
+impl Entered {
+    /// The config file and the folder read: what the spec is.
+    fn of(read: Read<Add>) -> Result<Self, error::Error> {
+        let (add, files) = read.into_parts();
+        let Add { spec, backend, output, registry, config, accept_tarball_change, after, .. } = add;
+        let (file, rest) =
+            files.split_first().ok_or_else(|| file::Error::Missing { path: config.clone() })?;
+        let (path, bytes) = file.clone().or_empty();
+        let text =
+            String::from_utf8(bytes).map_err(|_| file::Error::NotText { path: path.clone() })?;
+        let doc = ConfigDoc::parse(&path, &text).map_err(whole_file)?;
+        let Target { entry, scope, roots, moving } = target(spec, registry, rest.first(), &doc)?;
+        // The entry that is added is replaced whatever is wrong with it.
+        let key = entry.key();
+        let kept = doc
+            .names()
+            .contains(&key)
+            .then(|| doc.clone().without_dependency(&key))
+            .transpose()
+            .map_err(whole_file)?
+            .unwrap_or_else(|| doc.clone());
+        let libraries = Libraries::of(&kept)?;
+        Ok(Self {
+            config: config_of(&path, &kept)?,
+            path,
+            doc,
+            entry,
+            scope,
+            roots,
+            libraries,
+            moving,
+            backend,
+            output,
+            tarball: Tarball::from(accept_tarball_change),
+            after,
+        })
+    }
+
+    /// The other libraries' package.json read: their dependencies join the requirements.
+    fn rooted(read: Read<Self>) -> Result<Self, error::Error> {
+        let (entered, files) = read.into_parts();
+        Ok(Self { libraries: entered.libraries.rooted(files)?, ..entered })
+    }
+}
+
+impl Paths for Entered {
+    fn paths(&self) -> Vec<PathBuf> {
+        self.libraries.paths(self.config.dir())
+    }
+}
+
+impl Resolvable for Entered {
+    fn config(&self) -> &Config {
+        &self.config
+    }
+
+    fn requirements(&self) -> Roots {
+        self.libraries.requirements(&self.config, &self.roots)
+    }
+
+    fn kept_pins(&self) -> Pins {
+        let pins = self.config.pins().iter();
+        pins.filter(|(name, _)| Some(*name) != self.moving.as_ref())
+            .map(|(name, version)| (name.clone(), version.clone()))
+            .collect()
+    }
+}
+
+impl Routed<Entered> {
+    /// `--registry` sends the scope of the package to its registry.
+    fn scoped(self) -> Self {
+        match self.value().scope.clone() {
+            Scope::AsRouted => self,
+            Scope::To { scope, registry } => self.with_scope(&scope, registry),
+        }
+    }
+}
+
+/// The new pins and the entry to write, with what is to be said of them.
+#[derive(Debug)]
+#[must_use = "a value does nothing until the plan goes on from it"]
+struct Pinned {
+    entered: Entered,
+    pins: BTreeMap<PackageName, Pin>,
+    source: SourceEdit,
+    packages: Vec<Package>,
+    /// Tarball changes taken, then the pins that are new or moved, then the path library.
+    lines: Vec<String>,
+}
+
+impl Pinned {
+    /// The search done: every pin of the tree, and the entry that holds the package.
+    fn of(resolved: Resolved<Entered>) -> Result<Self, error::Error> {
+        let (entered, routing, resolution) = resolved.into_parts();
+        let pins = resolution.pins();
+        let stored = entered.doc.pins();
+        let accepted = tarball_changes(&stored, &pins, entered.tarball)?;
+        let (source, note) = entry_source(&entered.entry, &resolution)?;
+        let packages = packages(&pins, &routing);
+        let lines = accepted.into_iter().chain(changes(&stored, &pins)).chain(note).collect();
+        Ok(Self { entered, pins, source, packages, lines })
+    }
+}
+
+/// How the entry is written, and what to say of a library folder.
+fn entry_source(
+    entry: &Entry,
+    resolution: &resolve::Resolution,
+) -> Result<(SourceEdit, Option<String>), error::Error> {
+    match entry {
+        Entry::Package { source: Some(source), .. } => Ok((source.clone(), None)),
+        Entry::Package { name, source: None } => Ok((caret(name, resolution)?, None)),
+        Entry::Library { name, dir } => {
+            Ok((SourceEdit::Set(Source::Path(dir.clone())), Some(format!("+ {name} (path {dir})"))))
+        }
+    }
+}
+
+/// `^` and the version picked for `name`.
+fn caret(name: &PackageName, resolution: &resolve::Resolution) -> Result<SourceEdit, error::Error> {
+    let picked = resolution.get(name).ok_or_else(|| Error::Unpicked { name: name.clone() })?;
+    let range = Range::try_from(format!("^{}", picked.version).as_str()).map_err(|source| {
+        resolve::Error::Dependency { by: Requester::Root, dependency: name.to_string(), source }
+    })?;
+    Ok(SourceEdit::Set(Source::Registry(range)))
+}
+
+/// The pins of `new` that `old` holds at the same version with another
+/// integrity: an error when `tarball` refuses them, else a line each.
+pub(super) fn tarball_changes(
+    old: &BTreeMap<PackageName, Pin>,
+    new: &BTreeMap<PackageName, Pin>,
+    tarball: Tarball,
+) -> Result<Vec<String>, fetch::Error> {
+    let changed: Vec<(&PackageName, &Pin)> = new
+        .iter()
+        .filter(|(name, pin)| {
+            old.get(*name)
+                .is_some_and(|was| was.version == pin.version && was.integrity != pin.integrity)
+        })
+        .collect();
+    match (changed.first(), tarball) {
+        (Some((name, pin)), Tarball::Refuse) => {
+            Err(fetch::Error::Changed { name: (*name).clone(), version: pin.version.clone() })
+        }
+        (None | Some(_), _) => Ok(changed
+            .iter()
+            .map(|(name, pin)| {
+                format!("! {name}@{} tarball changed; its new integrity is pinned", pin.version)
+            })
+            .collect()),
+    }
+}
+
+/// One line per pin of `new` that `old` lacks (`+ name version`) or holds at
+/// another version (`~ name old -> new`).
+pub(super) fn changes(
+    old: &BTreeMap<PackageName, Pin>,
+    new: &BTreeMap<PackageName, Pin>,
+) -> Vec<String> {
+    new.iter()
+        .filter_map(|(name, pin)| match old.get(name) {
+            None => Some(format!("+ {name} {}", pin.version)),
+            Some(was) if was.version != pin.version => {
+                Some(format!("~ {name} {} -> {}", was.version, pin.version))
+            }
+            Some(_) => None,
+        })
+        .collect()
+}
+
+impl Packages for Pinned {
+    fn packages(&self) -> Vec<Package> {
+        self.packages.clone()
+    }
+
+    fn tarball(&self) -> Tarball {
+        self.entered.tarball
+    }
+}
+
+/// The config text to write, and what `.npmrc` needs.
+#[derive(Debug)]
+#[must_use = "a value does nothing until the plan goes on from it"]
+struct Added {
+    path: PathBuf,
+    text: String,
+    lines: Vec<String>,
+    scope: Scope,
+    npmrc: PathBuf,
+    /// A file the command that runs `add` writes along.
+    file: Option<(PathBuf, Vec<u8>)>,
+}
+
+impl Added {
+    /// The packages are in the cache: what the added one is decides how its entry is written.
+    fn of(fetched: Fetched<Pinned>) -> Result<Self, error::Error> {
+        let told = fetched_lines(&fetched, &fetched.value().pins);
+        let (kind, package) = kind_of(&fetched.value().entered.entry, fetched.unpacked());
+        let Pinned { entered, pins, source, lines, .. } = fetched.into_value();
+        let Entered { path, doc, config, entry, scope, backend, output, after, .. } = entered;
+        let name = entry.key();
+        let requested = config::Kind::Library { backend, output };
+        let kind = entry_kind(kind, package.as_ref(), doc.output_of(&name).is_some(), requested)?;
+        let script = matches!(kind, config::Kind::Script).then(|| format!("{name} has no customElements: pinned for vendoring, no Rust generated; run `sofi vendor <dir>` to copy it"));
+        let (said, file) = after.of(&kind);
+        let text = doc
+            .with_dependency(&Edit { name, source, kind })
+            .map_err(whole_file)?
+            .with_pins(&pins)
+            .text();
+        Ok(Self {
+            path,
+            text,
+            lines: told.into_iter().chain(lines).chain(script).chain(said).collect(),
+            scope,
+            npmrc: config.dir().join(".npmrc"),
+            file,
+        })
+    }
+
+    /// The config, and `.npmrc` with the scope's line at its end, unless it has the line.
+    fn written(read: Read<Self>) -> Result<Report, error::Error> {
+        let (added, files) = read.into_parts();
+        let npmrc = files
+            .into_iter()
+            .next()
+            .zip(scope_line(added.scope))
+            .map(|(file, line)| appended(file, &line))
+            .transpose()?
+            .flatten();
+        let config = (added.path, (added.text.into_bytes(), None));
+        Ok(Report {
+            files: core::iter::once(config)
+                .chain(npmrc)
+                .chain(added.file.map(|(path, text)| (path, (text, None))))
+                .collect(),
+            lines: added.lines,
+            ..Report::default()
+        })
+    }
+}
+
+/// The packages to put into the cache: each pin, from the registry `routing` gives it.
+pub(super) fn packages(pins: &BTreeMap<PackageName, Pin>, routing: &Routing) -> Vec<Package> {
+    pins.iter()
+        .map(|(name, pin)| Package {
+            name: name.clone(),
+            version: pin.version.clone(),
+            route: routing.of(name),
+            check: Check::Registry,
+        })
+        .collect()
+}
+
+/// A line for each package downloaded, at the version `pins` has, then the
+/// summary of the install: how many were fetched or cached.
+pub(super) fn fetched_lines<T>(
+    fetched: &Fetched<T>,
+    pins: &BTreeMap<PackageName, Pin>,
+) -> Vec<String> {
+    let total = fetched.unpacked().len();
+    let downloaded: Vec<&PackageName> = fetched
+        .unpacked()
+        .iter()
+        .filter(|(_, it)| it.fresh == Fresh::Downloaded)
+        .map(|(name, _)| name)
+        .collect();
+    let summary = (total > 0).then(|| {
+        let cached = total.saturating_sub(downloaded.len());
+        format!("[pins]: {} fetched, {cached} already cached", downloaded.len())
+    });
+    let lines = downloaded
+        .iter()
+        .filter_map(|name| Some(format!("fetched {name} {}", pins.get(*name)?.version)));
+    lines.chain(summary).collect()
+}
+
+/// What the cache made of the added package; a folder is not installed, and
+/// is a library by what it is.
+fn kind_of(entry: &Entry, unpacked: &[(PackageName, Unpacked)]) -> (Kind, Option<PackageName>) {
+    match entry {
+        Entry::Package { name, .. } => {
+            let found = unpacked.iter().find_map(|(it, what)| (it == name).then_some(what.kind));
+            (found.unwrap_or(Kind::Library), Some(name.clone()))
+        }
+        Entry::Library { .. } => (Kind::Library, None),
+    }
+}
+
+/// The `.npmrc` line that sends the scope to its registry.
+fn scope_line(scope: Scope) -> Option<String> {
+    match scope {
+        Scope::AsRouted => None,
+        Scope::To { scope, registry } => Some(format!("{scope}:registry={}", registry.as_str())),
+    }
+}
+
+/// How the entry is written once the package is known to be a library or a
+/// script, which `--backend` and `--output` (`requested`) cannot ask code of.
+fn entry_kind(
+    found: Kind,
+    package: Option<&PackageName>,
+    has_output: bool,
+    requested: config::Kind,
+) -> Result<config::Kind, Error> {
+    match (found, package, has_output, &requested) {
+        (Kind::Library, ..) => Ok(requested),
+        (Kind::Script, Some(name), true, _) => Err(Error::ScriptWithOutput { name: name.clone() }),
+        (Kind::Script, Some(_), false, config::Kind::Library { backend: None, output: None })
+        | (Kind::Script, None, ..) => Ok(config::Kind::Script),
+        (Kind::Script, Some(name), false, _) => Err(Error::ScriptWithCode { name: name.clone() }),
+    }
+}
+
+/// `.npmrc` is read only when `--registry` adds a line to it.
+impl Paths for Added {
+    fn paths(&self) -> Vec<PathBuf> {
+        match self.scope {
+            Scope::AsRouted => Vec::new(),
+            Scope::To { .. } => vec![self.npmrc.clone()],
+        }
+    }
+}
+
+/// A file to write: its path, its whole content, and its mode.
+type Written = (PathBuf, (Vec<u8>, Option<u32>));
+
+/// `file` with `line` at its end, unless it has the line already.
+fn appended(file: File, line: &str) -> Result<Option<Written>, file::Error> {
+    let (path, bytes) = file.or_empty();
+    let text = String::from_utf8(bytes).map_err(|_| file::Error::NotText { path: path.clone() })?;
+    let separator = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+    let present = text.lines().any(|existing| existing.trim() == line);
+    Ok((!present).then(|| (path, (format!("{text}{separator}{line}\n").into_bytes(), None))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        app::{failed, reported, requested, run},
+        event::Verbosity,
+        exchange::{Auth, Request, Responses, Route},
+        package::Version,
+        secret::Text,
+    };
+
+    type Fallible = Result<(), Box<dyn core::error::Error>>;
+
+    const LIT: &str =
+        r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-x"}}}}"#;
+
+    fn add(spec: &str, output: Option<&str>) -> Result<Add, ParseError> {
+        Ok(Add {
+            spec: parse_spec(spec)?,
+            backend: None,
+            output: output.map(str::to_owned),
+            registry: None,
+            config: "sofi.toml".into(),
+            accept_tarball_change: false,
+            cache: None,
+            after: After::default(),
+        })
+    }
+
+    /// The answers of an empty project whose registry has `lit` 3.0.0, which
+    /// the cache unpacked as `kind`.
+    fn responses(kind: Kind) -> Result<Responses, Box<dyn core::error::Error>> {
+        let route = Route { registry: RegistryUrl::npmjs(), auth: Auth::Anonymous };
+        let name = PackageName::try_from("lit")?;
+        let package = Package {
+            name: name.clone(),
+            version: Version::parse("3.0.0")?,
+            route: route.clone(),
+            check: Check::Registry,
+        };
+        let unpacked = Unpacked { fresh: Fresh::Downloaded, kind };
+        Ok(Responses {
+            read: [("sofi.toml".into(), Ok(File::Missing { path: "sofi.toml".into() }))]
+                .into_iter()
+                .collect(),
+            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
+            packument: [((name, route), Ok(LIT.to_owned()))].into_iter().collect(),
+            install: [((package, Tarball::Refuse), Ok(unpacked))].into_iter().collect(),
+            ..Responses::default()
+        })
+    }
+
+    #[test]
+    fn a_plan_asks_for_the_config_file_first() -> Fallible {
+        let round = run(add("lit@^3", None)?, &Responses::default(), Verbosity::Normal);
+        assert_eq!(requested(round), Some((Request::Read("sofi.toml".into()), 0)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_package_into_a_missing_file_is_pinned_and_written() -> Fallible {
+        let round = run(add("lit@^3", None)?, &responses(Kind::Library)?, Verbosity::Normal);
+
+        let report = reported(round).ok_or("not done")?;
+
+        assert_eq!(
+            report.lines,
+            ["fetched lit 3.0.0", "[pins]: 1 fetched, 0 already cached", "+ lit 3.0.0"]
+        );
+        let (bytes, _) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
+        let text = String::from_utf8(bytes.clone())?;
+        assert!(text.contains("lit = { version = \"^3\", output = \"src/lit.rs\" }"), "{text}");
+        assert!(text.contains("lit = { version = \"3.0.0\", integrity = \"sha512-x\" }"), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_script_takes_no_code_flag() -> Fallible {
+        let round =
+            run(add("lit@^3", Some("src/lit.rs"))?, &responses(Kind::Script)?, Verbosity::Normal);
+
+        let error = failed(round).ok_or("did not fail")?;
+
+        let head: &dyn core::error::Error = &error;
+        let chain = core::iter::successors(Some(head), |e| e.source());
+        assert_eq!(
+            chain.map(ToString::to_string).collect::<Vec<_>>(),
+            ["cannot add the library", "lit has no customElements so there is no Rust to generate"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_script_is_written_as_a_bare_range() -> Fallible {
+        let round = run(add("lit@^3", None)?, &responses(Kind::Script)?, Verbosity::Normal);
+
+        let report = reported(round).ok_or("not done")?;
+
+        let (bytes, _) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
+        assert!(String::from_utf8(bytes.clone())?.contains("lit = \"^3\""));
+        assert!(report.lines.iter().any(|line| line.contains("pinned for vendoring")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_registry_flag_needs_a_scope() -> Fallible {
+        let url = RegistryUrl::try_from("https://npm.acme.dev")?;
+        let unscoped = Scope::new(&PackageName::try_from("lit")?, Some(url));
+        assert_eq!(unscoped, Err(Error::NoScope { name: PackageName::try_from("lit")? }));
+        Ok(())
+    }
+}

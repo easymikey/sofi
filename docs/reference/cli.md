@@ -1,6 +1,6 @@
 # CLI
 
-The `sofi` binary has nine subcommands. The `[dependencies]` keys of `sofi.toml` are in [sofi-toml.md](sofi-toml.md).
+The `sofi` binary has ten subcommands. The `[dependencies]` keys of `sofi.toml` are in [sofi-toml.md](sofi-toml.md).
 
 An error prints as a [miette](https://docs.rs/miette) report on stderr: `× <message>`, one `╰─▶ <cause>` per cause, and `help: <line>` when a next step fixes it; a warning prints with `⚠` instead of `×`. Colour and the drawing characters follow the terminal: colour only when stderr is a terminal and `NO_COLOR` is unset. Long lines are never wrapped. [errors.md](errors.md) lists the errors.
 
@@ -16,6 +16,9 @@ GET A LIBRARY
   remove    Remove a library and the pins nothing needs any more
   update    Move the pinned versions to the newest the ranges allow
   fetch     Download the pinned packages into the cache
+  why       Show which entries pull a package in
+  pins      List the pinned versions of the config
+  prune     Drop the pins no entry needs any more
 
 GENERATE
   gen       Write Rust code for each custom-elements.json
@@ -26,6 +29,8 @@ SHIP
 
 CHECK
   lint      Find unknown custom elements in HTML and maud files
+  outdated  Show where each pin stands against the newest version
+  audit     Show the advisories of the pinned packages
 
 FLAGS
   -h, --help     Show help for a command
@@ -396,6 +401,120 @@ A line `~ name old -> new` is printed for each pin moved, then the element chang
 Exit status: 0 done, 2 error.
 ```
 
+## sofi why
+
+`sofi why <package>` resolves the tree of `[dependencies]` as `sofi update` does and prints, for each entry that reaches the package, the chain from the entry down to it: `@acme/ui-kit > lit`. A path library is an entry too, and the packages its `package.json` asks for start its chain. A package that no entry reaches is an error that lists the entries. `--format json` prints one `{"package": ..., "chain": [...]}` object per line.
+
+```text
+Show which entries pull a package in
+
+Usage: sofi why [OPTIONS] <PACKAGE>
+
+Arguments:
+  <PACKAGE>  The package to explain, for example `lit`
+
+Options:
+      --config <PATH>    The config file to read [default: sofi.toml]
+      --format <FORMAT>  How the chains are printed on stdout: `text`, or `json` for one object per line [default: text]
+
+EXAMPLES
+  $ sofi why lit
+  $ sofi why @acme/icons --format json
+
+Exit status: 0 done, 2 error, also when no entry needs the package.
+## sofi outdated
+
+`sofi outdated` resolves every registry entry of `[dependencies]` for any version and tells it with its pin: `<name> <pin> -> <newest>` when the pin is behind, `<name> <pin> up to date`, or `<name> not pinned, newest <newest>`. The newest version is the `latest` tag of the registry, else the highest version; the range in `sofi.toml` does not limit it. With `--format json` each entry is `{"kind":"outdated"|"current"|"unpinned","name","pinned","newest"}`, `pinned` being `null` without a pin. Nothing is written. A config file with no registry entry is an error.
+
+```text
+Show where each pin stands against the newest version
+
+Tells, for each registry entry of [dependencies], its pin and the newest version its registry offers: the `latest` tag, else the highest version. A range in sofi.toml does not limit it. Nothing is written.
+
+Usage: sofi outdated [OPTIONS]
+
+Options:
+      --config <PATH>
+          The config file to read
+
+          [default: sofi.toml]
+
+      --format <FORMAT>
+          How the entries are printed
+
+          Possible values:
+          - text: Human-readable lines
+          - json: One JSON object per line
+
+          [default: text]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+EXAMPLES
+  $ sofi outdated
+  $ sofi outdated --format json
+
+A line `name pinned -> newest` is printed for each entry that is behind, `name pinned up to date` for the others.
+Exit status: 0 done, 2 error.
+```
+
+## sofi audit
+
+`sofi audit` resolves the pinned tree of `sofi.toml` and asks the registry of each package, through npm's bulk advisory endpoint, what it warns of the pinned version. Each advisory is a line `<name> <version>: <id> <title>`; with `--format json` it is `{"kind":"advisory","name","version","id","title"}`. Nothing is written. A registry that has no such endpoint is an error.
+
+```text
+Show the advisories of the pinned packages
+
+Asks the registry of each package in the resolved tree what it warns of the pinned version. Nothing is written.
+
+Usage: sofi audit [OPTIONS]
+
+Options:
+      --config <PATH>
+          The config file to read
+
+          [default: sofi.toml]
+
+      --format <FORMAT>
+          How the advisories are printed
+
+          Possible values:
+          - text: Human-readable lines
+          - json: One JSON object per line
+
+          [default: text]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+EXAMPLES
+  $ sofi audit
+  $ sofi audit --format json
+
+Each advisory prints one line `name version: id title`.
+Exit status: 0 no advisory, 1 advisory, 2 error.
+```
+
+## sofi prune
+
+`sofi prune` resolves the entries of `[dependencies]` with every pin held and drops from `[pins]` each package the search did not pick, printing `- <name> <version>` for each (`{"kind":"pruned","name","version"}` with `--format json`). A pin that stays is written as it was. When every pin is needed it is an error and nothing is written. `--dry-run` says what would be written and writes nothing.
+
+```text
+Drop the pins no entry needs any more
+
+Resolves the entries of [dependencies] and removes from [pins] every package the search did not pick. A pin that stays is not changed.
+
+Usage: sofi prune [OPTIONS]
+
+EXAMPLES
+  $ sofi prune
+  $ sofi prune --dry-run
+
+A line `- name version` is printed for each pin dropped.
+Exit status: 0 done, 2 error, also when every pin is needed.
+```
+
 ## sofi fetch
 
 A library's dependencies are not in a `node_modules`: `sofi gen` reads their types from a cache, at the versions `[pins]` holds, for registry and path dependencies alike. `sofi fetch` fills that cache from the registry `.npmrc` routes each package to, checks each tarball against the pin's `integrity` hash, and skips packages that are already there. `sofi add`, `update` and `init` fetch the same way; `sofi gen` and `build.rs` read the cache offline. A path library's dependency that is not pinned or not cached is a problem naming it: run `sofi add` or `sofi fetch`. With `--manifest` (no config file) the packages come from the library's `package-lock.json`, the nearest one above the manifest; without a lock that is an error: run `npm install` in it once.
@@ -428,6 +547,10 @@ Exit status: 0 done, 2 error.
 ```
 
 A package is at `<cache>/npm/<name>@<version>/`. `sofi fetch` writes the verified integrity into the file `.sofi-integrity` of that directory. `sofi gen`, `sofi vendor` and a later `sofi fetch` count a cached package only when that file holds the integrity of the pin or lock entry; any other package is fetched again or reported as not cached.
+
+## sofi pins
+
+`sofi pins` lists the versions `[pins]` of the config holds, one `<name> <version>` line per pin in the order of the names. It reads the config alone: nothing is fetched and nothing is written. With `--format json` each line is `{"kind":"pin","name":"...","version":"..."}`. A config file that is not there is an error. Exit status: 0 done, 2 error.
 
 ## sofi vendor
 

@@ -3,6 +3,11 @@
 # The pure crate: besides sofi's style bans, every door to the world is shut.
 # keep ".." first, then add project words
 doc-valid-idents = [".."]
+# tests may panic: unwrap shows the error and line
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
 
 excessive-nesting-threshold = 2
 too-many-arguments-threshold = 4

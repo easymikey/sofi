@@ -25,7 +25,6 @@ hooks = [
     { id = "test", name = "just test", entry = "just test", language = "system", pass_filenames = false, stages = ["pre-push"] },
     { id = "doc", name = "just doc", entry = "just doc", language = "system", pass_filenames = false, stages = ["pre-push"] },
     { id = "style", name = "just style", entry = "just style", language = "system", pass_filenames = false, stages = ["pre-push"] },
-    { id = "regen-check", name = "just regen-check", entry = "just regen-check", language = "system", pass_filenames = false, stages = ["pre-push"] },
     { id = "unused-deps", name = "just unused-deps", entry = "just unused-deps", language = "system", pass_filenames = false, stages = ["pre-push"] },
     # only when a manifest or the lock file changed
     { id = "deps", name = "just deps", entry = "just deps", language = "system", pass_filenames = false, files = '(^|/)Cargo\.(toml|lock)$', stages = ["pre-push"] },

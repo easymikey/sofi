@@ -148,7 +148,8 @@ fn a_scope_without_a_token_line_says_which_line_to_add() -> TestResult {
     assert_eq!(
         stderr(&output),
         format!(
-            "  × cannot look up @acme/ui-kit\n  ╰─▶   × the registry {host} refused to send @acme/ui-kit without a token\n        help: add the line //{host}/:_authToken=${{NPM_TOKEN}} to .npmrc\n\n",
+            "looking up @acme/ui-kit from {url}\n  × cannot ask the registry\n  ╰─▶   × the registry {host} refused to send @acme/ui-kit without a token\n        help: add the line //{host}/:_authToken=${{NPM_TOKEN}} to .npmrc\n\n",
+            url = private.url,
             host = private.host()
         )
     );
@@ -225,5 +226,20 @@ fn an_unknown_scoped_package_on_the_default_registry_hints_at_a_scope_line() -> 
         stderr(&output)
             .contains("help: if @nope is private, add the line @nope:registry=<URL> to .npmrc")
     );
+    Ok(())
+}
+
+#[test]
+fn a_token_is_never_shown_on_stderr() -> TestResult {
+    // given a private registry and a wrong token for it
+    let registry = MiniRegistry::start(Some("s3cret"))?;
+
+    // when a package is added with the wrong token and with the right one
+    let wrong = registry.add(&["lit"], Some("hunter2"))?;
+    let right = registry.add(&["@acme/ui-kit"], Some("s3cret"))?;
+
+    // then neither run shows its token on stderr
+    assert!(!stderr(&wrong).contains("hunter2"), "{}", stderr(&wrong));
+    assert!(!stderr(&right).contains("s3cret"), "{}", stderr(&right));
     Ok(())
 }

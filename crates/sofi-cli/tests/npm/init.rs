@@ -109,10 +109,9 @@ fn init_without_a_package_and_without_a_terminal_says_what_to_run() -> TestResul
 
     // then it fails naming the way out, and writes no sofi.toml
     assert_eq!(output.status.code(), Some(2));
-    assert_eq!(
-        stderr(&output),
-        "  × no package or folder was given\n  help: run sofi init <package>, or run it in a terminal\n"
-    );
+    let said = stderr(&output);
+    assert!(said.contains("`Package name` needs an answer and there is no terminal"), "{said}");
+    assert!(said.contains("help: answer it with a flag, or run in a terminal"), "{said}");
     assert!(!project.path().join("sofi.toml").exists());
     Ok(())
 }

@@ -1,0 +1,802 @@
+//! JSON read and write code for typed properties.
+
+use super::{
+    BackendOutput, Bodies, Field, Helper, Ident, Interop, JsonShape, Names, Presence, TokenStream,
+    TypeNames, UnionMember, field_base, field_ident, format_ident, other_variant, pascal, quote,
+    union_enum, variants,
+};
+
+/// The number formatter attributes and JSON share: shortest round-trip
+/// digits, exponent form outside `1e-6..1e21` with a signed exponent, `-0` as
+/// `0`, `NaN` and `Infinity` like JS `String(n)`.
+pub(super) fn js_number() -> TokenStream {
+    quote! {
+        fn js_number(value: f64) -> String {
+            let magnitude = value.abs();
+            if value.is_nan() {
+                "NaN".to_owned()
+            } else if value.is_infinite() {
+                if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+            } else if magnitude <= 0.0 {
+                "0".to_owned()
+            } else if !(1e-6..1e21).contains(&magnitude) {
+                let text = format!("{value:e}");
+                if text.contains("e-") { text } else { text.replacen('e', "e+", 1) }
+            } else {
+                value.to_string()
+            }
+        }
+    }
+}
+
+/// The JSON string writer JSON-valued attributes share.
+pub(super) fn write_json_str() -> TokenStream {
+    quote! {
+        fn write_json_str(out: &mut String, value: &str) {
+            out.push('"');
+            for c in value.chars() {
+                match c {
+                    '"' => out.push_str("\\\""),
+                    '\\' => out.push_str("\\\\"),
+                    '\n' => out.push_str("\\n"),
+                    '\r' => out.push_str("\\r"),
+                    '\t' => out.push_str("\\t"),
+                    c if c < ' ' => {
+            out.push_str("\\u00");
+            let code = u32::from(c);
+            for digit in [code >> 4, code & 15] {
+                out.push(char::from_digit(digit, 16).unwrap_or('0'));
+            }
+        }
+                    c => out.push(c),
+                }
+            }
+            out.push('"');
+        }
+    }
+}
+
+/// Statements appending the reference `value` of `shape` as JSON to `out`, as
+/// a fresh [`Json`] writes them, and the helpers they call.
+pub(crate) fn json_written(
+    shape: &JsonShape,
+    value: &Ident,
+) -> (TokenStream, std::collections::BTreeSet<Helper>) {
+    let json = &mut Json::new(Interop::ServerOnly);
+    (write(json, shape, value), std::mem::take(&mut json.helpers))
+}
+
+/// A type the TS source declares under a name.
+#[derive(Clone, PartialEq)]
+pub(super) enum Alias {
+    Members(Vec<UnionMember>),
+    Object(Vec<Field>),
+}
+
+/// Type names in the file and the types JSON-valued attributes need, each
+/// emitted once.
+pub(super) struct Json {
+    pub(super) items: std::collections::VecDeque<TokenStream>,
+    pub(super) taken: TypeNames,
+    /// Declared types by declared name and definition, with their Rust names.
+    pub(super) aliases: Vec<(String, Alias, Ident)>,
+    /// Named enums already emitted.
+    pub(super) emitted: std::collections::BTreeSet<String>,
+    /// Named unions that already have a `write_json`.
+    pub(super) written: std::collections::BTreeSet<String>,
+    /// The runtime helpers the emitted code calls.
+    pub(super) helpers: std::collections::BTreeSet<Helper>,
+    /// With client readers, types get `from_js` and event details
+    /// `from_event`.
+    pub(super) interop: Interop,
+    /// `view!` and `rsx!` bodies, spliced in after printing.
+    pub(super) bodies: Bodies,
+}
+
+impl Json {
+    pub(super) fn new(interop: Interop) -> Self {
+        let taken = Names::taking([
+            "String",
+            "Option",
+            "Some",
+            "None",
+            "Vec",
+            "Default",
+            "Box",
+            "Result",
+            "Ok",
+            "Err",
+            "Copy",
+            "Clone",
+            "Debug",
+            "PartialEq",
+            "Eq",
+        ]);
+        Self {
+            items: std::collections::VecDeque::new(),
+            taken: TypeNames(taken),
+            aliases: Vec::new(),
+            emitted: std::collections::BTreeSet::new(),
+            written: std::collections::BTreeSet::new(),
+            helpers: std::collections::BTreeSet::new(),
+            interop,
+            bodies: Bodies::default(),
+        }
+    }
+
+    /// Takes in what a port emitted: its helpers join the file's, its items
+    /// the file and its bodies are spliced in after printing. Returns its
+    /// tokens.
+    pub(super) fn absorb(&mut self, emitted: BackendOutput) -> TokenStream {
+        self.helpers =
+            std::mem::take(&mut self.helpers).into_iter().chain(emitted.helpers).collect();
+        self.items = std::mem::take(&mut self.items).into_iter().chain(emitted.items).collect();
+        self.bodies = std::mem::take(&mut self.bodies).merge(emitted.bodies);
+        emitted.tokens
+    }
+
+    /// Adds `item` to the file.
+    pub(super) fn add(&mut self, item: TokenStream) {
+        self.items.push_back(item);
+    }
+
+    /// The Rust type for `shape`; types it needs are named after `base` and
+    /// get `write_json`.
+    pub(super) fn ty(&mut self, shape: &JsonShape, base: &str) -> TokenStream {
+        typed(&mut Types { json: self, emit: Emit::WithWriter }, shape, base).0
+    }
+}
+
+/// Whether the types a shape needs get `write_json`: attribute values are
+/// written as JSON, event details are only read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Emit {
+    WithWriter,
+    PlainType,
+}
+
+/// The file's [`Json`] while it adds the types one [`Emit`] asks for.
+pub(super) struct Types<'a> {
+    pub(super) json: &'a mut Json,
+    pub(super) emit: Emit,
+}
+
+/// The Rust name for the declared type `name` with `definition`, and
+/// whether it is new: identical definitions share one name, different
+/// ones under the same name get `2`, `3`.
+pub(super) fn alias(json: &mut Json, name: &str, definition: &Alias) -> (Ident, bool) {
+    if let Some((_, _, id)) =
+        json.aliases.iter().find(|(known, def, _)| known == name && def == definition)
+    {
+        return (id.clone(), false);
+    }
+    let id = json.taken.fresh(&pascal(name));
+    json.aliases = std::mem::take(&mut json.aliases)
+        .into_iter()
+        .chain([(name.to_owned(), definition.clone(), id.clone())])
+        .collect();
+    (id, true)
+}
+
+/// The Rust type for `shape`, as [`Json::ty`], and an expression reading
+/// it from the `&JsValue` `value`, valid in a body returning `Option`
+/// (`?` gives up on another shape).
+pub(super) fn typed(
+    types: &mut Types<'_>,
+    shape: &JsonShape,
+    base: &str,
+) -> (TokenStream, TokenStream) {
+    match shape {
+        JsonShape::String => (quote! { String }, quote! { value.as_string()? }),
+        JsonShape::Number => (quote! { f64 }, quote! { value.as_f64()? }),
+        JsonShape::Boolean => (quote! { bool }, quote! { value.as_bool()? }),
+        JsonShape::Array(inner) => {
+            let (inner, read) = typed(types, inner, base);
+            (quote! { Vec<#inner> }, read_array(&quote! { value }, &read))
+        }
+        JsonShape::Tuple(items) => tuple_type(types, items, base),
+        JsonShape::Rest { first, rest } => rest_type(types, first, rest, base),
+        JsonShape::Union { name: Some(name), members } => named_union(types, name, members),
+        JsonShape::Union { name: None, members } => anonymous_union(types, base, members),
+        JsonShape::Object { name: Some(name), fields, dropped } => {
+            named_object(types, name, fields, dropped)
+        }
+        JsonShape::Object { name: None, fields, dropped } => {
+            let id = types.json.taken.fresh(base);
+            new_object(types, &id, fields, dropped)
+        }
+        JsonShape::Map(inner) => {
+            let (inner, read) = typed(types, inner, &format!("{base}Value"));
+            let read = quote! {
+                js_sys::Object::entries(wasm_bindgen::JsCast::dyn_ref::<js_sys::Object>(value)?)
+                    .iter()
+                    .map(|entry| {
+                        let entry: js_sys::Array = wasm_bindgen::JsCast::unchecked_into(entry);
+                        let value = &entry.get(1);
+                        Some((entry.get(0).as_string()?, #read))
+                    })
+                    .collect::<Option<std::collections::BTreeMap<_, _>>>()?
+            };
+            (quote! { std::collections::BTreeMap<String, #inner> }, read)
+        }
+        JsonShape::OneOrMany(inner) => one_or_many_type(types, inner, base),
+    }
+}
+
+/// The declared union `name`: its enum, `write_json` and `from_js` are
+/// added once.
+fn named_union(
+    types: &mut Types<'_>,
+    name: &str,
+    members: &[UnionMember],
+) -> (TokenStream, TokenStream) {
+    let (id, _) = alias(types.json, name, &Alias::Members(members.to_vec()));
+    union_items(types, &id, members)
+}
+
+/// An undeclared union, named after `base`.
+fn anonymous_union(
+    types: &mut Types<'_>,
+    base: &str,
+    members: &[UnionMember],
+) -> (TokenStream, TokenStream) {
+    let id = types.json.taken.fresh(base);
+    union_items(types, &id, members)
+}
+
+/// The enum `id`, its `write_json` and its `from_js`, each added once.
+fn union_items(
+    types: &mut Types<'_>,
+    id: &Ident,
+    members: &[UnionMember],
+) -> (TokenStream, TokenStream) {
+    if types.json.emitted.insert(id.to_string()) {
+        let item = union_enum(id, None, members, types.json);
+        types.json.add(item);
+    }
+    if types.emit == Emit::WithWriter && types.json.written.insert(id.to_string()) {
+        let write = union_json(types.json, id, members);
+        types.json.add(write);
+    }
+    if types.json.interop == Interop::ClientReaders
+        && types.json.written.insert(format!("{id} from_js"))
+    {
+        let from_js = union_from_js(types.json, id, members);
+        types.json.add(from_js);
+    }
+    (quote! { #id }, read_own(id))
+}
+
+/// The declared object type `name`, added the first time it appears.
+fn named_object(
+    types: &mut Types<'_>,
+    name: &str,
+    fields: &[Field],
+    dropped: &[String],
+) -> (TokenStream, TokenStream) {
+    let (id, new) = alias(types.json, name, &Alias::Object(fields.to_vec()));
+    if !new {
+        return (quote! { #id }, read_own(&id));
+    }
+    new_object(types, &id, fields, dropped)
+}
+
+/// The object type `id`, added to the file.
+fn new_object(
+    types: &mut Types<'_>,
+    id: &Ident,
+    fields: &[Field],
+    dropped: &[String],
+) -> (TokenStream, TokenStream) {
+    let item = object(types, id, fields, dropped);
+    types.json.add(item);
+    (quote! { #id }, read_own(id))
+}
+
+fn tuple_type(
+    types: &mut Types<'_>,
+    items: &[(JsonShape, Presence)],
+    base: &str,
+) -> (TokenStream, TokenStream) {
+    let (items, reads): (Vec<TokenStream>, Vec<TokenStream>) = items
+        .iter()
+        .enumerate()
+        .map(|(index, (item, presence))| {
+            let (ty, read) = typed(types, item, &format!("{base}{}", index + 1));
+            let at = proc_macro2::Literal::u32_unsuffixed(u32::try_from(index).unwrap_or(u32::MAX));
+            let source = quote! { array.get(#at) };
+            let read = read_at(&source, &read, *presence);
+            match presence {
+                Presence::Required => (ty, read),
+                Presence::Optional => (quote! { Option<#ty> }, read),
+            }
+        })
+        .unzip();
+    let read = quote! {
+        {
+            let array = wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?;
+            (#(#reads,)*)
+        }
+    };
+    (quote! { (#(#items,)*) }, read)
+}
+
+fn rest_type(
+    types: &mut Types<'_>,
+    first: &JsonShape,
+    rest: &JsonShape,
+    base: &str,
+) -> (TokenStream, TokenStream) {
+    let id = types.json.taken.fresh(base);
+    let (first_ty, first_read) = typed(types, first, &format!("{base}First"));
+    let (rest_ty, rest_read) = typed(types, rest, &format!("{base}Rest"));
+    if types.json.interop == Interop::ClientReaders {
+        let first_read_at = read_at(&quote! { array.get(0) }, &first_read, Presence::Required);
+        let rest_read = read_array(&quote! { array.iter().skip(1) }, &rest_read);
+        types.json.add(from_js(
+            &id,
+            &quote! {
+                let array = wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?;
+                Some(Self {
+                    first: #first_read_at,
+                    rest: #rest_read,
+                })
+            },
+        ));
+    }
+    types.json.add(quote! {
+        #[derive(Debug, Clone, Default, PartialEq)]
+        pub struct #id {
+            pub first: #first_ty,
+            pub rest: Vec<#rest_ty>,
+        }
+    });
+    if types.emit == Emit::WithWriter {
+        let write_first = write(types.json, first, &format_ident!("value"));
+        let write_rest = write(types.json, rest, &format_ident!("value"));
+        types.json.add(quote! {
+            impl #id {
+                fn write_json(&self, out: &mut String) {
+                    out.push('[');
+                    {
+                        let value = &self.first;
+                        #write_first
+                    }
+                    for value in &self.rest {
+                        out.push(',');
+                        #write_rest
+                    }
+                    out.push(']');
+                }
+            }
+        });
+    }
+    (quote! { #id }, read_own(&id))
+}
+
+fn one_or_many_type(
+    types: &mut Types<'_>,
+    inner: &JsonShape,
+    base: &str,
+) -> (TokenStream, TokenStream) {
+    let id = types.json.taken.fresh(base);
+    let (item, read) = typed(types, inner, &format!("{base}Item"));
+    if types.json.interop == Interop::ClientReaders {
+        let many = read_array(&quote! { array.iter() }, &read);
+        types.json.add(from_js(
+            &id,
+            &quote! {
+                if let Some(array) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value) {
+                    return Some(Self::Many(#many));
+                }
+                Some(Self::One(#read))
+            },
+        ));
+    }
+    if types.emit == Emit::PlainType {
+        types.json.add(quote! {
+            #[derive(Debug, Clone, PartialEq)]
+            pub enum #id {
+                One(#item),
+                Many(Vec<#item>),
+            }
+        });
+        return (quote! { #id }, read_own(&id));
+    }
+    let one = write(types.json, inner, &format_ident!("value"));
+    let many =
+        write(types.json, &JsonShape::Array(Box::new(inner.clone())), &format_ident!("value"));
+    types.json.add(quote! {
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum #id {
+            One(#item),
+            Many(Vec<#item>),
+        }
+
+        impl Default for #id {
+            fn default() -> Self {
+                Self::One(<#item>::default())
+            }
+        }
+
+        impl #id {
+            fn write_json(&self, out: &mut String) {
+                match self {
+                    Self::One(value) => { #one }
+                    Self::Many(value) => { #many }
+                }
+            }
+        }
+    });
+    (quote! { #id }, read_own(&id))
+}
+
+fn object(types: &mut Types<'_>, id: &Ident, fields: &[Field], dropped: &[String]) -> TokenStream {
+    let doc = (!dropped.is_empty()).then(|| {
+        let names = dropped.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
+        let doc = format!(" Leaves out the function members {names}: they only exist in JS.");
+        quote! { #[doc = #doc] }
+    });
+    let parts: Vec<(TokenStream, TokenStream, Option<TokenStream>)> = fields
+        .iter()
+        .scan(Names::default(), |taken, field| {
+            let name = field_ident(&taken.fresh(&field_base(&field.name)));
+            Some(object_field(types, id, field, &name))
+        })
+        .collect();
+    let (reads, rest): (Vec<_>, Vec<_>) =
+        parts.into_iter().map(|(read, def, write)| (read, (def, write))).unzip();
+    let (defs, writes): (Vec<_>, Vec<_>) = rest.into_iter().unzip();
+    let writes: Vec<TokenStream> = writes.into_iter().flatten().collect();
+    let from_js = (types.json.interop == Interop::ClientReaders).then(|| {
+        from_js(
+            id,
+            &quote! {
+                if !value.is_object() {
+                    return None;
+                }
+                Some(Self { #(#reads)* })
+            },
+        )
+    });
+    if types.emit == Emit::PlainType {
+        return quote! {
+            #doc
+            #[derive(Debug, Clone, Default, PartialEq)]
+            pub struct #id {
+                #(#defs)*
+            }
+
+            #from_js
+        };
+    }
+    quote! {
+
+        #doc
+        #[derive(Debug, Clone, Default, PartialEq)]
+        pub struct #id {
+            #(#defs)*
+        }
+
+        impl #id {
+            fn write_json(&self, out: &mut String) {
+                out.push('{');
+                let start = out.len();
+                #(#writes)*
+                out.push('}');
+            }
+        }
+
+        #from_js
+    }
+}
+
+/// The read, the declaration and the `write_json` entry of `field` of the
+/// object `id`, under the field name `name`.
+fn object_field(
+    types: &mut Types<'_>,
+    id: &Ident,
+    field: &Field,
+    name: &Ident,
+) -> (TokenStream, TokenStream, Option<TokenStream>) {
+    let (ty, read) = typed(types, &field.shape, &format!("{id}{}", pascal(&field.name)));
+    let raw = &field.name;
+    let source = quote! {
+        js_sys::Reflect::get(value, &wasm_bindgen::JsValue::from_str(#raw)).ok()?
+    };
+    let read = read_at(&source, &read, field.presence);
+    let read = quote! { #name: #read, };
+    let def = match field.presence {
+        Presence::Required => quote! { pub #name: #ty, },
+        Presence::Optional => quote! { pub #name: Option<#ty>, },
+    };
+    let entry = (types.emit == Emit::WithWriter).then(|| {
+        let key = format!("{}:", json_string(&field.name));
+        let write = write(types.json, &field.shape, &format_ident!("value"));
+        let body = quote! {
+            if out.len() > start { out.push(','); }
+            out.push_str(#key);
+            #write
+        };
+        match field.presence {
+            Presence::Required => quote! { { let value = &self.#name; #body } },
+            Presence::Optional => quote! { if let Some(value) = &self.#name { #body } },
+        }
+    });
+    (read, def, entry)
+}
+
+/// `write_json` for a union enum made by [`union_enum`].
+fn union_json(json: &mut Json, id: &Ident, members: &[UnionMember]) -> TokenStream {
+    let variants = variants(members);
+    let literal = members.iter().all(|member| member.literal_text().is_some());
+    let arms: Vec<TokenStream> = members
+        .iter()
+        .zip(&variants)
+        .map(|(member, v)| match member {
+            UnionMember::StringLiteral { value, .. } => {
+                let text = json_string(value);
+                quote! { Self::#v => out.push_str(#text), }
+            }
+            UnionMember::NumberLiteral { text, .. } => {
+                quote! { Self::#v => out.push_str(#text), }
+            }
+            UnionMember::String => {
+                let write = write(json, &JsonShape::String, &format_ident!("value"));
+                quote! { Self::#v(value) => { #write } }
+            }
+            UnionMember::Number => {
+                let write = write(json, &JsonShape::Number, &format_ident!("value"));
+                quote! { Self::#v(value) => { #write } }
+            }
+            UnionMember::Boolean => {
+                let write = write(json, &JsonShape::Boolean, &format_ident!("value"));
+                quote! { Self::#v(value) => { #write } }
+            }
+        })
+        .collect();
+    let other = literal.then(|| other_arm(json, &variants, members));
+    quote! {
+        impl #id {
+            fn write_json(&self, out: &mut String) {
+                match self {
+                    #(#arms)*
+                    #other
+                }
+            }
+        }
+    }
+}
+
+/// The `write_json` arm of the open variant of a literal union.
+fn other_arm(json: &mut Json, variants: &[Ident], members: &[UnionMember]) -> TokenStream {
+    let other = other_variant(variants);
+    let string = members.iter().any(|member| matches!(member, UnionMember::StringLiteral { .. }));
+    let write = if string {
+        write(json, &JsonShape::String, &format_ident!("value"))
+    } else {
+        quote! { out.push_str(value); }
+    };
+    quote! { Self::#other(value) => { #write } }
+}
+
+/// Statements appending the reference `value` of `shape` as JSON to `out`.
+pub(super) fn write(json: &mut Json, shape: &JsonShape, value: &Ident) -> TokenStream {
+    match shape {
+        JsonShape::String => {
+            json.helpers.insert(Helper::WriteJsonStr);
+            quote! { write_json_str(out, #value); }
+        }
+        JsonShape::Number => {
+            json.helpers.insert(Helper::JsNumber);
+            quote! {
+                let number: f64 = *#value;
+                if number.is_finite() {
+                    out.push_str(&js_number(number));
+                } else {
+                    out.push_str("null");
+                }
+            }
+        }
+        JsonShape::Boolean => {
+            quote! { out.push_str(if *#value { "true" } else { "false" }); }
+        }
+        JsonShape::Array(inner) => {
+            let item = format_ident!("{value}_item");
+            let inner = write(json, inner, &item);
+            quote! {
+                out.push('[');
+                for (index, #item) in #value.iter().enumerate() {
+                    if index > 0 { out.push(','); }
+                    #inner
+                }
+                out.push(']');
+            }
+        }
+        JsonShape::Tuple(items) => write_tuple(json, items, value),
+        JsonShape::Map(inner) => {
+            json.helpers.insert(Helper::WriteJsonStr);
+            let item = format_ident!("{value}_item");
+            let inner = write(json, inner, &item);
+            quote! {
+                out.push('{');
+                for (index, (key, #item)) in #value.iter().enumerate() {
+                    if index > 0 { out.push(','); }
+                    write_json_str(out, key);
+                    out.push(':');
+                    #inner
+                }
+                out.push('}');
+            }
+        }
+        JsonShape::Union { .. }
+        | JsonShape::Object { .. }
+        | JsonShape::OneOrMany(_)
+        | JsonShape::Rest { .. } => {
+            quote! { #value.write_json(out); }
+        }
+    }
+}
+
+/// [`write`] for the tuple `value` of `items`.
+fn write_tuple(json: &mut Json, items: &[(JsonShape, Presence)], value: &Ident) -> TokenStream {
+    let parts: Vec<TokenStream> = items
+        .iter()
+        .enumerate()
+        .map(|(index, (item, presence))| {
+            let part = format_ident!("{value}_{index}");
+            let write = write(json, item, &part);
+            let position = syn::Index::from(index);
+            let comma = (index > 0).then(|| quote! { out.push(','); });
+            match presence {
+                Presence::Required => quote! {
+                    #comma { let #part = &#value.#position; #write }
+                },
+                // `null` holds the place; trailing ones are cut.
+                Presence::Optional => quote! {
+                    #comma
+                    if let Some(#part) = &#value.#position {
+                        #write
+                        end = out.len();
+                    } else {
+                        out.push_str("null");
+                    }
+                },
+            }
+        })
+        .collect();
+    let required = items.iter().take_while(|(_, presence)| *presence == Presence::Required).count();
+    if required == parts.len() {
+        return quote! { out.push('['); #(#parts)* out.push(']'); };
+    }
+    let (head, tail) = parts.split_at_checked(required).unwrap_or_default();
+    quote! {
+        out.push('[');
+        #(#head)*
+        let mut end = out.len();
+        #(#tail)*
+        out.truncate(end);
+        out.push(']');
+    }
+}
+
+/// `value` as a JSON string literal.
+/// `pub fn from_js` on the type `id`, `body` reading `value`.
+pub(super) fn from_js(id: &Ident, body: &TokenStream) -> TokenStream {
+    quote! {
+        impl #id {
+            /// Reads a JS value; `None` when it has another shape.
+            #[must_use]
+            pub fn from_js(value: &wasm_bindgen::JsValue) -> Option<Self> {
+                #body
+            }
+        }
+    }
+}
+
+/// [`typed`]'s read of a type of the file.
+pub(super) fn read_own(id: &Ident) -> TokenStream {
+    quote! { #id::from_js(value)? }
+}
+
+/// `read` of the value `source`, or of `Some` of it when optional: `None`
+/// for undefined or null.
+pub(super) fn read_at(source: &TokenStream, read: &TokenStream, presence: Presence) -> TokenStream {
+    match presence {
+        Presence::Optional => {
+            let read = some(read);
+            quote! {
+                {
+                    let value = &#source;
+                    if value.is_undefined() || value.is_null() { None } else { #read }
+                }
+            }
+        }
+        Presence::Required => quote! { { let value = &#source; #read } },
+    }
+}
+
+/// The `Vec` read item by item with `read` from the JS array `value`, or
+/// from the iterator `items` when it is not `value`.
+pub(super) fn read_array(items: &TokenStream, read: &TokenStream) -> TokenStream {
+    let items = if items.to_string() == "value" {
+        quote! { wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?.iter() }
+    } else {
+        items.clone()
+    };
+    let read = some(read);
+    quote! {
+        #items
+            .map(|value| {
+                let value = &value;
+                #read
+            })
+            .collect::<Option<Vec<_>>>()?
+    }
+}
+
+/// `read` as an `Option`: its `?` dropped, or wrapped in `Some`.
+pub(super) fn some(read: &TokenStream) -> TokenStream {
+    let tokens: Vec<proc_macro2::TokenTree> = read.clone().into_iter().collect();
+    match tokens.split_last() {
+        Some((proc_macro2::TokenTree::Punct(p), init)) if p.as_char() == '?' => {
+            init.iter().cloned().collect()
+        }
+        _ => quote! { Some(#read) },
+    }
+}
+
+/// `from_js` for a union enum made by [`union_enum`]: literals match the raw
+/// value, open members take any value of their type.
+fn union_from_js(json: &mut Json, id: &Ident, members: &[UnionMember]) -> TokenStream {
+    let literal = members.iter().all(|member| member.literal_text().is_some());
+    let number_literal =
+        members.iter().any(|member| matches!(member, UnionMember::NumberLiteral { .. }));
+    json.helpers.extend((literal || number_literal).then_some(Helper::JsNumber));
+    let variants = variants(members);
+    let (literals, open): (Vec<_>, Vec<_>) =
+        members.iter().zip(&variants).partition(|(member, _)| {
+            matches!(member, UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. })
+        });
+    let checks = literals.into_iter().chain(open).map(|(member, v)| match member {
+        UnionMember::StringLiteral { value, .. } => quote! {
+            if value.as_string().as_deref() == Some(#value) {
+                return Some(Self::#v);
+            }
+        },
+        UnionMember::NumberLiteral { text, .. } => quote! {
+            if value.as_f64().map(js_number).as_deref() == Some(#text) {
+                return Some(Self::#v);
+            }
+        },
+        UnionMember::String => quote! {
+            if let Some(text) = value.as_string() {
+                return Some(Self::#v(text));
+            }
+        },
+        UnionMember::Number => quote! {
+            if let Some(number) = value.as_f64() {
+                return Some(Self::#v(number));
+            }
+        },
+        UnionMember::Boolean => quote! {
+            if let Some(on) = value.as_bool() {
+                return Some(Self::#v(on));
+            }
+        },
+    });
+    let other = literal.then(|| {
+        let other = other_variant(&variants);
+        quote! {
+            if let Some(text) = value.as_string().or_else(|| value.as_f64().map(js_number)) {
+                return Some(Self::#other(text));
+            }
+        }
+    });
+    from_js(id, &quote! { #(#checks)* #other None })
+}
+
+/// `value` as a JSON string literal.
+pub(super) fn json_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_default()
+}

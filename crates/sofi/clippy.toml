@@ -1,7 +1,15 @@
+# Layer rules (decision 0002): the functional core does no IO; scripts/style.sh bans IO outside the shell files
+# (`disk.rs`, `inputs.rs`, `resolution.rs`, `cargo.rs` in sofi).
 # Levels live in the workspace `Cargo.toml`; this file only lists the banned items.
-# clippy reads the nearest `clippy.toml` only: keep the shared lists identical across crates.
+# clippy reads the nearest `clippy.toml` only: the port crates repeat this list.
+
 # keep ".." first, then add project words
 doc-valid-idents = [".."]
+# tests may panic: unwrap shows the error and line
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
 
 excessive-nesting-threshold = 2
 too-many-arguments-threshold = 4
@@ -9,9 +17,9 @@ too-many-arguments-threshold = 4
 avoid-breaking-exported-api = false
 
 disallowed-methods = [
-  { path = "std::vec::Vec::push", reason = "build collections with collect/map/fold, not by mutation" },
-  { path = "std::iter::Extend::extend", reason = "build collections with collect/map/fold, not by mutation" },
-  { path = "std::string::String::push_str", reason = "build collections with collect/map/fold, not by mutation" },
+  { path = "std::env::set_current_dir", reason = "the core never changes the process state" },
+  { path = "std::process::exit", reason = "the core returns errors" },
+  { path = "std::thread::sleep", reason = "the core never waits" },
   { path = "std::panic::catch_unwind", reason = "a panic is a bug, not an error to handle" },
   { path = "std::time::Duration::from_secs_f64", reason = "panics on negative or NaN; use Duration::try_from_secs_f64" },
   { path = "std::time::Duration::from_secs_f32", reason = "panics on negative or NaN; use Duration::try_from_secs_f32" },

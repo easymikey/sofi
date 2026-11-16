@@ -1,13 +1,12 @@
 //! The error of a generation job and of the dependency commands that share it.
 use std::path::PathBuf;
 
-use crate::dependencies::{
-    config_file,
-    program::Failure,
-    types::{Range, Version},
+use sofi_core::{
+    config as config_file, file,
+    package::{Range, Version},
 };
 
-/// Something wrong with a [`Job`], or with the project it is checked against.
+/// Something wrong with a generation job, or with the project it is checked against.
 #[derive(Debug, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub(crate) enum Error {
     /// A problem of the config file's text.
@@ -126,13 +125,7 @@ pub(crate) enum Error {
     },
     /// The library's package.json cannot be read.
     #[error(transparent)]
-    File(#[from] Failure),
-    /// The library has no package.json.
-    #[error("{} does not exist", path.display())]
-    Missing {
-        /// The package.json.
-        path: PathBuf,
-    },
+    File(#[from] file::Error),
     /// The library's package.json is not JSON.
     #[error("{} is not JSON at line {line} column {column}", path.display())]
     NotJson {

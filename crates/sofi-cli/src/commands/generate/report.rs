@@ -2,7 +2,7 @@
 //! text or JSON lines out. Pure: `main.rs` prints them.
 use std::path::{Path, PathBuf};
 
-use sofi_codegen::{Diagnostic, Effect};
+use sofi::{Diagnostic, Effect};
 
 use crate::render::{Format, render};
 
@@ -147,7 +147,7 @@ fn features(effect: &Effect, view: View) -> Option<String> {
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 #[diagnostic(severity(Warning))]
 enum Warning {
-    /// A note of sofi-codegen on what it skipped in `manifest`.
+    /// A note of sofi on what it skipped in `manifest`.
     #[error("in {}, {diagnostic}", manifest.display())]
     Manifest { manifest: PathBuf, diagnostic: Diagnostic },
     /// A file in the output directory that sofi did not write.
@@ -224,7 +224,7 @@ pub(crate) fn rendered(
 mod tests {
     use std::path::PathBuf;
 
-    use sofi_codegen::{Effect, Error, PlacementProblem};
+    use sofi::{Effect, Error, PlacementProblem};
 
     use super::{FeatureOutput, Format, Mode, Report, View, Warnings, effects, rendered};
     use crate::render::CoreError;
@@ -325,8 +325,7 @@ mod tests {
 
     #[test]
     fn inputs_are_not_reported() {
-        let input =
-            Effect::Input { file: sofi_codegen::Input::Project { path: PathBuf::from("a.json") } };
+        let input = Effect::Input { file: sofi::Input::Project { path: PathBuf::from("a.json") } };
         assert_eq!(effects(&[input], view(Mode::Write, Format::Json)), Report::default());
     }
 }

@@ -16,7 +16,7 @@ With `--format json`, `gen`, `diff` and `lint` print `{"kind":"error","message",
 - Refused request (401 or 403): `cannot look up @acme/ui-kit`, the cause `the registry npm.acme.dev refused to send @acme/ui-kit without a token`, then `help: add the line //npm.acme.dev/:_authToken=${NPM_TOKEN} to .npmrc`. Add the line and set `NPM_TOKEN`; sofi never writes a token.
 - Unset variable: `the variable NPM_TOKEN that .npmrc uses is not set`, then `help: set NPM_TOKEN, or remove the .npmrc line that uses it`. Export the variable the token line names.
 - Unknown package of an unrouted scope: `cannot look up @acme/ui-kit`, the cause `package @acme/ui-kit was not found on registry.npmjs.org`, then `help: if @acme is private, add the line @acme:registry=<URL> to .npmrc`. Any registry failure of a package comes under `cannot look up <name>`, with the failure as the cause. Add the line, or run `sofi add` with `--registry URL`.
-- Changed tarball: `the registry changed the tarball of lit 3.3.1`, then `help: check the new tarball, then rerun with --accept-tarball-change`. The registry served another integrity for a pinned version, and nothing is written. Check the package, then rerun with the flag to pin the new integrity.
+- Changed tarball: `the registry changed the tarball of lit 3.3.1`, then `help: check it, then run again with --accept-tarball-change`. The registry served another integrity for a pinned version, and nothing is written. Check the package, then rerun with the flag to pin the new integrity.
 
 ## Resolution
 
@@ -56,7 +56,7 @@ A step that fails after the work is done, and leaves it as it was, prints a bloc
 
 ## Generation
 
-Each `sofi_codegen::Error` variant, its text and how to fix it. Only the variants listed here are documented so far. In `sofi gen` an error about one manifest comes under the manifest, with the variant's text as the first cause and its reason as the next:
+Each `sofi::Error` variant, its text and how to fix it. Only the variants listed here are documented so far. In `sofi gen` an error about one manifest comes under the manifest, with the variant's text as the first cause and its reason as the next:
 
 ```text
 error: cannot generate from custom-elements.json

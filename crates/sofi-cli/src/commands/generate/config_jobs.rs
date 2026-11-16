@@ -6,17 +6,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi_codegen::Cache;
+use sofi::Cache;
 
 use super::job::{Entry, Job, Layout};
 use super::report::FeatureOutput;
 use crate::dependencies::{
-    config_file::{Library, Pin, Source, read_file, together},
     package_field,
     package_json::{library_dependencies, read},
-    types::{PackageName, Range},
 };
 use crate::error::{Error as JobError, Nested};
+use crate::shell::verified_dir;
+use sofi_core::{
+    config::{Library, Source, read_file, together},
+    package::{PackageName, Pin, Range},
+};
 
 /// The `[pins]` of a config file and the cache their packages are in, when known.
 #[derive(Clone, Copy)]
@@ -42,7 +45,7 @@ fn entry(
         Source::Registry(range) => (pinned_library(name, &range, pins, cache)?, false),
     };
     let (package_json, text) = read(&library)?;
-    let found = package_field(Some(&text), &["name"]);
+    let found = package_field(&text, "name");
     if found.as_deref() != Some(name) {
         return Err(JobError::NameMismatch {
             name: name.to_owned(),
@@ -50,8 +53,8 @@ fn entry(
             found: found.unwrap_or_default(),
         });
     }
-    let manifest = package_field(Some(&text), &["customElements"])
-        .and_then(|field| sofi_codegen::package_file(&library, &field))
+    let manifest = package_field(&text, "customElements")
+        .and_then(|field| sofi::package_file(&library, &field))
         .ok_or_else(|| JobError::NoCustomElements { path: package_json.clone() })?;
     if is_path {
         pinned_dependencies(&package_json, &text, pins, cache)?;
@@ -67,7 +70,7 @@ fn entry(
         rename: dependency.rename,
         pins: Some(
             pins.iter()
-                .map(|(package, pin)| sofi_codegen::Pin {
+                .map(|(package, pin)| sofi::Pin {
                     name: package.to_string(),
                     version: pin.version.to_string(),
                     integrity: pin.integrity.as_str().to_owned(),
@@ -95,9 +98,7 @@ fn pinned_dependencies(
 /// Whether the package `name` at `pin` is fetched into `cache`, with the
 /// pin's integrity.
 fn cached(cache: &Cache, name: &str, pin: &Pin) -> Result<(), JobError> {
-    cache
-        .package(name, &pin.version.to_string())
-        .filter(|package| package.verified(pin.integrity.as_str()))
+    verified_dir(cache, name, &pin.version, pin.integrity.as_str())
         .map(drop)
         .ok_or_else(|| JobError::NotCached { name: name.to_owned(), version: pin.version.clone() })
 }
@@ -114,13 +115,8 @@ fn pinned_library(
     Some(&pin.version).filter(|pinned| range.allows(pinned)).ok_or_else(|| {
         JobError::PinOutsideRange { version: pin.version.clone(), range: range.clone() }
     })?;
-    cache
-        .ok_or(JobError::NoCache)?
-        .package(name, &pin.version.to_string())
-        .filter(|library| {
-            library.path().join("package.json").is_file()
-                && library.verified(pin.integrity.as_str())
-        })
+    verified_dir(cache.ok_or(JobError::NoCache)?, name, &pin.version, pin.integrity.as_str())
+        .filter(|library| library.path().join("package.json").is_file())
         .map(|library| library.path().to_path_buf())
         .ok_or_else(|| JobError::NotCached { name: name.to_owned(), version: pin.version.clone() })
 }
@@ -192,12 +188,10 @@ mod tests {
     use std::{error::Error, fmt::Debug};
 
     use super::*;
-    use crate::{
-        dependencies::{
-            config_file::{ConfigDoc, Error as ConfigError, Problem},
-            types::{Integrity, ParseError, Version},
-        },
-        render::words,
+    use crate::render::words;
+    use sofi_core::{
+        config::{ConfigDoc, Error as ConfigError, Problem},
+        package::{Integrity, ParseError, Version},
     };
 
     type Outcome = Result<(), Box<dyn Error>>;

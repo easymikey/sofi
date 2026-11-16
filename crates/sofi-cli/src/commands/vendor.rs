@@ -7,20 +7,55 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi_codegen::{Cache, is_type_only};
+use sofi::{Cache, is_type_only};
 
 use super::generate::config_jobs::of_job_entry;
 use crate::error::Error as JobError;
 use crate::{
-    dependencies::{
-        config_file::{self, Pin, together},
-        fetch::locked,
-        package_json::library_name_at,
-        program::{Error, Failure, IoCause},
-        types::{PackageName, Version},
-    },
-    shell::{cache_dir, lock_of},
+    dependencies::package_json::library_name_at,
+    shell::{cache_dir, lock_found, verified_dir},
 };
+use sofi_core::{
+    config::{self as config_file, together},
+    file::{Cause, Error as FileError},
+    lock::{self, Locked},
+    npmrc::Beside,
+    package::{PackageName, ParseError, Pin, Version},
+};
+
+/// The error of `sofi vendor`.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum Error {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    File(#[from] FileError),
+    #[error("the entries of the config file have problems")]
+    Problems(#[related] Vec<JobError>),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Library(#[from] JobError),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Lock(#[from] lock::Error),
+    #[error("cannot vendor {name} {version}")]
+    Vendor {
+        name: PackageName,
+        version: Version,
+        #[source]
+        source: FileError,
+    },
+    /// The name of the library's package.json, which names its vendor
+    /// directory, is not a package name.
+    #[error("cannot vendor the library at {}", path.display())]
+    VendorLibrary {
+        path: PathBuf,
+        #[source]
+        source: ParseError,
+    },
+    /// The `version` of a package.json is not a version.
+    #[error("{text} in {} is not a version", path.display())]
+    NotAVersion { path: PathBuf, text: String },
+}
 
 /// The library directories of the path dependencies and the pins of a config
 /// file.
@@ -55,9 +90,9 @@ fn fetch_inputs(path: &Path, text: &str) -> Result<FetchInputs, Vec<JobError>> {
 /// The library directories of the path dependencies and the pins of the
 /// config file.
 fn inputs(config_path: &Path) -> Result<FetchInputs, Error> {
-    let text = std::fs::read_to_string(config_path).map_err(|error| Failure::Read {
+    let text = std::fs::read_to_string(config_path).map_err(|error| FileError::Read {
         path: config_path.to_owned(),
-        cause: IoCause(error.kind()),
+        cause: Cause(error.kind()),
     })?;
     fetch_inputs(config_path, &text).map_err(Error::Problems)
 }
@@ -69,27 +104,14 @@ const SERVED: &[&str] = &["js", "mjs", "cjs", "json", "css", "wasm"];
 /// Directories that hold no runtime file.
 const SKIPPED: &[&str] = &["node_modules", "test", "tests", "docs", "__tests__"];
 
-#[derive(Debug, clap::Args)]
-pub(crate) struct Vendor {
-    /// The directory to write `<name>@<version>/...` into, for example `static/vendor`
-    dir: PathBuf,
-    /// The library's custom-elements.json; its package-lock.json is the nearest one above it [default: the path libraries and the `[pins]` of the config file]
-    #[arg(long)]
-    manifest: Option<PathBuf>,
-    /// The config file read when there is no `--manifest`
-    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
-    config: PathBuf,
-    /// The cache to read packages from; for tests.
-    #[arg(long, hide = true)]
-    cache: Option<PathBuf>,
-}
+pub(crate) use sofi_core::app::Vendor;
 
 /// The files under `dir` a browser may need, without following symlinks or
 /// entering `vendor`, the canonical directory being written.
-fn files(dir: &Path, vendor: Option<&Path>) -> Result<Vec<PathBuf>, Failure> {
-    let unreadable = |error: std::io::Error| Failure::Read {
+fn files(dir: &Path, vendor: Option<&Path>) -> Result<Vec<PathBuf>, FileError> {
+    let unreadable = |error: std::io::Error| FileError::Read {
         path: dir.to_owned(),
-        cause: IoCause(error.kind()),
+        cause: Cause(error.kind()),
     };
     std::fs::read_dir(dir)
         .map_err(unreadable)?
@@ -99,7 +121,10 @@ fn files(dir: &Path, vendor: Option<&Path>) -> Result<Vec<PathBuf>, Failure> {
 }
 
 /// The served files of one directory `entry`: itself, or those under it.
-fn entry_files(entry: &std::fs::DirEntry, vendor: Option<&Path>) -> Result<Vec<PathBuf>, Failure> {
+fn entry_files(
+    entry: &std::fs::DirEntry,
+    vendor: Option<&Path>,
+) -> Result<Vec<PathBuf>, FileError> {
     let path = entry.path();
     let kind = entry.file_type().ok();
     let skipped = entry.file_name().to_str().is_some_and(|name| SKIPPED.contains(&name))
@@ -161,26 +186,26 @@ fn vendor_package(package: &Package, dir: &Path) -> Result<usize, Error> {
 
 /// Copies each of `found`, files of `from`, to its place under `to`; the count
 /// of files written.
-fn copy_files(found: &[PathBuf], from: &Path, to: &Path) -> Result<usize, Failure> {
+fn copy_files(found: &[PathBuf], from: &Path, to: &Path) -> Result<usize, FileError> {
     found.iter().try_fold(0, |count, file| copy_file(file, from, to).map(|copied| count + copied))
 }
 
 /// The directory in `cache` of `name` at `pin`, unless the cache lacks it or
 /// holds another tarball than the pin's integrity names.
 fn cached(cache: &Cache, name: &PackageName, pin: &Pin) -> Result<PathBuf, Error> {
-    cache
-        .package(name.as_str(), &pin.version.to_string())
-        .filter(|from| from.verified(pin.integrity.as_str()))
+    verified_dir(cache, name.as_str(), &pin.version, pin.integrity.as_str())
         .map(|from| from.path().to_path_buf())
-        .ok_or_else(|| Error::NotCached { name: name.clone(), version: pin.version.clone() })
+        .ok_or_else(|| {
+            FileError::Uncached { name: name.clone(), version: pin.version.clone() }.into()
+        })
 }
 
 /// Copies `file` of `from` to its place under `to` unless it is equal there;
 /// how many files that wrote.
-fn copy_file(file: &Path, from: &Path, to: &Path) -> Result<usize, Failure> {
+fn copy_file(file: &Path, from: &Path, to: &Path) -> Result<usize, FileError> {
     let target = file.strip_prefix(from).map_or_else(|_| to.to_path_buf(), |rel| to.join(rel));
     let source = std::fs::read(file)
-        .map_err(|error| Failure::Read { path: file.to_owned(), cause: IoCause(error.kind()) })?;
+        .map_err(|error| FileError::Read { path: file.to_owned(), cause: Cause(error.kind()) })?;
     if std::fs::read(&target).is_ok_and(|current| current == source) {
         return Ok(0);
     }
@@ -189,7 +214,7 @@ fn copy_file(file: &Path, from: &Path, to: &Path) -> Result<usize, Failure> {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::copy(file, &target))
         .map(|_| 1)
-        .map_err(move |error| Failure::Write { path: target, cause: IoCause(error.kind()) })
+        .map_err(move |error| FileError::Write { path: target, cause: Cause(error.kind()) })
 }
 
 /// The library in `root` as a `Package` from its package.json; `None` when it
@@ -225,22 +250,22 @@ fn pinned(pins: &BTreeMap<PackageName, Pin>, cache: &Cache) -> Result<Vec<Packag
 
 /// Vendors the packages of one lock and its library into `dir`; the count of
 /// files written and of type-only packages left out.
-fn copy_package_files(lock: &Path, cache: &Cache, dir: &Path) -> Result<(usize, usize), Error> {
-    let text = std::fs::read_to_string(lock)
-        .map_err(|error| Failure::Read { path: lock.to_owned(), cause: IoCause(error.kind()) })?;
-    let value = serde_json::from_str(&text)
-        .map_err(|source| Error::LockSyntax { path: lock.to_owned(), source })?;
-    let packages = locked(&value)
-        .into_iter()
-        .map(|entry| {
-            let (package, _) = entry?;
-            cached(cache, &package.name, &package.pin).map(|from| Package {
+fn copy_package_files(manifest: &Path, cache: &Cache, dir: &Path) -> Result<(usize, usize), Error> {
+    let locked = Locked::lock(manifest, lock_found(manifest)?)?;
+    let packages = locked
+        .entries()
+        .iter()
+        .filter_map(|(name, version, check)| {
+            // A lock entry always carries its digest.
+            let integrity = check.digest()?.clone();
+            let pin = Pin { version: version.clone(), integrity };
+            Some(cached(cache, name, &pin).map(|from| Package {
                 from,
-                label: Label { name: package.name, version: package.pin.version },
-            })
+                label: Label { name: name.clone(), version: pin.version },
+            }))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let own = lock.parent().map(library).transpose()?.flatten();
+    let own = library(&locked.dir())?;
     let (kept, skipped) = decide(packages, is_type_only);
     kept.iter()
         .chain(&own)
@@ -285,11 +310,8 @@ fn vendor_lock(
     dir: &Path,
     out: &mut impl Write,
 ) -> Result<(), Error> {
-    let lock = lock_of(manifest)?.ok_or_else(|| Error::NoLock {
-        dir: manifest.parent().unwrap_or_else(|| Path::new("")).to_owned(),
-    })?;
-    copy_package_files(&lock, cache, dir).map(|(copied, skipped)| {
-        note_written(out, lock.display(), copied, dir);
+    copy_package_files(manifest, cache, dir).map(|(copied, skipped)| {
+        note_written(out, manifest.display(), copied, dir);
         note_skipped(out, skipped);
     })
 }
@@ -321,6 +343,8 @@ pub(crate) fn run(args: &Vendor, out: &mut impl Write) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
     use crate::render::words;
 
@@ -422,7 +446,7 @@ mod tests {
         std::fs::write(&lock, "x")?;
         let cache = Cache::new(root.path().join("cache"));
         assert_eq!(
-            copy_package_files(&lock, &cache, &root.path().join("out"))
+            copy_package_files(&root.path().join("package.json"), &cache, &root.path().join("out"))
                 .err()
                 .map(|error| words(&error)),
             Some(vec![
@@ -431,6 +455,24 @@ mod tests {
             ])
         );
         Ok(())
+    }
+
+    #[rstest]
+    #[case::no_cache(
+        Error::Library(JobError::NoCache),
+        &["there is no cache directory", "help: set XDG_CACHE_HOME or HOME"]
+    )]
+    fn a_command_error_renders_its_help_apart(#[case] error: Error, #[case] lines: &[&str]) {
+        assert_eq!(words(&error), lines);
+    }
+
+    #[test]
+    fn each_problem_is_a_related_report() {
+        let error = Error::Problems(vec![
+            JobError::Config(config_file::Error::NoSource),
+            JobError::NoManifests,
+        ]);
+        assert_eq!(miette::Diagnostic::related(&error).map(Iterator::count), Some(2));
     }
 
     #[test]

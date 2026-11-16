@@ -1,6 +1,6 @@
 # The public API
 
-The API of `sofi-codegen` keeps three roles apart. `Elements` says what to generate: a manifest path plus optional `only`, `except`, `rename` and `types` settings. `Codegen` says where it goes: `Codegen::file`, `Codegen::modules` or `Codegen::features` place an `Elements` description. `run`, `write_to` and `check` are the effect: they read, generate and write, or only report. Building an `Elements` or a `Codegen` reads nothing, so one `Codegen` serves all three effects, and every failure of every manifest arrives together from the effect.
+The API of `sofi` keeps three roles apart. `Elements` says what to generate: a manifest path plus optional `only`, `except`, `rename` and `types` settings. `Codegen` says where it goes: `Codegen::file`, `Codegen::modules` or `Codegen::features` place an `Elements` description. `run`, `write_to` and `check` are the effect: they read, generate and write, or only report. Building an `Elements` or a `Codegen` reads nothing, so one `Codegen` serves all three effects, and every failure of every manifest arrives together from the effect.
 
 `Elements::generate` gives a `Generated` (one module, opaque); `diff`, `Linter::new` and `CustomDataData::from` read it for the CLI's `diff`, `lint` and editor data.
 
@@ -15,4 +15,4 @@ The API of `sofi-codegen` keeps three roles apart. `Elements` says what to gener
 
 Collections extend, single values replace: `only`, `except` and `rename` append, `types` replaces. Setters on generated element structs follow the same rule.
 
-For a build script, `sofi_codegen::html::build("custom-elements.json")` is `Codegen::file("elements.rs", Elements::new(manifest)).run()`, and each port crate has the same alias and `build` for its backend.
+For a build script, `sofi::html::build("custom-elements.json")` is `Codegen::file("elements.rs", Elements::new(manifest)).run()`, and each backend module (`sofi::maud`, `sofi::leptos`, `sofi::dioxus`) has the same alias and `build` for its backend.

@@ -22,7 +22,7 @@ const MAX_STEPS: u32 = 10_000;
 pub type Pins = BTreeMap<PackageName, Version>;
 
 /// The asks the resolution starts from.
-pub type Roots = Vec<(PackageName, Ask)>;
+pub type Roots = Vec<(PackageName, Requirement)>;
 
 /// Who asked for a range.
 ///
@@ -66,22 +66,22 @@ impl fmt::Display for Requester {
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{package::{ParseError, Range}, resolve::{Ask, Requester}};
+/// # use sofi_core::{package::{ParseError, Range}, resolve::{Requirement, Requester}};
 /// # fn main() -> Result<(), ParseError> {
-/// let ask = Ask { range: Range::try_from("^1")?, by: Requester::Root };
-/// assert_eq!(ask.to_string(), "^1 asked by the project");
+/// let requirement = Requirement { range: Range::try_from("^1")?, by: Requester::Root };
+/// assert_eq!(requirement.to_string(), "^1 asked by the project");
 /// # Ok(())
 /// # }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ask {
+pub struct Requirement {
     /// The range asked.
     pub range: Range,
     /// Who asked.
     pub by: Requester,
 }
 
-impl fmt::Display for Ask {
+impl fmt::Display for Requirement {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} asked by {}", self.range, self.by)
     }
@@ -110,7 +110,7 @@ pub enum Error {
         /// The package.
         name: PackageName,
         /// The ranges asked of it.
-        asks: Vec<Ask>,
+        asks: Vec<Requirement>,
     },
     /// A dependency of `by`, as written, whose name or range cannot be read.
     #[error("{by} has a dependency {dependency} that cannot be read")]
@@ -188,14 +188,14 @@ impl Resolution {
 type Entries = BTreeMap<PackageName, Picked>;
 
 /// The ranges asked of each package so far, in the order they were made.
-type Asks = BTreeMap<PackageName, Vec<Ask>>;
+type Requirements = BTreeMap<PackageName, Vec<Requirement>>;
 
 /// A package no version of which satisfies its asks, and how many packages
 /// were chosen when that showed.
 struct Conflict {
     depth: usize,
     name: PackageName,
-    asks: Vec<Ask>,
+    asks: Vec<Requirement>,
 }
 
 enum Outcome {
@@ -205,7 +205,7 @@ enum Outcome {
 
 /// Why a search ends before its outcome: a packument it lacks, or an error.
 enum Stop {
-    Need(PackageName),
+    Request(PackageName),
     Failed(Error),
 }
 
@@ -232,18 +232,18 @@ struct Given<'a> {
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{package::{PackageName, ParseError, Range}, resolve::{Ask, Packuments, Requester, resolve}};
+/// # use sofi_core::{package::{PackageName, ParseError, Range}, resolve::{Requirement, Packuments, Requester, resolve}};
 /// # use core::ops::ControlFlow;
 /// # fn main() -> Result<(), ParseError> {
 /// let name = PackageName::try_from("lit")?;
-/// let ask = Ask { range: Range::try_from("^3")?, by: Requester::Root };
+/// let ask = Requirement { range: Range::try_from("^3")?, by: Requester::Root };
 /// let found = resolve(&[(name.clone(), ask)], &Default::default(), &Packuments::default());
 /// assert_eq!(found, ControlFlow::Continue(name));
 /// # Ok(())
 /// # }
 /// ```
 pub fn resolve(
-    roots: &[(PackageName, Ask)],
+    roots: &[(PackageName, Requirement)],
     prefer: &Pins,
     known: &Packuments,
 ) -> ControlFlow<Result<Resolution, Error>, PackageName> {
@@ -252,7 +252,7 @@ pub fn resolve(
 
 fn resolve_within(
     steps: u32,
-    roots: &[(PackageName, Ask)],
+    roots: &[(PackageName, Requirement)],
     given: &Given<'_>,
 ) -> ControlFlow<Result<Resolution, Error>, PackageName> {
     match search(given, steps, &BTreeMap::new(), &with_asks(&BTreeMap::new(), roots)) {
@@ -260,7 +260,7 @@ fn resolve_within(
         Ok((_, Outcome::DeadEnd(Conflict { name, asks, .. }))) => {
             ControlFlow::Break(Err(Error::Conflict { name, asks }))
         }
-        Err(Stop::Need(name)) => ControlFlow::Continue(name),
+        Err(Stop::Request(name)) => ControlFlow::Continue(name),
         Err(Stop::Failed(error)) => ControlFlow::Break(Err(error)),
     }
 }
@@ -301,7 +301,7 @@ fn walk(
         None => ControlFlow::Break(Ok(seen)),
         Some((name, rest)) if seen.contains(name) => walk(rest, seen, pins, known),
         Some((name, rest)) => match dependencies_of(name, pins, known) {
-            Err(needed) => ControlFlow::Continue(needed),
+            Err(requested) => ControlFlow::Continue(requested),
             Ok(more) => {
                 let seen = seen.into_iter().chain([name.clone()]).collect();
                 walk(&[rest, &more].concat(), seen, pins, known)
@@ -331,7 +331,7 @@ fn dependencies_of(
 
 /// Chooses a version for the first package asked for and not chosen yet, then
 /// for the rest; a dead end comes back as the deepest conflict met.
-fn search(given: &Given<'_>, steps: u32, chosen: &Entries, asks: &Asks) -> Searched {
+fn search(given: &Given<'_>, steps: u32, chosen: &Entries, asks: &Requirements) -> Searched {
     match asks.iter().find(|(name, _)| !chosen.contains_key(*name)) {
         None => Ok((steps, Outcome::Solved(chosen.clone()))),
         Some((name, wanted)) => choose(&Step { given, chosen, asks, name }, steps, wanted),
@@ -343,15 +343,15 @@ fn search(given: &Given<'_>, steps: u32, chosen: &Entries, asks: &Asks) -> Searc
 struct Step<'a> {
     given: &'a Given<'a>,
     chosen: &'a Entries,
-    asks: &'a Asks,
+    asks: &'a Requirements,
     name: &'a PackageName,
 }
 
 /// Tries the versions of `step.name` that satisfy `wanted` in turn; a dead
 /// end comes back as the deepest conflict met.
-fn choose(step: &Step<'_>, steps: u32, wanted: &[Ask]) -> Searched {
+fn choose(step: &Step<'_>, steps: u32, wanted: &[Requirement]) -> Searched {
     let packument =
-        step.given.known.0.get(step.name).ok_or_else(|| Stop::Need(step.name.clone()))?;
+        step.given.known.0.get(step.name).ok_or_else(|| Stop::Request(step.name.clone()))?;
     let options = candidates(wanted, packument, step.given.prefer.get(step.name));
     let stuck =
         Conflict { depth: step.chosen.len(), name: step.name.clone(), asks: wanted.to_vec() };
@@ -368,7 +368,7 @@ fn choose(step: &Step<'_>, steps: u32, wanted: &[Ask]) -> Searched {
 /// `latest`, then the rest from the highest down. An ask of `*` takes
 /// `latest` even when it is a prerelease, which `*` leaves out, as npm does.
 fn candidates<'a>(
-    asks: &[Ask],
+    asks: &[Requirement],
     packument: &'a Packument,
     preferred: Option<&Version>,
 ) -> Vec<(&'a Version, &'a Rc<Release>)> {
@@ -441,13 +441,13 @@ fn descend(
 
 /// What `picked`, the choice for `name`, asks of its dependencies; a range of
 /// the release that cannot be read fails now that the release is tried.
-fn requests(name: &PackageName, picked: &Picked) -> Result<Vec<(PackageName, Ask)>, Error> {
+fn requests(name: &PackageName, picked: &Picked) -> Result<Vec<(PackageName, Requirement)>, Error> {
     let by = Requester::Package { name: name.clone(), version: picked.version.clone() };
     match &picked.release.dependencies {
         Ok(dependencies) => Ok(dependencies
             .iter()
             .map(|(dependency, range)| {
-                (dependency.clone(), Ask { range: range.clone(), by: by.clone() })
+                (dependency.clone(), Requirement { range: range.clone(), by: by.clone() })
             })
             .collect()),
         Err(bad) => Err(Error::Dependency {
@@ -459,7 +459,7 @@ fn requests(name: &PackageName, picked: &Picked) -> Result<Vec<(PackageName, Ask
 }
 
 /// `asks` with `more` added, each package's asks in the order they were made.
-fn with_asks(asks: &Asks, more: &[(PackageName, Ask)]) -> Asks {
+fn with_asks(asks: &Requirements, more: &[(PackageName, Requirement)]) -> Requirements {
     asks.keys()
         .chain(more.iter().map(|(name, _)| name))
         .collect::<BTreeSet<_>>()
@@ -482,7 +482,11 @@ fn with_asks(asks: &Asks, more: &[(PackageName, Ask)]) -> Asks {
 
 /// The conflict of a package already chosen whose version fails one of the
 /// new `requests`, if any.
-fn violation(chosen: &Entries, requests: &[(PackageName, Ask)], asks: &Asks) -> Option<Conflict> {
+fn violation(
+    chosen: &Entries,
+    requests: &[(PackageName, Requirement)],
+    asks: &Requirements,
+) -> Option<Conflict> {
     requests
         .iter()
         .find(|(name, ask)| {
@@ -581,7 +585,7 @@ mod tests {
     }
 
     /// The project's ask of `range` for `package`.
-    fn root(&(package, range): &(&str, &str)) -> Fallible<(PackageName, Ask)> {
+    fn root(&(package, range): &(&str, &str)) -> Fallible<(PackageName, Requirement)> {
         Ok((name(package)?, ask(range, Requester::Root)?))
     }
 
@@ -612,7 +616,7 @@ mod tests {
         Ok((name(package)?, Picked { version, release }))
     }
 
-    fn need(package: &str) -> Fallible<ControlFlow<Result<Resolution, Error>, PackageName>> {
+    fn request(package: &str) -> Fallible<ControlFlow<Result<Resolution, Error>, PackageName>> {
         Ok(ControlFlow::Continue(name(package)?))
     }
 
@@ -627,7 +631,7 @@ mod tests {
 
     /// What `resolve` of `requests` answers with no packument, then after
     /// each packument of `names` is added in turn.
-    fn answers(
+    fn responses(
         requests: &[(&str, &str)],
         names: &[&str],
     ) -> Fallible<Vec<ControlFlow<Result<Resolution, Error>, PackageName>>> {
@@ -640,8 +644,8 @@ mod tests {
             .collect()
     }
 
-    fn ask(range: &str, by: Requester) -> Fallible<Ask> {
-        Ok(Ask { range: Range::try_from(range)?, by })
+    fn ask(range: &str, by: Requester) -> Fallible<Requirement> {
+        Ok(Requirement { range: Range::try_from(range)?, by })
     }
 
     fn by(package: &str, version: &str) -> Fallible<Requester> {
@@ -652,7 +656,7 @@ mod tests {
     fn a_search_with_no_packument_needs_the_first_root() -> TestResult {
         assert_eq!(
             resolve(&roots(&[("app", "*")])?, &Pins::new(), &Packuments::default()),
-            need("app")?
+            request("app")?
         );
         Ok(())
     }
@@ -660,11 +664,11 @@ mod tests {
     #[test]
     fn packuments_fed_in_the_order_asked_finish_the_search() -> TestResult {
         assert_eq!(
-            answers(&[("app", "^1.0.0")], &["app", "lib", "util"])?,
+            responses(&[("app", "^1.0.0")], &["app", "lib", "util"])?,
             [
-                need("app")?,
-                need("lib")?,
-                need("util")?,
+                request("app")?,
+                request("lib")?,
+                request("util")?,
                 done(&[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0")])?
             ]
         );
@@ -674,11 +678,11 @@ mod tests {
     #[test]
     fn each_packument_is_needed_once_however_often_the_search_backtracks() -> TestResult {
         assert_eq!(
-            answers(&[("a", "*"), ("b", "*")], &["a", "b", "c"])?,
+            responses(&[("a", "*"), ("b", "*")], &["a", "b", "c"])?,
             [
-                need("a")?,
-                need("b")?,
-                need("c")?,
+                request("a")?,
+                request("b")?,
+                request("c")?,
                 done(&[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")])?
             ]
         );
@@ -809,7 +813,7 @@ mod tests {
     fn a_range_nothing_satisfies_is_a_conflict_and_an_unknown_package_a_need() -> TestResult {
         let error = Error::Conflict { name: name("lib")?, asks: vec![ask("^9", Requester::Root)?] };
         assert_eq!(settle(&[("lib", "^9")], &[])?, ControlFlow::Break(Err(error)));
-        assert_eq!(settle(&[("nope", "*")], &[])?, need("nope")?);
+        assert_eq!(settle(&[("nope", "*")], &[])?, request("nope")?);
         Ok(())
     }
 

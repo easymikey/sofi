@@ -16,26 +16,69 @@ include = ["src/**/*.rs", "Cargo.toml"]
 name = "facade"
 required-features = ["maud", "leptos"]
 
+[[test]]
+name = "maud_backend"
+required-features = ["maud"]
+
+[[test]]
+name = "maud_deprecated"
+required-features = ["maud"]
+
+[[test]]
+name = "maud_readme"
+required-features = ["maud"]
+
+[[test]]
+name = "maud_rename"
+required-features = ["maud"]
+
+[[test]]
+name = "maud_split"
+required-features = ["maud"]
+
+[[test]]
+name = "leptos_backend"
+required-features = ["leptos"]
+
+[[test]]
+name = "dioxus_backend"
+required-features = ["dioxus"]
+
 [features]
-maud = ["dep:sofi-maud"]
-leptos = ["dep:sofi-leptos"]
-dioxus = ["dep:sofi-dioxus"]
+maud = []
+leptos = []
+dioxus = []
 
 [package.metadata.docs.rs]
-features = ["maud", "leptos", "dioxus"]
+all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-sofi-codegen.workspace = true
-sofi-maud = { workspace = true, optional = true }
-sofi-leptos = { workspace = true, optional = true }
-sofi-dioxus = { workspace = true, optional = true }
+deunicode.workspace = true
+heck.workspace = true
+wildmatch.workspace = true
+strsim.workspace = true
+swc_common.workspace = true
+swc_ecma_ast.workspace = true
+swc_ecma_parser.workspace = true
+prettyplease.workspace = true
+proc-macro2.workspace = true
+quote.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+syn.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
+insta.workspace = true
 rstest.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
+sofi-compile-tests = { path = "../../tests/compile", features = ["maud"] }
+maud = "=0.27.0"
 cargo_metadata = "0.23"
-syn = { version = "3", features = ["full", "visit"] }
+syn = { workspace = true, features = ["visit"] }
 
 [lints]
 workspace = true

@@ -1,0 +1,666 @@
+//! Lowers a TypeScript type tree to an attribute type and its JSON shape.
+
+use swc_ecma_ast::{
+    Expr, Lit, TsEntityName, TsFnOrConstructorType, TsFnParam, TsIndexSignature, TsKeywordTypeKind,
+    TsRestType, TsTupleElement, TsType, TsTypeElement, TsTypeRef, TsUnionOrIntersectionType,
+};
+
+use super::{
+    AttributeKind, AttributeType, Field, JsonShape, Presence, UnionMember,
+    typescript::{
+        Type, TypeLookup, flatten_union, text_of, tree, type_arguments, union, union_members,
+        unparen, with_type,
+    },
+};
+use crate::manifest::declarations;
+
+/// Splits a union with host-type members into the rest (`None` when nothing
+/// is left; `null` and `undefined` stay with the rest) and the host part,
+/// each as TS text; `None` when no member is a host type.
+pub(super) fn split_host(
+    text: &str,
+    scope: Option<&TypeLookup<'_>>,
+) -> Option<(Option<String>, String)> {
+    with_type(text, |ty, source| {
+        let (host, rest): (Vec<_>, Vec<_>) =
+            union_members(ty).into_iter().partition(|member| is_host(member, scope));
+        let renderable = rest
+            .iter()
+            .any(|member| !matches!(tree(member, source), Type::Null | Type::Undefined))
+            .then(|| union_text(&rest, source));
+        (!host.is_empty()).then(|| (renderable, union_text(&host, source)))
+    })
+    .flatten()
+}
+
+/// The source texts of `types` joined as a TS union.
+fn union_text(types: &[&TsType], source: &str) -> String {
+    types.iter().map(|member| text_of(*member, source)).collect::<Vec<_>>().join(" | ")
+}
+
+/// Whether `ty` only exists in JS: DOM and built-in objects, promises,
+/// functions, and arrays of them. A name the package declares itself is not
+/// a host type.
+pub(super) fn is_host(ty: &TsType, scope: Option<&TypeLookup<'_>>) -> bool {
+    match unparen(ty) {
+        TsType::TsFnOrConstructorType(_) => true,
+        TsType::TsArrayType(array) => is_host(&array.elem_type, scope),
+        TsType::TsTypeRef(reference) => is_host_reference(reference, scope),
+        TsType::TsKeywordType(_)
+        | TsType::TsThisType(_)
+        | TsType::TsTypeQuery(_)
+        | TsType::TsTypeLit(_)
+        | TsType::TsTupleType(_)
+        | TsType::TsOptionalType(_)
+        | TsType::TsRestType(_)
+        | TsType::TsUnionOrIntersectionType(_)
+        | TsType::TsConditionalType(_)
+        | TsType::TsInferType(_)
+        | TsType::TsParenthesizedType(_)
+        | TsType::TsTypeOperator(_)
+        | TsType::TsIndexedAccessType(_)
+        | TsType::TsMappedType(_)
+        | TsType::TsLitType(_)
+        | TsType::TsTypePredicate(_)
+        | TsType::TsImportType(_) => false,
+    }
+}
+
+/// Whether the type `reference` names is a host type.
+fn is_host_reference(reference: &TsTypeRef, scope: Option<&TypeLookup<'_>>) -> bool {
+    let TsEntityName::Ident(name) = &reference.type_name else {
+        return false;
+    };
+    let arguments = type_arguments(reference);
+    let name = &*name.sym;
+    if scope.is_some_and(|scope| scope.declares(name)) {
+        return false;
+    }
+    match (name, arguments.as_slice()) {
+        ("Array" | "ReadonlyArray", [element]) => is_host(element, scope),
+        _ => {
+            matches!(
+                name,
+                "Element"
+                    | "Node"
+                    | "Date"
+                    | "Event"
+                    | "File"
+                    | "Blob"
+                    | "Promise"
+                    | "Map"
+                    | "Set"
+                    | "RegExp"
+                    | "Function"
+            ) || (name.starts_with("HTML") && name.ends_with("Element"))
+        }
+    }
+}
+
+pub(super) fn lower(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -> AttributeType {
+    let members = flatten_union(ty);
+    let rest: Vec<&TsType> = members
+        .iter()
+        .copied()
+        .filter(|member| !matches!(tree(member, source), Type::Null | Type::Undefined))
+        .collect();
+    let trees: Vec<Type> = rest.iter().map(|member| tree(member, source)).collect();
+    let resolved: Vec<Option<declarations::Resolved>> =
+        rest.iter().map(|member| resolve(member, source, scope)).collect();
+    let presence = if rest.len() == members.len()
+        && resolved.iter().flatten().all(|(_, found)| found.presence == Presence::Required)
+    {
+        Presence::Required
+    } else {
+        Presence::Optional
+    };
+    let kind = match (trees.as_slice(), resolved.as_slice()) {
+        (_, [Some((alias, found))]) => match &found.kind {
+            AttributeKind::Union(values) => {
+                AttributeKind::Alias { name: alias.clone(), members: values.clone() }
+            }
+            AttributeKind::Alias { .. }
+            | AttributeKind::String
+            | AttributeKind::Number
+            | AttributeKind::Boolean
+            | AttributeKind::Json(_)
+            | AttributeKind::JsOnly(_)
+            | AttributeKind::Unknown(_) => found.kind.clone(),
+        },
+        ([Type::String], _) => AttributeKind::String,
+        ([Type::Number], _) => AttributeKind::Number,
+        ([Type::Boolean], _) => AttributeKind::Boolean,
+        _ if !rest.is_empty() && rest.iter().all(|member| is_host(member, scope)) => {
+            AttributeKind::JsOnly(union_text(&rest, source))
+        }
+        _ => union(&trees, &resolved)
+            .map_or_else(|| json_or_unknown(&rest, source, scope), AttributeKind::Union),
+    };
+    AttributeType { kind, presence }
+}
+
+/// The JSON shape of `rest`, or its text when it has none.
+fn json_or_unknown(
+    rest: &[&TsType],
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+) -> AttributeKind {
+    shape(rest, source, scope)
+        .map_or_else(|| AttributeKind::Unknown(union_text(rest, source)), AttributeKind::Json)
+}
+
+/// The named type `ty` refers to, instantiated with its type arguments.
+pub(super) fn resolve(
+    ty: &TsType,
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+) -> Option<declarations::Resolved> {
+    let (Type::Reference { name, .. }, Some(scope), TsType::TsTypeRef(reference)) =
+        (tree(ty, source), scope, unparen(ty))
+    else {
+        return None;
+    };
+    let arguments: Vec<String> = type_arguments(reference)
+        .into_iter()
+        .map(|argument| text_of(argument, source).to_owned())
+        .collect();
+    scope.lookup(&name, &arguments)
+}
+
+/// The JSON shape of union members `types`, null and undefined already
+/// removed; `None` when any part is not modelled.
+pub(super) fn shape(
+    types: &[&TsType],
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+) -> Option<JsonShape> {
+    match types {
+        [single] => single_shape(single, source, scope),
+        [first, second] => {
+            one_or_many(single_shape(first, source, scope)?, single_shape(second, source, scope)?)
+                .or_else(|| literal_union(types, source, scope))
+        }
+        _ => literal_union(types, source, scope),
+    }
+}
+
+/// `OneOrMany` when one shape is an array of the other.
+fn one_or_many(first: JsonShape, second: JsonShape) -> Option<JsonShape> {
+    match (first, second) {
+        (one, JsonShape::Array(many)) | (JsonShape::Array(many), one) if one == *many => {
+            Some(JsonShape::OneOrMany(many))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn literal_union(
+    types: &[&TsType],
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+) -> Option<JsonShape> {
+    let trees: Vec<Type> = types.iter().map(|member| tree(member, source)).collect();
+    let resolved: Vec<Option<declarations::Resolved>> =
+        types.iter().map(|member| resolve(member, source, scope)).collect();
+    union(&trees, &resolved).map(|members| JsonShape::Union { name: None, members })
+}
+
+/// Members of a union type, without `null` and `undefined`, and whether any
+/// were removed.
+pub(super) fn present<'b>(ty: &'b TsType, source: &str) -> (Vec<&'b TsType>, Presence) {
+    let members = union_members(ty);
+    let count = members.len();
+    let rest: Vec<_> = members
+        .into_iter()
+        .filter(|member| !matches!(tree(member, source), Type::Null | Type::Undefined))
+        .collect();
+    let presence = if rest.len() == count { Presence::Required } else { Presence::Optional };
+    (rest, presence)
+}
+
+pub(super) fn single_shape(
+    ty: &TsType,
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+) -> Option<JsonShape> {
+    let ty = unparen(ty);
+    match ty {
+        TsType::TsKeywordType(keyword) => match keyword.kind {
+            TsKeywordTypeKind::TsStringKeyword => Some(JsonShape::String),
+            TsKeywordTypeKind::TsNumberKeyword => Some(JsonShape::Number),
+            TsKeywordTypeKind::TsBooleanKeyword => Some(JsonShape::Boolean),
+            TsKeywordTypeKind::TsAnyKeyword
+            | TsKeywordTypeKind::TsUnknownKeyword
+            | TsKeywordTypeKind::TsObjectKeyword
+            | TsKeywordTypeKind::TsBigIntKeyword
+            | TsKeywordTypeKind::TsSymbolKeyword
+            | TsKeywordTypeKind::TsVoidKeyword
+            | TsKeywordTypeKind::TsUndefinedKeyword
+            | TsKeywordTypeKind::TsNullKeyword
+            | TsKeywordTypeKind::TsNeverKeyword
+            | TsKeywordTypeKind::TsIntrinsicKeyword => None,
+        },
+        TsType::TsLitType(_) => literal_union(&[ty], source, scope),
+        TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsUnionType(_)) => {
+            match present(ty, source) {
+                (members, Presence::Required) => shape(&members, source, scope),
+                (_, Presence::Optional) => None,
+            }
+        }
+        TsType::TsArrayType(array) => {
+            Some(JsonShape::Array(Box::new(single_shape(&array.elem_type, source, scope)?)))
+        }
+        TsType::TsTupleType(tuple) => tuple_shape(&tuple.elem_types, source, scope),
+        TsType::TsTypeLit(literal) => object(&literal.members, source, scope),
+        TsType::TsTypeRef(reference) => reference_shape(ty, reference, source, scope),
+        TsType::TsThisType(_)
+        | TsType::TsTypeQuery(_)
+        | TsType::TsOptionalType(_)
+        | TsType::TsRestType(_)
+        | TsType::TsUnionOrIntersectionType(_)
+        | TsType::TsConditionalType(_)
+        | TsType::TsInferType(_)
+        | TsType::TsParenthesizedType(_)
+        | TsType::TsTypeOperator(_)
+        | TsType::TsIndexedAccessType(_)
+        | TsType::TsMappedType(_)
+        | TsType::TsTypePredicate(_)
+        | TsType::TsImportType(_)
+        | TsType::TsFnOrConstructorType(_) => None,
+    }
+}
+
+/// The shape of the type `reference` names; `ty` is the reference itself.
+fn reference_shape(
+    ty: &TsType,
+    reference: &TsTypeRef,
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+) -> Option<JsonShape> {
+    let arguments = type_arguments(reference);
+    match (&reference.type_name, arguments.as_slice()) {
+        (TsEntityName::Ident(name), [element])
+            if name.sym == "Array" || name.sym == "ReadonlyArray" =>
+        {
+            Some(JsonShape::Array(Box::new(single_shape(element, source, scope)?)))
+        }
+        (TsEntityName::Ident(name), [key, value])
+            if name.sym == "Record" && is_key(key, source, scope) =>
+        {
+            Some(JsonShape::Map(Box::new(single_shape(value, source, scope)?)))
+        }
+        (TsEntityName::Ident(name), []) if name.sym == "String" => Some(JsonShape::String),
+        (TsEntityName::Ident(name), []) if name.sym == "Number" => Some(JsonShape::Number),
+        (TsEntityName::Ident(name), []) if name.sym == "Boolean" => Some(JsonShape::Boolean),
+        _ => alias_shape(ty, source, scope),
+    }
+}
+
+/// The shape of the alias `ty` resolves to; `None` when it is optional.
+fn alias_shape(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -> Option<JsonShape> {
+    let (alias, found) = resolve(ty, source, scope)?;
+    if found.presence == Presence::Optional {
+        return None;
+    }
+    found.kind.into_shape(Some(alias))
+}
+
+/// The shape of tuple `elements`; labelled elements are not modelled.
+pub(super) fn tuple_shape(
+    elements: &[TsTupleElement],
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+) -> Option<JsonShape> {
+    if elements.iter().any(|element| element.label.is_some()) {
+        return None;
+    }
+    if let [first, last] = elements
+        && let TsType::TsRestType(rest) = &*last.ty
+    {
+        return rest_shape(first, rest, source, scope);
+    }
+    elements
+        .iter()
+        .map(|element| element_shape(element, source, scope))
+        .collect::<Option<Vec<_>>>()
+        .filter(|elements| !elements.is_empty())
+        .map(JsonShape::Tuple)
+}
+
+/// The shape of a tuple `[first, ...rest]`.
+fn rest_shape(
+    first: &TsTupleElement,
+    rest: &TsRestType,
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+) -> Option<JsonShape> {
+    if matches!(&*first.ty, TsType::TsOptionalType(_) | TsType::TsRestType(_)) {
+        return None;
+    }
+    let JsonShape::Array(rest) = single_shape(&rest.type_ann, source, scope)? else {
+        return None;
+    };
+    Some(JsonShape::Rest { first: Box::new(single_shape(&first.ty, source, scope)?), rest })
+}
+
+/// The shape and presence of one tuple element; a rest element is not modelled.
+fn element_shape(
+    element: &TsTupleElement,
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+) -> Option<(JsonShape, Presence)> {
+    if let TsType::TsOptionalType(optional) = &*element.ty {
+        Some((single_shape(&optional.type_ann, source, scope)?, Presence::Optional))
+    } else if matches!(&*element.ty, TsType::TsRestType(_)) {
+        None
+    } else {
+        Some((single_shape(&element.ty, source, scope)?, Presence::Required))
+    }
+}
+
+/// The key of a method or function-typed property, which cannot be
+/// serialized.
+pub(super) fn function_key(member: &TsTypeElement) -> Option<&Expr> {
+    match member {
+        TsTypeElement::TsMethodSignature(method) => Some(&method.key),
+        TsTypeElement::TsGetterSignature(getter) => Some(&getter.key),
+        TsTypeElement::TsSetterSignature(setter) => Some(&setter.key),
+        TsTypeElement::TsPropertySignature(property)
+            if property.type_ann.as_ref().is_some_and(|annotation| {
+                matches!(
+                    unparen(&annotation.type_ann),
+                    TsType::TsFnOrConstructorType(TsFnOrConstructorType::TsFnType(_))
+                )
+            }) =>
+        {
+            Some(&property.key)
+        }
+        TsTypeElement::TsPropertySignature(_)
+        | TsTypeElement::TsCallSignatureDecl(_)
+        | TsTypeElement::TsConstructSignatureDecl(_)
+        | TsTypeElement::TsIndexSignature(_) => None,
+    }
+}
+
+pub(super) fn object(
+    members: &[TsTypeElement],
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+) -> Option<JsonShape> {
+    if let [TsTypeElement::TsIndexSignature(index)] = members {
+        return index_shape(index, source, scope);
+    }
+    // Functions cannot be serialized; the data members still can.
+    let dropped: Vec<String> = members
+        .iter()
+        .filter_map(function_key)
+        .map(|key| text_of(key, source).to_owned())
+        .collect();
+    let fields = members
+        .iter()
+        .filter(|member| function_key(member).is_none())
+        .map(|member| field(member, source, scope))
+        .collect::<Option<Vec<_>>>()?;
+    (!fields.is_empty()).then_some(JsonShape::Object { name: None, fields, dropped })
+}
+
+/// The map shape of an index signature `{ [key: K]: V }`.
+fn index_shape(
+    index: &TsIndexSignature,
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+) -> Option<JsonShape> {
+    let [TsFnParam::Ident(parameter)] = index.params.as_slice() else {
+        return None;
+    };
+    if !is_key(&parameter.type_ann.as_ref()?.type_ann, source, scope) {
+        return None;
+    }
+    Some(JsonShape::Map(Box::new(single_shape(&index.type_ann.as_ref()?.type_ann, source, scope)?)))
+}
+
+/// The field a data `member` of an object type stands for.
+fn field(member: &TsTypeElement, source: &str, scope: Option<&TypeLookup<'_>>) -> Option<Field> {
+    let TsTypeElement::TsPropertySignature(property) = member else {
+        return None;
+    };
+    let name = if let Expr::Ident(id) = &*property.key
+        && !property.computed
+    {
+        id.sym.to_string()
+    } else if let Expr::Lit(Lit::Str(value)) = &*property.key {
+        value.value.to_string_lossy().into_owned()
+    } else {
+        return None;
+    };
+    let (types, presence) = present(&property.type_ann.as_ref()?.type_ann, source);
+    let presence = if property.optional { Presence::Optional } else { presence };
+    Some(Field { name, shape: shape(&types, source, scope)?, presence })
+}
+
+/// Whether `ty` can key a JSON object: strings, numbers and their literals.
+pub(super) fn is_key(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -> bool {
+    match single_shape(ty, source, scope) {
+        Some(JsonShape::String | JsonShape::Number) => true,
+        Some(JsonShape::Union { members, .. }) => {
+            !members.iter().any(|member| matches!(member, UnionMember::Boolean))
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        AttributeKind, AttributeType, Field, JsonShape, Presence, UnionMember,
+        typescript::parse_type,
+    };
+
+    fn lit(values: &[&str]) -> AttributeKind {
+        AttributeKind::Union(
+            values
+                .iter()
+                .map(|v| UnionMember::StringLiteral { value: (*v).to_owned(), label: None })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn lowers_type_text() {
+        let num = |text: &str| UnionMember::NumberLiteral { text: text.to_owned(), label: None };
+        let s = |text: &str| UnionMember::StringLiteral { value: text.to_owned(), label: None };
+        let unknown = |text: &str| AttributeKind::Unknown(text.to_owned());
+        let cases = [
+            ("string", AttributeKind::String, Presence::Required),
+            ("number", AttributeKind::Number, Presence::Required),
+            ("boolean", AttributeKind::Boolean, Presence::Required),
+            ("string | undefined", AttributeKind::String, Presence::Optional),
+            ("number | null", AttributeKind::Number, Presence::Optional),
+            ("(string)", AttributeKind::String, Presence::Required),
+            ("'a' | 'b'", lit(&["a", "b"]), Presence::Required),
+            ("\n | 'a'\n | 'b'", lit(&["a", "b"]), Presence::Required),
+            ("\"x\" | 'y' | undefined", lit(&["x", "y"]), Presence::Optional),
+            (
+                "HTMLElement | undefined",
+                AttributeKind::JsOnly("HTMLElement".to_owned()),
+                Presence::Optional,
+            ),
+            (
+                "1 | 2.5 | -3",
+                AttributeKind::Union(vec![num("1"), num("2.5"), num("-3")]),
+                Presence::Required,
+            ),
+            (
+                "number | 'any'",
+                AttributeKind::Union(vec![UnionMember::Number, s("any")]),
+                Presence::Required,
+            ),
+            (
+                "string | number | undefined",
+                AttributeKind::Union(vec![UnionMember::String, UnionMember::Number]),
+                Presence::Optional,
+            ),
+            (
+                "'_self' | '_blank' | string",
+                AttributeKind::Union(vec![s("_self"), s("_blank"), UnionMember::String]),
+                Presence::Required,
+            ),
+            (
+                "string | 'a'",
+                AttributeKind::Union(vec![UnionMember::String, s("a")]),
+                Presence::Required,
+            ),
+            (
+                "boolean | null | 1",
+                AttributeKind::Union(vec![UnionMember::Boolean, num("1")]),
+                Presence::Optional,
+            ),
+            ("'a' | Date", unknown("'a' | Date"), Presence::Required),
+            ("undefined", unknown(""), Presence::Optional),
+            ("String", AttributeKind::String, Presence::Required),
+            ("Number | undefined", AttributeKind::Number, Presence::Optional),
+            ("Boolean", AttributeKind::Boolean, Presence::Required),
+            (
+                "string[] | undefined",
+                AttributeKind::Json(JsonShape::Array(Box::new(JsonShape::String))),
+                Presence::Optional,
+            ),
+            ("'a' |", unknown("'a' |"), Presence::Required),
+        ];
+        let actual = cases.iter().map(|(text, ..)| parse_type(text)).collect::<Vec<_>>();
+        let expected = cases
+            .into_iter()
+            .map(|(_, kind, presence)| AttributeType { kind, presence })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn lowers_json_shapes() {
+        let json = |shape: JsonShape| AttributeKind::Json(shape);
+        let array = |shape: JsonShape| JsonShape::Array(Box::new(shape));
+        let literals = JsonShape::Union {
+            name: None,
+            members: vec![
+                UnionMember::StringLiteral { value: "a".to_owned(), label: None },
+                UnionMember::StringLiteral { value: "b".to_owned(), label: None },
+            ],
+        };
+        let cases = [
+            ("Array<number>", json(array(JsonShape::Number))),
+            ("ReadonlyArray<boolean>", json(array(JsonShape::Boolean))),
+            ("string[][]", json(array(array(JsonShape::String)))),
+            ("('a' | 'b')[]", json(array(literals))),
+            (
+                "[string, number]",
+                json(JsonShape::Tuple(vec![
+                    (JsonShape::String, Presence::Required),
+                    (JsonShape::Number, Presence::Required),
+                ])),
+            ),
+            (
+                "[string, number?]",
+                json(JsonShape::Tuple(vec![
+                    (JsonShape::String, Presence::Required),
+                    (JsonShape::Number, Presence::Optional),
+                ])),
+            ),
+            (
+                "[string, ...number[]]",
+                json(JsonShape::Rest {
+                    first: Box::new(JsonShape::String),
+                    rest: Box::new(JsonShape::Number),
+                }),
+            ),
+            ("string | string[]", json(JsonShape::OneOrMany(Box::new(JsonShape::String)))),
+            ("number[] | number", json(JsonShape::OneOrMany(Box::new(JsonShape::Number)))),
+            ("Record<string, number>", json(JsonShape::Map(Box::new(JsonShape::Number)))),
+            ("Record<'a' | 'b', string>", json(JsonShape::Map(Box::new(JsonShape::String)))),
+            ("{ [key: string]: boolean }", json(JsonShape::Map(Box::new(JsonShape::Boolean)))),
+            ("{ [key: number]: string }", json(JsonShape::Map(Box::new(JsonShape::String)))),
+            ("Boolean[]", json(array(JsonShape::Boolean))),
+            ("readonly string[]", json(array(JsonShape::String))),
+        ];
+        let actual = cases.iter().map(|(text, _)| parse_type(text)).collect::<Vec<_>>();
+        let expected = cases
+            .into_iter()
+            .map(|(_, kind)| AttributeType { kind, presence: Presence::Required })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn lowers_json_objects_and_js_only_types() {
+        let json = |shape: JsonShape| AttributeKind::Json(shape);
+        let array = |shape: JsonShape| JsonShape::Array(Box::new(shape));
+        let field = |name: &str, shape: JsonShape, presence: Presence| Field {
+            name: name.to_owned(),
+            shape,
+            presence,
+        };
+        let literals = JsonShape::Union {
+            name: None,
+            members: vec![
+                UnionMember::StringLiteral { value: "a".to_owned(), label: None },
+                UnionMember::StringLiteral { value: "b".to_owned(), label: None },
+            ],
+        };
+        let cases = [
+            (
+                "{ a: string; 'b-c'?: number; d: boolean | null }",
+                json(JsonShape::Object {
+                    name: None,
+                    fields: vec![
+                        field("a", JsonShape::String, Presence::Required),
+                        field("b-c", JsonShape::Number, Presence::Optional),
+                        field("d", JsonShape::Boolean, Presence::Optional),
+                    ],
+                    dropped: Vec::new(),
+                }),
+            ),
+            (
+                "Array<{ id: string; tags?: ('a' | 'b')[] }>",
+                json(array(JsonShape::Object {
+                    name: None,
+                    fields: vec![
+                        field("id", JsonShape::String, Presence::Required),
+                        field("tags", array(literals), Presence::Optional),
+                    ],
+                    dropped: Vec::new(),
+                })),
+            ),
+            (
+                "{ a: readonly number[] }",
+                json(JsonShape::Object {
+                    name: None,
+                    fields: vec![field("a", array(JsonShape::Number), Presence::Required)],
+                    dropped: Vec::new(),
+                }),
+            ),
+            ("Element[]", AttributeKind::JsOnly("Element[]".to_owned())),
+            ("() => void", AttributeKind::JsOnly("() => void".to_owned())),
+            (
+                "Promise<void> | HTMLInputElement",
+                AttributeKind::JsOnly("Promise<void> | HTMLInputElement".to_owned()),
+            ),
+            ("Array<Date>", AttributeKind::JsOnly("Array<Date>".to_owned())),
+            ("{ f(): void }", AttributeKind::Unknown("{ f(): void }".to_owned())),
+            (
+                "{ a: string; f(): void; g?: () => void }",
+                json(JsonShape::Object {
+                    name: None,
+                    fields: vec![field("a", JsonShape::String, Presence::Required)],
+                    dropped: vec!["f".to_owned(), "g".to_owned()],
+                }),
+            ),
+            ("[...string[], number]", AttributeKind::Unknown("[...string[], number]".to_owned())),
+            ("string | number[]", AttributeKind::Unknown("string | number[]".to_owned())),
+        ];
+        let actual = cases.iter().map(|(text, _)| parse_type(text)).collect::<Vec<_>>();
+        let expected = cases
+            .into_iter()
+            .map(|(_, kind)| AttributeType { kind, presence: Presence::Required })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+    }
+}

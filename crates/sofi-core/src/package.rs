@@ -95,7 +95,7 @@ impl Borrow<str> for PackageName {
 }
 
 /// `name` or `@scope/name`; each part non-empty, not `.` or `..`, without
-/// `/` or `\`, so `sofi_codegen::package_dir` never leaves the cache.
+/// `/` or `\`, so `sofi::package_dir` never leaves the cache.
 impl TryFrom<&str> for PackageName {
     type Error = ParseError;
 
@@ -230,7 +230,7 @@ impl fmt::Display for Range {
 
 /// An SRI string with at least one `sha512-` digest; weaker digests are
 /// ignored.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 #[serde(try_from = "String")]
 pub struct Integrity(String);
 
@@ -295,7 +295,7 @@ pub struct Pin {
 
 /// A registry: https, or http to this machine; no user name or password, no
 /// trailing `/`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RegistryUrl(String);
 
 /// `text` without its trailing `/`; `http://` only to this machine, since
@@ -402,7 +402,7 @@ impl RegistryUrl {
 
 /// A tarball: https, or http to this machine (a test registry); no user name
 /// or password.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TarballUrl(String);
 
 impl TryFrom<&str> for TarballUrl {
@@ -420,6 +420,22 @@ impl TryFrom<&str> for TarballUrl {
 }
 
 impl TarballUrl {
+    /// The `host[:port]` of the URL.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_core::package::{TarballUrl, ParseError};
+    /// # fn main() -> Result<(), ParseError> {
+    /// assert_eq!(TarballUrl::try_from("https://npm.acme.dev/lit.tgz")?.host(), "npm.acme.dev");
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn host(&self) -> &str {
+        authority(after_scheme(&self.0))
+    }
+
     /// The URL as written.
     ///
     /// # Examples
@@ -439,7 +455,7 @@ impl TarballUrl {
 }
 
 /// What follows the scheme of `url`.
-fn after_scheme(url: &str) -> &str {
+pub(crate) fn after_scheme(url: &str) -> &str {
     url.split_once("://").map_or(url, |(_, rest)| rest)
 }
 

@@ -3,9 +3,13 @@
 //! values; reading them is the world's job.
 
 use alloc::collections::BTreeMap;
-use core::fmt;
+use std::path::PathBuf;
 
-use crate::package::{PackageName, ParseError, RegistryUrl};
+use crate::{
+    exchange::{Auth, Route},
+    package::{PackageName, ParseError, RegistryUrl},
+    secret::{Bearer, Text},
+};
 
 /// Why an `.npmrc` text cannot be used.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
@@ -29,60 +33,9 @@ pub enum Error {
     },
 }
 
-/// A registry token; never printed.
-///
-/// # Examples
-///
-/// ```
-/// # use sofi_core::npmrc::{Error, parse};
-/// # fn main() -> Result<(), Error> {
-/// let (_, tokens) = parse("", "//h/:_authToken=abc\n", &|_| None)?;
-/// assert_eq!(format!("{:?}", tokens.for_url("https://h/x")), "Some(Token(***))");
-/// # Ok(())
-/// # }
-/// ```
-pub struct Token(String);
-
-impl fmt::Debug for Token {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Token(***)")
-    }
-}
-
-impl Token {
-    /// The `Authorization` header value.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use sofi_core::npmrc::{Error, parse};
-    /// # fn main() -> Result<(), Error> {
-    /// let (_, tokens) = parse("", "//h/:_authToken=abc\n", &|_| None)?;
-    /// assert_eq!(tokens.for_url("https://h/x").map(|token| token.bearer()), Some("Bearer abc".to_owned()));
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn bearer(&self) -> String {
-        format!("Bearer {}", self.0)
-    }
-}
-
 /// Which registry serves which package.
-///
-/// # Examples
-///
-/// ```
-/// # use sofi_core::{npmrc::Routes, package::{PackageName, ParseError, RegistryUrl}};
-/// # fn main() -> Result<(), ParseError> {
-/// let routes = Routes::default().routed("@acme", RegistryUrl::try_from("https://npm.acme.dev")?);
-/// assert_eq!(routes.registry_for(&PackageName::try_from("@acme/ui")?), RegistryUrl::try_from("https://npm.acme.dev")?);
-/// assert_eq!(routes.registry_for(&PackageName::try_from("lit")?), RegistryUrl::npmjs());
-/// # Ok(())
-/// # }
-/// ```
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Routes {
+struct Routes {
     /// `registry=URL`.
     default: Option<RegistryUrl>,
     /// `@scope:registry=URL`, by `@scope`.
@@ -91,19 +44,7 @@ pub struct Routes {
 
 impl Routes {
     /// The registry of a package: its scope's, else the default, else npmjs.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use sofi_core::{npmrc::Routes, package::{PackageName, ParseError, RegistryUrl}};
-    /// # fn main() -> Result<(), ParseError> {
-    /// let name = PackageName::try_from("lit")?;
-    /// assert_eq!(Routes::default().registry_for(&name), RegistryUrl::npmjs());
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn registry_for(&self, name: &PackageName) -> RegistryUrl {
+    fn registry_for(&self, name: &PackageName) -> RegistryUrl {
         name.scope()
             .and_then(|scope| self.scopes.get(scope))
             .or(self.default.as_ref())
@@ -112,69 +53,38 @@ impl Routes {
     }
 
     /// The same routes with `scope` going to `url`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use sofi_core::{npmrc::Routes, package::{PackageName, ParseError, RegistryUrl}};
-    /// # fn main() -> Result<(), ParseError> {
-    /// let routes = Routes::default().routed("@acme", RegistryUrl::try_from("https://npm.acme.dev")?);
-    /// assert!(routes.is_routed(&PackageName::try_from("@acme/ui")?));
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn routed(self, scope: &str, url: RegistryUrl) -> Self {
+    fn routed(self, scope: &str, url: RegistryUrl) -> Self {
         Self { scopes: self.scopes.into_iter().chain([(scope.to_owned(), url)]).collect(), ..self }
     }
 
     /// Whether a line routes the scope of `name`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use sofi_core::{npmrc::Routes, package::{PackageName, ParseError}};
-    /// # fn main() -> Result<(), ParseError> {
-    /// assert!(!Routes::default().is_routed(&PackageName::try_from("@acme/ui")?));
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn is_routed(&self, name: &PackageName) -> bool {
+    fn is_routed(&self, name: &PackageName) -> bool {
         name.scope().is_some_and(|scope| self.scopes.contains_key(scope))
     }
 }
 
+/// A value that can be followed by `.routes()`: it names the directory whose
+/// `.npmrc` routes its packages.
+#[diagnostic::on_unimplemented(
+    message = "`routes` needs a value that holds the config: `{Self}` holds none",
+    label = "no `.npmrc` is beside this",
+    note = "call `.routes()` on a `Config`, a `(Config, flags)` pair, or a struct of yours with `impl plan::Roots`; put the pure step that drops the config after `.routes()`"
+)]
+pub trait Beside {
+    /// The directory of the `.npmrc`.
+    fn dir(&self) -> PathBuf;
+}
+
 /// `//host/path/:_authToken=TOKEN` tokens, by `//host/path/`.
-///
-/// # Examples
-///
-/// ```
-/// # use sofi_core::npmrc::Tokens;
-/// assert!(Tokens::default().for_url("https://h/x").is_none());
-/// ```
 #[derive(Debug, Default)]
-pub struct Tokens(BTreeMap<String, Token>);
+struct Tokens(BTreeMap<String, Bearer>);
 
 impl Tokens {
-    /// The token of the longest `//host/path/` key that is a prefix of `url`
-    /// ending at a `/` or `:`; a key names its host, so no other host gets it,
-    /// even when the key lacks its trailing `/`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use sofi_core::npmrc::{Error, parse};
-    /// # fn main() -> Result<(), Error> {
-    /// let (_, tokens) = parse("", "//h/:_authToken=abc\n", &|_| None)?;
-    /// assert!(tokens.for_url("https://h/lit").is_some());
-    /// assert!(tokens.for_url("https://h.evil.dev/lit").is_none());
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn for_url(&self, url: &str) -> Option<&Token> {
-        let request = token_key(url);
+    /// The token of the longest `//host/path/` key that is a prefix of the
+    /// registry's key ending at a `/` or `:`; a key names its host, so no other
+    /// host gets it, even when the key lacks its trailing `/`.
+    fn for_url(&self, registry: &RegistryUrl) -> Option<&Bearer> {
+        let request = registry.token_key();
         self.0
             .iter()
             .filter(|(key, _)| covers(key, &request))
@@ -183,19 +93,62 @@ impl Tokens {
     }
 }
 
-/// The `//host/path/` key under which `.npmrc` keeps the token of the registry
-/// (or request) at `url`.
+/// The routes of a project and the tokens its `.npmrc` names, as a plan holds
+/// them: a pure step gets a [`Route`] per package and never the text of a token.
 ///
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::npmrc::token_key;
-/// assert_eq!(token_key("https://npm.acme.dev/private"), "//npm.acme.dev/private/");
+/// # use sofi_core::{exchange::Auth, npmrc::Routing, package::PackageName, secret::Text};
+/// # fn main() -> Result<(), Box<dyn core::error::Error>> {
+/// let text = Text::new("@acme:registry=https://npm.acme.dev\n//npm.acme.dev/:_authToken=s3cret\n".to_owned());
+/// let routing = Routing::read(&text)?;
+/// assert!(matches!(routing.of(&PackageName::try_from("@acme/ui")?).auth, Auth::Bearer(_)));
+/// assert_eq!(routing.of(&PackageName::try_from("lit")?).auth, Auth::Anonymous);
+/// # Ok(())
+/// # }
 /// ```
-#[must_use]
-pub fn token_key(url: &str) -> String {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    format!("//{}/", rest.trim_end_matches('/'))
+#[derive(Debug, Default)]
+#[must_use = "routing does nothing until a plan resolves or fetches by it"]
+pub struct Routing {
+    routes: Routes,
+    tokens: Tokens,
+}
+
+impl Routing {
+    /// The routing of `text`, the `.npmrc` the shell brought with its
+    /// variables filled.
+    ///
+    /// # Errors
+    ///
+    /// A `${NAME}` left in the text is a missing variable, and a registry line
+    /// without a registry URL is [`Error::Url`].
+    pub fn read(text: &Text) -> Result<Self, Error> {
+        parse(text.as_str()).map(|(routes, tokens)| Self { routes, tokens })
+    }
+
+    /// The same routing with `scope` going to `registry` as well: it adds or
+    /// moves one scope and touches no token.
+    pub fn scoped(self, scope: &str, registry: RegistryUrl) -> Self {
+        Self { routes: self.routes.routed(scope, registry), ..self }
+    }
+
+    /// Whether a line routes the scope of `name`.
+    #[must_use]
+    pub fn is_routed(&self, name: &PackageName) -> bool {
+        self.routes.is_routed(name)
+    }
+
+    /// Where to ask for `name`, and how: its registry and that registry's token.
+    #[must_use]
+    pub fn of(&self, name: &PackageName) -> Route {
+        let registry = self.routes.registry_for(name);
+        let auth = self
+            .tokens
+            .for_url(&registry)
+            .map_or(Auth::Anonymous, |token| Auth::Bearer(token.clone()));
+        Route { registry, auth }
+    }
 }
 
 /// `key=value` lines, without blanks, comments (`;`, `#`) and sections.
@@ -208,7 +161,21 @@ fn entries(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
 }
 
 /// `value` with each `${VAR}` replaced by the variable `env` knows.
-fn interpolate(value: &str, env: &impl Fn(&str) -> Option<String>) -> Result<String, Error> {
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::npmrc::{interpolate, Error};
+/// # fn main() -> Result<(), Error> {
+/// assert_eq!(interpolate("a${X}c", &|_| Some("b".to_owned()))?, "abc");
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Errors
+///
+/// [`Error::MissingVariable`] when `env` does not know a variable.
+pub fn interpolate(value: &str, env: &impl Fn(&str) -> Option<String>) -> Result<String, Error> {
     match value
         .split_once("${")
         .and_then(|(before, rest)| rest.split_once('}').map(|(name, after)| (before, name, after)))
@@ -222,15 +189,15 @@ fn interpolate(value: &str, env: &impl Fn(&str) -> Option<String>) -> Result<Str
 }
 
 /// The values of the keys `key_of` picks, interpolated and by the name it
-/// returns.
+/// returns; a `${VAR}` still in the text is a missing variable.
 fn picked(
     all: &BTreeMap<String, String>,
     key_of: impl Fn(&str) -> Option<&str>,
-    env: &impl Fn(&str) -> Option<String>,
 ) -> Result<BTreeMap<String, String>, Error> {
     all.iter()
         .filter_map(|(key, value)| {
-            key_of(key).map(|name| interpolate(value, env).map(|value| (name.to_owned(), value)))
+            key_of(key)
+                .map(|name| interpolate(value, &|_| None).map(|value| (name.to_owned(), value)))
         })
         .collect()
 }
@@ -246,50 +213,25 @@ fn covers(key: &str, request: &str) -> bool {
     request.strip_prefix(key).is_some_and(|rest| key.ends_with('/') || rest.starts_with(['/', ':']))
 }
 
-/// The routes and tokens of the `project` text over those of the `home` text,
-/// key by key; `env` answers `${VAR}`.
-///
-/// # Errors
-///
-/// [`Error::MissingVariable`] when `env` lacks a variable a line uses, and
-/// [`Error::Url`] when a registry line holds no registry URL.
-///
-/// # Examples
-///
-/// ```
-/// # use sofi_core::{npmrc::{Error, parse}, package::{PackageName, ParseError, RegistryUrl}};
-/// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-/// let (routes, _) = parse("", "registry=https://npm.acme.dev/\n", &|_| None)?;
-/// assert_eq!(routes.registry_for(&PackageName::try_from("lit")?), RegistryUrl::try_from("https://npm.acme.dev")?);
-/// # Ok(())
-/// # }
-/// ```
-pub fn parse(
-    home: &str,
-    project: &str,
-    env: &impl Fn(&str) -> Option<String>,
-) -> Result<(Routes, Tokens), Error> {
-    let all: BTreeMap<String, String> = entries(home).chain(entries(project)).collect();
+/// The routes and tokens of `text`; a later line wins over an earlier one.
+fn parse(text: &str) -> Result<(Routes, Tokens), Error> {
+    let all: BTreeMap<String, String> = entries(text).collect();
     let default = all
         .get("registry")
-        .map(|url| interpolate(url, env).and_then(|url| registry_url("registry", &url)))
+        .map(|url| interpolate(url, &|_| None).and_then(|url| registry_url("registry", &url)))
         .transpose()?;
-    let scopes = picked(
-        &all,
-        |key| key.strip_suffix(":registry").filter(|scope| scope.starts_with('@')),
-        env,
-    )?
-    .into_iter()
-    .map(|(scope, url)| registry_url(&format!("{scope}:registry"), &url).map(|url| (scope, url)))
-    .collect::<Result<_, _>>()?;
-    let tokens = picked(
-        &all,
-        |key| key.strip_suffix(":_authToken").filter(|key| key.starts_with("//")),
-        env,
-    )?
-    .into_iter()
-    .map(|(key, token)| (key, Token(token)))
-    .collect();
+    let scopes =
+        picked(&all, |key| key.strip_suffix(":registry").filter(|scope| scope.starts_with('@')))?
+            .into_iter()
+            .map(|(scope, url)| {
+                registry_url(&format!("{scope}:registry"), &url).map(|url| (scope, url))
+            })
+            .collect::<Result<_, _>>()?;
+    let tokens =
+        picked(&all, |key| key.strip_suffix(":_authToken").filter(|key| key.starts_with("//")))?
+            .into_iter()
+            .map(|(key, token)| (key, Bearer::new(format!("Bearer {token}"))))
+            .collect();
     Ok((Routes { default, scopes }, Tokens(tokens)))
 }
 
@@ -300,13 +242,10 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn core::error::Error>>;
 
-    fn env(name: &str) -> Option<String> {
-        (name == "TOKEN").then(|| "s3cret".to_owned())
-    }
-
-    /// The `Authorization` value `tokens` give a request at `url`.
-    fn bearer(tokens: &Tokens, url: &str) -> Option<String> {
-        tokens.for_url(url).map(Token::bearer)
+    /// The `Authorization` value `tokens` give a registry at `url`.
+    fn bearer(tokens: &Tokens, url: &str) -> Result<Option<String>, ParseError> {
+        RegistryUrl::try_from(url)
+            .map(|url| tokens.for_url(&url).map(|token| token.expose().to_owned()))
     }
 
     fn registry_of(routes: &Routes, name: &str) -> Result<RegistryUrl, ParseError> {
@@ -316,45 +255,40 @@ mod tests {
     #[test]
     fn registry_lines_are_read_and_the_rest_is_ignored() -> TestResult {
         let (routes, tokens) = parse(
-            "",
             "; a comment\n# another\nregistry = https://npm.acme.dev/\n\
              @acme:registry=https://npm.acme.dev/private\n\
-             //npm.acme.dev/:_authToken=${TOKEN}\nsave-exact=true\n[section]\n",
-            &env,
+             //npm.acme.dev/:_authToken=s3cret\nsave-exact=true\n[section]\n",
         )?;
         assert_eq!(
             registry_of(&routes, "@acme/ui")?,
             RegistryUrl::try_from("https://npm.acme.dev/private")?
         );
         assert_eq!(registry_of(&routes, "lit")?, RegistryUrl::try_from("https://npm.acme.dev")?);
-        assert_eq!(bearer(&tokens, "https://npm.acme.dev/lit"), Some("Bearer s3cret".to_owned()));
+        assert_eq!(bearer(&tokens, "https://npm.acme.dev")?, Some("Bearer s3cret".to_owned()));
         Ok(())
     }
 
     #[test]
-    fn the_project_wins_over_home_key_by_key() -> TestResult {
+    fn a_later_line_wins_over_an_earlier_one() -> TestResult {
         let (routes, tokens) = parse(
-            "registry=https://home/\n//home/:_authToken=h\n",
-            "registry=https://project/\n",
-            &env,
+            "registry=https://first/\nregistry=https://second/\n//h/:_authToken=a\n//h/:_authToken=b\n",
         )?;
-        assert_eq!(registry_of(&routes, "lit")?, RegistryUrl::try_from("https://project")?);
-        assert_eq!(bearer(&tokens, "https://home/lit"), Some("Bearer h".to_owned()));
+        assert_eq!(registry_of(&routes, "lit")?, RegistryUrl::try_from("https://second")?);
+        assert_eq!(bearer(&tokens, "https://h")?, Some("Bearer b".to_owned()));
         Ok(())
     }
 
     #[test]
     fn a_missing_variable_is_named() {
         assert_eq!(
-            parse("", "//h/:_authToken=${NOPE}", &env).err().map(|error| error.to_string()),
+            parse("//h/:_authToken=${NOPE}").err().map(|error| error.to_string()),
             Some("the variable NOPE that .npmrc uses is not set".to_owned())
         );
     }
 
     #[test]
     fn a_package_goes_to_its_scope_then_the_default_then_npmjs() -> TestResult {
-        let (both, _) =
-            parse("", "registry=https://public/\n@acme:registry=https://private/\n", &env)?;
+        let (both, _) = parse("registry=https://public/\n@acme:registry=https://private/\n")?;
         assert_eq!(registry_of(&both, "@acme/ui")?, RegistryUrl::try_from("https://private")?);
         assert_eq!(registry_of(&both, "@other/ui")?, RegistryUrl::try_from("https://public")?);
         assert_eq!(registry_of(&both, "lit")?, RegistryUrl::try_from("https://public")?);
@@ -366,27 +300,22 @@ mod tests {
 
     #[test]
     fn the_longest_key_gives_the_token_and_another_host_gets_none() -> TestResult {
-        let (_, tokens) = parse("", "//h/:_authToken=short\n//h/private/:_authToken=long\n", &env)?;
-        assert_eq!(bearer(&tokens, "https://h/private/@a%2fb"), Some("Bearer long".to_owned()));
-        assert_eq!(bearer(&tokens, "https://h/lit"), Some("Bearer short".to_owned()));
-        assert_eq!(bearer(&tokens, "https://h.evil.dev/lit"), None);
-        assert_eq!(bearer(&tokens, "https://other/lit"), None);
+        let (_, tokens) = parse("//h/:_authToken=short\n//h/private/:_authToken=long\n")?;
+        assert_eq!(bearer(&tokens, "https://h/private/@a%2fb")?, Some("Bearer long".to_owned()));
+        assert_eq!(bearer(&tokens, "https://h/lit")?, Some("Bearer short".to_owned()));
+        assert_eq!(bearer(&tokens, "https://h.evil.dev/lit")?, None);
+        assert_eq!(bearer(&tokens, "https://other/lit")?, None);
         Ok(())
     }
 
     #[test]
     fn a_key_without_a_trailing_slash_still_names_only_its_host() -> TestResult {
-        let (_, tokens) = parse("", "//npm.acme.dev:_authToken=SECRET\n", &env)?;
-        assert_eq!(bearer(&tokens, "https://npm.acme.dev/x.tgz"), Some("Bearer SECRET".to_owned()));
-        assert_eq!(bearer(&tokens, "https://npm.acme.dev.evil.com/x.tgz"), None);
-        Ok(())
-    }
-
-    #[test]
-    fn a_token_never_shows_in_debug_output() -> TestResult {
-        let (_, tokens) = parse("", "//h/:_authToken=s3cret\n", &env)?;
-        assert_eq!(format!("{:?}", tokens.for_url("https://h/x")), "Some(Token(***))");
-        assert_eq!(format!("{:?}", Token("s3cret".to_owned())), "Token(***)");
+        let (_, tokens) = parse("//npm.acme.dev:_authToken=SECRET\n")?;
+        assert_eq!(
+            bearer(&tokens, "https://npm.acme.dev/x.tgz")?,
+            Some("Bearer SECRET".to_owned())
+        );
+        assert_eq!(bearer(&tokens, "https://npm.acme.dev.evil.com/x.tgz")?, None);
         Ok(())
     }
 }

@@ -13,6 +13,11 @@ A Rust server that renders web components writes their tags, attributes and slot
 - `sofi gen` writes the code for the backends `html`, `maud`, `leptos` and `dioxus`, as one file or a module per element.
 - A build script regenerates the code on every manifest change.
 - `sofi vendor` copies the library's JavaScript and the generated import map points at it.
+- `sofi why` shows which entries of `[dependencies]` pull a package in.
+- `sofi outdated` shows which pins are behind the newest version.
+- `sofi audit` shows the advisories a registry has for the pinned packages.
+- `sofi pins` lists the pinned versions of `sofi.toml`.
+- `sofi prune` drops the pins no entry needs any more.
 - `sofi diff` shows what an update breaks, and `sofi lint` checks HTML and maud markup against the manifest.
 
 ## Install

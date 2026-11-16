@@ -1,0 +1,160 @@
+//! What a plan wants done and said. The last step of every command turns its
+//! value into a [`Report`]; the shell applies it.
+
+use alloc::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use crate::{elements, package::PackageName};
+
+/// Something a run says to the person that is not a failure; the shell draws
+/// it.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::{elements::{Error, Manifest}, package::PackageName, report::Warning};
+/// # fn main() -> Result<(), Box<dyn core::error::Error>> {
+/// let why = Error::NoElements { manifest: Manifest::File("m.json".into()) };
+/// let warning = Warning::NotCompared { name: PackageName::try_from("lit")?, why };
+/// assert_eq!(warning.to_string(), "cannot compare the elements of lit");
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[diagnostic(severity(Warning))]
+pub enum Warning {
+    /// The elements of a dependency were not compared; the pins are updated anyway.
+    #[error("cannot compare the elements of {name}")]
+    NotCompared {
+        /// The dependency.
+        name: PackageName,
+        /// Why its elements are not known.
+        #[source]
+        #[diagnostic_source]
+        why: elements::Error,
+    },
+}
+
+/// How a run that did not fail ended.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Verdict {
+    /// Nothing to flag.
+    #[default]
+    Clean,
+    /// Drift under `--check`, a breaking change, a lint finding.
+    Drift,
+}
+
+/// What a run wants done and said, as data: nothing here has happened yet.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::report::{Report, Verdict};
+/// let report = Report { files: Default::default(), lines: vec!["done".to_owned()], warnings: Vec::new(), verdict: Verdict::Clean };
+/// assert_eq!(report.lines.len(), 1);
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[must_use = "a report is only data: the shell applies it"]
+pub struct Report {
+    /// Each path to its new whole content, and the Unix mode to give it
+    /// (`None`: what the platform gives a new file, or the mode it has).
+    pub files: BTreeMap<PathBuf, (Vec<u8>, Option<u32>)>,
+    /// Lines for stdout.
+    pub lines: Vec<String>,
+    /// What the shell says after the lines, in its own way.
+    pub warnings: Vec<Warning>,
+    /// How the run ended.
+    pub verdict: Verdict,
+}
+
+impl Report {
+    /// The same report with nothing written: each file becomes a line, in
+    /// path order, that says it would have been written, in `format` as every
+    /// other line.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_core::report::{Format, Report, Verdict};
+    /// let files = [("a.rs".into(), (vec![1], None))].into_iter().collect();
+    /// let report = Report { files, lines: vec!["done".to_owned()], warnings: Vec::new(), verdict: Verdict::Clean };
+    /// let preview = report.preview(Format::Text);
+    /// assert_eq!(preview.lines, ["would write a.rs", "done"]);
+    /// assert!(preview.files.is_empty());
+    /// ```
+    pub fn preview(self, format: Format) -> Self {
+        let previews = self.files.keys().map(|path| would_write(path, format));
+        Self {
+            lines: previews.chain(self.lines.iter().cloned()).collect(),
+            files: BTreeMap::new(),
+            ..self
+        }
+    }
+}
+
+/// The line that says `path` would have been written, in `format`.
+fn would_write(path: &Path, format: Format) -> String {
+    match format {
+        Format::Text => format!("would write {}", path.display()),
+        Format::Json => {
+            serde_json::json!({ "kind": "would-write", "path": path.display().to_string() })
+                .to_string()
+        }
+    }
+}
+
+/// A value a plan may be reported from.
+#[diagnostic::on_unimplemented(
+    message = "`report` needs a report: `{Self}` has none",
+    label = "this says nothing of what to write or print",
+    note = "`.report()` goes once, last, on a value with `impl IntoReport`"
+)]
+pub trait IntoReport {
+    /// What the value wants written and said; its lines in `format`, the
+    /// `--format` of the command, which the plan keeps and hands over.
+    fn report(self, format: Format) -> Report;
+}
+
+/// A report reports itself.
+impl IntoReport for Report {
+    fn report(self, _: Format) -> Report {
+        self
+    }
+}
+
+/// What becomes of the changes of a report. `--dry-run` is `Preview`.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::report::Write;
+/// assert_eq!(Write::from(true), Write::Preview);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Write {
+    /// Write the files.
+    Apply,
+    /// Say what would be written, write nothing.
+    Preview,
+}
+
+/// The flag `--dry-run`, as clap sets it.
+impl From<bool> for Write {
+    fn from(dry: bool) -> Self {
+        // A one-field tuple: `match dry { true => .. }` is `match_bool`, `if` is a nested block.
+        match (dry,) {
+            (true,) => Self::Preview,
+            (false,) => Self::Apply,
+        }
+    }
+}
+
+/// How lines for a program or a person are laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Format {
+    /// Human-readable lines.
+    Text,
+    /// One JSON object per line.
+    Json,
+}

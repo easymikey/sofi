@@ -66,7 +66,7 @@ const BANNED_PATHS: &[(&[&str], &str)] = &[
 
 /// Known breaches, a file and the path it uses: `Codegen::run` hands stdout to the build script writer.
 /// Remove the entry once that moves to the shell.
-const ALLOWED: &[(&str, &str)] = &[("sofi-codegen/src/plan/placement.rs", "std::io::stdout")];
+const ALLOWED: &[(&str, &str)] = &[("sofi/src/plan/placement.rs", "std::io::stdout")];
 
 const PRINT_MACROS: &[&str] = &["println", "eprintln", "print", "eprint", "dbg"];
 const PRINT_RULE: &str = "no printing";
@@ -247,7 +247,7 @@ fn normal_deps(krate: &str) -> Res<BTreeSet<String>> {
 
 #[rstest]
 #[case("sofi-core")]
-#[case("sofi-codegen")]
+#[case("sofi")]
 fn pure_layers_do_not_depend_on_io_crates(#[case] layer: &str) -> Res<()> {
     let io = normal_deps(layer)?
         .into_iter()
@@ -262,31 +262,68 @@ fn pure_layers_do_not_depend_on_io_crates(#[case] layer: &str) -> Res<()> {
 fn the_core_depends_on_no_other_sofi_crate() -> Res<()> {
     let found = normal_deps("sofi-core")?
         .into_iter()
-        .filter(|d| ["sofi", "sofi-cli", "sofi-codegen"].contains(&d.as_str()))
+        .filter(|d| ["sofi", "sofi-cli"].contains(&d.as_str()))
         .collect::<Vec<_>>();
 
     assert!(found.is_empty(), "sofi-core depends on {found:?}");
     Ok(())
 }
 
-#[rstest]
-#[case("sofi-maud")]
-#[case("sofi-dioxus")]
-#[case("sofi-leptos")]
-fn backends_sit_on_core_not_on_the_shell(#[case] backend: &str) -> Res<()> {
-    let deps = normal_deps(backend)?;
+/// Crates that ask the terminal what it can do: rendering is the shell's job, so no path of the core's graph may reach them.
+const TERMINAL_CRATES: &[&str] = &[
+    "terminal_size",
+    "supports-color",
+    "supports-hyperlinks",
+    "supports-unicode",
+    "owo-colors",
+    "is-terminal",
+];
 
-    assert!(deps.contains("sofi-codegen"), "{backend} must depend on sofi-codegen");
-    assert!(!deps.contains("sofi-core"), "{backend} must not depend on sofi-core: {deps:?}");
+/// The `TERMINAL_CRATES` among the crates of `tree`, as `cargo tree --prefix none --format {p}` prints it.
+fn terminal_crates(tree: &str) -> BTreeSet<&str> {
+    tree.lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|name| TERMINAL_CRATES.contains(name))
+        .collect()
+}
+
+#[test]
+fn the_core_reaches_no_terminal_crate() -> Res<()> {
+    // `cargo tree -p` unifies features over the selected crate only: what the shell enables does not count.
+    let output = std::process::Command::new("cargo")
+        .args(["tree", "-p", "sofi-core", "-e", "normal", "--target", "all", "--prefix", "none"])
+        .args(["--format", "{p}", "--manifest-path"])
+        .arg(root().join("Cargo.toml"))
+        .output()?;
+    assert!(output.status.success(), "{}", String::from_utf8(output.stderr)?);
+
+    let tree = String::from_utf8(output.stdout)?;
+
+    let found = terminal_crates(&tree);
+    assert!(found.is_empty(), "sofi-core reaches terminal crates: {found:?}");
+    Ok(())
+}
+
+#[test]
+fn a_terminal_crate_in_the_tree_is_found() {
+    let tree = "sofi-core v0.1.0 (/w/crates/sofi-core)\nmiette v7.6.0\nterminal_size v0.4.3\nowo-colors v4.2.0\nserde v1.0.0\n";
+
+    assert_eq!(terminal_crates(tree), BTreeSet::from(["terminal_size", "owo-colors"]));
+}
+
+#[test]
+fn the_library_depends_on_neither_the_cli_core_nor_the_shell() -> Res<()> {
+    let deps = normal_deps("sofi")?;
+
+    assert!(!deps.contains("sofi-core"), "sofi must not depend on sofi-core: {deps:?}");
+    assert!(!deps.contains("sofi-cli"), "sofi must not depend on sofi-cli: {deps:?}");
     Ok(())
 }
 
 #[rstest]
 #[case("sofi-core/src", &[])]
-#[case("sofi-codegen/src", &["files", "packages"])]
-#[case("sofi-maud/src", &[])]
-#[case("sofi-dioxus/src", &[])]
-#[case("sofi-leptos/src", &[])]
+// the backends are modules of `sofi`, so they are scanned with the generator
+#[case("sofi/src", &["files", "packages"])]
 // the dependency cores of the CLI: only the two files that read and write the project are the shell
 #[case("sofi-cli/src/dependencies", &["config_file", "package_json"])]
 fn pure_sources_do_no_io(#[case] dir: &str, #[case] exempt: &[&str]) -> Res<()> {

@@ -1,0 +1,200 @@
+//! Fetching: what a value wants in the cache, what the world unpacked, and
+//! how asking a registry fails.
+
+use crate::{
+    exchange::Route,
+    file::Cause,
+    package::{Integrity, PackageName, RegistryUrl, TarballUrl, Version},
+};
+
+/// Why a registry did not hand something over.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+pub enum RegistryError {
+    /// The registry could not be reached.
+    #[error("{} did not answer for {name}", registry.as_str())]
+    #[diagnostic(help("check the network and run again"))]
+    NoAnswer {
+        /// The package asked for.
+        name: PackageName,
+        /// The registry asked.
+        registry: RegistryUrl,
+        /// What the world said.
+        #[source]
+        cause: Cause,
+    },
+    /// The registry has no package of that name.
+    #[error("package {name} was not found on {}", registry.host())]
+    NotFound {
+        /// The package asked for.
+        name: PackageName,
+        /// The registry asked.
+        registry: RegistryUrl,
+    },
+    /// The registry has no package of that name, which is scoped and has no
+    /// `.npmrc` line routing its scope: a private registry may serve it.
+    #[error("package {name} was not found on {}", registry.host())]
+    #[diagnostic(help("if {0} is private, add the line {0}:registry=<URL> to .npmrc", name.scope().unwrap_or_default()))]
+    NotFoundUnrouted {
+        /// The package asked for.
+        name: PackageName,
+        /// The registry asked.
+        registry: RegistryUrl,
+    },
+    /// The registry wants a token the request had not.
+    #[error("the registry {} refused to send {name} without a token", registry.host())]
+    #[diagnostic(help("add the line {}:_authToken=${{NPM_TOKEN}} to .npmrc", registry.token_key()))]
+    Unauthorized {
+        /// The package asked for.
+        name: PackageName,
+        /// The registry asked.
+        registry: RegistryUrl,
+    },
+    /// The tarball is not the one the digest names.
+    #[error("the tarball does not match its pinned integrity")]
+    Mismatch,
+}
+
+/// Why a package did not get into the cache.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+pub enum Error {
+    /// The tarball could not be downloaded.
+    #[error("cannot download {name} {version}")]
+    Download {
+        /// The package.
+        name: PackageName,
+        /// The release.
+        version: Version,
+        /// Why the registry did not hand it over.
+        #[source]
+        #[diagnostic_source]
+        source: RegistryError,
+    },
+    /// There is no cache directory to put the package in.
+    #[error("there is no cache directory")]
+    #[diagnostic(help("set XDG_CACHE_HOME or HOME"))]
+    NoCache,
+    /// The tarball is not the one pinned.
+    #[error("the registry changed the tarball of {name} {version}")]
+    #[diagnostic(help("check it, then run again with --accept-tarball-change"))]
+    Changed {
+        /// The package.
+        name: PackageName,
+        /// The release.
+        version: Version,
+    },
+}
+
+/// What to do when a pinned version's tarball is no longer the one pinned.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::fetch::Tarball;
+/// assert_eq!(Tarball::from(true), Tarball::Accept);
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Tarball {
+    /// Fail with [`Error::Changed`].
+    #[default]
+    Refuse,
+    /// Take the new tarball.
+    Accept,
+}
+
+/// The flag `--accept-tarball-change`, as clap sets it.
+impl From<bool> for Tarball {
+    fn from(accept: bool) -> Self {
+        // A one-field tuple: `match accept { true => .. }` is `match_bool`, `if` is a nested block.
+        match (accept,) {
+            (true,) => Self::Accept,
+            (false,) => Self::Refuse,
+        }
+    }
+}
+
+/// How a tarball is known to be the right one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Check {
+    /// Whatever digest the registry gives for the release now.
+    Registry,
+    /// The digest of a pin; the registry names the tarball.
+    Pinned(Integrity),
+    /// A lock entry: where the tarball is served and the digest it must
+    /// have, the registry not asked. Boxed so a request stays small.
+    Locked(Box<(TarballUrl, Integrity)>),
+}
+
+impl Check {
+    /// The digest the check names itself; none for the registry's own.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_core::fetch::Check;
+    /// assert_eq!(Check::Registry.digest(), None);
+    /// ```
+    #[must_use]
+    pub const fn digest(&self) -> Option<&Integrity> {
+        match self {
+            Self::Registry => None,
+            Self::Pinned(integrity) => Some(integrity),
+            Self::Locked(located) => Some(&located.1),
+        }
+    }
+}
+
+/// One package to put into the cache, with the route to get it by.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Package {
+    /// The package.
+    pub name: PackageName,
+    /// The release.
+    pub version: Version,
+    /// Where to ask for it, and how.
+    pub route: Route,
+    /// What the tarball must be.
+    pub check: Check,
+}
+
+/// A value that can be followed by `.fetch()`.
+#[diagnostic::on_unimplemented(
+    message = "`fetch` needs pinned packages: `{Self}` names none",
+    label = "nothing here is pinned yet",
+    note = "resolve and pin first: `.routes().resolve().map(Resolved::pin).fetch()`"
+)]
+pub trait Packages {
+    /// The packages to put into the cache.
+    fn packages(&self) -> Vec<Package>;
+
+    /// What to do with a tarball that is not the one pinned.
+    fn tarball(&self) -> Tarball {
+        Tarball::default()
+    }
+}
+
+/// Whether the world had to download a package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fresh {
+    /// It was downloaded now.
+    Downloaded,
+    /// The cache had it.
+    Cached,
+}
+
+/// What an unpacked package is: a library has `customElements`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A package with custom elements.
+    Library,
+    /// A package that is a script.
+    Script,
+}
+
+/// What the world made of one package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unpacked {
+    /// Whether it was downloaded now.
+    pub fresh: Fresh,
+    /// What it is.
+    pub kind: Kind,
+}
