@@ -5,8 +5,6 @@ use std::path::{Path, PathBuf};
 
 use sofi::html::Elements;
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-
 const LIBRARY: &str = "../../fixtures/ui-kit";
 
 fn library() -> std::io::Result<PathBuf> {
@@ -40,95 +38,94 @@ fn unresolved(manifest: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>
         .collect())
 }
 
-#[test]
-fn no_node_modules_exists_above_the_library() -> TestResult {
-    // given the library directory
-    let dir = library()?;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    // when every directory above it is searched
-    let found = dir
-        .ancestors()
-        .map(|ancestor| ancestor.join("node_modules"))
-        .filter(|candidate| candidate.exists())
-        .collect::<Vec<_>>();
+    #[test]
+    fn no_node_modules_exists_above_the_library() {
+        // given the library directory
+        let dir = library().unwrap();
 
-    // then none holds a node_modules
-    assert_eq!(found, Vec::<PathBuf>::new());
-    Ok(())
-}
+        // when every directory above it is searched
+        let found = dir
+            .ancestors()
+            .map(|ancestor| ancestor.join("node_modules"))
+            .filter(|candidate| candidate.exists())
+            .collect::<Vec<_>>();
 
-#[test]
-fn html_generation_holds_every_component() -> TestResult {
-    // given the library, which has no package.json or node_modules to lean on
-    let manifest = manifest()?;
+        // then none holds a node_modules
+        assert_eq!(found, Vec::<PathBuf>::new());
+    }
 
-    // when the html module is generated
-    let text = generated_text(&manifest)?;
+    #[test]
+    fn html_generation_holds_every_component() {
+        // given the library, which has no package.json or node_modules to lean on
+        let manifest = manifest().unwrap();
 
-    // then every component is there, in a snapshot
-    let missing = ["UiBadge", "UiButton", "UiCard", "UiList"]
-        .into_iter()
-        .filter(|name| !text.contains(&format!("pub struct {name} ")))
-        .collect::<Vec<_>>();
-    assert_eq!(missing, Vec::<&str>::new());
-    insta::assert_snapshot!(text);
-    Ok(())
-}
+        // when the html module is generated
+        let text = generated_text(&manifest).unwrap();
 
-#[test]
-fn a_property_typed_with_a_lit_type_is_unknown_with_a_diagnostic() -> TestResult {
-    // given a card whose `header` is a `TemplateResult` of lit, which is not
-    // installed
-    let manifest = manifest()?;
+        // then every component is there, in a snapshot
+        let missing = ["UiBadge", "UiButton", "UiCard", "UiList"]
+            .into_iter()
+            .filter(|name| !text.contains(&format!("pub struct {name} ")))
+            .collect::<Vec<_>>();
+        assert_eq!(missing, Vec::<&str>::new());
+        insta::assert_snapshot!(text);
+    }
 
-    // when the library is generated
-    let report = unresolved(&manifest)?;
+    #[test]
+    fn a_property_typed_with_a_lit_type_is_unknown_with_a_diagnostic() {
+        // given a card whose `header` is a `TemplateResult` of lit, which is not
+        // installed
+        let manifest = manifest().unwrap();
 
-    // then that property is the one unresolved type, reported
-    assert_eq!(report, ["<ui-card> header typed Unknown"]);
-    Ok(())
-}
+        // when the library is generated
+        let report = unresolved(&manifest).unwrap();
 
-#[test]
-fn a_type_imported_through_the_package_own_name_resolves() -> TestResult {
-    // given a badge whose `size` is `Size` imported from
-    // `@sofi-fixtures/ui-kit/types.js`, the package's own name
-    let manifest = manifest()?;
+        // then that property is the one unresolved type, reported
+        assert_eq!(report, ["<ui-card> header typed Unknown"]);
+    }
 
-    // when the library is generated
-    let text = generated_text(&manifest)?;
+    #[test]
+    fn a_type_imported_through_the_package_own_name_resolves() {
+        // given a badge whose `size` is `Size` imported from
+        // `@sofi-fixtures/ui-kit/types.js`, the package's own name
+        let manifest = manifest().unwrap();
 
-    // then `Size` is a generated enum and the badge uses it
-    assert!(text.contains("pub enum Size {"));
-    assert!(text.contains("pub size: Option<Size>,"));
-    Ok(())
-}
+        // when the library is generated
+        let text = generated_text(&manifest).unwrap();
 
-#[test]
-fn a_manifest_path_that_climbs_with_dotdot_keeps_the_named_types() -> TestResult {
-    // given the manifest named by a relative path that starts with `..`
-    let relative = Path::new(LIBRARY).join("dist/custom-elements.json");
+        // then `Size` is a generated enum and the badge uses it
+        assert!(text.contains("pub enum Size {"));
+        assert!(text.contains("pub size: Option<Size>,"));
+    }
 
-    // when the library is generated
-    let report = unresolved(&relative)?;
+    #[test]
+    fn a_manifest_path_that_climbs_with_dotdot_keeps_the_named_types() {
+        // given the manifest named by a relative path that starts with `..`
+        let relative = Path::new(LIBRARY).join("dist/custom-elements.json");
 
-    // then only the Lit-typed header stays Unknown, as by an absolute path
-    assert_eq!(report, ["<ui-card> header typed Unknown"]);
-    Ok(())
-}
+        // when the library is generated
+        let report = unresolved(&relative).unwrap();
 
-#[test]
-fn an_event_typed_with_a_library_interface_gets_that_type() -> TestResult {
-    // given a button whose `ui-press` is `CustomEvent<PressDetail>`, with
-    // `PressDetail` an interface of the library that `ui-button.d.ts` does not
-    // import
-    let manifest = manifest()?;
+        // then only the Lit-typed header stays Unknown, as by an absolute path
+        assert_eq!(report, ["<ui-card> header typed Unknown"]);
+    }
 
-    // when the library is generated
-    let text = generated_text(&manifest)?;
+    #[test]
+    fn an_event_typed_with_a_library_interface_gets_that_type() {
+        // given a button whose `ui-press` is `CustomEvent<PressDetail>`, with
+        // `PressDetail` an interface of the library that `ui-button.d.ts` does not
+        // import
+        let manifest = manifest().unwrap();
 
-    // then `PressDetail` is a generated struct and the event's detail
-    assert!(text.contains("pub struct PressDetail {"));
-    assert!(text.contains("/// Detail: [`PressDetail`]."));
-    Ok(())
+        // when the library is generated
+        let text = generated_text(&manifest).unwrap();
+
+        // then `PressDetail` is a generated struct and the event's detail
+        assert!(text.contains("pub struct PressDetail {"));
+        assert!(text.contains("/// Detail: [`PressDetail`]."));
+    }
 }

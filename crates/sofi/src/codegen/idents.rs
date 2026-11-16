@@ -54,7 +54,7 @@ impl Names {
             .chain(
                 (start + 1..=usize::MAX).map(|count| (count, format!("{base}{separator}{count}"))),
             )
-            .find(|(_, name)| self.taken.insert(name.clone()))
+            .find(|(_, name)| crate::claim(&mut self.taken, name.clone()))
             .unwrap_or_else(|| (start, base.to_owned()));
         *self.counts.entry(base.to_owned()).or_insert(count) = count;
         name

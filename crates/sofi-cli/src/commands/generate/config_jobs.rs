@@ -91,7 +91,7 @@ fn pinned_dependencies(
     library_dependencies(package_json, text)?.iter().try_for_each(|(name, _)| {
         let pin =
             pins.get(name.as_str()).ok_or_else(|| JobError::NotPinned { name: name.clone() })?;
-        cache.map_or(Ok(()), |cache| cached(cache, name, pin))
+        cache.map(|cache| cached(cache, name, pin)).unwrap_or(Ok(()))
     })
 }
 
@@ -194,8 +194,6 @@ mod tests {
         package::{Integrity, ParseError, Version},
     };
 
-    type Outcome = Result<(), Box<dyn Error>>;
-
     /// The pin of `version` with `integrity`.
     fn pin(version: &str, integrity: &str) -> Result<Pin, Box<dyn Error>> {
         Ok(Pin { version: Version::parse(version)?, integrity: Integrity::try_from(integrity)? })
@@ -207,39 +205,38 @@ mod tests {
     }
 
     /// Both readers of `text`, whose one entry is `both`, give `problem`.
-    fn both_readers_give(text: &str, problem: ConfigError) -> Outcome {
+    fn both_readers_give(text: &str, problem: ConfigError) {
         let config = Path::new("sofi.toml");
         let entry =
             Problem::Entry { path: config.to_path_buf(), name: "both".to_owned(), cause: problem };
         let gen_reader = parse_config(config, text, FeatureOutput::Skip, None).err();
-        let doc_reader = ConfigDoc::parse(config, text)?.dependencies().err();
+        let doc_reader = ConfigDoc::parse(config, text).unwrap().dependencies().err();
         assert_eq!(doc_reader, Some(vec![entry]));
         assert_eq!(
             gen_reader,
             doc_reader.map(|problems| problems.into_iter().map(JobError::from).collect())
         );
-        Ok(())
     }
 
     #[test]
-    fn an_entry_with_a_path_and_a_version_is_a_problem_for_both_readers() -> Outcome {
+    fn an_entry_with_a_path_and_a_version_is_a_problem_for_both_readers() {
         both_readers_give(
             "[dependencies]\nboth = { path = \"p\", version = \"^1\", output = \"o.rs\" }\n",
             ConfigError::TwoSources,
-        )
+        );
     }
 
     #[test]
-    fn an_entry_with_neither_is_a_problem_for_both_readers() -> Outcome {
-        both_readers_give("[dependencies]\nboth = { output = \"o.rs\" }\n", ConfigError::NoSource)
+    fn an_entry_with_neither_is_a_problem_for_both_readers() {
+        both_readers_give("[dependencies]\nboth = { output = \"o.rs\" }\n", ConfigError::NoSource);
     }
 
     #[test]
-    fn a_range_that_is_not_one_is_a_problem_for_both_readers() -> Outcome {
+    fn a_range_that_is_not_one_is_a_problem_for_both_readers() {
         both_readers_give(
             "[dependencies]\nboth = { version = \"not a range\", output = \"o.rs\" }\n",
             ConfigError::Range(ParseError::Range { text: "not a range".to_owned() }),
-        )
+        );
     }
 
     #[test]
@@ -259,15 +256,15 @@ mod tests {
     }
 
     #[test]
-    fn a_script_dependency_gets_no_job_and_no_error() -> Outcome {
+    fn a_script_dependency_gets_no_job_and_no_error() {
         let text = "[dependencies]\nhtmx = { version = \"^1\" }\n\"htmx.org\" = \"^2.0.0\"\nalpinejs = \"^3.0.0\"\n";
         assert_eq!(
             parse_config(Path::new("sofi.toml"), text, FeatureOutput::Skip, None)
-                .map_err(debug)?
+                .map_err(debug)
+                .unwrap()
                 .len(),
             0
         );
-        Ok(())
     }
 
     #[test]
@@ -285,31 +282,30 @@ mod tests {
     }
 
     #[test]
-    fn a_cached_package_counts_only_with_the_integrity_of_its_pin() -> Outcome {
+    fn a_cached_package_counts_only_with_the_integrity_of_its_pin() {
         // given lit in the cache, installed by a lock with another integrity
-        let tmp = tempfile::tempdir()?;
+        let tmp = tempfile::tempdir().unwrap();
         let cache = Cache::new(tmp.path());
-        let lit = cache.package("lit", "3.3.1").ok_or("not a plain name")?;
+        let lit = cache.package("lit", "3.3.1").ok_or("not a plain name").unwrap();
         let package_json = |into: &Path| std::fs::write(into.join("package.json"), "{}");
-        lit.install("sha512-evil", package_json)?;
-        let pin = pin("3.3.1", "sha512-real")?;
-        let pins = [(PackageName::try_from("lit")?, pin.clone())].into();
-        let version = Version::parse("3.3.1")?;
+        lit.install("sha512-evil", package_json).unwrap();
+        let pin = pin("3.3.1", "sha512-real").unwrap();
+        let pins = [(PackageName::try_from("lit").unwrap(), pin.clone())].into();
+        let version = Version::parse("3.3.1").unwrap();
         let not_cached = || JobError::NotCached { name: "lit".into(), version: version.clone() };
 
         // then neither a dependency nor the library counts as fetched
         assert_eq!(cached(&cache, "lit", &pin), Err(not_cached()));
-        let range = Range::try_from("^3")?;
+        let range = Range::try_from("^3").unwrap();
         assert_eq!(pinned_library("lit", &range, &pins, Some(&cache)), Err(not_cached()));
 
         // until it holds the pin's integrity
-        lit.install("sha512-real", package_json)?;
+        lit.install("sha512-real", package_json).unwrap();
         assert_eq!(cached(&cache, "lit", &pin), Ok(()));
         assert_eq!(
             pinned_library("lit", &range, &pins, Some(&cache)),
             Ok(lit.path().to_path_buf())
         );
-        Ok(())
     }
 
     /// A directory holding the libraries `a` and `b` (manifest
@@ -330,11 +326,12 @@ mod tests {
     }
 
     #[test]
-    fn a_custom_elements_field_outside_the_package_is_a_problem() -> Outcome {
-        let tmp = tempfile::tempdir()?;
-        std::fs::create_dir(tmp.path().join("a"))?;
+    fn a_custom_elements_field_outside_the_package_is_a_problem() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("a")).unwrap();
         let package_json = tmp.path().join("a/package.json");
-        std::fs::write(&package_json, r#"{ "name": "a", "customElements": "../b/cem.json" }"#)?;
+        std::fs::write(&package_json, r#"{ "name": "a", "customElements": "../b/cem.json" }"#)
+            .unwrap();
         let text = "[dependencies]\na = { path = \"a\", output = \"out\" }\n";
         let config = tmp.path().join("sofi.toml");
         let problems = parse_config(&config, text, FeatureOutput::Skip, None).err();
@@ -343,16 +340,15 @@ mod tests {
             problems,
             Some(vec![JobError::Entry { path: config, name: "a".into(), problem }])
         );
-        Ok(())
     }
 
     #[test]
-    fn config_entries_are_relative_to_the_config_file() -> Outcome {
-        let tmp = libraries()?;
+    fn config_entries_are_relative_to_the_config_file() {
+        let tmp = libraries().unwrap();
         let config = tmp.path().join("sofi.toml");
         let text = "[dependencies]\na = { path = \"a\", output = \"out\", only = [\"x-*\"], layout = \"modules\" }\n";
-        let jobs = parse_config(&config, text, FeatureOutput::Skip, None).map_err(debug)?;
-        let job = jobs.first().ok_or("no job")?;
+        let jobs = parse_config(&config, text, FeatureOutput::Skip, None).map_err(debug).unwrap();
+        let job = jobs.first().ok_or("no job").unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(job.manifests(), [tmp.path().join("a/dist/cem.json")]);
         assert_eq!(job.target().root(), tmp.path());
@@ -366,15 +362,17 @@ mod tests {
             unknown.err().unwrap_or_default().as_slice(),
             [JobError::Config(ConfigError::Toml { .. })]
         ));
-        Ok(())
     }
 
     #[test]
-    fn print_features_needs_every_entry_in_the_features_layout() -> Outcome {
-        let tmp = libraries()?;
+    fn print_features_needs_every_entry_in_the_features_layout() {
+        let tmp = libraries().unwrap();
         let config = tmp.path().join("sofi.toml");
         let text = "[dependencies]\na = { path = \"a\", output = \"a\", layout = \"features\" }\nb = { path = \"b\", output = \"b.rs\" }\n";
-        assert_eq!(parse_config(&config, text, FeatureOutput::Skip, None).map_err(debug)?.len(), 2);
+        assert_eq!(
+            parse_config(&config, text, FeatureOutput::Skip, None).map_err(debug).unwrap().len(),
+            2
+        );
         assert_eq!(
             parse_config(&config, text, FeatureOutput::Print, None).err().unwrap_or_default(),
             [JobError::Entry {
@@ -383,6 +381,5 @@ mod tests {
                 problem: Nested(Box::new(JobError::PrintFeatures { layout: "file" })),
             }]
         );
-        Ok(())
     }
 }

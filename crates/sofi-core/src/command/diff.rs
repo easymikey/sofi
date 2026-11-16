@@ -126,7 +126,7 @@ impl IntoReport for Changes {
             Format::Json => json(change),
         };
         let breaking = self.changes.iter().find(|change| change.impact == Impact::Breaking);
-        let verdict = breaking.map_or(Verdict::Clean, |_| Verdict::Drift);
+        let verdict = breaking.map(|_| Verdict::Drift).unwrap_or(Verdict::Clean);
         Report { lines: self.changes.iter().map(line).collect(), verdict, ..Report::default() }
     }
 }

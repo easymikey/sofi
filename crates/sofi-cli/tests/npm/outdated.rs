@@ -43,47 +43,52 @@ fn lines(bytes: &[u8]) -> TestResult<Vec<String>> {
     Ok(std::str::from_utf8(bytes)?.lines().map(str::to_owned).collect())
 }
 
-#[test]
-fn each_entry_is_told_against_the_newest_version_and_the_file_is_untouched() -> TestResult {
-    // given the icons pinned behind their newest version
-    let registry = MiniRegistry::start(None)?;
-    let dir = project(&registry, CONFIG)?;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    // when outdated runs, in text and in JSON
-    let text = outdated(dir.path(), &[])?;
-    let json = outdated(dir.path(), &["--format", "json"])?;
+    #[test]
+    fn each_entry_is_told_against_the_newest_version_and_the_file_is_untouched() {
+        // given the icons pinned behind their newest version
+        let registry = MiniRegistry::start(None).unwrap();
+        let dir = project(&registry, CONFIG).unwrap();
 
-    // then the icons are behind, the kit is current, and nothing is written
-    assert!(text.status.success(), "{:?}", std::str::from_utf8(&text.stderr));
-    assert_eq!(
-        lines(&text.stdout)?,
-        ["@acme/icons 1.0.0 -> 1.2.0", "@acme/ui-kit 1.1.0 up to date"]
-    );
-    assert_eq!(
-        lines(&json.stdout)?,
-        [
-            r#"{"kind":"outdated","name":"@acme/icons","pinned":"1.0.0","newest":"1.2.0"}"#,
-            r#"{"kind":"current","name":"@acme/ui-kit","pinned":"1.1.0","newest":"1.1.0"}"#,
-        ]
-    );
-    assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml"))?, CONFIG);
-    Ok(())
-}
+        // when outdated runs, in text and in JSON
+        let text = outdated(dir.path(), &[]).unwrap();
+        let json = outdated(dir.path(), &["--format", "json"]).unwrap();
 
-#[test]
-fn a_config_without_registry_entries_fails_and_says_how_to_add_one() -> TestResult {
-    // given a config whose only entry is a folder
-    let registry = MiniRegistry::start(None)?;
-    let dir = project(&registry, "[dependencies]\nui = { path = \"ui\", output = \"ui.rs\" }\n")?;
+        // then the icons are behind, the kit is current, and nothing is written
+        assert!(text.status.success(), "{:?}", std::str::from_utf8(&text.stderr));
+        assert_eq!(
+            lines(&text.stdout).unwrap(),
+            ["@acme/icons 1.0.0 -> 1.2.0", "@acme/ui-kit 1.1.0 up to date"]
+        );
+        assert_eq!(
+            lines(&json.stdout).unwrap(),
+            [
+                r#"{"kind":"outdated","name":"@acme/icons","pinned":"1.0.0","newest":"1.2.0"}"#,
+                r#"{"kind":"current","name":"@acme/ui-kit","pinned":"1.1.0","newest":"1.1.0"}"#,
+            ]
+        );
+        assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), CONFIG);
+    }
 
-    // when outdated runs
-    let output = outdated(dir.path(), &[])?;
+    #[test]
+    fn a_config_without_registry_entries_fails_and_says_how_to_add_one() {
+        // given a config whose only entry is a folder
+        let registry = MiniRegistry::start(None).unwrap();
+        let dir =
+            project(&registry, "[dependencies]\nui = { path = \"ui\", output = \"ui.rs\" }\n")
+                .unwrap();
 
-    // then it fails with the cause and the help
-    let said = String::from_utf8(output.stderr)?;
-    assert_eq!(output.status.code(), Some(2), "{said}");
-    assert!(said.contains("cannot say what is outdated"), "{said}");
-    assert!(said.contains("has no registry entries under [dependencies]"), "{said}");
-    assert!(said.contains("help: run sofi add <package> to add a library"), "{said}");
-    Ok(())
+        // when outdated runs
+        let output = outdated(dir.path(), &[]).unwrap();
+
+        // then it fails with the cause and the help
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{said}");
+        assert!(said.contains("cannot say what is outdated"), "{said}");
+        assert!(said.contains("has no registry entries under [dependencies]"), "{said}");
+        assert!(said.contains("help: run sofi add <package> to add a library"), "{said}");
+    }
 }

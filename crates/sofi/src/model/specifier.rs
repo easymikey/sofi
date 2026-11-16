@@ -39,7 +39,7 @@ fn specifier(
         return None;
     };
     let module = module.as_str().trim_start_matches("./");
-    let path = dir.map_or_else(|| module.to_owned(), |dir| format!("{dir}/{module}"));
+    let path = dir.map(|dir| format!("{dir}/{module}")).unwrap_or_else(|| module.to_owned());
     let path = built(&path);
     let path = package_json
         .get("exports")

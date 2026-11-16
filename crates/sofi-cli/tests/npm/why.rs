@@ -9,8 +9,6 @@ use std::{
 
 use crate::support::{ICONS, KIT, MiniRegistry};
 
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
 fn stdout(output: &Output) -> String {
     String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
 }
@@ -29,39 +27,42 @@ fn why(dir: &Path, args: &[&str]) -> io::Result<Output> {
         .output()
 }
 
-#[test]
-fn a_package_of_the_tree_is_explained_by_the_chain_from_its_entry() -> TestResult {
-    // given the kit added, which asks for lit
-    let registry = MiniRegistry::start(None)?;
-    let added = registry.add(&[KIT], None)?;
-    let dir = added.project.path();
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    // when asked why lit is there, in text and as JSON
-    let text = why(dir, &["lit"])?;
-    let json = why(dir, &["lit", "--format", "json"])?;
+    #[test]
+    fn a_package_of_the_tree_is_explained_by_the_chain_from_its_entry() {
+        // given the kit added, which asks for lit
+        let registry = MiniRegistry::start(None).unwrap();
+        let added = registry.add(&[KIT], None).unwrap();
+        let dir = added.project.path();
 
-    // then the chain starts at the kit
-    assert!(added.status.success(), "{}", stderr(&added));
-    assert!(text.status.success(), "{}", stderr(&text));
-    assert_eq!(stdout(&text), "@acme/ui-kit > lit\n");
-    assert_eq!(stdout(&json), "{\"package\":\"lit\",\"chain\":[\"@acme/ui-kit\",\"lit\"]}\n");
-    Ok(())
-}
+        // when asked why lit is there, in text and as JSON
+        let text = why(dir, &["lit"]).unwrap();
+        let json = why(dir, &["lit", "--format", "json"]).unwrap();
 
-#[test]
-fn a_package_nothing_needs_fails_naming_the_entries() -> TestResult {
-    // given the icons and the kit added
-    let registry = MiniRegistry::start(None)?;
-    let added = registry.add(&[ICONS, KIT], None)?;
-    let dir = added.project.path();
+        // then the chain starts at the kit
+        assert!(added.status.success(), "{}", stderr(&added));
+        assert!(text.status.success(), "{}", stderr(&text));
+        assert_eq!(stdout(&text), "@acme/ui-kit > lit\n");
+        assert_eq!(stdout(&json), "{\"package\":\"lit\",\"chain\":[\"@acme/ui-kit\",\"lit\"]}\n");
+    }
 
-    // when asked why a package that is not in the tree is there
-    let asked = why(dir, &["nope"])?;
+    #[test]
+    fn a_package_nothing_needs_fails_naming_the_entries() {
+        // given the icons and the kit added
+        let registry = MiniRegistry::start(None).unwrap();
+        let added = registry.add(&[ICONS, KIT], None).unwrap();
+        let dir = added.project.path();
 
-    // then it fails with the entries named
-    let text = stderr(&asked);
-    assert_eq!(asked.status.code(), Some(2), "{text}");
-    assert!(text.contains("needs nope"), "{text}");
-    assert!(text.contains(ICONS) && text.contains(KIT), "{text}");
-    Ok(())
+        // when asked why a package that is not in the tree is there
+        let asked = why(dir, &["nope"]).unwrap();
+
+        // then it fails with the entries named
+        let text = stderr(&asked);
+        assert_eq!(asked.status.code(), Some(2), "{text}");
+        assert!(text.contains("needs nope"), "{text}");
+        assert!(text.contains(ICONS) && text.contains(KIT), "{text}");
+    }
 }

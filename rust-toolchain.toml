@@ -1,5 +1,5 @@
 # latest stable; bump when a new one ships
 [toolchain]
-channel = "1.99.1"
+channel = "stable"
 components = ["clippy", "rustfmt"]
 profile = "minimal"

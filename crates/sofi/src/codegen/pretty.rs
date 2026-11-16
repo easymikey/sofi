@@ -95,7 +95,7 @@ impl Bodies {
             .map(|placeholder| Error::UnmatchedPlaceholder(placeholder.to_owned()));
         let duplicate =
             duplicate(&self.0).map(|placeholder| Error::DuplicateBody(placeholder.clone()));
-        duplicate.or(in_text).or(unmatched).map_or(Ok(()), Err)
+        duplicate.or(in_text).or(unmatched).map(Err).unwrap_or(Ok(()))
     }
 }
 
@@ -168,7 +168,8 @@ fn splice_one(code: String, placeholder: &str, body: &str) -> String {
     let (Some(open), Some(close)) = (open, close) else {
         return code;
     };
-    let line = code.get(..open).and_then(|before| before.rfind('\n')).map_or(0, |start| start + 1);
+    let line =
+        code.get(..open).and_then(|before| before.rfind('\n')).map(|start| start + 1).unwrap_or(0);
     let indent: String =
         code.get(line..).unwrap_or_default().chars().take_while(|c| *c == ' ').collect();
     let lines: String = body
@@ -270,7 +271,8 @@ mod tests {
         let tokens: TokenStream = code.parse().unwrap_or_default();
         bodies
             .verify(&quote! { #extra #tokens })
-            .map_or_else(|error| error.to_string(), |()| bodies.apply(code.to_owned()))
+            .map(|()| bodies.apply(code.to_owned()))
+            .unwrap_or_else(|error| error.to_string())
     }
 
     #[test]

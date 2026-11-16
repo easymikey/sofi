@@ -20,18 +20,22 @@ impl Backend for OneFile {
     }
 }
 
-#[test]
-fn invalid_tag_is_reported_and_invalid_name_is_not() -> Result<(), Box<dyn std::error::Error>> {
-    let generated =
-        Elements::<OneFile>::new("tests/fixtures/invalid-markup-tag.json").generate()?;
-    let found: Vec<&Diagnostic> = generated.diagnostics().collect();
-    assert_eq!(
-        found,
-        [&Diagnostic::Unsupported {
-            backend: "onefile",
-            tag: "x-0b2".parse()?,
-            what: Unsupported::Tag,
-        }]
-    );
-    Ok(())
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_tag_is_reported_and_invalid_name_is_not() {
+        let generated =
+            Elements::<OneFile>::new("tests/fixtures/invalid-markup-tag.json").generate().unwrap();
+        let found: Vec<&Diagnostic> = generated.diagnostics().collect();
+        assert_eq!(
+            found,
+            [&Diagnostic::Unsupported {
+                backend: "onefile",
+                tag: "x-0b2".parse().unwrap(),
+                what: Unsupported::Tag,
+            }]
+        );
+    }
 }

@@ -57,9 +57,10 @@ pub struct Anonymous(String);
 
 impl From<&str> for Anonymous {
     fn from(url: &str) -> Self {
-        let start = url.find("://").map_or(0, |at| at + 3);
+        let start = url.find("://").map(|at| at + 3).unwrap_or(0);
         let rest = url.get(start..).unwrap_or_default();
-        let userinfo = authority(rest).rsplit_once('@').map_or(0, |(user, _)| user.len() + 1);
+        let userinfo =
+            authority(rest).rsplit_once('@').map(|(user, _)| user.len() + 1).unwrap_or(0);
         Self(format!(
             "{}{}",
             url.get(..start).unwrap_or_default(),
@@ -100,7 +101,7 @@ impl TryFrom<&str> for PackageName {
     type Error = ParseError;
 
     fn try_from(text: &str) -> Result<Self, ParseError> {
-        let parts = text.strip_prefix('@').map_or(Some((None, text)), scope_and_name);
+        let parts = text.strip_prefix('@').map(scope_and_name).unwrap_or(Some((None, text)));
         parts
             .filter(|(scope, name)| scope.iter().chain([name]).all(|part| is_plain(part)))
             .map(|_| Self(text.to_owned()))
@@ -456,7 +457,7 @@ impl TarballUrl {
 
 /// What follows the scheme of `url`.
 pub(crate) fn after_scheme(url: &str) -> &str {
-    url.split_once("://").map_or(url, |(_, rest)| rest)
+    url.split_once("://").map(|(_, rest)| rest).unwrap_or(url)
 }
 
 /// The `host[:port]` (with any user name) at the start of `rest`.
@@ -473,10 +474,10 @@ fn anonymous(host: &str, text: &str) -> Result<(), ParseError> {
 
 /// Whether `host` is this machine, with a numeric port if any.
 fn is_loopback(host: &str) -> bool {
-    let (name, port) = host.strip_prefix("[::1]").map_or_else(
-        || host.split_once(':').unwrap_or((host, "")),
-        |port| ("::1", port.strip_prefix(':').unwrap_or(port)),
-    );
+    let (name, port) = host
+        .strip_prefix("[::1]")
+        .map(|port| ("::1", port.strip_prefix(':').unwrap_or(port)))
+        .unwrap_or_else(|| host.split_once(':').unwrap_or((host, "")));
     matches!(name, "127.0.0.1" | "localhost" | "::1")
         && port.bytes().all(|byte| byte.is_ascii_digit())
 }

@@ -39,7 +39,8 @@ pub(crate) fn parse_spec(text: &str) -> Result<Spec, ParseError> {
     let (name, range) = text
         .rsplit_once('@')
         .filter(|(name, _)| !name.is_empty())
-        .map_or((text, None), |(name, range)| (name, Some(range)));
+        .map(|(name, range)| (name, Some(range)))
+        .unwrap_or((text, None));
     match (PackageName::try_from(name), range) {
         // A scope or an empty text can only mean a package.
         (Err(_), None) if !text.is_empty() && !text.starts_with('@') => Ok(Spec::Path(text.into())),
@@ -370,7 +371,7 @@ pub(super) fn library_roots(dir: &str, file: File) -> Result<Roots, error::Error
 pub(super) fn config_of(path: &Path, doc: &ConfigDoc) -> Result<Config, error::Error> {
     Config::read(path, &doc.text()).or_else(|problems| match problems.as_slice() {
         [Problem::File(config::Error::NoDependencies { .. })] => {
-            Ok(Config::empty(path.parent().map_or_else(PathBuf::new, Path::to_path_buf)))
+            Ok(Config::empty(path.parent().map(Path::to_path_buf).unwrap_or_default()))
         }
         _ => Err(error::Error::Config { problems }),
     })

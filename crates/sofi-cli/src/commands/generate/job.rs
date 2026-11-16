@@ -85,7 +85,7 @@ impl Target {
     fn new(output: &Path, layout: Layout, count: usize) -> Result<Self, Vec<Error>> {
         let is_file = output.extension().is_some_and(|ext| ext == "rs");
         let name = output.file_name().map(PathBuf::from);
-        let root = output.parent().map_or_else(PathBuf::new, Path::to_path_buf);
+        let root = output.parent().map(Path::to_path_buf).unwrap_or_default();
         let wants_dir = !is_file && layout != Layout::File;
         let problems: Vec<Error> = [
             (is_file && count > 1)
@@ -268,14 +268,12 @@ impl Job {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeSet, error::Error, fmt::Debug};
+    use std::{collections::BTreeSet, fmt::Debug};
 
     use clap::ValueEnum as _;
     use sofi::Backend;
 
     use super::{Entry, Error as JobError, Job, Layout, Split, Target, config};
-
-    type Outcome = Result<(), Box<dyn Error>>;
 
     /// A failure value that is not an `Error`, as text.
     fn debug(failure: impl Debug) -> String {
@@ -325,7 +323,7 @@ mod tests {
             Job::try_from(Entry { backend, ..entry(&[BUTTON], "out/button.rs", Layout::File) })
                 .map_err(debug)?;
         let checked = job.plan(|_| "button".to_owned()).check(job.target().root());
-        Ok(checked.map_or_else(|errors| errors.to_string(), |effects| new_text(&effects)))
+        Ok(checked.map(|effects| new_text(&effects)).unwrap_or_else(|errors| errors.to_string()))
     }
 
     /// The first new file text among `effects`, or nothing.
@@ -338,15 +336,15 @@ mod tests {
     }
 
     #[test]
-    fn each_choice_plans_its_own_port() -> Outcome {
+    fn each_choice_plans_its_own_port() {
         let modules: BTreeSet<String> = config::Backend::value_variants()
             .iter()
             .copied()
             .map(planned_module)
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<_, _>>()
+            .unwrap();
         assert_eq!(modules.len(), 4, "one distinct module per port");
         assert!(modules.iter().all(|module| module.contains("SlButton")));
-        Ok(())
     }
 
     /// The target of a job writing the button to `output` with `layout`.
@@ -355,17 +353,19 @@ mod tests {
     }
 
     #[test]
-    fn targets_follow_the_output_and_layout() -> Outcome {
+    fn targets_follow_the_output_and_layout() {
         assert_eq!(
-            target("src/a.rs", Layout::File)?,
+            target("src/a.rs", Layout::File).unwrap(),
             Target::File { root: "src".into(), name: "a.rs".into() }
         );
-        assert_eq!(target("src/gen", Layout::File)?, Target::Each { root: "src/gen".into() });
         assert_eq!(
-            target("src/gen", Layout::Features)?,
+            target("src/gen", Layout::File).unwrap(),
+            Target::Each { root: "src/gen".into() }
+        );
+        assert_eq!(
+            target("src/gen", Layout::Features).unwrap(),
             Target::Dir { root: "src".into(), dir: "gen".into(), split: Split::Features }
         );
-        Ok(())
     }
 
     #[test]

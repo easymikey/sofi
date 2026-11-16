@@ -212,7 +212,7 @@ struct Probe {
 
 impl Probe {
     fn of(Wanted { init, name, range }: Wanted) -> Result<Self, resolve::Error> {
-        let wanted = range.clone().map_or_else(|| add::any_range(&name), Ok)?;
+        let wanted = range.clone().map(Ok).unwrap_or_else(|| add::any_range(&name))?;
         let roots = vec![(name.clone(), Requirement { range: wanted, by: Requester::Root })];
         let config = Config::empty(init.dir().to_path_buf());
         Ok(Self { init, name, range, config, roots })

@@ -117,12 +117,11 @@ fn resolve(from: &Path, specifier: &str, scope: &Scope<'_>) -> Resolution {
 
 /// [`candidates`] of `specifier` against the cached package at `root`.
 fn cached_candidates(from: &Path, specifier: &str, root: &Path) -> Vec<PathBuf> {
-    crate::files::read::read_json(&root.join("package.json")).map_or_else(
-        Vec::new,
-        |package_json| {
+    crate::files::read::read_json(&root.join("package.json"))
+        .map(|package_json| {
             candidates(from, specifier, Some(&Library { root, package_json: &package_json }))
-        },
-    )
+        })
+        .unwrap_or_default()
 }
 
 /// The first of `candidates` that is a file, with symlinks followed.
@@ -130,7 +129,8 @@ fn first_file(candidates: Vec<PathBuf>) -> Resolution {
     candidates
         .into_iter()
         .find_map(|path| std::fs::canonicalize(path).ok().filter(|real| real.is_file()))
-        .map_or(Resolution::Nowhere, Resolution::Found)
+        .map(Resolution::Found)
+        .unwrap_or(Resolution::Nowhere)
 }
 
 /// The library being read: its directory and its package.json.
@@ -174,7 +174,7 @@ fn candidates(from: &Path, specifier: &str, library: Option<&Library<'_>>) -> Ve
     {
         file_candidates(&from.join(specifier))
     } else {
-        library.map_or_else(Vec::new, |library| bare_candidates(specifier, library))
+        library.map(|library| bare_candidates(specifier, library)).unwrap_or_default()
     }
 }
 
@@ -205,13 +205,12 @@ fn split_bare(specifier: &str) -> (&str, String) {
     } else {
         specifier.find('/')
     };
-    split.map_or_else(
-        || (specifier, ".".to_owned()),
-        |at| {
+    split
+        .map(|at| {
             let (name, rest) = specifier.split_at_checked(at).unwrap_or((specifier, ""));
             (name, format!(".{rest}"))
-        },
-    )
+        })
+        .unwrap_or_else(|| (specifier, ".".to_owned()))
 }
 
 /// The files the library's `exports`, else its `types` and `typings`, give
@@ -222,11 +221,11 @@ fn bare_candidates(specifier: &str, library: &Library<'_>) -> Vec<PathBuf> {
     if package_json.get("name").and_then(serde_json::Value::as_str) != Some(name) {
         return Vec::new();
     }
-    let exported = package_json.get("exports").map_or_else(
+    let exported = package_json
+        .get("exports")
+        .map(|exports| export_target(exports, &subpath, TYPES))
         // Without `exports`, a subpath is a file of the package.
-        || (subpath != ".").then(|| subpath.clone()),
-        |exports| export_target(exports, &subpath, TYPES),
-    );
+        .unwrap_or_else(|| (subpath != ".").then(|| subpath.clone()));
     let fields = ["types", "typings"]
         .into_iter()
         .filter_map(|key| package_json.get(key)?.as_str().map(str::to_owned))
@@ -249,20 +248,17 @@ pub(crate) fn export_target(
     conditions: &[&str],
 ) -> Option<String> {
     let map = exports.as_object().filter(|map| map.keys().any(|key| key.starts_with('.')));
-    map.map_or_else(
-        || {
-            (subpath == ".")
-                .then_some(exports)
-                .and_then(|whole| condition_target(whole, None, conditions))
-        },
+    map.map(|map| {
         // An exact key decides alone: Node does not try patterns after it.
-        |map| {
-            map.get(subpath).map_or_else(
-                || pattern_target(map, subpath, conditions),
-                |found| condition_target(found, None, conditions),
-            )
-        },
-    )
+        map.get(subpath)
+            .map(|found| condition_target(found, None, conditions))
+            .unwrap_or_else(|| pattern_target(map, subpath, conditions))
+    })
+    .unwrap_or_else(|| {
+        (subpath == ".")
+            .then_some(exports)
+            .and_then(|whole| condition_target(whole, None, conditions))
+    })
     .and_then(|resolved| match resolved {
         Resolved::Path(path) => Some(path),
         Resolved::Null => None,
@@ -336,7 +332,8 @@ fn condition_target(
     use serde_json::Value;
     match target {
         Value::String(path) => {
-            let path = captured.map_or_else(|| path.clone(), |inner| path.replace('*', inner));
+            let path =
+                captured.map(|inner| path.replace('*', inner)).unwrap_or_else(|| path.clone());
             is_package_target(&path).then_some(Resolved::Path(path))
         }
         Value::Array(targets) if targets.is_empty() => Some(Resolved::Null),
@@ -530,14 +527,14 @@ mod tests {
     }
 
     #[test]
-    fn a_cached_package_counts_only_with_the_integrity_the_lock_names() -> std::io::Result<()> {
+    fn a_cached_package_counts_only_with_the_integrity_the_lock_names() {
         // given lit in the cache, installed by a lock with another integrity
-        let tmp = tempfile::tempdir()?;
+        let tmp = tempfile::tempdir().unwrap();
         let cache = Cache::new(tmp.path());
-        let dir = cache.package("lit", "3.3.1").ok_or_else(|| std::io::Error::other("name"))?;
+        let dir = cache.package("lit", "3.3.1").unwrap();
         let package_json = |into: &Path| std::fs::write(into.join("package.json"), "{}");
         let real = integrity(b"lit 3.3.1");
-        dir.install(&integrity(b"evil"), package_json)?;
+        dir.install(&integrity(b"evil"), package_json).unwrap();
         let lit = serde_json::json!({ "version": "3.3.1", "integrity": real });
         let value = serde_json::json!({ "packages": { "node_modules/lit": lit } });
         let lock = Lock::File { path: PathBuf::from("package-lock.json"), value };
@@ -546,9 +543,8 @@ mod tests {
         // then it is missing, until it holds the lock's integrity
         let uncached = Uncached { name: "lit".to_owned(), version: "3.3.1".to_owned() };
         assert_eq!(scope.locked("lit"), Some(Err(uncached)));
-        dir.install(&real, package_json)?;
+        dir.install(&real, package_json).unwrap();
         assert_eq!(scope.locked("lit"), Some(Ok(dir.path().to_path_buf())));
-        Ok(())
     }
 
     fn paths(found: &[PathBuf]) -> Vec<&str> {

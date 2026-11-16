@@ -45,45 +45,49 @@ fn feature_tables(effects: &[sofi::Effect]) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn split_module_renders_like_one_file() {
-    let button = shoelace_split::SlButton::default().to_string();
-    assert!(button.starts_with("<sl-button"), "{button}");
-    assert!(shoelace_split::script_tags(&[shoelace_split::Tag::SlDialog]).contains("icon-button"));
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[test]
-fn element_types_go_to_the_element_file() -> Result<(), Box<dyn std::error::Error>> {
-    let effects = shoelace(sofi::maud::Codegen::modules)?;
-    let button = written(&effects, "elements/sl_button.rs").ok_or("no sl_button.rs")?;
-    assert!(button.contains("pub enum SlButtonVariant"), "{button}");
-    let mod_rs = written(&effects, "elements/mod.rs").ok_or("no mod.rs")?;
-    assert!(mod_rs.contains("pub mod sl_button;"), "{mod_rs}");
-    assert!(!mod_rs.contains("pub enum SlButtonVariant"), "{mod_rs}");
-    assert_eq!(feature_tables(&effects), Vec::<String>::new());
-    Ok(())
-}
+    #[test]
+    fn split_module_renders_like_one_file() {
+        let button = shoelace_split::SlButton::default().to_string();
+        assert!(button.starts_with("<sl-button"), "{button}");
+        assert!(
+            shoelace_split::script_tags(&[shoelace_split::Tag::SlDialog]).contains("icon-button")
+        );
+    }
 
-#[test]
-fn re_exports_carry_no_attribute() -> Result<(), Box<dyn std::error::Error>> {
-    let effects = shoelace(sofi::maud::Codegen::modules)?;
-    let mod_rs = written(&effects, "elements/mod.rs").ok_or("no mod.rs")?;
-    assert!(mod_rs.contains("\npub use sl_button::"), "{mod_rs}");
-    assert!(!mod_rs.contains("#[allow("), "{mod_rs}");
-    Ok(())
-}
+    #[test]
+    fn element_types_go_to_the_element_file() {
+        let effects = shoelace(sofi::maud::Codegen::modules).unwrap();
+        let button = written(&effects, "elements/sl_button.rs").ok_or("no sl_button.rs").unwrap();
+        assert!(button.contains("pub enum SlButtonVariant"), "{button}");
+        let mod_rs = written(&effects, "elements/mod.rs").ok_or("no mod.rs").unwrap();
+        assert!(mod_rs.contains("pub mod sl_button;"), "{mod_rs}");
+        assert!(!mod_rs.contains("pub enum SlButtonVariant"), "{mod_rs}");
+        assert_eq!(feature_tables(&effects), Vec::<String>::new());
+    }
 
-#[test]
-fn features_gate_modules_and_follow_dependencies() -> Result<(), Box<dyn std::error::Error>> {
-    let effects = shoelace(sofi::maud::Codegen::features)?;
-    let mod_rs = written(&effects, "elements/mod.rs").ok_or("no mod.rs")?;
-    assert!(mod_rs.contains("#[cfg(feature = \"sl-button\")]\npub mod sl_button;"), "{mod_rs}");
-    assert!(mod_rs.contains("pub enum Tag"), "{mod_rs}");
-    let tables = feature_tables(&effects);
-    assert_eq!(tables.len(), 1, "{tables:?}");
-    assert!(
-        tables.iter().any(|table| table.contains(r#"["sl-dialog",["sl-icon-button"]]"#)),
-        "{tables:?}"
-    );
-    Ok(())
+    #[test]
+    fn re_exports_carry_no_attribute() {
+        let effects = shoelace(sofi::maud::Codegen::modules).unwrap();
+        let mod_rs = written(&effects, "elements/mod.rs").ok_or("no mod.rs").unwrap();
+        assert!(mod_rs.contains("\npub use sl_button::"), "{mod_rs}");
+        assert!(!mod_rs.contains("#[allow("), "{mod_rs}");
+    }
+
+    #[test]
+    fn features_gate_modules_and_follow_dependencies() {
+        let effects = shoelace(sofi::maud::Codegen::features).unwrap();
+        let mod_rs = written(&effects, "elements/mod.rs").ok_or("no mod.rs").unwrap();
+        assert!(mod_rs.contains("#[cfg(feature = \"sl-button\")]\npub mod sl_button;"), "{mod_rs}");
+        assert!(mod_rs.contains("pub enum Tag"), "{mod_rs}");
+        let tables = feature_tables(&effects);
+        assert_eq!(tables.len(), 1, "{tables:?}");
+        assert!(
+            tables.iter().any(|table| table.contains(r#"["sl-dialog",["sl-icon-button"]]"#)),
+            "{tables:?}"
+        );
+    }
 }

@@ -106,8 +106,7 @@ expect_used = "deny"
 get_unwrap = "deny"
 indexing_slicing = "deny"
 panic = "deny"
-# Tests assert; sources may not panic (`panic`, `unwrap_used`, `expect_used` stay deny, scripts/style.sh bans asserts in sources).
-panic_in_result_fn = "allow"
+panic_in_result_fn = "deny"
 string_slice = "deny"
 todo = "deny"
 unimplemented = "deny"
@@ -168,6 +167,7 @@ assertions_on_result_states = "deny"
 if_then_some_else_none = "deny"
 format_push_string = "deny"
 infinite_loop = "deny"
+tests_outside_test_module = "deny"
 str_to_string = "deny"
 fn_params_excessive_bools = "deny"
 struct_excessive_bools = "deny"
@@ -183,6 +183,7 @@ trivially_copy_pass_by_ref = "deny"
 unneeded_field_pattern = "deny"
 
 [workspace.metadata.bin]
+prek = { version = "0.5.10", locked = true }
 cargo-nextest = { version = "0.9.151", locked = true }
 cargo-deny = { version = "0.20.2", locked = true }
 typos-cli = { version = "1.52.0", locked = true, bins = ["typos"] }

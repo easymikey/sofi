@@ -186,7 +186,10 @@ pub(crate) fn file(
     let module = json.absorb(backend.module_items(&ModuleCode { elements: &codes }));
     let import_map = scripts::import_map(imports);
     let scripts = tag.as_ref().map(|tag| scripts::items(elements, &structs, dependencies, tag));
-    json.helpers.extend(html.as_ref().map(|_| Helper::WriteEscaped));
+    json.helpers = std::mem::take(&mut json.helpers)
+        .into_iter()
+        .chain(html.as_ref().map(|_| Helper::WriteEscaped))
+        .collect();
     let types: Vec<_> = json.items.iter().collect();
     let helpers = json.helpers.iter().map(|helper| helper.item());
     let globals = (!elements.is_empty() && backend.setters() == Setters::Included)
@@ -266,7 +269,7 @@ fn alias_enum(
 ) -> (Option<Ident>, Option<TokenStream>) {
     let (id, new) = alias(json, declared, &Alias::Members(members.to_vec()));
     let item = new.then(|| {
-        json.emitted.insert(id.to_string());
+        crate::claim(&mut json.emitted, id.to_string());
         union_enum(&id, None, members, json)
     });
     (Some(id), item)
@@ -280,9 +283,15 @@ fn all_events(
     event: Option<&Ident>,
     json: &mut Json,
 ) -> Vec<TokenStream> {
-    event.map_or_else(Vec::new, |event| {
-        elements.iter().zip(structs).map(|(item, name)| events(item, name, event, json)).collect()
-    })
+    event
+        .map(|event| {
+            elements
+                .iter()
+                .zip(structs)
+                .map(|(item, name)| events(item, name, event, json))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Reads the event detail of type `ty` out of `event`: `from_event` on a

@@ -215,7 +215,7 @@ impl Syntax {
     /// ```
     #[must_use]
     pub fn of(path: &Path) -> Self {
-        path.extension().filter(|ext| *ext == "rs").map_or(Self::Html, |_| Self::Maud)
+        path.extension().filter(|ext| *ext == "rs").map(|_| Self::Maud).unwrap_or(Self::Html)
     }
 }
 

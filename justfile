@@ -7,9 +7,9 @@ gate: fmt-check spell lint style test doc deps audit unused-deps msrv
 
 # install git hooks and pinned tools, once after clone
 setup:
-    prek install --hook-type pre-commit --hook-type commit-msg --hook-type pre-push
     test -f Cargo.lock || cargo generate-lockfile
     cargo bin --install
+    cargo bin prek install --hook-type pre-commit --hook-type commit-msg --hook-type pre-push
 
 # commit stage
 
@@ -77,10 +77,14 @@ audit:
 msrv:
     #!/usr/bin/env bash
     set -euo pipefail
-    version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')"
-    rustup toolchain install "$version" --profile minimal
-    cargo "+$version" check -p sofi --all-features --locked
-    cargo "+$version" check -p sofi-cli --locked
+    stable_version="$(rustup run stable rustc --version | awk '{print $2}')"
+    cargo metadata --no-deps --format-version 1 | jq -r '.workspace_members as $members | .packages[] | select(.id as $id | $members | index($id)) | select(.rust_version != null) | [.name, .rust_version] | @tsv' | while IFS=$'\t' read -r package version; do
+        case "$stable_version" in
+            "$version"|"$version".*) toolchain=stable ;;
+            *) toolchain="$version"; rustup toolchain install "$toolchain" --profile minimal ;;
+        esac
+        cargo "+$toolchain" check -p "$package" --locked --all-features
+    done
 
 # release
 

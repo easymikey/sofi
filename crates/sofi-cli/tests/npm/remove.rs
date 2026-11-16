@@ -38,84 +38,86 @@ fn value(dir: &Path, pointer: &str) -> TestResult<Option<String>> {
         .map(str::to_owned))
 }
 
-#[test]
-fn removing_a_package_drops_its_entry_and_unused_pins_and_keeps_the_comments() -> TestResult {
-    // given the icons and the kit added, a comment on top of the file and the
-    // kit's generated module on disk
-    let registry = MiniRegistry::start(None)?;
-    let added = registry.add(&[ICONS, KIT], None)?;
-    let dir = added.project.path();
-    let config = std::fs::read_to_string(dir.join("sofi.toml"))?;
-    std::fs::write(dir.join("sofi.toml"), format!("# shop types\n{config}"))?;
-    std::fs::create_dir_all(dir.join("src"))?;
-    std::fs::write(dir.join("src/ui_kit.rs"), "// generated\n")?;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    // when the kit is removed
-    let removed = remove(dir, &[KIT])?;
+    #[test]
+    fn removing_a_package_drops_its_entry_and_unused_pins_and_keeps_the_comments() {
+        // given the icons and the kit added, a comment on top of the file and the
+        // kit's generated module on disk
+        let registry = MiniRegistry::start(None).unwrap();
+        let added = registry.add(&[ICONS, KIT], None).unwrap();
+        let dir = added.project.path();
+        let config = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
+        std::fs::write(dir.join("sofi.toml"), format!("# shop types\n{config}")).unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/ui_kit.rs"), "// generated\n").unwrap();
 
-    // then its entry and the pins nothing needs are gone, the icons stay, the
-    // comment stays, each removed pin is said, and the module is left alone
-    assert!(added.status.success(), "{}", stderr(&added));
-    assert!(removed.status.success(), "{}", stderr(&removed));
-    let text = std::fs::read_to_string(dir.join("sofi.toml"))?;
-    assert!(text.starts_with("# shop types\n"), "{text}");
-    let at = |pointer: &str| value(dir, pointer);
-    assert_eq!(at("/dependencies/@acme~1ui-kit/version")?, None);
-    assert_eq!(at("/pins/@acme~1ui-kit/version")?, None);
-    assert_eq!(at("/pins/lit/version")?, None);
-    // the icons have no customElements: a bare range
-    assert_eq!(at("/dependencies/@acme~1icons")?.as_deref(), Some("^1.2.0"));
-    assert_eq!(at("/pins/@acme~1icons/version")?.as_deref(), Some("1.2.0"));
-    let said = stdout(&removed);
-    assert!(said.contains("- @acme/ui-kit 1.1.0"), "{said}");
-    assert!(said.contains("- lit 3.3.1"), "{said}");
-    assert!(said.contains("src/ui_kit.rs is no longer generated"), "{said}");
-    assert!(dir.join("src/ui_kit.rs").is_file());
-    Ok(())
-}
+        // when the kit is removed
+        let removed = remove(dir, &[KIT]).unwrap();
 
-#[test]
-fn removing_an_unknown_name_lists_the_dependencies_and_writes_nothing() -> TestResult {
-    // given the kit added
-    let registry = MiniRegistry::start(None)?;
-    let added = registry.add(&[KIT], None)?;
-    let dir = added.project.path();
-    let before = std::fs::read_to_string(dir.join("sofi.toml"))?;
+        // then its entry and the pins nothing needs are gone, the icons stay, the
+        // comment stays, each removed pin is said, and the module is left alone
+        assert!(added.status.success(), "{}", stderr(&added));
+        assert!(removed.status.success(), "{}", stderr(&removed));
+        let text = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
+        assert!(text.starts_with("# shop types\n"), "{text}");
+        let at = |pointer: &str| value(dir, pointer);
+        assert_eq!(at("/dependencies/@acme~1ui-kit/version").unwrap(), None);
+        assert_eq!(at("/pins/@acme~1ui-kit/version").unwrap(), None);
+        assert_eq!(at("/pins/lit/version").unwrap(), None);
+        // the icons have no customElements: a bare range
+        assert_eq!(at("/dependencies/@acme~1icons").unwrap().as_deref(), Some("^1.2.0"));
+        assert_eq!(at("/pins/@acme~1icons/version").unwrap().as_deref(), Some("1.2.0"));
+        let said = stdout(&removed);
+        assert!(said.contains("- @acme/ui-kit 1.1.0"), "{said}");
+        assert!(said.contains("- lit 3.3.1"), "{said}");
+        assert!(said.contains("src/ui_kit.rs is no longer generated"), "{said}");
+        assert!(dir.join("src/ui_kit.rs").is_file());
+    }
 
-    // when another name is removed
-    let removed = remove(dir, &["@acme/nope"])?;
+    #[test]
+    fn removing_an_unknown_name_lists_the_dependencies_and_writes_nothing() {
+        // given the kit added
+        let registry = MiniRegistry::start(None).unwrap();
+        let added = registry.add(&[KIT], None).unwrap();
+        let dir = added.project.path();
+        let before = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
 
-    // then it fails naming both the unknown name and the kit, and the file is
-    // untouched
-    let text = stderr(&removed);
-    assert_eq!(removed.status.code(), Some(2), "{text}");
-    assert!(text.contains("@acme/nope"), "{text}");
-    assert!(text.contains(KIT), "{text}");
-    assert_eq!(std::fs::read_to_string(dir.join("sofi.toml"))?, before);
-    Ok(())
-}
+        // when another name is removed
+        let removed = remove(dir, &["@acme/nope"]).unwrap();
 
-#[test]
-fn removing_without_the_registry_drops_the_entry_and_keeps_the_pins() -> TestResult {
-    // given the icons and the kit added, then the registry out of reach
-    let registry = MiniRegistry::start(None)?;
-    let added = registry.add(&[ICONS, KIT], None)?;
-    let dir = added.project.path();
-    std::fs::write(dir.join(".npmrc"), "registry=http://127.0.0.1:9/\n")?;
+        // then it fails naming both the unknown name and the kit, and the file is
+        // untouched
+        let text = stderr(&removed);
+        assert_eq!(removed.status.code(), Some(2), "{text}");
+        assert!(text.contains("@acme/nope"), "{text}");
+        assert!(text.contains(KIT), "{text}");
+        assert_eq!(std::fs::read_to_string(dir.join("sofi.toml")).unwrap(), before);
+    }
 
-    // when the kit is removed
-    let removed = remove(dir, &[KIT])?;
+    #[test]
+    fn removing_without_the_registry_drops_the_entry_and_keeps_the_pins() {
+        // given the icons and the kit added, then the registry out of reach
+        let registry = MiniRegistry::start(None).unwrap();
+        let added = registry.add(&[ICONS, KIT], None).unwrap();
+        let dir = added.project.path();
+        std::fs::write(dir.join(".npmrc"), "registry=http://127.0.0.1:9/\n").unwrap();
 
-    // then its entry is gone, every pin stays, and the output says to run
-    // sofi update
-    assert!(added.status.success(), "{}", stderr(&added));
-    assert!(removed.status.success(), "{}", stderr(&removed));
-    let at = |pointer: &str| value(dir, pointer);
-    assert_eq!(at("/dependencies/@acme~1ui-kit/version")?, None);
-    assert_eq!(at("/pins/@acme~1ui-kit/version")?.as_deref(), Some("1.1.0"));
-    assert_eq!(at("/pins/lit/version")?.as_deref(), Some("3.3.1"));
-    let said = stdout(&removed);
-    assert!(said.contains("warning: cannot prune the pins"), "{said}");
-    assert!(said.contains("help: run sofi update"), "{said}");
-    Ok(())
+        // when the kit is removed
+        let removed = remove(dir, &[KIT]).unwrap();
+
+        // then its entry is gone, every pin stays, and the output says to run
+        // sofi update
+        assert!(added.status.success(), "{}", stderr(&added));
+        assert!(removed.status.success(), "{}", stderr(&removed));
+        let at = |pointer: &str| value(dir, pointer);
+        assert_eq!(at("/dependencies/@acme~1ui-kit/version").unwrap(), None);
+        assert_eq!(at("/pins/@acme~1ui-kit/version").unwrap().as_deref(), Some("1.1.0"));
+        assert_eq!(at("/pins/lit/version").unwrap().as_deref(), Some("3.3.1"));
+        let said = stdout(&removed);
+        assert!(said.contains("warning: cannot prune the pins"), "{said}");
+        assert!(said.contains("help: run sofi update"), "{said}");
+    }
 }

@@ -69,7 +69,7 @@ impl IntoReport for Audited<Resolved<Config>> {
             .collect(),
         };
         let lines: Vec<String> = self.advisories().iter().map(line).collect();
-        let verdict = lines.first().map_or(Verdict::Clean, |_| Verdict::Drift);
+        let verdict = lines.first().map(|_| Verdict::Drift).unwrap_or(Verdict::Clean);
         Report { lines, verdict, ..Report::default() }
     }
 }

@@ -126,7 +126,7 @@ impl IntoReport for Linted {
     fn report(self, format: Format) -> Report {
         let lines: Vec<String> =
             self.findings().iter().map(|finding| shown(finding, format)).collect();
-        let verdict = lines.first().map_or(Verdict::Clean, |_| Verdict::Drift);
+        let verdict = lines.first().map(|_| Verdict::Drift).unwrap_or(Verdict::Clean);
         Report { lines, verdict, ..Report::default() }
     }
 }

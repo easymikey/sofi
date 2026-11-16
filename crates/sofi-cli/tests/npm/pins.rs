@@ -9,8 +9,6 @@ use std::{
 
 use crate::support::{ICONS, KIT, MiniRegistry};
 
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
 fn stdout(output: &Output) -> String {
     String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
 }
@@ -29,50 +27,53 @@ fn pins(dir: &Path, args: &[&str]) -> io::Result<Output> {
         .output()
 }
 
-#[test]
-fn pins_lists_each_pin_by_name_in_either_format_and_writes_nothing() -> TestResult {
-    // given the icons and the kit added
-    let registry = MiniRegistry::start(None)?;
-    let added = registry.add(&[ICONS, KIT], None)?;
-    let dir = added.project.path();
-    let before = std::fs::read_to_string(dir.join("sofi.toml"))?;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    // when the pins are listed in both formats, the registry out of reach
-    std::fs::write(dir.join(".npmrc"), "registry=http://127.0.0.1:9/\n")?;
-    let text = pins(dir, &[])?;
-    let json = pins(dir, &["--format", "json"])?;
+    #[test]
+    fn pins_lists_each_pin_by_name_in_either_format_and_writes_nothing() {
+        // given the icons and the kit added
+        let registry = MiniRegistry::start(None).unwrap();
+        let added = registry.add(&[ICONS, KIT], None).unwrap();
+        let dir = added.project.path();
+        let before = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
 
-    // then each pin is a line, and the file is as it was
-    assert!(added.status.success(), "{}", stderr(&added));
-    assert!(text.status.success(), "{}", stderr(&text));
-    assert!(json.status.success(), "{}", stderr(&json));
-    assert_eq!(stdout(&text), "@acme/icons 1.2.0\n@acme/ui-kit 1.1.0\nlit 3.3.1\n");
-    assert_eq!(
-        stdout(&json),
-        concat!(
-            r#"{"kind":"pin","name":"@acme/icons","version":"1.2.0"}"#,
-            "\n",
-            r#"{"kind":"pin","name":"@acme/ui-kit","version":"1.1.0"}"#,
-            "\n",
-            r#"{"kind":"pin","name":"lit","version":"3.3.1"}"#,
-            "\n",
-        )
-    );
-    assert_eq!(std::fs::read_to_string(dir.join("sofi.toml"))?, before);
-    Ok(())
-}
+        // when the pins are listed in both formats, the registry out of reach
+        std::fs::write(dir.join(".npmrc"), "registry=http://127.0.0.1:9/\n").unwrap();
+        let text = pins(dir, &[]).unwrap();
+        let json = pins(dir, &["--format", "json"]).unwrap();
 
-#[test]
-fn pins_without_a_config_fails() -> TestResult {
-    // given an empty folder
-    let dir = tempfile::tempdir()?;
+        // then each pin is a line, and the file is as it was
+        assert!(added.status.success(), "{}", stderr(&added));
+        assert!(text.status.success(), "{}", stderr(&text));
+        assert!(json.status.success(), "{}", stderr(&json));
+        assert_eq!(stdout(&text), "@acme/icons 1.2.0\n@acme/ui-kit 1.1.0\nlit 3.3.1\n");
+        assert_eq!(
+            stdout(&json),
+            concat!(
+                r#"{"kind":"pin","name":"@acme/icons","version":"1.2.0"}"#,
+                "\n",
+                r#"{"kind":"pin","name":"@acme/ui-kit","version":"1.1.0"}"#,
+                "\n",
+                r#"{"kind":"pin","name":"lit","version":"3.3.1"}"#,
+                "\n",
+            )
+        );
+        assert_eq!(std::fs::read_to_string(dir.join("sofi.toml")).unwrap(), before);
+    }
 
-    // when the pins are listed
-    let run = pins(dir.path(), &[])?;
+    #[test]
+    fn pins_without_a_config_fails() {
+        // given an empty folder
+        let dir = tempfile::tempdir().unwrap();
 
-    // then it fails naming the file
-    let text = stderr(&run);
-    assert_eq!(run.status.code(), Some(2), "{text}");
-    assert!(text.contains("sofi.toml does not exist"), "{text}");
-    Ok(())
+        // when the pins are listed
+        let run = pins(dir.path(), &[]).unwrap();
+
+        // then it fails naming the file
+        let text = stderr(&run);
+        assert_eq!(run.status.code(), Some(2), "{text}");
+        assert!(text.contains("sofi.toml does not exist"), "{text}");
+    }
 }

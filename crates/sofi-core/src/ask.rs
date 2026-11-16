@@ -106,6 +106,6 @@ impl<A> Prompt<A> {
     /// ```
     #[must_use]
     pub fn unless(self, given: Option<A>) -> Self {
-        given.map_or(self, Self::Given)
+        given.map(Self::Given).unwrap_or(self)
     }
 }

@@ -8,7 +8,10 @@ pub(crate) fn core_fixture(name: &str) -> sofi::maud::Elements {
 
 /// The maud-backend code for `elements`, else the error text.
 pub(crate) fn code(elements: &sofi::maud::Elements) -> String {
-    elements.generate().map_or_else(|errors| errors.to_string(), |generated| generated.to_string())
+    elements
+        .generate()
+        .map(|generated| generated.to_string())
+        .unwrap_or_else(|errors| errors.to_string())
 }
 
 /// The maud-backend code for the fixture `name`.

@@ -44,7 +44,7 @@ pub(crate) fn described(
 ) -> Result<Module, elements::Error> {
     let old = generated(cache, &request.since, &request.select)?;
     let new = generated(cache, &request.manifest, &request.select)?;
-    let kept = old.as_ref().or(new.as_ref()).map_or(Kept::Nothing, |_| Kept::Elements);
+    let kept = old.as_ref().or(new.as_ref()).map(|_| Kept::Elements).unwrap_or(Kept::Nothing);
     let changes = sofi::diff(old.as_ref(), new.as_ref())
         .into_iter()
         .map(|change| Change {
@@ -180,10 +180,13 @@ pub(crate) fn verified_dir(
 
 /// Where `cache` keeps `release`, when it has it with the release's digest.
 pub(crate) fn in_cache(cache: Option<&Cache>, release: &Release) -> InCache {
-    cache.map_or(InCache::NoCache, |cache| {
-        verified_dir(cache, release.name.as_str(), &release.version, release.integrity.as_str())
-            .map_or(InCache::Absent, |dir| InCache::Dir(dir.path().to_path_buf()))
-    })
+    cache
+        .map(|cache| {
+            verified_dir(cache, release.name.as_str(), &release.version, release.integrity.as_str())
+                .map(|dir| InCache::Dir(dir.path().to_path_buf()))
+                .unwrap_or(InCache::Absent)
+        })
+        .unwrap_or(InCache::NoCache)
 }
 
 /// `package` in `cache`, unless it is there with the digest its check names:
@@ -201,7 +204,7 @@ pub(crate) fn install(
     let elements = std::fs::read_to_string(dir.path().join("package.json"))
         .ok()
         .and_then(|json| package_field(&json, "customElements"));
-    let kind = elements.map_or(wanted::Kind::Script, |_| wanted::Kind::Library);
+    let kind = elements.map(|_| wanted::Kind::Library).unwrap_or(wanted::Kind::Script);
     Ok(wanted::Unpacked { fresh, kind })
 }
 
@@ -336,7 +339,7 @@ pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     std::fs::File::create(&temporary)
         .and_then(|file| {
             // Set before the text goes in, so a token in `.npmrc` is never readable by others.
-            permissions.map_or(Ok(()), |permissions| file.set_permissions(permissions))?;
+            permissions.map(|permissions| file.set_permissions(permissions)).unwrap_or(Ok(()))?;
             (&file).write_all(bytes)?;
             file.sync_all()
         })
@@ -501,7 +504,8 @@ fn extract(mut entry: tar::Entry<'_, impl Read>, into: &Path) -> io::Result<()> 
     if safe && entry.header().entry_type().is_file() {
         target
             .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
+            .map(std::fs::create_dir_all)
+            .unwrap_or(Ok(()))
             .and_then(|()| entry.unpack(&target).map(drop))
     } else {
         Ok(())
@@ -512,44 +516,40 @@ fn extract(mut entry: tar::Entry<'_, impl Read>, into: &Path) -> io::Result<()> 
 mod tests {
     use super::*;
 
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
-
     /// A package tarball whose `integrity` is the sha512 of its bytes.
     const TINY: &[u8] = include_bytes!("../tests/fixtures/tiny-1.0.0.tgz");
     const TINY_INTEGRITY: &str = "sha512-7ThNhg4gUCTAuGM7jg15U0fXNM8vaueI+ubaBtyoPbImJEEXborKjBM0skz1LLPeDia5py+conHqJf0m++lgZQ==";
 
     #[cfg(unix)]
     #[test]
-    fn a_rewrite_replaces_the_file_whole_and_keeps_its_permissions() -> TestResult {
+    fn a_rewrite_replaces_the_file_whole_and_keeps_its_permissions() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir()?;
+        let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".npmrc");
-        std::fs::write(&path, "//h/:_authToken=secret\n")?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        replace(&path, b"registry=https://h/\n")?;
-        assert_eq!(std::fs::read_to_string(&path)?, "registry=https://h/\n");
-        assert_eq!(std::fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
-        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
-        Ok(())
+        std::fs::write(&path, "//h/:_authToken=secret\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        replace(&path, b"registry=https://h/\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "registry=https://h/\n");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
-    fn each_tag_a_rename_breaks_is_its_own_reason() -> TestResult {
+    fn each_tag_a_rename_breaks_is_its_own_reason() {
         let check = Check {
             manifest: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../sofi/tests/fixtures/diff-old.json"),
             types: None,
-            rename: vec!["x-*=X-*".parse()?],
+            rename: vec!["x-*=X-*".parse().unwrap()],
             sources: Vec::new(),
         };
-        let said = linted(&check).err().ok_or("the rename was accepted")?.to_string();
+        let said = linted(&check).err().ok_or("the rename was accepted").unwrap().to_string();
         assert!(
             said.ends_with(
                 r#": renaming <x-button> with "x-*" = "X-*" gives "X-button", which is not a custom element name; renaming <x-old> with "x-*" = "X-*" gives "X-old", which is not a custom element name"#
             ),
             "{said}"
         );
-        Ok(())
     }
 
     /// `error` and each error of its `source()` chain, as the user reads them.
@@ -560,10 +560,10 @@ mod tests {
     }
 
     #[test]
-    fn an_npmrc_that_cannot_be_read_names_its_path_then_the_kind_alone() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        std::fs::create_dir(dir.path().join(".npmrc"))?;
-        let error = npmrc_file(dir.path()).err().ok_or("a directory was read")?;
+    fn an_npmrc_that_cannot_be_read_names_its_path_then_the_kind_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".npmrc")).unwrap();
+        let error = npmrc_file(dir.path()).err().ok_or("a directory was read").unwrap();
         assert_eq!(
             chain(&error),
             [
@@ -571,34 +571,35 @@ mod tests {
                 "is a directory".to_owned()
             ]
         );
-        Ok(())
     }
 
     #[test]
-    fn a_tarball_matches_only_its_own_sha512_digest() -> TestResult {
+    fn a_tarball_matches_only_its_own_sha512_digest() {
         let tiny = Some(TINY_INTEGRITY.to_owned());
-        let integrity = Integrity::try_from(TINY_INTEGRITY)?;
+        let integrity = Integrity::try_from(TINY_INTEGRITY).unwrap();
         assert_eq!(verified(TINY, &integrity), tiny);
-        assert_eq!(verified(TINY, &Integrity::try_from(format!("sha1-x {TINY_INTEGRITY}"))?), tiny);
+        assert_eq!(
+            verified(TINY, &Integrity::try_from(format!("sha1-x {TINY_INTEGRITY}")).unwrap()),
+            tiny
+        );
         assert_eq!(verified(b"tampered", &integrity), None);
-        Ok(())
     }
 
     #[test]
-    fn a_tarball_unpacks_without_its_package_directory() -> TestResult {
-        let tmp = tempfile::tempdir()?;
-        let tiny = Cache::new(tmp.path()).package("tiny", "1.0.0").ok_or("not a plain name")?;
-        tiny.install(TINY_INTEGRITY, |into| unpack(TINY, into))?;
+    fn a_tarball_unpacks_without_its_package_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tiny =
+            Cache::new(tmp.path()).package("tiny", "1.0.0").ok_or("not a plain name").unwrap();
+        tiny.install(TINY_INTEGRITY, |into| unpack(TINY, into)).unwrap();
         let dir = tiny.path();
         assert_eq!(
-            std::fs::read_to_string(dir.join("index.d.ts"))?,
+            std::fs::read_to_string(dir.join("index.d.ts")).unwrap(),
             "export type Tiny = \"a\" | \"b\";\n"
         );
         assert!(dir.join("package.json").is_file());
         assert!(tiny.verified(TINY_INTEGRITY));
         // Nothing but the package is left in its parent.
-        assert_eq!(std::fs::read_dir(tmp.path().join("npm"))?.count(), 1);
-        Ok(())
+        assert_eq!(std::fs::read_dir(tmp.path().join("npm")).unwrap().count(), 1);
     }
 
     /// A tar entry: its path as written, its symlink target, its contents.
@@ -613,8 +614,10 @@ mod tests {
         header.as_old_mut().name.iter_mut().zip(path.bytes()).for_each(|(slot, byte)| *slot = byte);
         header.set_size(u64::try_from(data.len()).map_err(io::Error::other)?);
         header.set_mode(0o644);
-        header.set_entry_type(link.map_or(tar::EntryType::Regular, |_| tar::EntryType::Symlink));
-        link.map_or(Ok(()), |target| header.set_link_name(target))?;
+        header.set_entry_type(
+            link.map(|_| tar::EntryType::Symlink).unwrap_or(tar::EntryType::Regular),
+        );
+        link.map(|target| header.set_link_name(target)).unwrap_or(Ok(()))?;
         header.set_cksum();
         Ok(header)
     }
@@ -637,27 +640,27 @@ mod tests {
     }
 
     #[test]
-    fn no_tarball_entry_lands_outside_the_package() -> TestResult {
+    fn no_tarball_entry_lands_outside_the_package() {
         // given a tarball that climbs out with `..` and through a symlink
-        let tmp = tempfile::tempdir()?;
+        let tmp = tempfile::tempdir().unwrap();
         let outside = tmp.path().join("outside");
-        std::fs::create_dir(&outside)?;
+        std::fs::create_dir(&outside).unwrap();
         let into = tmp.path().join("npm").join("evil@1.0.0");
         let bytes = tarball(&[
             ("package/../../x.js", None, b"evil"),
             ("package/link", Some(&outside), b""),
             ("package/link/passwd", None, b"evil"),
             ("package/ok.js", None, b"fine"),
-        ])?;
+        ])
+        .unwrap();
 
         // when it is unpacked
-        unpack(&bytes, &into)?;
+        unpack(&bytes, &into).unwrap();
 
         // then only the plain file lands, and only inside the package
         assert!(!tmp.path().join("x.js").exists());
-        assert_eq!(std::fs::read_dir(&outside)?.count(), 0);
-        assert!(!std::fs::symlink_metadata(into.join("link"))?.file_type().is_symlink());
-        assert_eq!(std::fs::read_to_string(into.join("ok.js"))?, "fine");
-        Ok(())
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+        assert!(!std::fs::symlink_metadata(into.join("link")).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(into.join("ok.js")).unwrap(), "fine");
     }
 }

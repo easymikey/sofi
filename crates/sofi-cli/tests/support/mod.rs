@@ -1,5 +1,7 @@
 //! Test support shared by the integration tests of the `sofi` binary.
 
+#![cfg(test)]
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha512};
 use std::path::Path;

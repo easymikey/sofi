@@ -314,7 +314,7 @@ impl<'s> Cursor<'s> {
     }
 
     fn bump(self) -> Self {
-        self.peek().map_or(self, |c| self.advance(c.len_utf8()))
+        self.peek().map(|c| self.advance(c.len_utf8())).unwrap_or(self)
     }
 
     fn advance(self, len: usize) -> Self {
@@ -325,7 +325,7 @@ impl<'s> Cursor<'s> {
 
     /// Skips past `end`, or to the end.
     fn skip_past(self, end: &str) -> Self {
-        self.advance(self.rest.find(end).map_or(self.rest.len(), |at| at + end.len()))
+        self.advance(self.rest.find(end).map(|at| at + end.len()).unwrap_or(self.rest.len()))
     }
 
     fn take_while(self, keep: impl Fn(char) -> bool) -> (&'s str, Self) {
@@ -354,7 +354,8 @@ impl<'s> Cursor<'s> {
             .err();
         let text_end = closing.unwrap_or(body.rest.len());
         let text = unescape(body.rest.get(..text_end).unwrap_or_default(), escapes);
-        let used = closing.map_or(text_end, |at| at + quote.map_or(0, char::len_utf8));
+        let used =
+            closing.map(|at| at + quote.map(char::len_utf8).unwrap_or(0)).unwrap_or(text_end);
         (text, body.advance(used))
     }
 }
@@ -431,7 +432,8 @@ fn html_tag<'s>(
         let kept = open
             .iter()
             .rposition(|tag| *tag == name)
-            .map_or(open, |at| open.get(..at).unwrap_or(open));
+            .map(|at| open.get(..at).unwrap_or(open))
+            .unwrap_or(open);
         return Some((None, cursor, kept.to_vec()));
     }
     let line = cursor.line;
@@ -459,8 +461,10 @@ type Found = (Option<Attribute>, bool);
 /// `/`, and the cursor at its `>`.
 fn html_attributes(cursor: Cursor<'_>) -> (Vec<Attribute>, bool, Cursor<'_>) {
     let scanned = steps((None, false), cursor, html_attribute);
-    let (end, self_closing) =
-        scanned.last().map_or((cursor, false), |step| (step.cursor.skip_space(), step.found.1));
+    let (end, self_closing) = scanned
+        .last()
+        .map(|step| (step.cursor.skip_space(), step.found.1))
+        .unwrap_or((cursor, false));
     let attributes = scanned.into_iter().filter_map(|step| step.found.0).collect();
     (attributes, self_closing, end)
 }
@@ -544,7 +548,8 @@ fn skip_depth(cursor: Cursor<'_>) -> Cursor<'_> {
         (!done).then(|| depth_step(cursor, depth))
     })
     .last()
-    .map_or(cursor, |(cursor, ..)| cursor)
+    .map(|(cursor, ..)| cursor)
+    .unwrap_or(cursor)
 }
 
 /// The cursor and depth after one character at `depth`, and whether the group
@@ -565,7 +570,8 @@ fn skip_statement(cursor: Cursor<'_>) -> Cursor<'_> {
         (!done).then(|| statement_step(cursor))
     })
     .last()
-    .map_or(cursor, |(cursor, _)| cursor)
+    .map(|(cursor, _)| cursor)
+    .unwrap_or(cursor)
 }
 
 /// The cursor after one part of a statement, and whether the statement ended.
@@ -582,7 +588,7 @@ fn statement_step(cursor: Cursor<'_>) -> (Cursor<'_>, bool) {
 /// tags and the cursor after the `}`.
 fn maud_block<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> (Vec<Tag>, Cursor<'s>) {
     let scanned = steps(vec![], cursor, |cursor| maud_item(cursor, parent));
-    let end = scanned.last().map_or(cursor, |step| step.cursor);
+    let end = scanned.last().map(|step| step.cursor).unwrap_or(cursor);
     (scanned.into_iter().flat_map(|step| step.found).collect(), end)
 }
 
@@ -622,7 +628,7 @@ fn maud_element<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> (Vec<Tag>, Curs
 /// Reads the attributes and classes after an element name into `element`.
 fn maud_attributes(cursor: Cursor<'_>, element: Tag) -> (Vec<Tag>, Cursor<'_>) {
     let scanned = steps(None, cursor, maud_attribute);
-    let end = scanned.last().map_or(cursor, |step| step.cursor);
+    let end = scanned.last().map(|step| step.cursor).unwrap_or(cursor);
     let attributes = scanned.into_iter().filter_map(|step| step.found).collect();
     let element = Tag { attributes, ..element };
     match end.peek() {

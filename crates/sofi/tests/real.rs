@@ -12,21 +12,20 @@ fn assert_generated(name: &str, source: &str, package: Option<&str>) {
         .fold(Elements::new(source).cache(Cache::new("tests/fixtures/cache")), Elements::types);
     let fresh = elements
         .generate()
-        .map_or_else(|error| error.to_string(), |generated| generated.to_string());
+        .map(|generated| generated.to_string())
+        .unwrap_or_else(|error| error.to_string());
     insta::assert_snapshot!(name, fresh);
 }
 
 /// Snapshot of the `Unresolved` diagnostics of a fixture: the attributes and
 /// properties whose types sofi does not model.
-fn assert_unresolved(
-    name: &str,
-    source: &str,
-    package: Option<&str>,
-) -> Result<(), Box<dyn std::error::Error>> {
+#[expect(clippy::unwrap_used, reason = "a test helper on a known fixture")]
+fn assert_unresolved(name: &str, source: &str, package: Option<&str>) {
     let generated = package
         .into_iter()
         .fold(Elements::new(source).cache(Cache::new("tests/fixtures/cache")), Elements::types)
-        .generate()?;
+        .generate()
+        .unwrap();
     let report = generated
         .diagnostics()
         .filter(|diagnostic| matches!(diagnostic, Diagnostic::Unresolved { .. }))
@@ -34,7 +33,6 @@ fn assert_unresolved(
         .collect::<Vec<_>>()
         .join("\n");
     insta::assert_snapshot!(format!("unresolved_{name}"), report);
-    Ok(())
 }
 
 const LION: &str = "tests/fixtures/lion-0.26.0.json";
@@ -42,118 +40,124 @@ const LION_PACKAGE: Option<&str> = Some("tests/fixtures/lion/dist-types");
 const WEBAWESOME: &str = "tests/fixtures/webawesome-3.14.0.json";
 const WEBAWESOME_PACKAGE: Option<&str> = Some("tests/fixtures/webawesome");
 
-#[test]
-fn generated_lion_snapshot() {
-    assert_generated("lion", LION, LION_PACKAGE);
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[test]
-fn generated_material_web_snapshot() {
-    assert_generated("material_web", "tests/fixtures/material-web-2.5.0.json", None);
-}
+    #[test]
+    fn generated_lion_snapshot() {
+        assert_generated("lion", LION, LION_PACKAGE);
+    }
 
-#[test]
-fn generated_shoelace_snapshot() {
-    assert_generated("shoelace", "tests/fixtures/shoelace-2.20.1.json", None);
-}
+    #[test]
+    fn generated_material_web_snapshot() {
+        assert_generated("material_web", "tests/fixtures/material-web-2.5.0.json", None);
+    }
 
-#[test]
-fn generated_webawesome_snapshot() {
-    assert_generated("webawesome", WEBAWESOME, WEBAWESOME_PACKAGE);
-}
+    #[test]
+    fn generated_shoelace_snapshot() {
+        assert_generated("shoelace", "tests/fixtures/shoelace-2.20.1.json", None);
+    }
 
-#[test]
-fn unresolved_lion() -> Result<(), Box<dyn std::error::Error>> {
-    assert_unresolved("lion", LION, LION_PACKAGE)
-}
+    #[test]
+    fn generated_webawesome_snapshot() {
+        assert_generated("webawesome", WEBAWESOME, WEBAWESOME_PACKAGE);
+    }
 
-#[test]
-fn unresolved_material_web() -> Result<(), Box<dyn std::error::Error>> {
-    assert_unresolved("material_web", "tests/fixtures/material-web-2.5.0.json", None)
-}
+    #[test]
+    fn unresolved_lion() {
+        assert_unresolved("lion", LION, LION_PACKAGE);
+    }
 
-#[test]
-fn unresolved_shoelace() -> Result<(), Box<dyn std::error::Error>> {
-    assert_unresolved("shoelace", "tests/fixtures/shoelace-2.20.1.json", None)
-}
+    #[test]
+    fn unresolved_material_web() {
+        assert_unresolved("material_web", "tests/fixtures/material-web-2.5.0.json", None);
+    }
 
-#[test]
-fn unresolved_webawesome() -> Result<(), Box<dyn std::error::Error>> {
-    assert_unresolved("webawesome", WEBAWESOME, WEBAWESOME_PACKAGE)
-}
+    #[test]
+    fn unresolved_shoelace() {
+        assert_unresolved("shoelace", "tests/fixtures/shoelace-2.20.1.json", None);
+    }
 
-#[test]
-fn default_button_writes_no_attributes() {
-    let button = generated::shoelace::SlButton::default();
-    assert_eq!(button.to_string(), "<sl-button></sl-button>");
-}
+    #[test]
+    fn unresolved_webawesome() {
+        assert_unresolved("webawesome", WEBAWESOME, WEBAWESOME_PACKAGE);
+    }
 
-#[test]
-fn href_leaves_rel_to_the_element() {
-    let button =
-        generated::shoelace::SlButton { href: Some("/a".to_owned()), ..Default::default() };
-    assert_eq!(button.to_string(), r#"<sl-button href="/a"></sl-button>"#);
-}
+    #[test]
+    fn default_button_writes_no_attributes() {
+        let button = generated::shoelace::SlButton::default();
+        assert_eq!(button.to_string(), "<sl-button></sl-button>");
+    }
 
-#[test]
-fn global_attributes_follow_own_ones() {
-    let button = generated::shoelace::SlButton {
-        href: Some("/a".to_owned()),
-        id: Some("go".to_owned()),
-        class: Some("big \"x\"".to_owned()),
-        hidden: true,
-        aria: vec![("label".to_owned(), "Go".to_owned())],
-        data: vec![("x".to_owned(), "1<2".to_owned())],
-        extra: vec![("hx-get".to_owned(), "/b".to_owned())],
-        ..Default::default()
-    };
-    assert_eq!(
-        button.to_string(),
-        r#"<sl-button href="/a" id="go" class="big &quot;x&quot;" hidden aria-label="Go" data-x="1&lt;2" hx-get="/b"></sl-button>"#
-    );
-}
+    #[test]
+    fn href_leaves_rel_to_the_element() {
+        let button =
+            generated::shoelace::SlButton { href: Some("/a".to_owned()), ..Default::default() };
+        assert_eq!(button.to_string(), r#"<sl-button href="/a"></sl-button>"#);
+    }
 
-#[test]
-fn script_tags_pull_in_dependencies() {
-    use generated::shoelace::{Tag, module_imports, script_tags};
-    assert_eq!(
-        module_imports(&[Tag::SlDialog, Tag::SlDialog]),
-        [
-            "components/dialog/dialog.js",
-            "components/icon-button/icon-button.js",
-            "components/icon/icon.js",
-        ]
-    );
-    assert_eq!(
-        script_tags(&[Tag::SlIcon]),
-        r#"<script type="module">import "components/icon/icon.js";</script>"#
-    );
-}
+    #[test]
+    fn global_attributes_follow_own_ones() {
+        let button = generated::shoelace::SlButton {
+            href: Some("/a".to_owned()),
+            id: Some("go".to_owned()),
+            class: Some("big \"x\"".to_owned()),
+            hidden: true,
+            aria: vec![("label".to_owned(), "Go".to_owned())],
+            data: vec![("x".to_owned(), "1<2".to_owned())],
+            extra: vec![("hx-get".to_owned(), "/b".to_owned())],
+            ..Default::default()
+        };
+        assert_eq!(
+            button.to_string(),
+            r#"<sl-button href="/a" id="go" class="big &quot;x&quot;" hidden aria-label="Go" data-x="1&lt;2" hx-get="/b"></sl-button>"#
+        );
+    }
 
-#[test]
-fn style_builder_sets_custom_properties_in_call_order() {
-    use generated::shoelace::{SlProgressBar, SlProgressBarStyle};
-    let style = SlProgressBarStyle::new().track_color("red").height("8px");
-    assert_eq!(style.to_string(), "--track-color: red; --height: 8px;");
-    let bar = SlProgressBar { style: style.into(), ..Default::default() };
-    assert_eq!(
-        bar.to_string(),
-        r#"<sl-progress-bar style="--track-color: red; --height: 8px;"></sl-progress-bar>"#
-    );
-}
+    #[test]
+    fn script_tags_pull_in_dependencies() {
+        use generated::shoelace::{Tag, module_imports, script_tags};
+        assert_eq!(
+            module_imports(&[Tag::SlDialog, Tag::SlDialog]),
+            [
+                "components/dialog/dialog.js",
+                "components/icon-button/icon-button.js",
+                "components/icon/icon.js",
+            ]
+        );
+        assert_eq!(
+            script_tags(&[Tag::SlIcon]),
+            r#"<script type="module">import "components/icon/icon.js";</script>"#
+        );
+    }
 
-#[test]
-fn part_selector() {
-    use generated::shoelace::SlButtonPart;
-    assert_eq!(SlButtonPart::Base.selector("sl-button"), "sl-button::part(base)");
-}
+    #[test]
+    fn style_builder_sets_custom_properties_in_call_order() {
+        use generated::shoelace::{SlProgressBar, SlProgressBarStyle};
+        let style = SlProgressBarStyle::new().track_color("red").height("8px");
+        assert_eq!(style.to_string(), "--track-color: red; --height: 8px;");
+        let bar = SlProgressBar { style: style.into(), ..Default::default() };
+        assert_eq!(
+            bar.to_string(),
+            r#"<sl-progress-bar style="--track-color: red; --height: 8px;"></sl-progress-bar>"#
+        );
+    }
 
-#[test]
-fn style_builder_drops_values_that_would_break_out_of_the_declaration() {
-    use generated::shoelace::SlProgressBarStyle;
-    let dropped = |bad: &str| SlProgressBarStyle::new().track_color(bad).height("8px").to_string();
-    assert_eq!(dropped("red; background: url(x)"), "--height: 8px;");
-    assert_eq!(dropped("red}"), "--height: 8px;");
-    assert_eq!(dropped("{red"), "--height: 8px;");
-    assert_eq!(dropped("red\nx"), "--height: 8px;");
+    #[test]
+    fn part_selector() {
+        use generated::shoelace::SlButtonPart;
+        assert_eq!(SlButtonPart::Base.selector("sl-button"), "sl-button::part(base)");
+    }
+
+    #[test]
+    fn style_builder_drops_values_that_would_break_out_of_the_declaration() {
+        use generated::shoelace::SlProgressBarStyle;
+        let dropped =
+            |bad: &str| SlProgressBarStyle::new().track_color(bad).height("8px").to_string();
+        assert_eq!(dropped("red; background: url(x)"), "--height: 8px;");
+        assert_eq!(dropped("red}"), "--height: 8px;");
+        assert_eq!(dropped("{red"), "--height: 8px;");
+        assert_eq!(dropped("red\nx"), "--height: 8px;");
+    }
 }

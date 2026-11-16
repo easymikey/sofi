@@ -3,7 +3,7 @@
 ## Setup
 
 ```sh
-brew install just prek
+brew install just
 cargo install cargo-run-bin --locked
 rustup toolchain install
 just setup
@@ -11,6 +11,8 @@ just setup
 
 - `rust-toolchain.toml` pins the stable toolchain, and `rustup toolchain install` installs it.
 - Every other tool is pinned in `Cargo.toml` under `[workspace.metadata.bin]` and runs as `cargo bin <tool>`. `just setup` installs them into `.bin/` and installs the git hooks.
+
+Libraries declare Rust 1.88 as their MSRV; executable packages declare Rust 1.100. Development uses the stable toolchain. `just msrv` checks each workspace member with its declared minimum.
 
 ## Checks
 

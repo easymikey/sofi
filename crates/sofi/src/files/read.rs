@@ -59,7 +59,7 @@ pub(crate) fn read(
     let cache = packages.cache.cloned().or_else(Cache::user);
     let text = std::fs::read_to_string(manifest)
         .map_err(|source| Error::Read { path: manifest.to_path_buf(), source })?;
-    let shown = manifest.parent().map_or_else(PathBuf::new, Path::to_path_buf);
+    let shown = manifest.parent().map(Path::to_path_buf).unwrap_or_default();
     let places = Places::new(&shown, cache.as_ref());
     // A leading `..` of a relative path is not a place on its own, so the paths
     // that reach it are absolute.
@@ -78,7 +78,7 @@ pub(crate) fn read(
         .as_ref()
         .filter(|(path, _)| *path == manifest.with_file_name("package.json"))
         .and_then(|(_, value)| value.as_ref().ok());
-    let package = types.map_or_else(|| Ok(types_dir(adjacent, &dir)), absolute)?;
+    let package = types.map(absolute).unwrap_or_else(|| Ok(types_dir(adjacent, &dir)))?;
     // The lock is the nearest package-lock.json above the types, else above
     // the manifest.
     let lock = packages.pins.map(Lock::Pins).or_else(|| {
@@ -155,7 +155,8 @@ impl Places {
             .filter(|_| self.given.is_relative())
             .zip(std::fs::canonicalize(file).ok())
             .and_then(|(dir, real)| relative(dir, &real))
-            .map_or_else(|| file.to_path_buf(), |path| self.given.join(path))
+            .map(|path| self.given.join(path))
+            .unwrap_or_else(|| file.to_path_buf())
     }
 }
 
@@ -208,25 +209,23 @@ fn declaring_package_json(manifest: &Path) -> Option<(PathBuf, String)> {
 /// The import map entries of the packages `lock` names, with the package.json
 /// files of the `cache` that hold the integrity the lock names.
 fn lock_imports(lock: Option<&Lock<'_>>, base: &ImportBase, cache: Option<&Cache>) -> Imports {
-    lock.map_or_else(
-        || Imports { base: base.clone(), ..Imports::default() },
-        |lock| {
-            let imports = Imports::of_lock(
-                lock,
-                |name, version| cached(lock, cache?, (name, version)),
-                base.clone(),
-            );
-            Imports {
-                read_files: lock
-                    .path()
-                    .map(Path::to_path_buf)
-                    .into_iter()
-                    .chain(imports.read_files)
-                    .collect(),
-                ..imports
-            }
-        },
-    )
+    lock.map(|lock| {
+        let imports = Imports::of_lock(
+            lock,
+            |name, version| cached(lock, cache?, (name, version)),
+            base.clone(),
+        );
+        Imports {
+            read_files: lock
+                .path()
+                .map(Path::to_path_buf)
+                .into_iter()
+                .chain(imports.read_files)
+                .collect(),
+            ..imports
+        }
+    })
+    .unwrap_or_else(|| Imports { base: base.clone(), ..Imports::default() })
 }
 
 /// The package-lock.json in the first of `dirs` where it reads and parses.
@@ -287,8 +286,6 @@ mod tests {
     use super::*;
     use crate::test_support::integrity;
 
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
-
     /// A library in a temporary directory whose lock names lit 3.3.1 by the
     /// integrity of its tarball `lit 3.3.1`, and a cache where lit holds `held`.
     fn library(held: &str) -> std::io::Result<tempfile::TempDir> {
@@ -314,19 +311,15 @@ mod tests {
     }
 
     #[test]
-    fn a_file_is_shown_relative_to_the_manifest_directory_as_given() -> TestResult {
-        let tmp = tempfile::tempdir()?;
-        std::fs::create_dir_all(tmp.path().join("lib/dist"))?;
-        std::fs::write(tmp.path().join("lib/dist/x.d.ts"), "")?;
-        std::fs::write(tmp.path().join("package-lock.json"), "{}")?;
-        let real = |path: &str| std::fs::canonicalize(tmp.path().join(path));
-        let places = Places { given: PathBuf::from("lib"), real: Some(real("lib")?), cache: None };
-        assert_eq!(places.shown(&real("lib/dist/x.d.ts")?), Path::new("lib/dist/x.d.ts"));
-        assert_eq!(
-            places.shown(&real("package-lock.json")?),
-            Path::new("lib/../package-lock.json")
-        );
-        Ok(())
+    fn a_file_is_shown_relative_to_the_manifest_directory_as_given() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("lib/dist")).unwrap();
+        std::fs::write(tmp.path().join("lib/dist/x.d.ts"), "").unwrap();
+        std::fs::write(tmp.path().join("package-lock.json"), "{}").unwrap();
+        let real = |path: &str| std::fs::canonicalize(tmp.path().join(path)).unwrap();
+        let places = Places { given: PathBuf::from("lib"), real: Some(real("lib")), cache: None };
+        assert_eq!(places.shown(&real("lib/dist/x.d.ts")), Path::new("lib/dist/x.d.ts"));
+        assert_eq!(places.shown(&real("package-lock.json")), Path::new("lib/../package-lock.json"));
     }
 
     /// The cached package `name` at `version`, as a run reports it.
@@ -347,8 +340,8 @@ mod tests {
     }
 
     #[test]
-    fn the_map_names_the_lock_and_the_cached_package_json_it_read() -> TestResult {
-        let tmp = library(&integrity(b"lit 3.3.1"))?;
+    fn the_map_names_the_lock_and_the_cached_package_json_it_read() {
+        let tmp = library(&integrity(b"lit 3.3.1")).unwrap();
         assert_eq!(
             imports(tmp.path()).read_files,
             [
@@ -356,14 +349,12 @@ mod tests {
                 tmp.path().join("cache/npm/lit@3.3.1/package.json")
             ]
         );
-        Ok(())
     }
 
     #[test]
-    fn a_cached_package_with_another_integrity_has_no_entry_file() -> TestResult {
-        let tmp = library(&integrity(b"evil"))?;
+    fn a_cached_package_with_another_integrity_has_no_entry_file() {
+        let tmp = library(&integrity(b"evil")).unwrap();
         let map = imports(tmp.path()).with_library(&serde_json::json!({}), [].into_iter()).json();
         assert_eq!(map, r#"{"imports":{"lit/":"/vendor/lit@3.3.1/"}}"#);
-        Ok(())
     }
 }

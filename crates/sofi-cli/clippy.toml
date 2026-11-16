@@ -7,34 +7,46 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
-
+# excessive_nesting is off without a threshold
 excessive-nesting-threshold = 2
+# sofi: tighter than the clippy default of 7
 too-many-arguments-threshold = 4
 # lint public signatures too
 avoid-breaking-exported-api = false
 
 disallowed-methods = [
-  { path = "std::vec::Vec::push", reason = "build collections with collect/map/fold, not by mutation" },
-  { path = "std::iter::Extend::extend", reason = "build collections with collect/map/fold, not by mutation" },
-  { path = "std::string::String::push_str", reason = "build collections with collect/map/fold, not by mutation" },
-  { path = "std::panic::catch_unwind", reason = "a panic is a bug, not an error to handle" },
-  { path = "std::time::Duration::from_secs_f64", reason = "panics on negative or NaN; use Duration::try_from_secs_f64" },
-  { path = "std::time::Duration::from_secs_f32", reason = "panics on negative or NaN; use Duration::try_from_secs_f32" },
-  { path = "std::cell::RefCell::borrow", reason = "panics when already borrowed; use try_borrow" },
-  { path = "str::split_at", reason = "panics on a bad index or input; use split_at_checked" },
-  { path = "slice::split_at", reason = "panics on a bad index or input; use split_at_checked" },
-  { path = "std::string::String::from_utf8_lossy", reason = "replaces bad data silently; use String::from_utf8 and handle the error" },
-  { path = "std::path::Path::to_string_lossy", reason = "replaces bad data silently; use display() for output or to_str()" },
-  { path = "std::ffi::OsStr::to_string_lossy", reason = "replaces bad data silently; use to_str() and handle None" },
-  { path = "std::vec::Vec::remove", reason = "panics on a bad index or input" },
-  { path = "std::vec::Vec::insert", reason = "panics on a bad index or input; build collections with collect/map/fold, not by mutation" },
-  { path = "std::vec::Vec::swap_remove", reason = "panics on a bad index or input" },
-  { path = "std::vec::Vec::extend_from_slice", reason = "build collections with collect/map/fold, not by mutation" },
-  { path = "std::collections::BTreeMap::insert", reason = "build collections with collect/map/fold, not by mutation" },
+    { path = "std::option::Option::map_or", reason = "prefer `map(..).unwrap_or(..)` for legibility" },
+    { path = "std::option::Option::map_or_else", reason = "prefer `map(..).unwrap_or_else(..)` for legibility" },
+    { path = "std::result::Result::map_or", reason = "prefer `map(..).unwrap_or(..)` for legibility" },
+    { path = "std::result::Result::map_or_else", reason = "prefer `map(..).unwrap_or_else(..)` for legibility" },
+    { path = "std::panic::catch_unwind", reason = "a panic is a bug, not an error to handle" },
+    { path = "str::split_at", reason = "panics on a bad index or input; use split_at_checked" },
+    { path = "slice::split_at", reason = "panics on a bad index or input; use split_at_checked" },
+    { path = "std::time::Duration::from_secs_f64", reason = "panics on negative or NaN; use Duration::try_from_secs_f64" },
+    { path = "std::time::Duration::from_secs_f32", reason = "panics on negative or NaN; use Duration::try_from_secs_f32" },
+    { path = "std::cell::RefCell::borrow", reason = "panics when already borrowed; use try_borrow" },
+    { path = "std::cell::RefCell::borrow_mut", reason = "panics when already borrowed; use try_borrow_mut" },
+    { path = "std::vec::Vec::remove", reason = "panics on a bad index or input" },
+    { path = "std::vec::Vec::insert", reason = "panics on a bad index or input; build collections with collect/map/fold, not by mutation" },
+    { path = "std::vec::Vec::swap_remove", reason = "panics on a bad index or input" },
+    { path = "std::string::String::from_utf8_lossy", reason = "replaces bad data silently; use String::from_utf8 and handle the error" },
+    { path = "std::path::Path::to_string_lossy", reason = "replaces bad data silently; use display() for output or to_str()" },
+    { path = "std::ffi::OsStr::to_string_lossy", reason = "replaces bad data silently; use to_str() and handle None" },
+    { path = "std::vec::Vec::push", reason = "build collections with collect/map/fold, not by mutation" },
+    { path = "std::iter::Extend::extend", reason = "build collections with collect/map/fold, not by mutation" },
+    { path = "std::vec::Vec::extend_from_slice", reason = "build collections with collect/map/fold, not by mutation" },
+    { path = "std::collections::BTreeMap::insert", reason = "build collections with collect/map/fold, not by mutation" },
+    { path = "std::string::String::push", reason = "build collections with collect/map/fold, not by mutation" },
+    { path = "std::vec::Vec::append", reason = "build collections with collect/map/fold, not by mutation" },
+    { path = "std::collections::VecDeque::push_back", reason = "build collections with collect/map/fold, not by mutation" },
+    { path = "std::collections::VecDeque::push_front", reason = "build collections with collect/map/fold, not by mutation" },
+    { path = "std::collections::BTreeSet::insert", reason = "build collections with collect/map/fold, not by mutation" },
+    { path = "std::string::String::push_str", reason = "build collections with collect/map/fold, not by mutation" },
 ]
 
 disallowed-types = [
-  { path = "std::cell::Cell", reason = "interior mutability hides state changes; pass values" },
-  { path = "std::collections::HashMap", reason = "use BTreeMap: iteration order is stable, so output and snapshots are too" },
-  { path = "std::collections::HashSet", reason = "use BTreeSet: iteration order is stable, so output and snapshots are too" },
+    { path = "std::cell::RefCell", reason = "interior mutability hides state changes; pass values" },
+    { path = "std::cell::Cell", reason = "interior mutability hides state changes; pass values" },
+    { path = "std::collections::HashMap", reason = "use BTreeMap: iteration order is stable, so output and snapshots are too" },
+    { path = "std::collections::HashSet", reason = "use BTreeSet: iteration order is stable, so output and snapshots are too" },
 ]

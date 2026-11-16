@@ -46,54 +46,57 @@ fn prune(dir: &Path, args: &[&str]) -> io::Result<Output> {
         .output()
 }
 
-#[test]
-fn a_pin_nothing_needs_is_dropped_and_the_rest_of_the_file_stays() -> TestResult {
-    // given the icons with a stale pin of lit
-    let registry = MiniRegistry::start(None)?;
-    let dir = project(&registry, STALE)?;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    // when prune runs
-    let output = prune(dir.path(), &[])?;
+    #[test]
+    fn a_pin_nothing_needs_is_dropped_and_the_rest_of_the_file_stays() {
+        // given the icons with a stale pin of lit
+        let registry = MiniRegistry::start(None).unwrap();
+        let dir = project(&registry, STALE).unwrap();
 
-    // then the pin is told and gone, and the icons keep their pin as written
-    assert_eq!(output.status.code(), Some(0), "{:?}", std::str::from_utf8(&output.stderr));
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "- lit 3.3.1\n");
-    assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml"))?, TIDY);
-    Ok(())
-}
+        // when prune runs
+        let output = prune(dir.path(), &[]).unwrap();
 
-#[test]
-fn a_dry_run_tells_the_pin_and_writes_nothing() -> TestResult {
-    // given the same project
-    let registry = MiniRegistry::start(None)?;
-    let dir = project(&registry, STALE)?;
+        // then the pin is told and gone, and the icons keep their pin as written
+        assert_eq!(output.status.code(), Some(0), "{:?}", std::str::from_utf8(&output.stderr));
+        assert_eq!(std::str::from_utf8(&output.stdout).unwrap(), "- lit 3.3.1\n");
+        assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), TIDY);
+    }
 
-    // when prune runs with --dry-run in JSON
-    let output = prune(dir.path(), &["--dry-run", "--format", "json"])?;
+    #[test]
+    fn a_dry_run_tells_the_pin_and_writes_nothing() {
+        // given the same project
+        let registry = MiniRegistry::start(None).unwrap();
+        let dir = project(&registry, STALE).unwrap();
 
-    // then the file is as it was
-    assert_eq!(output.status.code(), Some(0), "{:?}", std::str::from_utf8(&output.stderr));
-    assert!(
-        std::str::from_utf8(&output.stdout)?
-            .contains(r#"{"kind":"pruned","name":"lit","version":"3.3.1"}"#)
-    );
-    assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml"))?, STALE);
-    Ok(())
-}
+        // when prune runs with --dry-run in JSON
+        let output = prune(dir.path(), &["--dry-run", "--format", "json"]).unwrap();
 
-#[test]
-fn pins_that_are_all_needed_are_an_error() -> TestResult {
-    // given the icons with their own pin only
-    let registry = MiniRegistry::start(None)?;
-    let dir = project(&registry, TIDY)?;
+        // then the file is as it was
+        assert_eq!(output.status.code(), Some(0), "{:?}", std::str::from_utf8(&output.stderr));
+        assert!(
+            std::str::from_utf8(&output.stdout)
+                .unwrap()
+                .contains(r#"{"kind":"pruned","name":"lit","version":"3.3.1"}"#)
+        );
+        assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), STALE);
+    }
 
-    // when prune runs
-    let output = prune(dir.path(), &[])?;
+    #[test]
+    fn pins_that_are_all_needed_are_an_error() {
+        // given the icons with their own pin only
+        let registry = MiniRegistry::start(None).unwrap();
+        let dir = project(&registry, TIDY).unwrap();
 
-    // then it fails with the way to free one
-    let text = std::str::from_utf8(&output.stderr)?;
-    assert_eq!(output.status.code(), Some(2), "{text}");
-    assert!(text.contains("every pin of sofi.toml is needed by an entry"), "{text}");
-    assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml"))?, TIDY);
-    Ok(())
+        // when prune runs
+        let output = prune(dir.path(), &[]).unwrap();
+
+        // then it fails with the way to free one
+        let text = std::str::from_utf8(&output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{text}");
+        assert!(text.contains("every pin of sofi.toml is needed by an entry"), "{text}");
+        assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), TIDY);
+    }
 }

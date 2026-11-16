@@ -461,7 +461,7 @@ impl Placed {
     /// replaces: removed when sofi generated them, else kept.
     fn leftovers(&self, root: &Path, disk: &OnDisk) -> Vec<Effect> {
         let written: BTreeSet<PathBuf> = self.paths(root).collect();
-        self.dir(root).map_or_else(Vec::new, |dir| leftovers_in(&dir, &written, disk))
+        self.dir(root).map(|dir| leftovers_in(&dir, &written, disk)).unwrap_or_default()
     }
 }
 

@@ -58,7 +58,7 @@ fn run_jobs(jobs: &[Job], args: &Generate, view: View) -> Run {
         .err()
         .map(|errors| report::rendered(errors.into_iter().map(CoreError::from), view.format));
     Run {
-        outcome: failure.as_ref().map_or(outcome, |_| Outcome::Failed),
+        outcome: failure.as_ref().map(|_| Outcome::Failed).unwrap_or(outcome),
         report: runs.into_iter().map(|run| run.report).chain(failure).collect(),
     }
 }
@@ -104,7 +104,8 @@ fn jobs(args: &Generate) -> Result<Vec<Job>, Vec<JobError>> {
     args.output
         .as_ref()
         .filter(|_| !args.manifests.is_empty())
-        .map_or_else(|| configured_jobs(args), |output| flag_job(args, output))
+        .map(|output| flag_job(args, output))
+        .unwrap_or_else(|| configured_jobs(args))
         .map(|jobs| {
             jobs.into_iter().map(|job| job.cache(args.cache.clone().map(Cache::new))).collect()
         })
@@ -217,7 +218,8 @@ fn apply(effects: &[Effect]) -> Result<(), Errors> {
 /// Creates the directory of `path` and writes `text` to it.
 fn write_file(path: &Path, text: &str) -> Result<(), Error> {
     path.parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
+        .map(std::fs::create_dir_all)
+        .unwrap_or(Ok(()))
         .and_then(|()| std::fs::write(path, text))
         .map_err(|source| Error::Write { path: path.to_path_buf(), source })
 }

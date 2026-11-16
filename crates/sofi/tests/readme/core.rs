@@ -16,24 +16,29 @@ fn page_scripts() -> String {
     // a script per module: dialog, icon-button, icon
 }
 
-#[test]
-fn renders_the_button() {
-    let html = save_button();
-    assert_eq!(
-        html,
-        r#"<sl-button variant="primary" disabled>Save</sl-button>"#
-    );
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[test]
-fn loads_the_dialog_and_its_dependencies() {
-    assert_eq!(
-        page_scripts(),
-        concat!(
-            r#"<script type="module">import "components/dialog/dialog.js";</script>"#,
-            r#"<script type="module">import "components/icon-button/icon-button.js";</script>"#,
-            r#"<script type="module">import "components/icon/icon.js";</script>"#,
-        )
-    );
-    assert_eq!(Tag::SlDialog.name(), "sl-dialog");
+    #[test]
+    fn renders_the_button() {
+        let html = save_button();
+        assert_eq!(
+            html,
+            r#"<sl-button variant="primary" disabled>Save</sl-button>"#
+        );
+    }
+
+    #[test]
+    fn loads_the_dialog_and_its_dependencies() {
+        assert_eq!(
+            page_scripts(),
+            concat!(
+                r#"<script type="module">import "components/dialog/dialog.js";</script>"#,
+                r#"<script type="module">import "components/icon-button/icon-button.js";</script>"#,
+                r#"<script type="module">import "components/icon/icon.js";</script>"#,
+            )
+        );
+        assert_eq!(Tag::SlDialog.name(), "sl-dialog");
+    }
 }

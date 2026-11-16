@@ -417,7 +417,7 @@ mod tests {
     fn told(flag: &str) -> Result<usize, Box<dyn core::error::Error>> {
         let cli = Cli::try_parse_from(["sofi", flag, "remove", "kit"])?;
         let round = execute(cli, &Responses::default()).ok_or("no plan")?;
-        Ok(requested(round).map_or(0, |(_, told)| told))
+        Ok(requested(round).map(|(_, told)| told).unwrap_or(0))
     }
 
     #[test]

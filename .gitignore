@@ -6,6 +6,11 @@ Thumbs.db
 /target/
 **/*.rs.bk
 *.pdb
+*.profraw
+*.pending-snap
+/dist/
+/coverage
+*.snap.new
 
 # env
 /.env
@@ -18,13 +23,10 @@ Thumbs.db
 /.idea/
 *.swp
 
-# other
+# tools
 /.bin/
-/.claude/
-/coverage
 __pycache__/
-*.profraw
-*.pending-snap
-/dist/
-*.snap.new
 examples/browser-demo/static/vendor
+
+# agents
+/.claude/

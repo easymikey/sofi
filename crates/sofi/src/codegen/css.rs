@@ -310,7 +310,7 @@ pub(super) fn names(list: &[Named]) -> StyleNames<'_> {
 }
 
 pub(super) fn optional(value: Option<&str>) -> TokenStream {
-    value.map_or_else(|| quote! { None }, |value| quote! { Some(#value) })
+    value.map(|value| quote! { Some(#value) }).unwrap_or_else(|| quote! { None })
 }
 
 /// An enum documented by `doc`, one variant per name, each with its attribute

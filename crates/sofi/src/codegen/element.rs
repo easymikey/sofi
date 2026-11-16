@@ -124,7 +124,9 @@ fn detail_doc(item: &Event, name: &Ident, json: &mut Json) -> TokenStream {
     };
     let base = format!("{name}{}Detail", pascal(&item.name));
     let (ty, read) = typed(&mut Types { json, emit: Emit::PlainType }, shape, &base);
-    if json.interop == Interop::ClientReaders && json.written.insert(format!("{ty} from_event")) {
+    if json.interop == Interop::ClientReaders
+        && crate::claim(&mut json.written, format!("{ty} from_event"))
+    {
         json.add(from_event(&ty, &read, shape, &base));
     }
     let doc = format!(" Detail: [`{}`].", ty.to_string().replace(' ', ""));
@@ -194,7 +196,7 @@ pub(super) fn element(
         setters: global_setters,
         helpers: global_helpers,
     } = globals(element, name, taken);
-    json.helpers.extend(global_helpers);
+    json.helpers = std::mem::take(&mut json.helpers).into_iter().chain(global_helpers).collect();
     let members = quote! { #(#fields)* #children_field #(#slot_fields)* #(#global_fields)* };
     let body = if members.is_empty() {
         quote! { ; }
@@ -468,7 +470,8 @@ pub(super) fn field(
         let text = text
             .strip_prefix('\'')
             .and_then(|rest| rest.strip_suffix('\''))
-            .map_or_else(|| text.to_owned(), |inner| format!("\"{inner}\""));
+            .map(|inner| format!("\"{inner}\""))
+            .unwrap_or_else(|| text.to_owned());
         let note = format!(" Default: {text}.");
         let gap = attribute.description.is_some().then(|| quote! { #[doc = ""] });
         quote! { #gap #[doc = #note] }
@@ -503,7 +506,7 @@ pub(super) fn render_attribute(
         Written::Open => (quote! { write_escaped(f, &value.to_string())?; }, Helper::WriteEscaped),
         Written::Literals => (quote! { write_escaped(f, value.as_str())?; }, Helper::WriteEscaped),
     };
-    json.helpers.insert(helper);
+    crate::claim(&mut json.helpers, helper);
     let body = quote! { f.write_str(#open)?; #write f.write_str("\"")?; };
     quote! { if let Some(value) = &self.#field { #body } }
 }

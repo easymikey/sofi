@@ -294,15 +294,14 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_install_keeps_the_package_that_was_there() -> io::Result<()> {
-        let tmp = tempfile::tempdir()?;
-        let tiny = Cache::new(tmp.path()).package("tiny", "1.0.0").ok_or(io::ErrorKind::Other)?;
+    fn a_failed_install_keeps_the_package_that_was_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tiny = Cache::new(tmp.path()).package("tiny", "1.0.0").unwrap();
         let old = integrity(b"old");
-        tiny.install(&old, |dir| std::fs::write(dir.join("package.json"), "{}"))?;
+        tiny.install(&old, |dir| std::fs::write(dir.join("package.json"), "{}")).unwrap();
         let failed = tiny.install(&integrity(b"new"), |_| Err(io::ErrorKind::Other.into()));
         assert!(failed.is_err());
         assert!(tiny.verified(&old));
-        Ok(())
     }
 
     #[test]

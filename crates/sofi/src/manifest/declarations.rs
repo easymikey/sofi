@@ -435,10 +435,11 @@ fn import_definition(
         named.local.sym.to_string(),
         Definition::Import {
             from: import.src.value.to_string_lossy().into_owned(),
-            name: named.imported.as_ref().map_or_else(
-                || named.local.sym.to_string(),
-                |imported| imported.atom().to_string(),
-            ),
+            name: named
+                .imported
+                .as_ref()
+                .map(|imported| imported.atom().to_string())
+                .unwrap_or_else(|| named.local.sym.to_string()),
         },
     ))
 }

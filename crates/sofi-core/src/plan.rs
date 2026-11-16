@@ -553,7 +553,7 @@ fn written(report: Report, write: Write, format: Format) -> Report {
 fn empty_when_missing(stop: Stop) -> Result<Config, Stop> {
     match stop {
         Stop::Failed(error::Error::File(file::Error::Missing { path })) => {
-            Ok(Config::empty(path.parent().map_or_else(PathBuf::new, Path::to_path_buf)))
+            Ok(Config::empty(path.parent().map(Path::to_path_buf).unwrap_or_default()))
         }
         Stop::Requests(_) | Stop::Failed(_) => Err(stop),
     }

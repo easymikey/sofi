@@ -92,13 +92,13 @@ fn compare<V>(
     let label = |name: &str| {
         Some(name)
             .filter(|name| !name.is_empty())
-            .map_or_else(|| format!("default {noun}"), |name| format!("{noun} `{name}`"))
+            .map(|name| format!("{noun} `{name}`"))
+            .unwrap_or_else(|| format!("default {noun}"))
     };
     let removed_or_common = old.iter().flat_map(|(name, before)| {
-        new.get(name).map_or_else(
-            || vec![(Impact::Breaking, format!("{} removed", label(name)))],
-            |after| common(name, before, after),
-        )
+        new.get(name)
+            .map(|after| common(name, before, after))
+            .unwrap_or_else(|| vec![(Impact::Breaking, format!("{} removed", label(name)))])
     });
     let added = new
         .keys()
@@ -235,8 +235,8 @@ pub fn diff<'a>(
     new: impl Into<Option<&'a Generated>>,
 ) -> Vec<Change> {
     elements(
-        old.into().map_or(&[], Generated::elements),
-        new.into().map_or(&[], Generated::elements),
+        old.into().map(Generated::elements).unwrap_or(&[]),
+        new.into().map(Generated::elements).unwrap_or(&[]),
     )
 }
 
@@ -245,30 +245,29 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::{Errors, html};
+    use crate::html;
 
     /// The elements of the fixture manifest `name` of this crate's tests.
-    fn generated(name: &str) -> Result<Generated, Errors> {
+    fn generated(name: &str) -> Generated {
         html::Elements::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name))
             .generate()
+            .unwrap()
     }
 
     #[test]
-    fn diff_against_no_module_adds_or_removes_every_element() -> Result<(), Errors> {
-        let module = generated("button.json")?;
+    fn diff_against_no_module_adds_or_removes_every_element() {
+        let module = generated("button.json");
         let added = diff(None, &module);
         let removed = diff(&module, None);
         assert_eq!(added.len(), module.elements().len());
         assert!(added.iter().all(|change| change.what == "element added"));
         assert_eq!(removed.len(), added.len());
         assert!(removed.iter().all(|change| change.what == "element removed"));
-        Ok(())
     }
 
     #[test]
-    fn diff_of_a_module_with_itself_is_empty() -> Result<(), Errors> {
-        let module = generated("button.json")?;
+    fn diff_of_a_module_with_itself_is_empty() {
+        let module = generated("button.json");
         assert_eq!(diff(&module, &module), Vec::new());
-        Ok(())
     }
 }

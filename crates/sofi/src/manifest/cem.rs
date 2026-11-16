@@ -1,4 +1,5 @@
 //! The subset of the Custom Elements Manifest schema that sofi reads.
+#![expect(clippy::disallowed_methods, reason = "serde derive expansion calls Vec::push")]
 
 use serde::Deserialize;
 

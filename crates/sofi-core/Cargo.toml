@@ -64,7 +64,9 @@ unescaped_backticks = "deny"
 
 [lints.clippy]
 wildcard_enum_match_arm = "deny"
-option_if_let_else = "deny"
+# both suggest `map_or*`, which rust-kit D11 bans for `map(..).unwrap_or(..)`
+option_if_let_else = "allow"
+map_unwrap_or = "allow"
 needless_pass_by_ref_mut = "deny"
 shadow_unrelated = "deny"
 same_name_method = "deny"

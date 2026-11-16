@@ -1,5 +1,7 @@
 #!/bin/sh
-# Style gate: no imperative constructs in crate sources. See sofi-briefs/STYLE.md.
+# Style gate for what clippy cannot check: `for`/`while`/`loop`/`let mut`, control flow in tests, asserts in sources,
+# IO outside the shell modules, file size. Everything else (mutating collection methods, panics, IO bans in the core)
+# is in the `clippy.toml` files and `[workspace.lints.clippy]`. See sofi-briefs/STYLE.md.
 cd "$(dirname "$0")/.." || exit 2
 # Exempt: the `mut` of a Dioxus `use_signal` binding (the README example is verbatim).
 # Text inside `quote! { ... }` is generated code, not a call: skipped by brace depth (strings and chars blanked first).
@@ -25,14 +27,13 @@ hits=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |
       if (code ~ /use_signal\(/) next
       rule = ""
       if (code ~ /(^|[^A-Za-z0-9_])let mut /) rule = "let mut"
-      else if (code ~ /\.push\(/) rule = ".push("
       else if (code ~ /(^|[^A-Za-z0-9_])while /) rule = "while"
       else if (code ~ /(^|[^A-Za-z0-9_])loop \{/) rule = "loop"
       else if (code ~ /(^|[^A-Za-z0-9_])for .*[^A-Za-z0-9_]in([^A-Za-z0-9_]|$)/) rule = "for-in"
       if (rule != "") print file ":" num ": " rule
     }')
-# Tests (STYLE 24, 25): no control flow, no panics; checked-in generated files excluded.
-flow=$(rg -n --no-heading --glob 'crates/*/tests/**/*.rs' --glob '!crates/*/tests/**/generated/**' --glob '!crates/*/tests/fixtures/**' -e '.' crates |
+# Tests (STYLE 24): no control flow; checked-in generated files excluded.
+tests=$(rg -n --no-heading --glob 'crates/*/tests/**/*.rs' --glob '!crates/*/tests/**/generated/**' --glob '!crates/*/tests/fixtures/**' -e '.' crates |
   awk '
     {
       split($0, p, ":")
@@ -42,10 +43,6 @@ flow=$(rg -n --no-heading --glob 'crates/*/tests/**/*.rs' --glob '!crates/*/test
       if (text ~ /^[ \t]*(unsafe )?impl[ <]/) next
       if (text ~ /(^|[^A-Za-z0-9_])(if|else|match|for|while|loop)([^A-Za-z0-9_]|$)/) print p[1] ":" p[2] ": control flow in a test"
     }')
-panics=$(rg -n --no-heading --glob 'crates/*/tests/**/*.rs' --glob '!crates/*/tests/**/generated/**' --glob '!crates/*/tests/fixtures/**' \
-  -e 'panic!|\.unwrap\(\)|\.expect\(|unreachable!|clippy::(panic|unwrap_used|expect_used)\b' crates |
-  sed 's/^\([^:]*:[0-9]*\):.*/\1: panic in a test/')
-tests=$(printf '%s\n%s\n' "$flow" "$panics")
 # Inline test modules (STYLE 24): from the column-0 `mod tests {` (under `#[cfg(test)]`) to the end of the file
 # (test modules sit at the end of each file).
 inline=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |

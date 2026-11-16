@@ -2,7 +2,8 @@
 name = "sofi-compile-tests"
 version = "0.0.0"
 edition.workspace = true
-rust-version.workspace = true
+# never published; leptos pulls uuid, which needs 1.89 (D54: non-library packages use 1.100)
+rust-version = "1.100"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true

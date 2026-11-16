@@ -2,6 +2,8 @@
 //! `tests/fixtures/registry` (rebuilt by `tests/npm/support/registry-fixtures.sh`)
 //! over HTTP on a free local port, with an optional required bearer token.
 
+#![cfg(test)]
+
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -170,12 +172,15 @@ fn answer(path: &str, authorized: bool, base: &str) -> (&'static str, Vec<u8>) {
         .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
         .and_then(|()| {
             file.strip_prefix("tarballs/")
-                .map_or_else(packument, |_| std::fs::read(root.join(&file)))
+                .map(|_| std::fs::read(root.join(&file)))
+                .unwrap_or_else(packument)
         });
     let found = Some(&file)
         .filter(|file| *file == BULK)
-        .map_or(found, |_| Ok(ADVISORIES.as_bytes().to_vec()));
-    authorized.then_some(found).map_or(("401 Unauthorized", Vec::new()), |found| {
-        found.map_or(("404 Not Found", Vec::new()), |body| ("200 OK", body))
-    })
+        .map(|_| Ok(ADVISORIES.as_bytes().to_vec()))
+        .unwrap_or(found);
+    authorized
+        .then_some(found)
+        .map(|found| found.map(|body| ("200 OK", body)).unwrap_or(("404 Not Found", Vec::new())))
+        .unwrap_or(("401 Unauthorized", Vec::new()))
 }

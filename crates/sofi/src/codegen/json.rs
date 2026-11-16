@@ -137,7 +137,7 @@ impl Json {
 
     /// Adds `item` to the file.
     pub(super) fn add(&mut self, item: TokenStream) {
-        self.items.push_back(item);
+        self.items = std::mem::take(&mut self.items).into_iter().chain([item]).collect();
     }
 
     /// The Rust type for `shape`; types it needs are named after `base` and
@@ -250,16 +250,16 @@ fn union_items(
     id: &Ident,
     members: &[UnionMember],
 ) -> (TokenStream, TokenStream) {
-    if types.json.emitted.insert(id.to_string()) {
+    if crate::claim(&mut types.json.emitted, id.to_string()) {
         let item = union_enum(id, None, members, types.json);
         types.json.add(item);
     }
-    if types.emit == Emit::WithWriter && types.json.written.insert(id.to_string()) {
+    if types.emit == Emit::WithWriter && crate::claim(&mut types.json.written, id.to_string()) {
         let write = union_json(types.json, id, members);
         types.json.add(write);
     }
     if types.json.interop == Interop::ClientReaders
-        && types.json.written.insert(format!("{id} from_js"))
+        && crate::claim(&mut types.json.written, format!("{id} from_js"))
     {
         let from_js = union_from_js(types.json, id, members);
         types.json.add(from_js);
@@ -584,11 +584,11 @@ fn other_arm(json: &mut Json, variants: &[Ident], members: &[UnionMember]) -> To
 pub(super) fn write(json: &mut Json, shape: &JsonShape, value: &Ident) -> TokenStream {
     match shape {
         JsonShape::String => {
-            json.helpers.insert(Helper::WriteJsonStr);
+            crate::claim(&mut json.helpers, Helper::WriteJsonStr);
             quote! { write_json_str(out, #value); }
         }
         JsonShape::Number => {
-            json.helpers.insert(Helper::JsNumber);
+            crate::claim(&mut json.helpers, Helper::JsNumber);
             quote! {
                 let number: f64 = *#value;
                 if number.is_finite() {
@@ -615,7 +615,7 @@ pub(super) fn write(json: &mut Json, shape: &JsonShape, value: &Ident) -> TokenS
         }
         JsonShape::Tuple(items) => write_tuple(json, items, value),
         JsonShape::Map(inner) => {
-            json.helpers.insert(Helper::WriteJsonStr);
+            crate::claim(&mut json.helpers, Helper::WriteJsonStr);
             let item = format_ident!("{value}_item");
             let inner = write(json, inner, &item);
             quote! {
@@ -752,7 +752,9 @@ fn union_from_js(json: &mut Json, id: &Ident, members: &[UnionMember]) -> TokenS
     let literal = members.iter().all(|member| member.literal_text().is_some());
     let number_literal =
         members.iter().any(|member| matches!(member, UnionMember::NumberLiteral { .. }));
-    json.helpers.extend((literal || number_literal).then_some(Helper::JsNumber));
+    if literal || number_literal {
+        crate::claim(&mut json.helpers, Helper::JsNumber);
+    }
     let variants = variants(members);
     let (literals, open): (Vec<_>, Vec<_>) =
         members.iter().zip(&variants).partition(|(member, _)| {

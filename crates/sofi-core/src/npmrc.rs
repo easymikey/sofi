@@ -146,7 +146,8 @@ impl Routing {
         let auth = self
             .tokens
             .for_url(&registry)
-            .map_or(Auth::Anonymous, |token| Auth::Bearer(token.clone()));
+            .map(|token| Auth::Bearer(token.clone()))
+            .unwrap_or(Auth::Anonymous);
         Route { registry, auth }
     }
 }

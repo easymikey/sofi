@@ -63,10 +63,8 @@ impl<'p> TypeLookup<'p> {
             .iter()
             .find(|reference| reference.name == name && reference.package.is_none())
             .and_then(|reference| reference.module.as_deref())
-            .map_or_else(
-                || self.file.clone(),
-                |module| declarations::entry(&self.package.root, module),
-            )
+            .map(|module| declarations::entry(&self.package.root, module))
+            .unwrap_or_else(|| self.file.clone())
     }
 
     pub(super) fn lookup(

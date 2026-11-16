@@ -12,12 +12,9 @@ pub(super) fn union_enum(
     members: &[UnionMember],
     json: &mut Json,
 ) -> TokenStream {
-    json.helpers.extend(
-        members
-            .iter()
-            .any(|member| matches!(member, UnionMember::Number))
-            .then_some(Helper::JsNumber),
-    );
+    if members.iter().any(|member| matches!(member, UnionMember::Number)) {
+        crate::claim(&mut json.helpers, Helper::JsNumber);
+    }
     let doc = docs(description);
     let variants = variants(members);
     let literals = members.iter().map(UnionMember::literal_text).collect::<Option<Vec<_>>>();

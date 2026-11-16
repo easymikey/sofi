@@ -78,141 +78,152 @@ fn project(registry: Option<&MiniRegistry>, pins: &str) -> TestResult<tempfile::
     Ok(tmp)
 }
 
-#[test]
-fn a_registry_dependency_generates_what_the_library_on_disk_generates() -> TestResult {
-    // given pins of the kit's tree and a registry serving it
-    let registry = MiniRegistry::start(None)?;
-    let project = project(Some(&registry), &pins_text(&pins_of(&registry)?))?;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    // when sofi fetch fills the cache and sofi gen runs
-    let fetched = sofi(project.path(), "fetch", &[])?;
-    let generated = sofi(project.path(), "gen", &[])?;
-    let by_flag = tempfile::tempdir()?;
-    let flagged = Command::new(env!("CARGO_BIN_EXE_sofi"))
-        .arg("gen")
-        .arg(ui_kit().join("dist/custom-elements.json"))
-        .args(["-o", "src/ui.rs", "--backend", "maud", "--cache"])
-        .arg(project.path().join("cache"))
-        .current_dir(by_flag.path())
-        .output()?;
-
-    // then the output equals the one of the library read from disk, but for
-    // the header that names the manifest and the import map, which names the
-    // tree; the fixture library is renamed to the registry's name
-    assert!(fetched.status.success(), "{}", stderr(&fetched));
-    assert!(generated.status.success(), "{}", stderr(&generated));
-    assert!(flagged.status.success(), "{}", stderr(&flagged));
-    let body = |dir: &Path| -> TestResult<Vec<String>> {
-        Ok(std::fs::read_to_string(dir.join("src/ui.rs"))?
+    /// The lines of the file `sofi gen` wrote in `dir`, without what the comparison ignores.
+    fn body(dir: &Path) -> Vec<String> {
+        std::fs::read_to_string(dir.join("src/ui.rs"))
+            .unwrap()
             .lines()
             .skip(1)
             .filter(|line| !line.starts_with("pub const IMPORT_MAP"))
             .map(|line| line.replace("@sofi-fixtures/ui-kit", KIT))
-            .collect())
-    };
-    let (registry_body, disk_body) = (body(project.path())?, body(by_flag.path())?);
-    let first = registry_body.iter().zip(&disk_body).find(|(a, b)| a != b);
-    assert_eq!(first, None);
-    assert_eq!(registry_body.len(), disk_body.len());
-    Ok(())
-}
+            .collect::<Vec<String>>()
+    }
 
-#[test]
-fn a_tarball_that_does_not_match_its_pin_is_refused_and_not_installed() -> TestResult {
-    // given a pin of the kit whose integrity is that of another package
-    let registry = MiniRegistry::start(None)?;
-    let pins = pins_of(&registry)?;
-    let lit = pins
-        .iter()
-        .find(|(name, ..)| name == "lit")
-        .map(|(.., integrity)| integrity.as_str())
-        .ok_or("lit is not pinned")?;
-    let project = project(
-        Some(&registry),
-        &format!("{KIT:?} = {{ version = \"1.1.0\", integrity = {lit:?} }}\n"),
-    )?;
+    #[test]
+    fn a_registry_dependency_generates_what_the_library_on_disk_generates() {
+        // given pins of the kit's tree and a registry serving it
+        let registry = MiniRegistry::start(None).unwrap();
+        let project = project(Some(&registry), &pins_text(&pins_of(&registry).unwrap())).unwrap();
 
-    // when sofi fetch runs
-    let fetched = sofi(project.path(), "fetch", &[])?;
+        // when sofi fetch fills the cache and sofi gen runs
+        let fetched = sofi(project.path(), "fetch", &[]).unwrap();
+        let generated = sofi(project.path(), "gen", &[]).unwrap();
+        let by_flag = tempfile::tempdir().unwrap();
+        let flagged = Command::new(env!("CARGO_BIN_EXE_sofi"))
+            .arg("gen")
+            .arg(ui_kit().join("dist/custom-elements.json"))
+            .args(["-o", "src/ui.rs", "--backend", "maud", "--cache"])
+            .arg(project.path().join("cache"))
+            .current_dir(by_flag.path())
+            .output()
+            .unwrap();
 
-    // then it fails naming the package and the cache holds nothing of it
-    let text = stderr(&fetched);
-    assert_eq!(fetched.status.code(), Some(2), "{text}");
-    assert!(
-        text.contains(
-            "  × cannot download @acme/ui-kit 1.1.0\n  ╰─▶   × the tarball does not match its pinned integrity\n"
-        ),
-        "{text}"
-    );
-    assert!(!project.path().join("cache/npm/@acme/ui-kit@1.1.0").exists());
-    Ok(())
-}
+        // then the output equals the one of the library read from disk, but for
+        // the header that names the manifest and the import map, which names the
+        // tree; the fixture library is renamed to the registry's name
+        assert!(fetched.status.success(), "{}", stderr(&fetched));
+        assert!(generated.status.success(), "{}", stderr(&generated));
+        assert!(flagged.status.success(), "{}", stderr(&flagged));
+        let (registry_body, disk_body) = (body(project.path()), body(by_flag.path()));
+        let first = registry_body.iter().zip(&disk_body).find(|(a, b)| a != b);
+        assert_eq!(first, None);
+        assert_eq!(registry_body.len(), disk_body.len());
+    }
 
-#[test]
-fn a_cached_pin_generates_without_any_registry() -> TestResult {
-    // given the kit's tree in the cache, and a project that has no registry
-    let registry = MiniRegistry::start(None)?;
-    let pins = pins_text(&pins_of(&registry)?);
-    let project = project(Some(&registry), &pins)?;
-    let fetched = sofi(project.path(), "fetch", &[])?;
-    std::fs::write(project.path().join(".npmrc"), "registry=http://127.0.0.1:1\n")?;
+    #[test]
+    fn a_tarball_that_does_not_match_its_pin_is_refused_and_not_installed() {
+        // given a pin of the kit whose integrity is that of another package
+        let registry = MiniRegistry::start(None).unwrap();
+        let pins = pins_of(&registry).unwrap();
+        let lit = pins
+            .iter()
+            .find(|(name, ..)| name == "lit")
+            .map(|(.., integrity)| integrity.as_str())
+            .ok_or("lit is not pinned")
+            .unwrap();
+        let project = project(
+            Some(&registry),
+            &format!("{KIT:?} = {{ version = \"1.1.0\", integrity = {lit:?} }}\n"),
+        )
+        .unwrap();
 
-    // when sofi gen and sofi fetch run
-    let generated = sofi(project.path(), "gen", &[])?;
-    let again = sofi(project.path(), "fetch", &[])?;
+        // when sofi fetch runs
+        let fetched = sofi(project.path(), "fetch", &[]).unwrap();
 
-    // then both succeed without reaching the registry
-    assert!(fetched.status.success(), "{}", stderr(&fetched));
-    assert!(generated.status.success(), "{}", stderr(&generated));
-    assert!(again.status.success(), "{}", stderr(&again));
-    assert!(project.path().join("src/ui.rs").is_file());
-    Ok(())
-}
+        // then it fails naming the package and the cache holds nothing of it
+        let text = stderr(&fetched);
+        assert_eq!(fetched.status.code(), Some(2), "{text}");
+        assert!(
+            text.contains(
+                "  × cannot download @acme/ui-kit 1.1.0\n  ╰─▶   × the tarball does not match its pinned integrity\n"
+            ),
+            "{text}"
+        );
+        assert!(!project.path().join("cache/npm/@acme/ui-kit@1.1.0").exists());
+    }
 
-#[test]
-fn a_registry_dependency_without_a_pin_says_how_to_pin_it() -> TestResult {
-    // given a dependency with a version and no pins
-    let project = project(None, "")?;
+    #[test]
+    fn a_cached_pin_generates_without_any_registry() {
+        // given the kit's tree in the cache, and a project that has no registry
+        let registry = MiniRegistry::start(None).unwrap();
+        let pins = pins_text(&pins_of(&registry).unwrap());
+        let project = project(Some(&registry), &pins).unwrap();
+        let fetched = sofi(project.path(), "fetch", &[]).unwrap();
+        std::fs::write(project.path().join(".npmrc"), "registry=http://127.0.0.1:1\n").unwrap();
 
-    // when sofi gen runs
-    let output = sofi(project.path(), "gen", &[])?;
+        // when sofi gen and sofi fetch run
+        let generated = sofi(project.path(), "gen", &[]).unwrap();
+        let again = sofi(project.path(), "fetch", &[]).unwrap();
 
-    // then the problem names the dependency and the command that pins it
-    let text = stderr(&output);
-    assert_eq!(output.status.code(), Some(2), "{text}");
-    assert!(text.contains(KIT) && text.contains("  help: run sofi update"), "{text}");
-    Ok(())
-}
+        // then both succeed without reaching the registry
+        assert!(fetched.status.success(), "{}", stderr(&fetched));
+        assert!(generated.status.success(), "{}", stderr(&generated));
+        assert!(again.status.success(), "{}", stderr(&again));
+        assert!(project.path().join("src/ui.rs").is_file());
+    }
 
-#[test]
-fn a_pin_outside_the_range_is_a_problem() -> TestResult {
-    // given a pin of 2.0.0 for a dependency on ^1.1.0
-    let project =
-        project(None, &format!("{KIT:?} = {{ version = \"2.0.0\", integrity = \"sha512-x\" }}\n"))?;
+    #[test]
+    fn a_registry_dependency_without_a_pin_says_how_to_pin_it() {
+        // given a dependency with a version and no pins
+        let project = project(None, "").unwrap();
 
-    // when sofi gen runs
-    let output = sofi(project.path(), "gen", &[])?;
+        // when sofi gen runs
+        let output = sofi(project.path(), "gen", &[]).unwrap();
 
-    // then the problem names the pin and the range
-    let text = stderr(&output);
-    assert_eq!(output.status.code(), Some(2), "{text}");
-    assert!(text.contains("2.0.0") && text.contains("^1.1.0"), "{text}");
-    Ok(())
-}
+        // then the problem names the dependency and the command that pins it
+        let text = stderr(&output);
+        assert_eq!(output.status.code(), Some(2), "{text}");
+        assert!(text.contains(KIT) && text.contains("  help: run sofi update"), "{text}");
+    }
 
-#[test]
-fn a_pin_missing_from_the_cache_says_to_fetch() -> TestResult {
-    // given a pin whose package was never fetched
-    let project =
-        project(None, &format!("{KIT:?} = {{ version = \"1.1.0\", integrity = \"sha512-x\" }}\n"))?;
+    #[test]
+    fn a_pin_outside_the_range_is_a_problem() {
+        // given a pin of 2.0.0 for a dependency on ^1.1.0
+        let project = project(
+            None,
+            &format!("{KIT:?} = {{ version = \"2.0.0\", integrity = \"sha512-x\" }}\n"),
+        )
+        .unwrap();
 
-    // when sofi gen runs
-    let output = sofi(project.path(), "gen", &[])?;
+        // when sofi gen runs
+        let output = sofi(project.path(), "gen", &[]).unwrap();
 
-    // then the problem says to run sofi fetch, and nothing is written
-    let text = stderr(&output);
-    assert_eq!(output.status.code(), Some(2), "{text}");
-    assert!(text.contains("sofi fetch"), "{text}");
-    assert!(!project.path().join("src/ui.rs").exists());
-    Ok(())
+        // then the problem names the pin and the range
+        let text = stderr(&output);
+        assert_eq!(output.status.code(), Some(2), "{text}");
+        assert!(text.contains("2.0.0") && text.contains("^1.1.0"), "{text}");
+    }
+
+    #[test]
+    fn a_pin_missing_from_the_cache_says_to_fetch() {
+        // given a pin whose package was never fetched
+        let project = project(
+            None,
+            &format!("{KIT:?} = {{ version = \"1.1.0\", integrity = \"sha512-x\" }}\n"),
+        )
+        .unwrap();
+
+        // when sofi gen runs
+        let output = sofi(project.path(), "gen", &[]).unwrap();
+
+        // then the problem says to run sofi fetch, and nothing is written
+        let text = stderr(&output);
+        assert_eq!(output.status.code(), Some(2), "{text}");
+        assert!(text.contains("sofi fetch"), "{text}");
+        assert!(!project.path().join("src/ui.rs").exists());
+    }
 }

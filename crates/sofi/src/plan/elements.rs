@@ -296,7 +296,8 @@ impl Glob {
                 problem,
                 suggestion: Self::lowered(text, tags),
             })
-            .map_or_else(|| Ok(Self { text: text.to_owned(), pattern: WildMatch::new(text) }), Err)
+            .map(Err)
+            .unwrap_or_else(|| Ok(Self { text: text.to_owned(), pattern: WildMatch::new(text) }))
     }
 
     /// Whether `text` matches.
@@ -440,7 +441,8 @@ impl Rules {
     /// [`Error::RenamedTag`] when the result is not a custom element name.
     pub(crate) fn rename(&self, tag: &TagName) -> Result<TagName, Error> {
         self.first(tag.as_str())
-            .map_or_else(|| Ok(tag.clone()), |(_, rule, renamed)| rule.checked(tag, renamed))
+            .map(|(_, rule, renamed)| rule.checked(tag, renamed))
+            .unwrap_or_else(|| Ok(tag.clone()))
     }
 
     /// [`Self::rename`], or `tag` itself when the result is no tag name: the
@@ -528,9 +530,8 @@ fn generate_core(inputs: read::Inputs, generation: &Generation<'_>) -> Result<Ge
         Err(error) => (Err(Errors::from(error)), Vec::new(), Vec::new()),
     };
     let rules = rename.parse();
-    let known: Vec<&str> = all
-        .as_ref()
-        .map_or_else(|_| Vec::new(), |all| all.iter().map(|e| e.tag.as_str()).collect());
+    let known: Vec<&str> =
+        all.as_ref().map(|all| all.iter().map(|e| e.tag.as_str()).collect()).unwrap_or_default();
     let selection = tags.parse_among(&known);
     // Without a selection nothing says what the module emits: check every tag.
     let checked = match (&all, &selection, &rules) {
@@ -730,13 +731,12 @@ mod tests {
     use crate::{Diagnostic, TagName};
 
     #[test]
-    fn first_of_equal_tags_is_kept() -> Result<(), Box<dyn std::error::Error>> {
-        let tag = |text: &str| text.parse::<TagName>();
-        let items = vec![(tag("b-x")?, 1), (tag("a-x")?, 2), (tag("b-x")?, 3)];
+    fn first_of_equal_tags_is_kept() {
+        let tag = |text: &str| text.parse::<TagName>().unwrap();
+        let items = vec![(tag("b-x"), 1), (tag("a-x"), 2), (tag("b-x"), 3)];
         let kept: Vec<i32> =
             first_by_tag(items, |(name, _)| name).into_iter().map(|i| i.1).collect();
         assert_eq!(kept, [2, 1]);
-        Ok(())
     }
 
     #[test]

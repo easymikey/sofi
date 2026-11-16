@@ -421,7 +421,8 @@ impl UnionMember {
         members
             .iter()
             .find(|member| member.literal_text().is_none())
-            .map_or(Written::Literals, |_| Written::Open)
+            .map(|_| Written::Open)
+            .unwrap_or(Written::Literals)
     }
 
     /// The text of a string or number literal, unquoted; `None` for a

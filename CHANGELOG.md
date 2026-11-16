@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Changed
+- Libraries declare Rust 1.88 and executable packages declare Rust 1.100 as their minimum; development uses stable and `just msrv` checks members separately.
+- Project setup and CI run the pinned `prek` through `cargo bin`; a global `prek` installation is no longer required.
 - Breaking: the generator and the maud, leptos and dioxus backends ship inside `sofi`; the crates `sofi-codegen`, `sofi-maud`, `sofi-leptos` and `sofi-dioxus` are gone, and the backends are the features `maud`, `leptos` and `dioxus` of `sofi`.
 - Breaking: the build-script type `sofi::Plan` (`sofi_codegen::Plan`) is renamed `Codegen`; its constructors keep their names.
 - Breaking: crate `sofi-core` is renamed `sofi-codegen`; the name `sofi-core` now holds the pure core of the command line.

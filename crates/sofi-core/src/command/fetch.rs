@@ -154,7 +154,7 @@ impl Libraries {
             .zip(files)
             .filter_map(|((name, _), file)| Entry::of(&config, name, file))
             .collect();
-        let dir = config.parent().map_or_else(PathBuf::new, Path::to_path_buf);
+        let dir = config.parent().map(Path::to_path_buf).unwrap_or_default();
         problems.is_empty().then(|| Locked::pinned(dir, pins)).ok_or(Error::Libraries { problems })
     }
 }

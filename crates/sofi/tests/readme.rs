@@ -16,14 +16,19 @@ const SOURCES: [&str; 4] = [
     include_str!("../../../tests/compile/src/for_dioxus/readme.rs"),
 ];
 
-#[test]
-fn every_rust_block_is_compiled() {
-    let blocks: Vec<&str> =
-        README.split("```rust\n").skip(1).filter_map(|rest| rest.split("```").next()).collect();
-    assert_eq!(blocks.len(), SOURCES.len());
-    let missing: Vec<&str> = blocks
-        .into_iter()
-        .filter(|block| !SOURCES.iter().any(|source| source.contains(block)))
-        .collect();
-    assert_eq!(missing, Vec::<&str>::new(), "not compiled anywhere");
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_rust_block_is_compiled() {
+        let blocks: Vec<&str> =
+            README.split("```rust\n").skip(1).filter_map(|rest| rest.split("```").next()).collect();
+        assert_eq!(blocks.len(), SOURCES.len());
+        let missing: Vec<&str> = blocks
+            .into_iter()
+            .filter(|block| !SOURCES.iter().any(|source| source.contains(block)))
+            .collect();
+        assert_eq!(missing, Vec::<&str>::new(), "not compiled anywhere");
+    }
 }

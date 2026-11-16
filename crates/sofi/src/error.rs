@@ -62,7 +62,7 @@ pub enum Error {
     /// A tag glob of `only` or `except` can match no custom element name.
     #[error(
         "tag glob {glob:?} cannot match a tag{}",
-        suggestion.as_ref().map_or_else(String::new, |tag| format!(", did you mean {tag:?}?"))
+        suggestion.as_ref().map(|tag| format!(", did you mean {tag:?}?")).unwrap_or_default()
     )]
     Glob {
         /// The glob as given.
@@ -118,7 +118,7 @@ pub enum Error {
     #[error(
         "nothing to generate, no element of {:?} is left after only and except{}",
         manifest.display().to_string(),
-        hint.as_ref().map_or_else(String::new, |tag| format!(", did you mean {tag:?}?"))
+        hint.as_ref().map(|tag| format!(", did you mean {tag:?}?")).unwrap_or_default()
     )]
     NothingSelected {
         /// The manifest as given.
@@ -211,7 +211,7 @@ pub struct Errors {
 impl Errors {
     /// `Ok` when `errors` is empty, else all of them.
     pub(crate) fn check(errors: Vec<Error>) -> Result<(), Self> {
-        errors.into_iter().map(Self::from).reduce(Self::combine).map_or(Ok(()), Err)
+        errors.into_iter().map(Self::from).reduce(Self::combine).map(Err).unwrap_or(Ok(()))
     }
 
     /// The errors of `self`, then those of `other`.
@@ -243,7 +243,8 @@ pub(crate) fn all<T>(
         .into_iter()
         .filter_map(Result::err)
         .reduce(Errors::combine)
-        .map_or_else(|| Ok(values.into_iter().filter_map(Result::ok).collect()), Err)
+        .map(Err)
+        .unwrap_or_else(|| Ok(values.into_iter().filter_map(Result::ok).collect()))
 }
 
 impl From<Error> for Errors {
@@ -442,7 +443,7 @@ enum Suggestion<'a> {
 
 impl<'a> From<Option<&'a TagName>> for Suggestion<'a> {
     fn from(closest: Option<&'a TagName>) -> Self {
-        closest.map_or(Self::None, Self::Tag)
+        closest.map(Self::Tag).unwrap_or(Self::None)
     }
 }
 
@@ -525,9 +526,8 @@ mod tests {
     fn diagnostic_text_is_pinned(
         #[case] diagnostic: fn(TagName) -> Diagnostic,
         #[case] text: &str,
-    ) -> Result<(), crate::manifest::tag::InvalidTagName> {
-        assert_eq!(diagnostic("x-a".parse()?).to_string(), text);
-        Ok(())
+    ) {
+        assert_eq!(diagnostic("x-a".parse().unwrap()).to_string(), text);
     }
 
     #[test]
@@ -545,7 +545,7 @@ mod tests {
             to: "y-*".to_owned(),
             renamed: text.to_owned(),
         };
-        "x-a".parse::<TagName>().map_or(Ok(()), |tag| Err(renamed(tag).into()))
+        "x-a".parse::<TagName>().map(|tag| Err(renamed(tag).into())).unwrap_or(Ok(()))
     }
 
     #[test]

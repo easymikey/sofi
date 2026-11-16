@@ -95,15 +95,16 @@ impl Removal {
             (false, []) => Some(Error::NoEntries { name: name.clone() }),
             (false, _) => Some(Error::NotAnEntry { name: name.clone(), known }),
         };
-        absent.map_or(Ok(()), |error| Err(error::Error::from(error)))?;
+        absent.map(|error| Err(error::Error::from(error))).unwrap_or(Ok(()))?;
         let note = doc
             .output_of(&name)
             .map(|output| format!("{output} is no longer generated; delete it if unused"));
         let stored = doc.pins();
         let doc = doc.without_dependency(&name).map_err(add::whole_file)?;
-        let dir = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
+        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
         let (config, unread) = Config::read(&path, &doc.text())
-            .map_or_else(|problems| (Config::empty(dir), problems), |rest| (rest, Vec::new()));
+            .map(|rest| (rest, Vec::new()))
+            .unwrap_or_else(|problems| (Config::empty(dir), problems));
         Ok(Self { path, doc, stored, note, config, unread })
     }
 

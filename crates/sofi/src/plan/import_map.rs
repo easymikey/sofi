@@ -170,7 +170,8 @@ fn entry(package_json: &Value) -> String {
                 .filter(|file| !file.is_empty())
                 .map(str::to_owned)
         })
-        .map_or_else(|| "index.js".to_owned(), |file| file.trim_start_matches("./").to_owned())
+        .map(|file| file.trim_start_matches("./").to_owned())
+        .unwrap_or_else(|| "index.js".to_owned())
 }
 
 #[cfg(test)]

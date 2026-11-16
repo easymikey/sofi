@@ -245,30 +245,6 @@ fn normal_deps(krate: &str) -> Res<BTreeSet<String>> {
         .collect())
 }
 
-#[rstest]
-#[case("sofi-core")]
-#[case("sofi")]
-fn pure_layers_do_not_depend_on_io_crates(#[case] layer: &str) -> Res<()> {
-    let io = normal_deps(layer)?
-        .into_iter()
-        .filter(|d| IO_CRATES.contains(&d.as_str()))
-        .collect::<Vec<_>>();
-
-    assert!(io.is_empty(), "{layer} depends on IO crates: {io:?}");
-    Ok(())
-}
-
-#[test]
-fn the_core_depends_on_no_other_sofi_crate() -> Res<()> {
-    let found = normal_deps("sofi-core")?
-        .into_iter()
-        .filter(|d| ["sofi", "sofi-cli"].contains(&d.as_str()))
-        .collect::<Vec<_>>();
-
-    assert!(found.is_empty(), "sofi-core depends on {found:?}");
-    Ok(())
-}
-
 /// Crates that ask the terminal what it can do: rendering is the shell's job, so no path of the core's graph may reach them.
 const TERMINAL_CRATES: &[&str] = &[
     "terminal_size",
@@ -287,104 +263,139 @@ fn terminal_crates(tree: &str) -> BTreeSet<&str> {
         .collect()
 }
 
-#[test]
-fn the_core_reaches_no_terminal_crate() -> Res<()> {
-    // `cargo tree -p` unifies features over the selected crate only: what the shell enables does not count.
-    let output = std::process::Command::new("cargo")
-        .args(["tree", "-p", "sofi-core", "-e", "normal", "--target", "all", "--prefix", "none"])
-        .args(["--format", "{p}", "--manifest-path"])
-        .arg(root().join("Cargo.toml"))
-        .output()?;
-    assert!(output.status.success(), "{}", String::from_utf8(output.stderr)?);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let tree = String::from_utf8(output.stdout)?;
+    #[rstest]
+    #[case("sofi-core")]
+    #[case("sofi")]
+    fn pure_layers_do_not_depend_on_io_crates(#[case] layer: &str) {
+        let io = normal_deps(layer)
+            .unwrap()
+            .into_iter()
+            .filter(|d| IO_CRATES.contains(&d.as_str()))
+            .collect::<Vec<_>>();
 
-    let found = terminal_crates(&tree);
-    assert!(found.is_empty(), "sofi-core reaches terminal crates: {found:?}");
-    Ok(())
-}
+        assert!(io.is_empty(), "{layer} depends on IO crates: {io:?}");
+    }
 
-#[test]
-fn a_terminal_crate_in_the_tree_is_found() {
-    let tree = "sofi-core v0.1.0 (/w/crates/sofi-core)\nmiette v7.6.0\nterminal_size v0.4.3\nowo-colors v4.2.0\nserde v1.0.0\n";
+    #[test]
+    fn the_core_depends_on_no_other_sofi_crate() {
+        let found = normal_deps("sofi-core")
+            .unwrap()
+            .into_iter()
+            .filter(|d| ["sofi", "sofi-cli"].contains(&d.as_str()))
+            .collect::<Vec<_>>();
 
-    assert_eq!(terminal_crates(tree), BTreeSet::from(["terminal_size", "owo-colors"]));
-}
+        assert!(found.is_empty(), "sofi-core depends on {found:?}");
+    }
 
-#[test]
-fn the_library_depends_on_neither_the_cli_core_nor_the_shell() -> Res<()> {
-    let deps = normal_deps("sofi")?;
+    #[test]
+    fn the_core_reaches_no_terminal_crate() {
+        // `cargo tree -p` unifies features over the selected crate only: what the shell enables does not count.
+        let output = std::process::Command::new("cargo")
+            .args([
+                "tree",
+                "-p",
+                "sofi-core",
+                "-e",
+                "normal",
+                "--target",
+                "all",
+                "--prefix",
+                "none",
+            ])
+            .args(["--format", "{p}", "--manifest-path"])
+            .arg(root().join("Cargo.toml"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8(output.stderr).unwrap());
 
-    assert!(!deps.contains("sofi-core"), "sofi must not depend on sofi-core: {deps:?}");
-    assert!(!deps.contains("sofi-cli"), "sofi must not depend on sofi-cli: {deps:?}");
-    Ok(())
-}
+        let tree = String::from_utf8(output.stdout).unwrap();
 
-#[rstest]
-#[case("sofi-core/src", &[])]
-// the backends are modules of `sofi`, so they are scanned with the generator
-#[case("sofi/src", &["files", "packages"])]
-// the dependency cores of the CLI: only the two files that read and write the project are the shell
-#[case("sofi-cli/src/dependencies", &["config_file", "package_json"])]
-fn pure_sources_do_no_io(#[case] dir: &str, #[case] exempt: &[&str]) -> Res<()> {
-    let found = layer_violations(dir, exempt)?;
+        let found = terminal_crates(&tree);
+        assert!(found.is_empty(), "sofi-core reaches terminal crates: {found:?}");
+    }
 
-    assert!(found.is_empty(), "{}", found.join("\n"));
-    Ok(())
-}
+    #[test]
+    fn a_terminal_crate_in_the_tree_is_found() {
+        let tree = "sofi-core v0.1.0 (/w/crates/sofi-core)\nmiette v7.6.0\nterminal_size v0.4.3\nowo-colors v4.2.0\nserde v1.0.0\n";
 
-#[rstest]
-#[case("use std::fs;", "std::fs")]
-#[case("use std::fs::{self};", "std::fs")]
-#[case("use std::process::*;", "std::process")]
-#[case("use std::{env, io::{self, stdout as out}};", "std::env")]
-#[case("use std::{env, io::{self, stdout as out}};", "std::io::stdout")]
-#[case("use std::io::{stdin, stderr};", "std::io::stdin")]
-#[case("use std::io::{stdin, stderr};", "std::io::stderr")]
-#[case("use std::time::{Duration, Instant};", "std::time::Instant")]
-#[case("use std::time::SystemTime as Clock;", "std::time::SystemTime")]
-#[case("use std::{net::TcpStream, thread};", "std::net::TcpStream")]
-#[case("use std::{net::TcpStream, thread};", "std::thread")]
-#[case("fn f() { let _ = std::env::var(\"X\"); }", "std::env::var")]
-#[case("fn f() { let _ = ::std::fs::read(\"x\"); }", "std::fs::read")]
-#[case("fn f(_: std::time::SystemTime) {}", "std::time::SystemTime")]
-#[case("fn f() { std::thread::spawn(|| ()); }", "std::thread::spawn")]
-#[case("fn f() { std::process::exit(1); }", "std::process::exit")]
-#[case("fn f() { std::io::stdout(); }", "std::io::stdout")]
-#[case("fn f() { let _ = ureq::get(\"x\"); }", "ureq::get")]
-#[case("use crate::commands::generate::job::Error;", "crate::commands::generate::job::Error")]
-#[case("fn f(_: crate::commands::Outcome) {}", "crate::commands::Outcome")]
-#[case("fn f() { println!(\"x\"); }", "println!")]
-#[case("fn f() { eprintln!(\"x\"); }", "eprintln!")]
-#[case("fn f() { print!(\"x\"); }", "print!")]
-#[case("fn f() { eprint!(\"x\"); }", "eprint!")]
-#[case("fn f() { dbg!(1); }", "dbg!")]
-#[case("fn f() { let _ = format!(\"{:?}\", std::fs::read(\"x\")); }", "std::fs::read")]
-fn each_rule_fires(#[case] source: &str, #[case] expected: &str) -> Res<()> {
-    let found = violations(source)?;
+        assert_eq!(terminal_crates(tree), BTreeSet::from(["terminal_size", "owo-colors"]));
+    }
 
-    assert!(
-        found.iter().any(|hit| hit.path == expected),
-        "{source} did not report {expected}: {found:?}"
-    );
-    Ok(())
-}
+    #[test]
+    fn the_library_depends_on_neither_the_cli_core_nor_the_shell() {
+        let deps = normal_deps("sofi").unwrap();
 
-#[test]
-fn allowed_paths_are_not_reported() -> Res<()> {
-    let source = "use std::io::Write; use std::time::Duration; use std::collections::BTreeMap; \
+        assert!(!deps.contains("sofi-core"), "sofi must not depend on sofi-core: {deps:?}");
+        assert!(!deps.contains("sofi-cli"), "sofi must not depend on sofi-cli: {deps:?}");
+    }
+
+    #[rstest]
+    #[case("sofi-core/src", &[])]
+    // the backends are modules of `sofi`, so they are scanned with the generator
+    #[case("sofi/src", &["files", "packages"])]
+    // the dependency cores of the CLI: only the two files that read and write the project are the shell
+    #[case("sofi-cli/src/dependencies", &["config_file", "package_json"])]
+    fn pure_sources_do_no_io(#[case] dir: &str, #[case] exempt: &[&str]) {
+        let found = layer_violations(dir, exempt).unwrap();
+
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    #[rstest]
+    #[case("use std::fs;", "std::fs")]
+    #[case("use std::fs::{self};", "std::fs")]
+    #[case("use std::process::*;", "std::process")]
+    #[case("use std::{env, io::{self, stdout as out}};", "std::env")]
+    #[case("use std::{env, io::{self, stdout as out}};", "std::io::stdout")]
+    #[case("use std::io::{stdin, stderr};", "std::io::stdin")]
+    #[case("use std::io::{stdin, stderr};", "std::io::stderr")]
+    #[case("use std::time::{Duration, Instant};", "std::time::Instant")]
+    #[case("use std::time::SystemTime as Clock;", "std::time::SystemTime")]
+    #[case("use std::{net::TcpStream, thread};", "std::net::TcpStream")]
+    #[case("use std::{net::TcpStream, thread};", "std::thread")]
+    #[case("fn f() { let _ = std::env::var(\"X\"); }", "std::env::var")]
+    #[case("fn f() { let _ = ::std::fs::read(\"x\"); }", "std::fs::read")]
+    #[case("fn f(_: std::time::SystemTime) {}", "std::time::SystemTime")]
+    #[case("fn f() { std::thread::spawn(|| ()); }", "std::thread::spawn")]
+    #[case("fn f() { std::process::exit(1); }", "std::process::exit")]
+    #[case("fn f() { std::io::stdout(); }", "std::io::stdout")]
+    #[case("fn f() { let _ = ureq::get(\"x\"); }", "ureq::get")]
+    #[case("use crate::commands::generate::job::Error;", "crate::commands::generate::job::Error")]
+    #[case("fn f(_: crate::commands::Outcome) {}", "crate::commands::Outcome")]
+    #[case("fn f() { println!(\"x\"); }", "println!")]
+    #[case("fn f() { eprintln!(\"x\"); }", "eprintln!")]
+    #[case("fn f() { print!(\"x\"); }", "print!")]
+    #[case("fn f() { eprint!(\"x\"); }", "eprint!")]
+    #[case("fn f() { dbg!(1); }", "dbg!")]
+    #[case("fn f() { let _ = format!(\"{:?}\", std::fs::read(\"x\")); }", "std::fs::read")]
+    fn each_rule_fires(#[case] source: &str, #[case] expected: &str) {
+        let found = violations(source).unwrap();
+
+        assert!(
+            found.iter().any(|hit| hit.path == expected),
+            "{source} did not report {expected}: {found:?}"
+        );
+    }
+
+    #[test]
+    fn allowed_paths_are_not_reported() {
+        let source = "use std::io::Write; use std::time::Duration; use std::collections::BTreeMap; \
                   fn f() { let _ = format!(\"{}\", Duration::from_secs(1)); }";
 
-    let found = violations(source)?;
+        let found = violations(source).unwrap();
 
-    assert!(found.is_empty(), "{found:?}");
-    Ok(())
-}
+        assert!(found.is_empty(), "{found:?}");
+    }
 
-#[test]
-fn a_violation_names_the_path_and_the_rule_in_one_line() -> Res<()> {
-    let lines = violations("use std::fs;")?.iter().map(ToString::to_string).collect::<Vec<_>>();
+    #[test]
+    fn a_violation_names_the_path_and_the_rule_in_one_line() {
+        let lines =
+            violations("use std::fs;").unwrap().iter().map(ToString::to_string).collect::<Vec<_>>();
 
-    assert_eq!(lines, ["`std::fs` breaks the rule: no disk IO outside files/ and packages/"]);
-    Ok(())
+        assert_eq!(lines, ["`std::fs` breaks the rule: no disk IO outside files/ and packages/"]);
+    }
 }

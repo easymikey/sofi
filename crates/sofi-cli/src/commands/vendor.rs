@@ -203,7 +203,8 @@ fn cached(cache: &Cache, name: &PackageName, pin: &Pin) -> Result<PathBuf, Error
 /// Copies `file` of `from` to its place under `to` unless it is equal there;
 /// how many files that wrote.
 fn copy_file(file: &Path, from: &Path, to: &Path) -> Result<usize, FileError> {
-    let target = file.strip_prefix(from).map_or_else(|_| to.to_path_buf(), |rel| to.join(rel));
+    let target =
+        file.strip_prefix(from).map(|rel| to.join(rel)).unwrap_or_else(|_| to.to_path_buf());
     let source = std::fs::read(file)
         .map_err(|error| FileError::Read { path: file.to_owned(), cause: Cause(error.kind()) })?;
     if std::fs::read(&target).is_ok_and(|current| current == source) {
@@ -211,7 +212,8 @@ fn copy_file(file: &Path, from: &Path, to: &Path) -> Result<usize, FileError> {
     }
     target
         .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
+        .map(std::fs::create_dir_all)
+        .unwrap_or(Ok(()))
         .and_then(|()| std::fs::copy(file, &target))
         .map(|_| 1)
         .map_err(move |error| FileError::Write { path: target, cause: Cause(error.kind()) })
@@ -326,7 +328,8 @@ fn vendor_config(
     let (libraries, pins) = inputs(config)?;
     libraries.iter().try_for_each(|root| {
         library(root)?
-            .map_or(Ok(0), |own| vendor_package(&own, dir))
+            .map(|own| vendor_package(&own, dir))
+            .unwrap_or(Ok(0))
             .map(|copied| note_written(out, root.display(), copied, dir))
     })?;
     vendor_pins(&pins, cache, dir, out).map(|skipped| note_skipped(out, skipped))
@@ -348,8 +351,6 @@ mod tests {
     use super::*;
     use crate::render::words;
 
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
-
     fn source(from: &str, name: &str) -> Result<Package, Box<dyn std::error::Error>> {
         Ok(Package {
             from: PathBuf::from(from),
@@ -358,34 +359,33 @@ mod tests {
     }
 
     #[test]
-    fn decide_leaves_out_type_only_sources_and_counts_them() -> TestResult {
-        let packages = vec![source("/a", "a")?, source("/types", "t")?];
+    fn decide_leaves_out_type_only_sources_and_counts_them() {
+        let packages = vec![source("/a", "a").unwrap(), source("/types", "t").unwrap()];
 
         let (kept, skipped) = decide(packages, |from| from == Path::new("/types"));
 
-        assert_eq!(kept, vec![source("/a", "a")?]);
+        assert_eq!(kept, vec![source("/a", "a").unwrap()]);
         assert_eq!(skipped, 1);
-        Ok(())
     }
 
     #[cfg(unix)]
     #[test]
-    fn vendoring_fails_on_a_directory_it_cannot_read() -> TestResult {
+    fn vendoring_fails_on_a_directory_it_cannot_read() {
         use std::os::unix::fs::PermissionsExt;
-        let root = tempfile::tempdir()?;
+        let root = tempfile::tempdir().unwrap();
         let from = root.path().join("lib");
         let hidden = from.join("hidden");
-        std::fs::create_dir_all(&hidden)?;
-        std::fs::write(from.join("a.js"), "a")?;
-        std::fs::write(hidden.join("b.js"), "b")?;
-        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o000))?;
+        std::fs::create_dir_all(&hidden).unwrap();
+        std::fs::write(from.join("a.js"), "a").unwrap();
+        std::fs::write(hidden.join("b.js"), "b").unwrap();
+        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o000)).unwrap();
 
         let copied = vendor_package(
-            &Package { from, label: source("/a", "a")?.label },
+            &Package { from, label: source("/a", "a").unwrap().label },
             &root.path().join("out"),
         );
 
-        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(
             copied.err().map(|error| words(&error)),
             Some(vec![
@@ -394,7 +394,6 @@ mod tests {
                 "permission denied".to_owned(),
             ])
         );
-        Ok(())
     }
 
     /// The lines of the error of vendoring the library at `root` whose
@@ -405,45 +404,42 @@ mod tests {
     }
 
     #[test]
-    fn a_library_whose_name_is_not_one_is_not_vendored() -> TestResult {
-        let root = tempfile::tempdir()?;
+    fn a_library_whose_name_is_not_one_is_not_vendored() {
+        let root = tempfile::tempdir().unwrap();
         assert_eq!(
-            library_error(root.path(), r#"{"name": "a/b/c", "version": "1.0.0"}"#)?,
+            library_error(root.path(), r#"{"name": "a/b/c", "version": "1.0.0"}"#).unwrap(),
             Some(vec![
                 format!("cannot vendor the library at {}", root.path().display()),
                 "a/b/c is not a package name".to_owned(),
             ])
         );
-        Ok(())
     }
 
     #[test]
-    fn a_library_whose_version_is_not_one_is_not_vendored() -> TestResult {
-        let root = tempfile::tempdir()?;
+    fn a_library_whose_version_is_not_one_is_not_vendored() {
+        let root = tempfile::tempdir().unwrap();
         let json = root.path().join("package.json");
         assert_eq!(
-            library_error(root.path(), r#"{"name": "a", "version": "one"}"#)?,
+            library_error(root.path(), r#"{"name": "a", "version": "one"}"#).unwrap(),
             Some(vec![format!("one in {} is not a version", json.display())])
         );
-        Ok(())
     }
 
     #[test]
-    fn a_missing_config_file_gives_the_io_kind() -> TestResult {
-        let root = tempfile::tempdir()?;
+    fn a_missing_config_file_gives_the_io_kind() {
+        let root = tempfile::tempdir().unwrap();
         let config = root.path().join("sofi.toml");
         assert_eq!(
             inputs(&config).err().map(|error| words(&error)),
             Some(vec![format!("cannot read {}", config.display()), "entity not found".to_owned(),])
         );
-        Ok(())
     }
 
     #[test]
-    fn a_lock_that_is_not_json_names_the_lock_then_the_fault() -> TestResult {
-        let root = tempfile::tempdir()?;
+    fn a_lock_that_is_not_json_names_the_lock_then_the_fault() {
+        let root = tempfile::tempdir().unwrap();
         let lock = root.path().join("package-lock.json");
-        std::fs::write(&lock, "x")?;
+        std::fs::write(&lock, "x").unwrap();
         let cache = Cache::new(root.path().join("cache"));
         assert_eq!(
             copy_package_files(&root.path().join("package.json"), &cache, &root.path().join("out"))
@@ -454,7 +450,6 @@ mod tests {
                 "expected value at line 1 column 1".to_owned(),
             ])
         );
-        Ok(())
     }
 
     #[rstest]
@@ -476,8 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn a_label_displays_as_name_at_version() -> TestResult {
-        assert_eq!(source("/a", "@acme/ui")?.label.to_string(), "@acme/ui@1.0.0");
-        Ok(())
+    fn a_label_displays_as_name_at_version() {
+        assert_eq!(source("/a", "@acme/ui").unwrap().label.to_string(), "@acme/ui@1.0.0");
     }
 }

@@ -316,17 +316,19 @@ fn dependencies_of(
     pins: &Pins,
     known: &Packuments,
 ) -> Result<Vec<PackageName>, PackageName> {
-    pins.get(name).map_or(Ok(Vec::new()), |version| {
-        let packument = known.0.get(name).ok_or_else(|| name.clone())?;
-        Ok(packument
-            .releases
-            .get(version)
-            .and_then(|release| release.dependencies.as_ref().ok())
-            .into_iter()
-            .flat_map(BTreeMap::keys)
-            .cloned()
-            .collect())
-    })
+    pins.get(name)
+        .map(|version| {
+            let packument = known.0.get(name).ok_or_else(|| name.clone())?;
+            Ok(packument
+                .releases
+                .get(version)
+                .and_then(|release| release.dependencies.as_ref().ok())
+                .into_iter()
+                .flat_map(BTreeMap::keys)
+                .cloned()
+                .collect())
+        })
+        .unwrap_or(Ok(Vec::new()))
 }
 
 /// Chooses a version for the first package asked for and not chosen yet, then
@@ -403,9 +405,10 @@ fn attempt(
     best: Conflict,
     option: (&Version, &Rc<Release>),
 ) -> ControlFlow<Searched, (u32, Conflict)> {
-    steps.checked_sub(1).map_or(ControlFlow::Break(Err(Stop::Failed(Error::Unsettled))), |left| {
-        descend(step, left, best, option)
-    })
+    steps
+        .checked_sub(1)
+        .map(|left| descend(step, left, best, option))
+        .unwrap_or(ControlFlow::Break(Err(Stop::Failed(Error::Unsettled))))
 }
 
 fn descend(

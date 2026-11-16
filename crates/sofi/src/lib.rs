@@ -69,6 +69,15 @@ pub use plan::elements::{Elements, html};
 pub use plan::import_map::ImportBase;
 pub use plan::placement::{Codegen, Effect, FeatureTable, Input};
 
+/// Adds `key` to `set`; whether it was new.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the generator's bookkeeping sets change in place; rebuilding one per item is quadratic"
+)]
+pub(crate) fn claim<T: Ord>(set: &mut std::collections::BTreeSet<T>, key: T) -> bool {
+    set.insert(key)
+}
+
 /// The generated module and what the person running sofi should hear about.
 #[derive(Debug)]
 pub struct Generated {

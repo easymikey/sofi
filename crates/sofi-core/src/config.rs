@@ -420,7 +420,7 @@ pub fn read_file(path: &Path, text: &str) -> Result<(PathBuf, File), Vec<Problem
     let dependencies =
         together(dependencies.into_iter().map(|(name, Written(raw))| checked(path, name, raw)))?;
     let file = File { dependencies: dependencies.into_iter().collect(), pins };
-    Ok((path.parent().map_or_else(PathBuf::new, Path::to_path_buf), file))
+    Ok((path.parent().map(Path::to_path_buf).unwrap_or_default(), file))
 }
 
 /// The entry `name` of the config file `path` written as `raw`, checked.
@@ -781,9 +781,12 @@ impl ConfigDoc {
 
 /// Writes `edit` into the `[dependencies]` table `entries`.
 fn edit_entries(entries: &mut dyn TableLike, edit: &Edit) -> Result<(), Error> {
-    let state = entries.get(&edit.name).map_or(Entry::Missing, |item| {
-        item.as_str().map_or(Entry::Table, |range| Entry::Bare(range.to_owned()))
-    });
+    let state = entries
+        .get(&edit.name)
+        .map(|item| {
+            item.as_str().map(|range| Entry::Bare(range.to_owned())).unwrap_or(Entry::Table)
+        })
+        .unwrap_or(Entry::Missing);
     if let Some(range) = bare_range(edit, &state) {
         drop(entries.insert(&edit.name, value(range)));
         return Ok(());

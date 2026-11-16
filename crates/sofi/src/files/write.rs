@@ -72,7 +72,8 @@ pub(crate) fn apply(effects: &[Effect]) -> Result<(), Error> {
 /// Creates the directory of `path` and writes `text` to it.
 fn write_file(path: &Path, text: &str) -> Result<(), Error> {
     path.parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
+        .map(std::fs::create_dir_all)
+        .unwrap_or(Ok(()))
         .and_then(|()| std::fs::write(path, text))
         .map_err(|source| Error::Write { path: path.to_path_buf(), source })
 }

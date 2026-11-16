@@ -42,10 +42,9 @@ fn main() -> ExitCode {
 
 /// Prints the error of a command as `render` lays it out.
 fn finish(result: Result<(), impl miette::Diagnostic>) -> Outcome {
-    result.map_or_else(
-        |error| render::fail(&mut std::io::stderr().lock(), [error], Format::Text),
-        |()| Outcome::Clean,
-    )
+    result
+        .map(|()| Outcome::Clean)
+        .unwrap_or_else(|error| render::fail(&mut std::io::stderr().lock(), [error], Format::Text))
 }
 
 /// How a command ended; a run of several parts ends as its worst part.

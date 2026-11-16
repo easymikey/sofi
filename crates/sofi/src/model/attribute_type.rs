@@ -134,7 +134,8 @@ pub(super) fn lower(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -
             AttributeKind::JsOnly(union_text(&rest, source))
         }
         _ => union(&trees, &resolved)
-            .map_or_else(|| json_or_unknown(&rest, source, scope), AttributeKind::Union),
+            .map(AttributeKind::Union)
+            .unwrap_or_else(|| json_or_unknown(&rest, source, scope)),
     };
     AttributeType { kind, presence }
 }
@@ -146,7 +147,8 @@ fn json_or_unknown(
     scope: Option<&TypeLookup<'_>>,
 ) -> AttributeKind {
     shape(rest, source, scope)
-        .map_or_else(|| AttributeKind::Unknown(union_text(rest, source)), AttributeKind::Json)
+        .map(AttributeKind::Json)
+        .unwrap_or_else(|| AttributeKind::Unknown(union_text(rest, source)))
 }
 
 /// The named type `ty` refers to, instantiated with its type arguments.

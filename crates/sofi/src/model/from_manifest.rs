@@ -39,7 +39,7 @@ fn split<T>(
 fn first_by<T, K: Ord>(items: impl Iterator<Item = T>, key: impl Fn(&T) -> K) -> Vec<T> {
     items
         .scan(std::collections::BTreeSet::new(), |seen, item| {
-            Some(seen.insert(key(&item)).then_some(item))
+            Some(crate::claim(seen, key(&item)).then_some(item))
         })
         .flatten()
         .collect()
@@ -57,7 +57,7 @@ fn checked_slots(tag: &TagName, slots: Vec<Slot>) -> (Vec<Slot>, Vec<crate::Diag
             Slot::Default => None,
             Slot::Named { name, .. } => invalid_name(tag, name),
         };
-        invalid.map_or(Ok(slot), Err)
+        invalid.map(Err).unwrap_or(Ok(slot))
     }))
 }
 
@@ -145,7 +145,7 @@ fn candidate_element(
         members
             .attributes
             .into_iter()
-            .map(|attribute| invalid_name(tag, &attribute.name).map_or(Ok(attribute), Err)),
+            .map(|attribute| invalid_name(tag, &attribute.name).map(Err).unwrap_or(Ok(attribute))),
     );
     let (slots, bad_slots) = checked_slots(tag, members.slots);
     let (dependencies, bad_dependencies) = parsed_dependencies(tag, declaration);
@@ -256,10 +256,8 @@ impl<'m> Index<'m> {
         reference
             .module
             .as_ref()
-            .map_or_else(
-                || self.by_name.get(reference.name.as_str()),
-                |module| self.by_path.get(&(module.as_str(), reference.name.as_str())),
-            )
+            .map(|module| self.by_path.get(&(module.as_str(), reference.name.as_str())))
+            .unwrap_or_else(|| self.by_name.get(reference.name.as_str()))
             .copied()
     }
 }
@@ -399,13 +397,14 @@ fn type_scope<'p>(
 }
 
 fn event(package: Option<&declarations::Declarations>, path: &str, event: &cem::Event) -> Event {
-    let text = event.ty.as_ref().map_or("", |ty| ty.text.trim());
+    let text = event.ty.as_ref().map(|ty| ty.text.trim()).unwrap_or_default();
     let detail = match &event.ty {
         None => Detail::None,
         Some(_) if text.is_empty() => Detail::None,
         Some(ty) => detail_text(text)
             .and_then(|inner| detail_shape(package, path, ty, &inner))
-            .map_or(Detail::JsOnly, Detail::Mapped),
+            .map(Detail::Mapped)
+            .unwrap_or(Detail::JsOnly),
     };
     Event {
         name: event.name.clone(),
@@ -441,11 +440,12 @@ fn property(
     path: &str,
     member: &cem::Member,
 ) -> Property {
-    let text = member.ty.as_ref().map_or("", |ty| ty.text.as_str());
-    let kind = member.ty.as_ref().map_or_else(
-        || AttributeKind::Unknown(String::new()),
-        |ty| property_kind(package, path, ty),
-    );
+    let text = member.ty.as_ref().map(|ty| ty.text.as_str()).unwrap_or_default();
+    let kind = member
+        .ty
+        .as_ref()
+        .map(|ty| property_kind(package, path, ty))
+        .unwrap_or_else(|| AttributeKind::Unknown(String::new()));
     Property {
         name: member.name.clone(),
         text: text.trim().to_owned(),
@@ -494,10 +494,9 @@ fn attribute(
         .filter(|text| !matches!(*text, "" | "undefined" | "null"))
         .map(str::to_owned);
     // Untyped: any string, server render needs it.
-    let (ty, dropped) = ty.map_or_else(
-        || (AttributeType { kind: AttributeKind::String, presence: Presence::Required }, None),
-        |ty| typed_attribute(package, path, ty),
-    );
+    let (ty, dropped) = ty.map(|ty| typed_attribute(package, path, ty)).unwrap_or_else(|| {
+        (AttributeType { kind: AttributeKind::String, presence: Presence::Required }, None)
+    });
     Attribute {
         name: name.to_owned(),
         description: description.cloned(),
@@ -522,7 +521,7 @@ fn typed_attribute(
         .flatten()
         .and_then(|(renderable, host)| Some((parse_in(&renderable?, scope.as_ref()), host)));
     let rescued = split.filter(|(kept, _)| !matches!(kept.kind, AttributeKind::Unknown(_)));
-    let (parsed, dropped) = rescued.map_or((first, None), |(kept, host)| (kept, Some(host)));
+    let (parsed, dropped) = rescued.map(|(kept, host)| (kept, Some(host))).unwrap_or((first, None));
     // Nothing renderable: server render treats it as any unmodelled type.
     let kind = match parsed.kind {
         AttributeKind::JsOnly(text) => AttributeKind::Unknown(text),
@@ -674,7 +673,7 @@ mod tests {
     }
 
     #[test]
-    fn a_subclass_keeps_the_slots_it_inherits() -> Result<(), serde_json::Error> {
+    fn a_subclass_keeps_the_slots_it_inherits() {
         let json = r#"{"modules": [{"path": "a.js", "declarations": [
             {"name": "Base", "slots": [{"name": "header"}, {"name": ""}]},
             {"name": "Sub", "customElement": true, "tagName": "x-sub",
@@ -682,7 +681,7 @@ mod tests {
              "slots": [{"name": "footer"}, {"name": "header", "description": "Shadowed."}]}
         ]}]}"#;
         assert_eq!(
-            slots_of(json)?,
+            slots_of(json).unwrap(),
             [
                 r#"Named { name: "footer", description: None }"#,
                 r#"Named { name: "header", description: Some("Shadowed.") }"#,
@@ -694,18 +693,16 @@ mod tests {
             {"name": "Sub", "customElement": true, "tagName": "x-sub",
              "superclass": {"name": "Base", "module": "a.js"}}
         ]}]}"#;
-        assert_eq!(slots_of(bare)?, [r#"Named { name: "header", description: None }"#]);
-        Ok(())
+        assert_eq!(slots_of(bare).unwrap(), [r#"Named { name: "header", description: None }"#]);
     }
 
     #[test]
-    fn no_slot_in_the_lineage_leaves_the_default_one() -> Result<(), serde_json::Error> {
+    fn no_slot_in_the_lineage_leaves_the_default_one() {
         let json = r#"{"modules": [{"path": "a.js", "declarations": [
             {"name": "Base"},
             {"name": "Sub", "customElement": true, "tagName": "x-sub",
              "superclass": {"name": "Base", "module": "a.js"}}
         ]}]}"#;
-        assert_eq!(slots_of(json)?, ["Default"]);
-        Ok(())
+        assert_eq!(slots_of(json).unwrap(), ["Default"]);
     }
 }
