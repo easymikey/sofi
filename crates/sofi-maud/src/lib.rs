@@ -14,26 +14,26 @@
 //! arrive together:
 //!
 //! ```no_run
-//! use sofi_maud::{Elements, Errors, Plan};
+//! use sofi_maud::{Elements, Errors, Codegen};
 //!
 //! fn main() -> Result<(), Errors> {
 //!     let elements = Elements::new("node_modules/x-kit/custom-elements.json")
 //!         .only(["x-*"])
 //!         .except(["x-icon"])
 //!         .rename("x-*", "acme-*");
-//!     Plan::file("elements.rs", elements).run()
+//!     Codegen::file("elements.rs", elements).run()
 //! }
 //! ```
 //!
 //! Two libraries in one crate; nothing is written when either fails:
 //!
 //! ```no_run
-//! use sofi_maud::{Elements, Errors, Plan};
+//! use sofi_maud::{Elements, Errors, Codegen};
 //!
 //! fn main() -> Result<(), Errors> {
-//!     Plan::from([
-//!         Plan::file("shoelace.rs", Elements::new("vendor/shoelace.json")),
-//!         Plan::file("material.rs", Elements::new("vendor/material.json")),
+//!     Codegen::from([
+//!         Codegen::file("shoelace.rs", Elements::new("vendor/shoelace.json")),
+//!         Codegen::file("material.rs", Elements::new("vendor/material.json")),
 //!     ])
 //!     .run()
 //! }
@@ -91,11 +91,11 @@
 use std::path::PathBuf;
 
 use quote::quote;
-use sofi_core::{Backend, Content, Equality, backend};
-pub use sofi_core::{Errors, Plan};
+use sofi_codegen::{Backend, Content, Equality, backend};
+pub use sofi_codegen::{Codegen, Errors};
 
 /// The elements of a manifest, generated with [`Maud`].
-pub type Elements = sofi_core::Elements<Maud>;
+pub type Elements = sofi_codegen::Elements<Maud>;
 
 /// Writes `$OUT_DIR/elements.rs` for the `custom-elements.json` at
 /// `manifest` with [`Maud`], and prints the cargo lines.
@@ -104,7 +104,7 @@ pub type Elements = sofi_core::Elements<Maud>;
 ///
 /// Every failure of reading, generating or writing, together.
 pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
-    Plan::file("elements.rs", Elements::new(manifest)).run()
+    Codegen::file("elements.rs", Elements::new(manifest)).run()
 }
 
 /// `maud::Render` for each element, and `script_markup`.

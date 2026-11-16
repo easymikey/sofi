@@ -20,26 +20,26 @@
 //! arrive together:
 //!
 //! ```no_run
-//! use sofi_dioxus::{Elements, Errors, Plan};
+//! use sofi_dioxus::{Elements, Errors, Codegen};
 //!
 //! fn main() -> Result<(), Errors> {
 //!     let elements = Elements::new("node_modules/x-kit/custom-elements.json")
 //!         .only(["x-*"])
 //!         .except(["x-icon"])
 //!         .rename("x-*", "acme-*");
-//!     Plan::file("elements.rs", elements).run()
+//!     Codegen::file("elements.rs", elements).run()
 //! }
 //! ```
 //!
 //! Two libraries in one crate; nothing is written when either fails:
 //!
 //! ```no_run
-//! use sofi_dioxus::{Elements, Errors, Plan};
+//! use sofi_dioxus::{Elements, Errors, Codegen};
 //!
 //! fn main() -> Result<(), Errors> {
-//!     Plan::from([
-//!         Plan::file("shoelace.rs", Elements::new("vendor/shoelace.json")),
-//!         Plan::file("material.rs", Elements::new("vendor/material.json")),
+//!     Codegen::from([
+//!         Codegen::file("shoelace.rs", Elements::new("vendor/shoelace.json")),
+//!         Codegen::file("material.rs", Elements::new("vendor/material.json")),
 //!     ])
 //!     .run()
 //! }
@@ -65,16 +65,16 @@ use std::{collections::BTreeSet, path::PathBuf};
 
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
-use sofi_core::{
-    Backend, Interop, Scripts, Setters, Written,
+use sofi_codegen::{
+    Backend, Interop, Scripts, Setters,
     backend::{
         Access, Attribute, BackendOutput, Bodies, Children, Element, ElementCode, Helper,
-        ModuleCode, Names, Slot, Unsupported, doc_attributes as docs, field_base, field_ident,
-        indent_lines, invalid_markup_tag, json_value_expression, markup_expr, property_type,
-        slot_base,
+        ModuleCode, Names, Slot, Unsupported, Written, doc_attributes as docs, field_base,
+        field_ident, indent_lines, invalid_markup_tag, json_value_expression, markup_expr,
+        property_type, slot_base,
     },
 };
-pub use sofi_core::{Errors, Plan};
+pub use sofi_codegen::{Codegen, Errors};
 
 /// The crates the generated file needs, for its header.
 const NOTE: &str = " Needs the `dioxus` (`web` feature), `wasm-bindgen`, \
@@ -87,7 +87,7 @@ const NOTE: &str = " Needs the `dioxus` (`web` feature), `wasm-bindgen`, \
 const RESERVED_FIELDS: &[&str] = &["key"];
 
 /// The elements of a manifest, generated with [`Dioxus`].
-pub type Elements = sofi_core::Elements<Dioxus>;
+pub type Elements = sofi_codegen::Elements<Dioxus>;
 
 /// Writes `$OUT_DIR/elements.rs` for the `custom-elements.json` at
 /// `manifest` with [`Dioxus`], and prints the cargo lines.
@@ -96,7 +96,7 @@ pub type Elements = sofi_core::Elements<Dioxus>;
 ///
 /// Every failure of reading, generating or writing, together.
 pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
-    Plan::file("elements.rs", Elements::new(manifest)).run()
+    Codegen::file("elements.rs", Elements::new(manifest)).run()
 }
 
 /// Components for the web renderer of dioxus.

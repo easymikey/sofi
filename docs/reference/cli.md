@@ -2,7 +2,7 @@
 
 The `sofi` binary has nine subcommands. The `[dependencies]` keys of `sofi.toml` are in [sofi-toml.md](sofi-toml.md).
 
-An error prints `error: <message>` on stderr, and `help: <line>` when a line of `.npmrc` would fix it; a warning prints `warning: <message>`; [errors.md](errors.md) lists them.
+An error prints as a [miette](https://docs.rs/miette) report on stderr: `× <message>`, one `╰─▶ <cause>` per cause, and `help: <line>` when a next step fixes it; a warning prints with `⚠` instead of `×`. Colour and the drawing characters follow the terminal: colour only when stderr is a terminal and `NO_COLOR` is unset. Long lines are never wrapped. [errors.md](errors.md) lists the errors.
 
 ```text
 Typed Rust from the Custom Elements Manifest of a web component library.
@@ -465,12 +465,13 @@ Exit status: 0 done, 2 error.
 
 ## JSON lines
 
-With `--format json` every line on the output is one JSON object with a `kind`.
+With `--format json` every line on the output is one JSON object with a `kind`; an error is miette's JSON object instead.
 
 | Command | Line |
 | --- | --- |
 | `gen` | `{"kind":"write","path","diff"}`, `{"kind":"remove","path"}`, `{"kind":"keep","path"}` |
-| `gen` | `{"kind":"warn","manifest","diagnostic":{..}}`, `{"kind":"error","message"}` |
+| `gen` | `{"kind":"warn","manifest","diagnostic":{..}}` |
+| any | on an error, `{"message","severity","causes":[..],"labels":[],"related":[..]}` and `"help"` when there is one, as miette's JSON report prints it |
 | `diff` | `{"kind":"change","impact":"breaking"\|"additive","tag","change"}` |
 | `lint` | `{"kind":"finding","file","line","tag","message"}` |
 

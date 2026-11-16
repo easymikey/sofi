@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+- Breaking: the build-script type `sofi::Plan` (`sofi_codegen::Plan`) is renamed `Codegen`; its constructors keep their names.
+- Breaking: crate `sofi-core` is renamed `sofi-codegen`; the name `sofi-core` now holds the pure core of the command line.
+- Breaking: the binary moves to crate `sofi-cli` (`cargo install sofi-cli`); `sofi` is the library for build scripts.
+- Breaking: `Written` is exported from `sofi_codegen::backend` (next to `AttributeKind`), no longer from the crate root.
+- `sofi gen` writes the files itself from the `Effect`s `Codegen::check` returns; `sofi-codegen` computes, the binary applies. `Codegen::write_to` and `Codegen::run` remain for library and build-script use.
+
 ### Added
 - Script dependencies: `sofi add` of a package without `customElements` (htmx, Alpine) writes a bare `name = "^range"` entry with no `output`, pins it for `sofi vendor` and generates no Rust; `sofi gen` and `gen --check` skip such entries, and `--backend` or `--output` on one is an error.
 - How-to page `docs/how-to/use-a-library-bundle.md`: load a library through its own bundle or autoloader instead of the import map.
@@ -18,9 +25,9 @@
 - An element whose manifest declares no slots gets the default slot: `children` field and setter (`MdFilledButton::new().children("Save")`), and the linter accepts `slot=""` under it.
 - `Diagnostic::UnusedGlob { glob, closest }` reports an `only` or `except` glob that matches no tag of the manifest, with the manifest tag within edit distance 2 of the glob without its `*`s as a suggestion: `tag glob "sl-buton" matches no tag; did you mean "sl-button"?`.
 - `diff(&old, &new)` compares two `Generated` modules, `Linter::new(&generated).check(source, syntax)` lints markup against one and `EditorData::from(&generated)` gives its editor metadata; they replace the JSON-string `diff`, `lint` and `editor_data`.
-- Ports `sofi-maud`, `sofi-leptos` and `sofi-dioxus` export `Elements`, `build`, `Errors` and `Plan`; a build script needs only the port as a build-dependency.
+- Ports `sofi-maud`, `sofi-leptos` and `sofi-dioxus` export `Elements`, `build`, `Errors` and `Codegen`; a build script needs only the port as a build-dependency.
 - `Elements::only` and `Elements::except` take tag globs, `Elements::rename(from, to)` renames tags (the first matching rule wins, patterns hold zero or one `*`), `Elements::types` sets the `.d.ts` directory.
-- `Plan::file`, `Plan::modules` and `Plan::features` place a module; `Plan::run` writes under `OUT_DIR` (split modules linked with `include!`), `Plan::write_to` under a directory, `Plan::check` writes nothing; each returns the `Effect`s (`Write`, `Remove`, `Keep`, `Warn`, `Features`).
+- `Codegen::file`, `Codegen::modules` and `Codegen::features` place a module; `Codegen::run` writes under `OUT_DIR` (split modules linked with `include!`), `Codegen::write_to` under a directory, `Codegen::check` writes nothing; each returns the `Effect`s (`Write`, `Remove`, `Keep`, `Warn`, `Features`).
 - A file that sofi did not generate is never overwritten.
 - `Errors` holds every problem of a plan at once (bad glob, bad rename, placement, missing manifest), each naming its manifest; nothing is written when any failed.
 - `Error` and `Diagnostic` are `#[non_exhaustive]`; new `Error::DuplicateBody`, `Error::PlaceholderInText` and `Error::UnmatchedPlaceholder`.
@@ -32,7 +39,7 @@
 ### Changed
 - `sofi vendor` names a pin the cache lacks as `lit 3.3.1 is not in the cache` with `help: run sofi fetch` on its own line; a library whose package.json is missing or unreadable says so as `does not exist` or with a `cause:` line.
 - `sofi add`, `remove`, `update`, `fetch`, `vendor` and `init` print errors as `sofi gen` does: a file they cannot read or write says why on a `cause:` line (`is a directory`, `permission denied`), `help:` is indented under the error, and a message of several lines keeps one `error:` with its further lines aligned under it.
-- `sofi gen` prints each error as `sofi diff` and `sofi lint` do, with a `cause:` line per underlying error; the texts of `sofi_core` errors no longer repeat their cause, which is in the `source()` chain.
+- `sofi gen` prints each error as `sofi diff` and `sofi lint` do, with a `cause:` line per underlying error; the texts of `sofi_codegen` errors no longer repeat their cause, which is in the `source()` chain.
 - `sofi diff` and `sofi lint` print each error as its own block: an `error:` line, a `cause:` line per underlying error and a `help:` line when there is a next step; their JSON error objects gain `causes` (a list) and `help` (text or null), and `message` stays the first line.
 - The notes of `sofi remove` and `sofi update` that embed an error print it as a warning block: `warning: cannot prune the pins` with a `cause:` line and `help: run sofi update` (it was `pins not pruned: <error>; run sofi update`), and `warning: cannot compare the elements of <name>` with the reason as its cause (it was `<name>: elements not compared: <reason>`).
 - A registry failure of a package comes under `error: cannot look up <name>`, with the failure as the cause; a changed tarball says `the registry changed the tarball of <name> <version>`, with `help: check the new tarball, then rerun with --accept-tarball-change`; the reason `sofi update` gives for not comparing elements is one fact per cause (`lit 3.3.1 is not in the cache` with `help: run sofi fetch`, `lit 3.3.1 has no customElements`); `sofi gen` warns as `warning: in <manifest>, <note>` and `warning: <path> is not generated by sofi so it is kept` (they were `warning: <manifest>: <note>` and `warning: <path>: not generated by sofi, kept`); the registry URL prompt of `sofi init` rejects a URL with the text of the matching error (`<url> is not an https URL`).
@@ -41,9 +48,9 @@
 - Help and errors follow `gh`: `sofi --help` groups the commands by job (get a library, generate, ship, check) with examples and a link to the docs; every command has a one-line summary, grouped flags with defaults, and `$ sofi ...` examples; errors print `error: <message>` and `help: <next step>` (they were `sofi: <message>`), warnings `warning: <message>`. `sofi gen --help` names the `version` key and the `?` glob. A `sofi.toml` without `[dependencies]`, an entry with neither or both of `path` and `version`, a TOML error (now with its line) and an invalid `--registry` URL say what to do.
 - Breaking, all backends: a named-slot setter takes a generated element, not free content: `SlCard::new().footer(SlButton::new())` renders `<sl-button slot="footer"></sl-button>` (the element carries `slot` on its root tag, no wrapper, so `::slotted(sl-button)` and `assignedElements()` see it). Free content moves to the new `<slot>_markup` setter (`footer_markup("Total")`), which keeps the `<span slot="footer" style="display:contents">` wrapper; the field holds a generated `Slotted` (`Element` or `Markup`). Leptos and dioxus have no setters: their struct field holds the same `Slotted` (`icon.in_slot("prefix")` or `Slotted::Markup("+".into())`), and their components take the element in the `prefix` prop unwrapped, with the slot given by the caller (leptos `attr:slot="prefix"`, dioxus the new `slot` prop), and free content in a new `prefix_markup` prop, which keeps the span.
 ||||||| parent of 2e670a4 (refactor: one Cache type and inputs without paths)
-- `sofi_core::Cache` (`Cache::new`, `Cache::user`, `Cache::package`) and `PackageDir` (`verified`, `install`) replace the hidden `cache_root`, `package_dir`, `is_verified` and `INTEGRITY_FILE`; `Elements::cache` takes a `Cache`.
-- `Elements::pins` is documented and takes `sofi_core::Pin` values instead of `(name, version, integrity)` tuples.
-- `Effect::Input { file }` and `Generated::read_files` hold `sofi_core::Input`: a file of the project relative to the manifest's directory as the manifest path was given, a file of a cached package as `Input::Cached { name, version }`, never an absolute home or cache path. `Diagnostic::InvalidPackageJson` names a package.json above the manifest the same way. A build script no longer reruns on cached files, which do not change under their version.
+- `sofi_codegen::Cache` (`Cache::new`, `Cache::user`, `Cache::package`) and `PackageDir` (`verified`, `install`) replace the hidden `cache_root`, `package_dir`, `is_verified` and `INTEGRITY_FILE`; `Elements::cache` takes a `Cache`.
+- `Elements::pins` is documented and takes `sofi_codegen::Pin` values instead of `(name, version, integrity)` tuples.
+- `Effect::Input { file }` and `Generated::read_files` hold `sofi_codegen::Input`: a file of the project relative to the manifest's directory as the manifest path was given, a file of a cached package as `Input::Cached { name, version }`, never an absolute home or cache path. `Diagnostic::InvalidPackageJson` names a package.json above the manifest the same way. A build script no longer reruns on cached files, which do not change under their version.
 - The `typed Unknown` warning no longer names readonly properties, which markup cannot set.
 - A `[pins]` entry whose name, version or integrity (sha512) does not parse is an error of `sofi.toml` for `sofi gen`, `fetch` and `vendor`, instead of failing later at that package.
 - `sofi update <name>` moves a pin outside the named trees when it no longer fits, and prints it with `~`, instead of failing with a conflict.
@@ -74,12 +81,12 @@
 - Breaking (JSON too): `Diagnostic::Unresolved { tag, names }` comes once per element and names the attributes and properties typed `Unknown` (`<sl-x> a, b typed Unknown`) instead of one total `count`.
 - Breaking: `Diagnostic::Unsupported` and `Diagnostic::UnknownDependency` carry `TagName` tags; new `Diagnostic::InvalidDependency` reports a manifest dependency that is no custom element name, which used to be skipped silently.
 - Breaking: `Linter` has no lifetime parameter; it owns what it checks with.
-- Breaking: `Builder` is gone; a build script describes elements with `Elements` and places them with `Plan`, or calls `build(manifest)` for the defaults.
-- Breaking: `Plan::inputs` is gone; a successful run returns the files it read as `Effect::Input { path }` (manifests, package.json, `.d.ts` files, each once), `Plan::run` prints its `cargo::rerun-if-changed=` lines from them (and from the manifests of a run that failed), and `Effect` is `#[non_exhaustive]`.
+- Breaking: `Builder` is gone; a build script describes elements with `Elements` and places them with `Codegen`, or calls `build(manifest)` for the defaults.
+- Breaking: `Codegen::inputs` is gone; a successful run returns the files it read as `Effect::Input { path }` (manifests, package.json, `.d.ts` files, each once), `Codegen::run` prints its `cargo::rerun-if-changed=` lines from them (and from the manifests of a run that failed), and `Effect` is `#[non_exhaustive]`.
 - Breaking: backends are `Html`, `Maud`, `Leptos` and `Dioxus` (`HtmlBackend`, `MaudBackend`, `LeptosBackend`, `DioxusBackend` are gone); `Backend` describes its profile with associated consts and requires `Debug` and `Send`.
 - Breaking: `Backend::diagnostics` is `Backend::unsupported(&self, &Element) -> Vec<Unsupported>`; core adds the tag and backend name; `Unsupported` is at the crate root.
 - Breaking: `BackendKind` is gone; IR enums are no longer `#[non_exhaustive]`.
-- Breaking: `LayoutSupport`, `Backend::layouts` and `Error::SplitBackend` are gone: every backend supports every layout. Leptos and dioxus work with `Plan::modules`, `Plan::features` and `--layout modules`; each file gets the formatted `view!` and `rsx!` bodies of its components.
+- Breaking: `LayoutSupport`, `Backend::layouts` and `Error::SplitBackend` are gone: every backend supports every layout. Leptos and dioxus work with `Codegen::modules`, `Codegen::features` and `--layout modules`; each file gets the formatted `view!` and `rsx!` bodies of its components.
 - Breaking: names of non-ASCII tags, attributes and values come from `deunicode` (`Ёлка` is `Iolka`, `中` is `Zhong`, was `Elka` and `U4e2d`); regenerate and rename uses.
 - Breaking: `sofi diff --format json` lines are `{"kind":"change","impact":"breaking"|"additive","tag","change"}`; `kind` used to hold the impact.
 - Breaking: `--backend core` and `backend = "core"` are `html`.
@@ -91,25 +98,25 @@
 - Breaking: exit status of every subcommand is 0 clean, 1 drift under `--check`, a breaking change or a lint finding, 2 error (was 1).
 - Breaking: `--package DIR` is `--types DIR` in `sofi gen`, `sofi diff` and `sofi lint`, and the `sofi.toml` key `package` is `types`; `sofi diff` and `sofi lint` default to `types` in the package.json next to the manifest, like `sofi gen`.
 - Breaking: `TagName` is the HTML standard's valid custom element name (a lowercase ASCII letter, then lowercase ASCII letters, digits, `-`, `.`, `_` and the non-ASCII PCENChar letters, with a `-`; no other ASCII punctuation); a manifest tag with quotes, braces, `!` or comment markers (`x-{include_str!("/etc/passwd")}`) used to be spliced as text into the `view!` and `rsx!` bodies, so a hostile manifest could run `include_str!` or `env!` in the build that compiles the output. Such a tag is now an `InvalidTag` diagnostic and gets no component; tag globs and rename results follow the same grammar.
-- Breaking: `sofi_core::backend::leptos_markup` and `dioxus_markup` are gone; `sofi-leptos` and `sofi-dioxus` print their own `view!` and `rsx!` bodies with the new `backend::markup_expr` and `backend::indent_lines`, and carry names through items with the new `Names::thread`.
-- Breaking: `sofi_core::generate(json, source, package)` and `generate_with(json, source, &options)` → `Elements::new(path).types(dir).generate()?` (`Generated` displays as the code; `Generated::diagnostics()` and `read_files` as before)
+- Breaking: `sofi_codegen::backend::leptos_markup` and `dioxus_markup` are gone; `sofi-leptos` and `sofi-dioxus` print their own `view!` and `rsx!` bodies with the new `backend::markup_expr` and `backend::indent_lines`, and carry names through items with the new `Names::thread`.
+- Breaking: `sofi_codegen::generate(json, source, package)` and `generate_with(json, source, &options)` → `Elements::new(path).types(dir).generate()?` (`Generated` displays as the code; `Generated::diagnostics()` and `read_files` as before)
 
-- `sofi_core::builder(m).backend(HtmlBackend).write()` → `sofi_core::html::build(m)?` or `Plan::file("elements.rs", html::Elements::new(m)).run()?`
-- `sofi_maud::builder(m)..` → `sofi_maud::build(m)?` or `sofi_maud::Plan::file(.., sofi_maud::Elements::new(m)).run()?` (same for leptos and dioxus)
+- `sofi_codegen::builder(m).backend(HtmlBackend).write()` → `sofi_codegen::html::build(m)?` or `Codegen::file("elements.rs", html::Elements::new(m)).run()?`
+- `sofi_maud::builder(m)..` → `sofi_maud::build(m)?` or `sofi_maud::Codegen::file(.., sofi_maud::Elements::new(m)).run()?` (same for leptos and dioxus)
 - `Builder::tags(g)` / `exclude_tags(g)` → `Elements::only(g)` / `Elements::except(g)`
 - `Builder::tag_prefix(from, to)` / `tag_suffix` → `Elements::rename("from*", "to*")`
-- `Builder::split()` → `Plan::modules(..)`; features → `Plan::features(..)`
+- `Builder::split()` → `Codegen::modules(..)`; features → `Codegen::features(..)`
 - `HtmlBackend` / `MaudBackend` / `LeptosBackend` / `DioxusBackend` → `Html` / `Maud` / `Leptos` / `Dioxus`
 - `--tags` / `--exclude-tags` → `--only` / `--except`; `--tag-prefix-from a --tag-prefix-to b` → `--rename 'a*=b*'`
 - `--split` / `--features` → `--layout modules` / `--layout features`
 - `backend = "core"` → `backend = "html"`
 - `--package` → `--types`; `package =` → `types =` in `sofi.toml`
 - `Options` (`tags`, `exclude_tags`, `tag_prefix_*`, `tag_suffix`, `package`, `backend`, `package_json`) → `Elements::only`, `except`, `rename`, `types` and the `Elements` type of the backend; package.json is read next to the manifest
-- `Split` and `Generated::files` / `Generated::features` → `Plan::modules(..)` / `Plan::features(..)`; `Plan::check` returns the files and `FeatureTable`
-- `sofi_core::lint(json, package, &options, source, syntax)` → `Linter::new(&generated).check(source, syntax)`
-- `sofi_core::editor_data(json, package, &options)` → `EditorData::from(&generated)`
-- `sofi_core::type_coverage(json, package)` and `TypeCoverage` → the `Diagnostic::Unresolved` entries of `Elements::generate()?.diagnostics()`
-- `sofi_core::check_html(json, html)` and the `test-util` feature → `Linter::new(&generated).check(html, Syntax::Html)`
+- `Split` and `Generated::files` / `Generated::features` → `Codegen::modules(..)` / `Codegen::features(..)`; `Codegen::check` returns the files and `FeatureTable`
+- `sofi_codegen::lint(json, package, &options, source, syntax)` → `Linter::new(&generated).check(source, syntax)`
+- `sofi_codegen::editor_data(json, package, &options)` → `EditorData::from(&generated)`
+- `sofi_codegen::type_coverage(json, package)` and `TypeCoverage` → the `Diagnostic::Unresolved` entries of `Elements::generate()?.diagnostics()`
+- `sofi_codegen::check_html(json, html)` and the `test-util` feature → `Linter::new(&generated).check(html, Syntax::Html)`
 
 - Changed: `sofi init` no longer scans `node_modules`; it asks (through clacky) what to add, a registry package or a library folder, then the backend, the output and whether `build.rs` regenerates the code or the file is committed, and runs `sofi add`. Flags (`[SPEC] --backend --output --registry --build-rs|--commit`) answer the questions, and without a terminal the rest takes defaults. An existing `sofi.toml` is added to, not refused.
 - Changed: a path dependency's own dependencies come from `[pins]`, not from its `package-lock.json`: `sofi add` resolves the `dependencies` and `peerDependencies` of every path library together with the registry entries (a conflict names both askers), `sofi fetch` and `sofi vendor` use the pins, `sofi gen` reads the pinned packages from the cache and says to run `sofi add` or `sofi fetch` when a library's dependency is not pinned; a library without a `package-lock.json` works. The lock is still read for a manifest given as a flag.
@@ -119,7 +126,7 @@
 - Named types and enums are read from `.d.ts` files with `swc_ecma_parser` instead of `oxc_parser` (`model.rs` still uses oxc for now).
 - TypeScript is parsed with swc instead of oxc; the minimum Rust version is 1.88 (`just msrv` checks it).
 - Edit distance for did-you-mean suggestions comes from `strsim` instead of a hand-written Levenshtein.
-- Split `mod.rs` re-exports carry `#[allow(unused_imports)]`, so a modules layout passes `deny(warnings)`; `Plan::run` prints the `[features]` table to add to Cargo.toml as `cargo::warning=` lines.
+- Split `mod.rs` re-exports carry `#[allow(unused_imports)]`, so a modules layout passes `deny(warnings)`; `Codegen::run` prints the `[features]` table to add to Cargo.toml as `cargo::warning=` lines.
 - A rename of a dependency that a backend without scripts (leptos, dioxus) does not emit is a `UnusedRename` warning, no longer a `RenamedTag` error.
 - Generated enums (`Tag`, the `*Event` enums) also allow `clippy::enum_variant_names`, so a crate under `cargo clippy -- -D warnings` stays clean; variants keep the manifest's names (decision 0003).
 - Every top-level generated item carries `#[allow(dead_code, clippy::allow_attributes, reason = "a crate may use only some of the elements")]`, so a binary crate that includes a generated file and uses some elements builds warning-free without `mod x { #![allow(dead_code)] include!(..) }` (decision 0003).
@@ -147,8 +154,8 @@
 - Manifest text can no longer inject cargo instructions: every diagnostic line a build script prints starts with `cargo::warning=` (text is split at `\n` and `\r`), diagnostics quote module paths and member names with `{:?}`, and the CLI drops control characters (ANSI/OSC) from text output.
 - Type resolution stays inside the package: a `.d.ts` is read only when its canonical path (symlinks followed) is under the types directory, the manifest directory or the package cache, so a module `path` with `../`, a `package.json` `types` that leaves the manifest directory (ignored) and a `.d.ts` re-export outside the package read nothing; the elements are reported by the existing `Diagnostic::Unresolved`.
 - Hostile manifests no longer blow up time or stack: `Names::fresh` is linear for repeated names, a bare `\r` in a description is a line break in the generated rustdoc instead of breaking the compile, and the superclass walk, the `.d.ts` import closure and the generated `module_imports` are iterative.
-- `package.json` `exports` follows Node more closely: conditions are picked in the key order of the object, as the CLI already did and a library build now does too (sofi-core enables `serde_json/preserve_order`), a target that does not start with `./` or has a `.`, `..` or `node_modules` segment (also through a `*` match) is ignored, an exact key no longer falls back to patterns, a `null` condition or an empty array blocks the later conditions, a pattern key with two `*` matches nothing, a key without `*` keeps a literal `*` in its target, and equal prefixes prefer the longer key.
-- `Plan::run` prints nothing when `OUT_DIR` is not set.
+- `package.json` `exports` follows Node more closely: conditions are picked in the key order of the object, as the CLI already did and a library build now does too (sofi-codegen enables `serde_json/preserve_order`), a target that does not start with `./` or has a `.`, `..` or `node_modules` segment (also through a `*` match) is ignored, an exact key no longer falls back to patterns, a `null` condition or an empty array blocks the later conditions, a pattern key with two `*` matches nothing, a key without `*` keeps a literal `*` in its target, and equal prefixes prefer the longer key.
+- `Codegen::run` prints nothing when `OUT_DIR` is not set.
 - Html and maud: named slot content renders inside `<span slot="…" style="display:contents">` like leptos (`SlCard::new().footer("Total")` lost its slot and landed in the default slot).
 - Fixed: the generated `js_number` prints what JS `String(n)` prints: `1e21` is `1e+21` (was `1e21`) and `-0.0` is `0` (was `-0`).
 - An attribute named `default` gets the setter `default_2` (it shadowed `Default::default`, so `new()` failed to compile); the generated macro is `__sofi_globals!` and is `#[allow(unused_macros)]` in the features layout.

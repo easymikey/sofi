@@ -13,13 +13,13 @@
 //! }
 //! ```
 //!
-//! [`Plan`] places the module and [`html::Elements`] selects the elements,
+//! [`Codegen`] places the module and [`html::Elements`] selects the elements,
 //! with or without a backend feature:
 //!
 //! ```no_run
-//! use sofi::{Plan, html};
+//! use sofi::{Codegen, html};
 //!
-//! Plan::file("elements.rs", html::Elements::new("../ui-kit/custom-elements.json").only(["ui-*"]))
+//! Codegen::file("elements.rs", html::Elements::new("../ui-kit/custom-elements.json").only(["ui-*"]))
 //!     .run()?;
 //! # Ok::<(), sofi::Errors>(())
 //! ```
@@ -28,7 +28,7 @@
 //! `include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-pub use sofi_core::{Effect, Error, Errors, Plan, html};
+pub use sofi_codegen::{Codegen, Effect, Error, Errors, html};
 #[cfg(feature = "dioxus")]
 #[doc(inline)]
 pub use sofi_dioxus as dioxus;

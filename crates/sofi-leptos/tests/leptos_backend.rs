@@ -4,8 +4,8 @@
 mod common;
 
 use rstest::rstest;
-use sofi_core::{Backend, Diagnostic, backend::Unsupported};
-use sofi_leptos::{Elements, Leptos, Plan};
+use sofi_codegen::{Backend, Diagnostic, backend::Unsupported};
+use sofi_leptos::{Codegen, Elements, Leptos};
 
 /// Fixture name, checked-in backend file.
 #[rstest]
@@ -92,11 +92,13 @@ fn components(text: &str) -> Option<&str> {
 /// The `components` of the one-file module and of the modules layout
 /// `mod.rs` of shoelace, else why not.
 fn one_file_and_modules_components() -> Result<(Option<String>, Option<String>), String> {
-    let manifest =
-        format!("{}/../sofi-core/tests/fixtures/shoelace-2.20.1.json", env!("CARGO_MANIFEST_DIR"));
+    let manifest = format!(
+        "{}/../sofi-codegen/tests/fixtures/shoelace-2.20.1.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let root = std::env::temp_dir().join(format!("sofi-leptos-{}", std::process::id()));
     let one = Elements::new(&manifest).generate().map_err(|errors| errors.to_string())?.to_string();
-    let effects = Plan::modules("elements", Elements::new(&manifest))
+    let effects = Codegen::modules("elements", Elements::new(&manifest))
         .check(&root)
         .map_err(|errors| errors.to_string())?;
     let new = effects
@@ -194,5 +196,5 @@ fn element_structs_have_no_setters() {
 
 #[test]
 fn the_backend_name_obeys_the_law() {
-    assert!(sofi_core::obeys_name_law::<Leptos>());
+    assert!(sofi_codegen::obeys_name_law::<Leptos>());
 }

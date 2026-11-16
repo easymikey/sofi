@@ -3,23 +3,23 @@
 use generated_maud::shoelace_split;
 
 /// What a dry run of `plan` into a fresh directory would do.
-fn effects(plan: &sofi_maud::Plan) -> Result<Vec<sofi_core::Effect>, sofi_core::Errors> {
+fn effects(plan: &sofi_maud::Codegen) -> Result<Vec<sofi_codegen::Effect>, sofi_codegen::Errors> {
     let root = std::env::temp_dir().join(format!("sofi-maud-split-{}", std::process::id()));
     plan.check(&root)
 }
 
 /// The shoelace fixture as a module directory of `shape`.
 fn shoelace(
-    shape: fn(&'static str, sofi_maud::Elements) -> sofi_maud::Plan,
-) -> Result<Vec<sofi_core::Effect>, sofi_core::Errors> {
+    shape: fn(&'static str, sofi_maud::Elements) -> sofi_maud::Codegen,
+) -> Result<Vec<sofi_codegen::Effect>, sofi_codegen::Errors> {
     effects(&shape(
         "elements",
-        sofi_maud::Elements::new("../sofi-core/tests/fixtures/shoelace-2.20.1.json"),
+        sofi_maud::Elements::new("../sofi-codegen/tests/fixtures/shoelace-2.20.1.json"),
     ))
 }
 
 /// The text of the file written at `name`, if any.
-fn written(effects: &[sofi_core::Effect], name: &str) -> Option<String> {
+fn written(effects: &[sofi_codegen::Effect], name: &str) -> Option<String> {
     effects
         .iter()
         .filter_map(|effect| serde_json::to_value(effect).ok())
@@ -37,7 +37,7 @@ fn written(effects: &[sofi_core::Effect], name: &str) -> Option<String> {
 
 /// The `[features]` tables of `effects`, as serialized: a list of
 /// `[feature, [needs]]` pairs.
-fn feature_tables(effects: &[sofi_core::Effect]) -> Vec<String> {
+fn feature_tables(effects: &[sofi_codegen::Effect]) -> Vec<String> {
     effects
         .iter()
         .filter_map(|effect| serde_json::to_value(effect).ok())
@@ -57,7 +57,7 @@ fn split_module_renders_like_one_file() {
 
 #[test]
 fn element_types_go_to_the_element_file() -> Result<(), Box<dyn std::error::Error>> {
-    let effects = shoelace(sofi_maud::Plan::modules)?;
+    let effects = shoelace(sofi_maud::Codegen::modules)?;
     let button = written(&effects, "elements/sl_button.rs").ok_or("no sl_button.rs")?;
     assert!(button.contains("pub enum SlButtonVariant"), "{button}");
     let mod_rs = written(&effects, "elements/mod.rs").ok_or("no mod.rs")?;
@@ -69,7 +69,7 @@ fn element_types_go_to_the_element_file() -> Result<(), Box<dyn std::error::Erro
 
 #[test]
 fn re_exports_carry_no_attribute() -> Result<(), Box<dyn std::error::Error>> {
-    let effects = shoelace(sofi_maud::Plan::modules)?;
+    let effects = shoelace(sofi_maud::Codegen::modules)?;
     let mod_rs = written(&effects, "elements/mod.rs").ok_or("no mod.rs")?;
     assert!(mod_rs.contains("\npub use sl_button::"), "{mod_rs}");
     assert!(!mod_rs.contains("#[allow("), "{mod_rs}");
@@ -78,7 +78,7 @@ fn re_exports_carry_no_attribute() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn features_gate_modules_and_follow_dependencies() -> Result<(), Box<dyn std::error::Error>> {
-    let effects = shoelace(sofi_maud::Plan::features)?;
+    let effects = shoelace(sofi_maud::Codegen::features)?;
     let mod_rs = written(&effects, "elements/mod.rs").ok_or("no mod.rs")?;
     assert!(mod_rs.contains("#[cfg(feature = \"sl-button\")]\npub mod sl_button;"), "{mod_rs}");
     assert!(mod_rs.contains("pub enum Tag"), "{mod_rs}");

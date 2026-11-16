@@ -1,6 +1,6 @@
 # sofi
 
-sofi turns the Custom Elements Manifest of a web component library into Rust: typed element structs, enums for literal unions, event details and, per backend, framework components. This glossary is the vocabulary of the CLI, `sofi.toml`, the error messages, the docs and the public API of `sofi` and `sofi-core`.
+sofi turns the Custom Elements Manifest of a web component library into Rust: typed element structs, enums for literal unions, event details and, per backend, framework components. This glossary is the vocabulary of the CLI, `sofi.toml`, the error messages, the docs and the public API of `sofi` and `sofi-codegen`.
 
 ## Language
 
@@ -94,8 +94,8 @@ _Avoid_: destination, target
 **Elements** (API):
 A description of what to generate from one manifest: the manifest path with `only`, `except`, `rename` and `types` settings. Building it reads nothing.
 
-**Plan**:
-Where generated modules go: `Plan::file`, `Plan::modules` or `Plan::features` place an `Elements` description under an output root. Plans combine.
+**Codegen**:
+Where generated modules go: `Codegen::file`, `Codegen::modules` or `Codegen::features` place an `Elements` description under an output root. Codegens combine.
 
 **Job**:
 One generation of `sofi gen`: the manifests of the flags or of one dependency, with their selection, rename, backend and output, ready to become a plan.
@@ -218,8 +218,8 @@ The `<script type="module">` tags for the modules a set of tags needs, element d
 
 ## Open questions
 
-- "dependency" names two things: a `[dependencies]` entry (`docs/reference/sofi-toml.md:4`) and a tag an element renders internally (`crates/sofi-core/src/model.rs:36`, `Element::dependencies`; `readme.md:47` "dependencies included"). The glossary uses "dependency" for the package and "element dependency" for the tag.
-- "module" names a JS module of the manifest (`crates/sofi-core/src/model.rs:50`) and the generated Rust module (`crates/sofi-core/src/lib.rs:23`, `docs/reference/cli.md:27`). The glossary qualifies both.
-- "diagnostic" vs "warning": the API says diagnostic (`crates/sofi-core/src/error.rs:284`, `Effect::Warn`), the printed line says `sofi: warning:` (`crates/sofi/src/bin/sofi/report.rs:105`), and `--quiet` says "Print no diagnostics" (`docs/reference/cli.md:93`). The glossary picks diagnostic and treats warning as its printed form.
+- "dependency" names two things: a `[dependencies]` entry (`docs/reference/sofi-toml.md:4`) and a tag an element renders internally (`crates/sofi-codegen/src/model.rs:36`, `Element::dependencies`; `readme.md:47` "dependencies included"). The glossary uses "dependency" for the package and "element dependency" for the tag.
+- "module" names a JS module of the manifest (`crates/sofi-codegen/src/model.rs:50`) and the generated Rust module (`crates/sofi-codegen/src/lib.rs:23`, `docs/reference/cli.md:27`). The glossary qualifies both.
+- "diagnostic" vs "warning": the API says diagnostic (`crates/sofi-codegen/src/error.rs:284`, `Effect::Warn`), the printed line says `sofi: warning:` (`crates/sofi/src/bin/sofi/report.rs:105`), and `--quiet` says "Print no diagnostics" (`docs/reference/cli.md:93`). The glossary picks diagnostic and treats warning as its printed form.
 - "config file" vs `sofi.toml`: flags and help say config file (`docs/reference/cli.md:40`, `crates/sofi/src/bin/sofi/init.rs:42`), the docs page is titled `sofi.toml` (`docs/reference/sofi-toml.md:1`). The glossary defines config file as `sofi.toml`.
 - "origin" and "use" (from `sofi init`) are glossary terms with no counterpart in the code or help text, which say "what to add" and "how the project uses it" (`docs/reference/cli.md:114`). Kept as the earlier lane wrote them.

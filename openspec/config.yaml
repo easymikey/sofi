@@ -5,7 +5,7 @@ context: |
   All artifacts must be written in English.
   Keep OpenSpec structural headings and SHALL/MUST keywords in English.
   Project: sofi generates Rust (html, maud, leptos, dioxus) from a Custom Elements Manifest.
-  Public API shape: Elements = what, Plan = where, run/write_to/check = effect (functional core, imperative shell, parse don't validate).
+  Public API shape: Elements = what, Codegen = where, run/write_to/check = effect (functional core, imperative shell, parse don't validate).
   Code style: ~/Developer/sofi-briefs/STYLE.md. Review criteria: ~/Developer/sofi-briefs/dogfood-criteria.md.
   Each scenario becomes a failing test before the code. Generated output changes go through `just regen`.
   Breaking changes are allowed before 0.1.0 but always get a CHANGELOG line.

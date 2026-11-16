@@ -18,10 +18,10 @@ A Rust server that renders web components writes their tags, attributes and slot
 ## Install
 
 ```sh
-cargo install sofi
+cargo install sofi-cli
 ```
 
-The binary is called `sofi`. A build script uses the `sofi` crate as a library (see [Regenerate from build.rs](docs/how-to/regenerate-from-build-rs.md)). sofi needs Rust 1.88 or newer.
+The binary is called `sofi`; the `sofi` crate is the library. A build script uses the `sofi` crate as a library (see [Regenerate from build.rs](docs/how-to/regenerate-from-build-rs.md)). sofi needs Rust 1.88 or newer.
 
 ## Quick start
 

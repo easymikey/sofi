@@ -60,10 +60,10 @@ Generated types SHALL NOT clash with reserved names (`XProps` for leptos, `key` 
 - **THEN** names stay distinct (crates/sofi-leptos/tests/leptos_backend.rs, crates/sofi-dioxus/tests/dioxus_backend.rs `reserved_names_do_not_clash`)
 
 ### Requirement: Every layout works
-Leptos and dioxus SHALL work with `Plan::file`, `Plan::modules` and `Plan::features`; the split files SHALL keep the formatted `view!` / `rsx!` bodies of the one-file module.
+Leptos and dioxus SHALL work with `Codegen::file`, `Codegen::modules` and `Codegen::features`; the split files SHALL keep the formatted `view!` / `rsx!` bodies of the one-file module.
 
 #### Scenario: Modules keep bodies
-- **WHEN** the shoelace manifest is placed with `Plan::modules`
+- **WHEN** the shoelace manifest is placed with `Codegen::modules`
 - **THEN** each component body equals the one-file body (crates/sofi-leptos/tests/leptos_backend.rs `modules_keep_formatted_view_bodies`; crates/sofi-dioxus/tests/dioxus_backend.rs `modules_layout_keeps_formatted_rsx_bodies`)
 
 ### Requirement: Raw values pass through

@@ -1,14 +1,14 @@
 #!/bin/sh
 # End to end: a library on a private npm registry behind a token. Starts
 # Verdaccio in Docker (no uplinks), publishes the fixture library and its
-# dependencies from crates/sofi/tests/fixtures/registry, then runs the built
+# dependencies from crates/sofi-cli/tests/fixtures/registry, then runs the built
 # `sofi` (add, gen, vendor) against it and `cargo check`s the generated file.
 # Needs docker, curl, jq, base64, cargo. Under Colima, DOCKER_HOST defaults to
 # its socket.
 set -eu
 umask 077
 root=$(cd "$(dirname "$0")/.." && pwd)
-fix=$root/crates/sofi/tests/fixtures/registry
+fix=$root/crates/sofi-cli/tests/fixtures/registry
 image=verdaccio/verdaccio@sha256:82f4decaf1c9eff885bf7a1227335f78581ff715288d5f38898e67e28b3bfbdd
 
 if [ -z "${DOCKER_HOST:-}" ] && [ -S "$HOME/.colima/default/docker.sock" ]; then
@@ -92,7 +92,7 @@ publish lit 3.3.1
 publish @acme/icons 1.2.0
 publish @acme/ui-kit 1.1.0
 
-(cd "$root" && cargo build -q -p sofi --locked)
+(cd "$root" && cargo build -q -p sofi-cli --locked)
 sofi=${CARGO_TARGET_DIR:-$root/target}/debug/sofi
 
 mkdir -p "$tmp/home" "$tmp/nohome" "$tmp/project/src" "$tmp/denied"

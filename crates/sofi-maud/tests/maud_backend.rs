@@ -5,10 +5,10 @@ use button::{SlButton, SlButtonVariant};
 use generated_maud::{button, shoelace};
 use rstest::rstest;
 
-/// The maud-backend code for the sofi-core fixture `name`, else the error
+/// The maud-backend code for the sofi-codegen fixture `name`, else the error
 /// text; the header names the path as these tests reach it.
 fn code(name: &str) -> String {
-    sofi_maud::Elements::new(format!("../sofi-core/tests/fixtures/{name}.json"))
+    sofi_maud::Elements::new(format!("../sofi-codegen/tests/fixtures/{name}.json"))
         .generate()
         .map_or_else(|errors| errors.to_string(), |generated| generated.to_string())
 }
@@ -19,7 +19,11 @@ fn code(name: &str) -> String {
 fn checked_in_file_is_current(#[case] name: &str, #[case] checked_in: &str) {
     assert!(
         code(name)
-            == checked_in.replacen("from tests/fixtures/", "from ../sofi-core/tests/fixtures/", 1,),
+            == checked_in.replacen(
+                "from tests/fixtures/",
+                "from ../sofi-codegen/tests/fixtures/",
+                1,
+            ),
         "stale generated file for {name}"
     );
 }
@@ -33,11 +37,11 @@ fn generating_twice_gives_equal_text(#[case] name: &str) {
 
 #[test]
 fn names_itself_maud() -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(<sofi_maud::Maud as sofi_core::Backend>::NAME, "maud");
-    let diagnostic = sofi_core::Diagnostic::Unsupported {
-        backend: <sofi_maud::Maud as sofi_core::Backend>::NAME,
+    assert_eq!(<sofi_maud::Maud as sofi_codegen::Backend>::NAME, "maud");
+    let diagnostic = sofi_codegen::Diagnostic::Unsupported {
+        backend: <sofi_maud::Maud as sofi_codegen::Backend>::NAME,
         tag: "x-0b2".parse()?,
-        what: sofi_core::backend::Unsupported::Tag,
+        what: sofi_codegen::backend::Unsupported::Tag,
     };
     assert!(diagnostic.to_string().contains("Maud"), "{diagnostic}");
     Ok(())
@@ -117,5 +121,5 @@ fn an_element_in_a_named_slot_carries_the_slot_itself() {
 
 #[test]
 fn the_backend_name_obeys_the_law() {
-    assert!(sofi_core::obeys_name_law::<sofi_maud::Maud>());
+    assert!(sofi_codegen::obeys_name_law::<sofi_maud::Maud>());
 }

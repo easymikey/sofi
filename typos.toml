@@ -1,6 +1,6 @@
 [files]
 # Third-party manifests and code generated from them keep upstream spelling.
-extend-exclude = ["crates/sofi-core/tests/fixtures/*-*.json", "crates/sofi-core/tests/fixtures/lion/", "crates/sofi-core/tests/fixtures/webawesome/", "crates/sofi-core/tests/generated/*.rs", "!crates/sofi-core/tests/generated/button.rs", "crates/sofi-core/tests/snapshots/real__*.snap", "crates/sofi-*/src/generated/"]
+extend-exclude = ["crates/sofi-codegen/tests/fixtures/*-*.json", "crates/sofi-codegen/tests/fixtures/lion/", "crates/sofi-codegen/tests/fixtures/webawesome/", "crates/sofi-codegen/tests/generated/*.rs", "!crates/sofi-codegen/tests/generated/button.rs", "crates/sofi-codegen/tests/snapshots/real__*.snap", "crates/sofi-*/src/generated/"]
 
 [default.extend-words]
 # Deliberate typos the lint tests expect sofi to catch.

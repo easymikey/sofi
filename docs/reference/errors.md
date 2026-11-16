@@ -56,7 +56,7 @@ A step that fails after the work is done, and leaves it as it was, prints a bloc
 
 ## Generation
 
-Each `sofi_core::Error` variant, its text and how to fix it. Only the variants listed here are documented so far. In `sofi gen` an error about one manifest comes under the manifest, with the variant's text as the first cause and its reason as the next:
+Each `sofi_codegen::Error` variant, its text and how to fix it. Only the variants listed here are documented so far. In `sofi gen` an error about one manifest comes under the manifest, with the variant's text as the first cause and its reason as the next:
 
 ```text
 error: cannot generate from custom-elements.json

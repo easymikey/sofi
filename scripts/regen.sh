@@ -1,9 +1,9 @@
 #!/bin/sh
 set -e
-cd "$(dirname "$0")/../crates/sofi-core"
+cd "$(dirname "$0")/../crates/sofi-codegen"
 # The fixtures resolve dependency types from the checked-in package cache.
 C="$PWD/tests/fixtures/cache"
-cargo build -q -p sofi
+cargo build -q -p sofi-cli
 B=../../target/debug/sofi
 g() { $B gen "$@" --cache "$C" >/dev/null; }
 # `gd`/`gl`: run in the backend crate, for its own fixtures.

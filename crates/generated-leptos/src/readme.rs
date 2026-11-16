@@ -1,5 +1,5 @@
 //! The leptos example of `readme.md`, checked verbatim by
-//! `sofi-core/tests/readme.rs`; `just check-leptos` compiles it.
+//! `sofi-codegen/tests/readme.rs`; `just check-leptos` compiles it.
 
 use crate::shoelace;
 

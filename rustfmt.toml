@@ -20,7 +20,7 @@ remove_nested_parens = true
 # use_try_shorthand = true
 # unstable_features = true
 # ignore = [
-#     "crates/sofi-core/tests/generated",
+#     "crates/sofi-codegen/tests/generated",
 #     "crates/sofi-maud/tests/generated",
 #     "crates/sofi-leptos/tests/generated",
 #     "crates/sofi-dioxus/tests/generated",

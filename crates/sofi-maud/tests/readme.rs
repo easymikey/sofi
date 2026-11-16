@@ -1,4 +1,4 @@
-//! The maud example of `readme.md` compiles; sofi-core's `readme` test checks
+//! The maud example of `readme.md` compiles; sofi-codegen's `readme` test checks
 //! that every Rust block is compiled somewhere.
 
 #[rustfmt::skip]

@@ -1,5 +1,5 @@
 # Layer rules (decision 0002): the functional core does no IO. Only `disk.rs`, `inputs.rs`,
-# `resolution.rs` and `cargo.rs` in sofi-core (the imperative shell) expect these lints.
+# `resolution.rs` and `cargo.rs` in sofi-codegen (the imperative shell) expect these lints.
 # Levels live in the workspace `Cargo.toml`; this file only lists the banned items.
 # clippy reads the nearest `clippy.toml` only: the port crates repeat this list.
 

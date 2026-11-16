@@ -1,5 +1,5 @@
 //! The Dioxus example of `readme.md`, checked verbatim by
-//! `sofi-core/tests/readme.rs`; `just check-dioxus` compiles it.
+//! `sofi-codegen/tests/readme.rs`; `just check-dioxus` compiles it.
 
 use crate::shoelace;
 

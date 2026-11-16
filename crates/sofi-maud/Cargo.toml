@@ -13,7 +13,7 @@ description = "maud backend of sofi: maud::Render for each generated element"
 include = ["src/**/*.rs", "Cargo.toml"]
 
 [dependencies]
-sofi-core.workspace = true
+sofi-codegen.workspace = true
 quote.workspace = true
 
 [dev-dependencies]

@@ -39,7 +39,7 @@ test:
 # run the doctests and build the docs with rustdoc lints as errors; the generated-* crates only compile checked-in files, upstream docs included
 doc:
     cargo test --doc --workspace --exclude generated-core --exclude generated-maud --exclude generated-dioxus --exclude generated-leptos --all-features --locked
-    RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace --exclude generated-core --exclude generated-maud --exclude generated-dioxus --exclude generated-leptos --all-features --locked
+    RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace --exclude sofi-cli --exclude generated-core --exclude generated-maud --exclude generated-dioxus --exclude generated-leptos --all-features --locked
 
 # check what clippy cannot (scripts/style.sh)
 style:
@@ -84,8 +84,8 @@ msrv:
     set -euo pipefail
     version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')"
     rustup toolchain install "$version" --profile minimal
-    cargo "+$version" check -p sofi --no-default-features --features maud,leptos,dioxus --locked
-    cargo "+$version" check -p sofi --locked
+    cargo "+$version" check -p sofi --features maud,leptos,dioxus --locked
+    cargo "+$version" check -p sofi-cli --locked
 
 # release
 
@@ -133,6 +133,6 @@ regen:
 
 # serve every ui-kit component rendered by the generated maud code; prints the URL
 demo:
-    cargo run -q -p sofi -- fetch --manifest fixtures/ui-kit/dist/custom-elements.json
-    cargo run -q -p sofi -- vendor examples/browser-demo/static/vendor --manifest fixtures/ui-kit/dist/custom-elements.json
+    cargo run -q -p sofi-cli -- fetch --manifest fixtures/ui-kit/dist/custom-elements.json
+    cargo run -q -p sofi-cli -- vendor examples/browser-demo/static/vendor --manifest fixtures/ui-kit/dist/custom-elements.json
     cargo run -q --manifest-path examples/browser-demo/Cargo.toml

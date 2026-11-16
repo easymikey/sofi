@@ -1,7 +1,7 @@
 # cli Specification
 
 ## Purpose
-`sofi` is the command-line shell around `Elements` and `Plan`: `gen`, `check` (as `gen --check`), `diff`, `lint`, `init`. `config.rs` is pure (flags and `sofi.toml` to jobs to plans); `main.rs` reads, writes and prints.
+`sofi` is the command-line shell around `Elements` and `Codegen`: `gen`, `check` (as `gen --check`), `diff`, `lint`, `init`. `config.rs` is pure (flags and `sofi.toml` to jobs to plans); `main.rs` reads, writes and prints.
 
 ## Requirements
 

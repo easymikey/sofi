@@ -1,0 +1,45 @@
+[package]
+name = "sofi-cli"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+authors.workspace = true
+keywords = ["custom-elements", "web-components", "codegen", "cli"]
+categories = ["development-tools", "command-line-utilities"]
+description = "The sofi command: Rust types from a Custom Elements Manifest"
+include = ["src/**/*.rs", "Cargo.toml"]
+
+[[bin]]
+name = "sofi"
+path = "src/main.rs"
+
+[dependencies]
+sofi-codegen.workspace = true
+sofi-maud.workspace = true
+sofi-leptos.workspace = true
+sofi-dioxus.workspace = true
+sofi-core.workspace = true
+clacky.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+similar.workspace = true
+thiserror.workspace = true
+miette = { workspace = true, features = ["fancy-no-backtrace"] }
+toml.workspace = true
+ureq.workspace = true
+flate2.workspace = true
+tar.workspace = true
+sha2.workspace = true
+base64.workspace = true
+
+[dev-dependencies]
+clacky = { workspace = true, features = ["fake"] }
+rstest.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

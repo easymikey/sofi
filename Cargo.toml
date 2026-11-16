@@ -12,6 +12,7 @@ authors = ["Mikhail Avdeev"]
 
 [workspace.dependencies]
 sofi-core = { path = "crates/sofi-core", version = "0.1.0" }
+sofi-codegen = { path = "crates/sofi-codegen", version = "0.1.0" }
 sofi-maud = { path = "crates/sofi-maud", version = "0.1.0" }
 sofi-leptos = { path = "crates/sofi-leptos", version = "0.1.0" }
 sofi-dioxus = { path = "crates/sofi-dioxus", version = "0.1.0" }
@@ -42,7 +43,8 @@ flate2 = "1"
 tar = { version = "0.4", default-features = false }
 sha2 = "0.10"
 base64 = "0.22"
-nodejs-semver = "7"
+nodejs-semver = { version = "7", features = ["serde"] }
+miette = { version = "7", default-features = false, features = ["derive"] }
 
 [workspace.lints.rust]
 warnings = { level = "deny", priority = -1 }
