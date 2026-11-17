@@ -1,8 +1,10 @@
 //! What a run fails with: one enum over the shared modules' errors, and the
 //! bound a plan step's error must meet.
 
+use miette::Diagnostic;
+
 use crate::{
-    ask, command, config, elements, fetch, file, lock, npmrc, registry, registry::advisory, resolve,
+    ask, command, config, elements, fetch, file, npmrc, registry, registry::advisory, resolve,
 };
 
 /// Why a run failed: what could not be done, over the module's own error.
@@ -31,15 +33,8 @@ pub enum Error {
         #[related]
         problems: Vec<config::Problem>,
     },
-    /// A lock.
-    #[error("cannot use the lock")]
-    Lock(
-        #[from]
-        #[diagnostic_source]
-        lock::Error,
-    ),
     /// An `.npmrc`.
-    #[error("cannot route the packages")]
+    #[error("cannot registry the packages")]
     Npmrc(
         #[from]
         #[diagnostic_source]
@@ -76,7 +71,7 @@ pub enum Error {
     /// A package that did not get into the cache.
     #[error(transparent)]
     #[diagnostic(transparent)]
-    Install(#[from] fetch::Error),
+    Fetch(#[from] fetch::Error),
     /// The elements of a manifest.
     #[error("cannot describe the elements")]
     Elements(
@@ -95,6 +90,37 @@ pub enum Error {
     #[error(transparent)]
     #[diagnostic(transparent)]
     Command(command::Error),
+}
+
+impl Error {
+    /// The reports to draw one after the other: each problem of the config
+    /// file and of the entries of `sofi gen` is a report of its own, any other
+    /// error is one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_core::{error::Error, file};
+    /// let error = Error::from(file::Error::Missing { path: "sofi.toml".into() });
+    /// assert_eq!(error.separately().len(), 1);
+    /// ```
+    #[must_use]
+    pub fn separately(self) -> Vec<Box<dyn Diagnostic + Send + Sync>> {
+        match self {
+            Self::Command(command::Error::Generate(error)) => error.separately(),
+            other @ (Self::File(_)
+            | Self::Config { .. }
+            | Self::Npmrc(_)
+            | Self::Resolve(_)
+            | Self::Registry(_)
+            | Self::Packument(_)
+            | Self::Audit(_)
+            | Self::Fetch(_)
+            | Self::Elements(_)
+            | Self::Ask(_)
+            | Self::Command(_)) => vec![Box::new(other)],
+        }
+    }
 }
 
 /// An error a pure step may fail with: one `Error` has a variant for.

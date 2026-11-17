@@ -2,14 +2,14 @@
 //! `[pins]`.
 
 use alloc::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::{
     command::{Command, add},
-    config::{Config, ConfigDoc},
+    config::{Config, SofiTomlMut},
     error,
     file::{self, Paths},
-    package::{PackageName, Pin, Version},
+    package::{PackageName, Pin, Pins, Version},
     plan::{
         Plan, Project,
         answer::{Read, Resolved},
@@ -37,7 +37,6 @@ impl Command for Prune {
             .ready(self) //                  pure:   the flags
             .read() //                       effect: sofi.toml
             .try_map(Prune::parsed) //       pure:   text -> Config and its document
-            .routes() //                     effect: .npmrc
             .resolve() //                    effect: packuments of every entry
             .try_map(Trimmed::of) //         pure:   the search -> the pins it still needs
             .report() //                     pure:   Trimmed -> Report
@@ -56,6 +55,10 @@ impl Paths for Prune {
     fn paths(&self) -> Vec<PathBuf> {
         vec![self.config.clone()]
     }
+
+    fn npmrc(&self) -> Option<PathBuf> {
+        Some(self.config.parent().map(Path::to_path_buf).unwrap_or_default())
+    }
 }
 
 /// Why the config is left as it is.
@@ -72,13 +75,13 @@ pub enum Error {
 
 impl Prune {
     /// The config file read: its entries and the document to write back.
-    fn parsed(read: Read<Self>) -> Result<(Config, (ConfigDoc, PathBuf)), error::Error> {
-        let (Self { config: asked, .. }, files) = read.into_parts();
+    fn parsed(read: Read<Self>) -> Result<(Config, (SofiTomlMut, PathBuf)), error::Error> {
+        let (Self { config: asked, .. }, files, registries) = read.into_registered();
         let missing = || file::Error::Missing { path: asked };
         let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
-        let doc = ConfigDoc::parse(&path, &text).map_err(add::whole_file)?;
-        let config =
-            Config::read(&path, &text).map_err(|problems| error::Error::Config { problems })?;
+        let doc = SofiTomlMut::parse(&path, &text).map_err(add::whole_file)?;
+        let config = Config::read(&path, &text, registries)
+            .map_err(|problems| error::Error::Config { problems })?;
         Ok((config, (doc, path)))
     }
 }
@@ -89,19 +92,19 @@ impl Prune {
 struct Trimmed {
     path: PathBuf,
     text: String,
-    dropped: BTreeMap<PackageName, Pin>,
+    dropped: Pins,
 }
 
 impl Trimmed {
     /// A pin stays as it is written when the search still picked its
     /// package, and goes when it did not; nothing is added or moved.
-    fn of(resolved: Resolved<(Config, (ConfigDoc, PathBuf))>) -> Result<Self, Error> {
-        let ((_, (doc, path)), _, resolution) = resolved.into_parts();
-        let found = resolution.pins();
-        let (kept, dropped): (BTreeMap<_, _>, BTreeMap<_, _>) =
-            doc.pins().into_iter().partition(|(name, _)| found.contains_key(name));
-        let text = doc.with_pins(&kept).text();
-        let trimmed = Self { path: path.clone(), text, dropped };
+    fn of(resolved: Resolved<(Config, (SofiTomlMut, PathBuf))>) -> Result<Self, Error> {
+        let ((_, (doc, path)), resolution) = resolved.into_parts();
+        let found = Pins::from(&resolution);
+        let (kept, dropped): (Vec<_>, Vec<_>) =
+            doc.pins().into_iter().partition(|(name, _)| found.get(name).is_some());
+        let text = doc.with_pins(&kept.into_iter().collect()).text();
+        let trimmed = Self { path: path.clone(), text, dropped: dropped.into_iter().collect() };
         (!trimmed.dropped.is_empty()).then_some(trimmed).ok_or(Error::NothingUnneeded { path })
     }
 }
@@ -138,11 +141,11 @@ impl IntoReport for Trimmed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::report::Verdict;
+    use crate::report::ExitStatus;
     use crate::{
         app::{failed, reported, requested, run},
         event::Verbosity,
-        exchange::{Auth, Request, Responses, Route},
+        exchange::{Registry, Request, Responses},
         file::File,
         package::RegistryUrl,
         secret::Text,
@@ -154,11 +157,10 @@ mod tests {
 kit = { version = \"^1\", output = \"kit.rs\" }
 
 [pins]
-icons = { version = \"2.0.0\", integrity = \"sha512-i\" }
-kit = { version = \"1.0.0\", integrity = \"sha512-k\" }
+icons = { version = \"2.0.0\", integrity = \"sha512-aQ==\" }
+kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
 ";
-    const KIT: &str =
-        r#"{"versions":{"1.0.0":{"dist":{"tarball":"https://r/kit.tgz","integrity":"sha512-k"}}}}"#;
+    const KIT: &str = r#"{"versions":{"1.0.0":{"dist":{"tarball":"https://r/kit.tgz","integrity":"sha512-aw=="}}}}"#;
 
     fn prune(format: Format, dry_run: bool) -> Prune {
         Prune { config: "sofi.toml".into(), format, dry_run }
@@ -169,8 +171,8 @@ kit = { version = \"1.0.0\", integrity = \"sha512-k\" }
     fn responses(config: &str) -> Result<Responses, Box<dyn core::error::Error>> {
         let found =
             File::Found { path: "sofi.toml".into(), bytes: config.as_bytes().to_vec(), mode: None };
-        let route = Route { registry: RegistryUrl::npmjs(), auth: Auth::Anonymous };
-        let key = (PackageName::try_from("kit")?, route);
+        let registry = Registry { url: RegistryUrl::npmjs(), token: None };
+        let key = ("kit".parse::<PackageName>()?, registry);
         Ok(Responses {
             read: [("sofi.toml".into(), Ok(found))].into_iter().collect(),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
@@ -195,13 +197,12 @@ kit = { version = \"1.0.0\", integrity = \"sha512-k\" }
         let report = report(prune(Format::Text, false), CONFIG)?;
 
         assert_eq!(report.lines, ["- icons 2.0.0"]);
-        let (bytes, mode) =
-            report.files.get(std::path::Path::new("sofi.toml")).ok_or("not written")?;
+        let (bytes, mode) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
         let text = core::str::from_utf8(bytes)?;
-        assert!(text.contains("kit = { version = \"1.0.0\", integrity = \"sha512-k\" }"));
+        assert!(text.contains("kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }"));
         assert!(!text.contains("icons"));
         assert_eq!(*mode, None);
-        assert_eq!(report.verdict, Verdict::Clean);
+        assert_eq!(report.verdict, ExitStatus::Success);
         Ok(())
     }
 
@@ -224,7 +225,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-k\" }
     #[test]
     fn pins_that_are_all_needed_are_refused_with_the_way_to_free_one() -> Fallible {
         let needed =
-            CONFIG.replace("icons = { version = \"2.0.0\", integrity = \"sha512-i\" }\n", "");
+            CONFIG.replace("icons = { version = \"2.0.0\", integrity = \"sha512-aQ==\" }\n", "");
         let round = run(prune(Format::Text, false), &responses(&needed)?, Verbosity::Normal);
 
         let error = failed(round).ok_or("did not fail")?;

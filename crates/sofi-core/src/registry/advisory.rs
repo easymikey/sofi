@@ -1,33 +1,26 @@
 //! Advisories as the pure side knows them: what a registry warns of one
 //! release, and how asking for it fails.
 
-use crate::{
-    fetch::RegistryError,
-    package::{PackageName, Version},
-};
+use crate::{fetch::RegistryError, package::PackageId};
 
 /// Why the advisories of a release are not known.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
     /// The registry did not answer.
-    #[error("the advisories of {name} {version} could not be read")]
+    #[error("the advisories of {id} could not be read")]
     Lookup {
-        /// The package.
-        name: PackageName,
-        /// The release.
-        version: Version,
+        /// The package release.
+        id: PackageId,
         /// Why the registry did not answer.
         #[source]
         #[diagnostic_source]
         source: RegistryError,
     },
     /// A line of the answer is not an advisory.
-    #[error("`{line}` is not an advisory of {name} {version}: an id, a space, a title")]
+    #[error("`{line}` is not an advisory of {id}: an id, a space, a title")]
     Line {
-        /// The package.
-        name: PackageName,
-        /// The release.
-        version: Version,
+        /// The package release.
+        id: PackageId,
         /// The line as sent.
         line: String,
     },
@@ -36,10 +29,8 @@ pub enum Error {
 /// One warning of a registry about one release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Advisory {
-    /// The package.
-    pub name: PackageName,
-    /// The release.
-    pub version: Version,
+    /// The package release.
+    pub package: PackageId,
     /// The advisory's id.
     pub id: String,
     /// What it says.
@@ -47,8 +38,8 @@ pub struct Advisory {
 }
 
 impl Advisory {
-    /// The advisories in `text`, what a registry sent of `name` at
-    /// `version`: one per line, `GHSA-1 the title`.
+    /// The advisories in `text`, what a registry sent of the release
+    /// `package`: one per line, `GHSA-1 the title`.
     ///
     /// # Errors
     ///
@@ -57,35 +48,31 @@ impl Advisory {
     /// # Examples
     ///
     /// ```
-    /// # use sofi_core::{registry::advisory::{Advisory, Error}, package::{PackageName, Version}};
+    /// # use sofi_core::{registry::advisory::{Advisory, Error}, package::{PackageId, PackageName, Version}};
     /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-    /// let advisories = Advisory::parse(&PackageName::try_from("lit")?, &Version::parse("3.0.0")?, "GHSA-1 a bug\n")?;
+    /// let package = PackageId { name: "lit".parse::<PackageName>()?, version: Version::parse("3.0.0")? };
+    /// let advisories = Advisory::parse(&package, "GHSA-1 a bug\n")?;
     /// assert_eq!(advisories.first().map(|found| found.title.as_str()), Some("a bug"));
-    /// assert!(matches!(
-    ///     Advisory::parse(&PackageName::try_from("lit")?, &Version::parse("3.0.0")?, "bare"),
-    ///     Err(Error::Line { .. })
-    /// ));
+    /// assert!(matches!(Advisory::parse(&package, "bare"), Err(Error::Line { .. })));
     /// # Ok(())
     /// # }
     /// ```
-    pub fn parse(name: &PackageName, version: &Version, text: &str) -> Result<Vec<Self>, Error> {
+    pub fn parse(package: &PackageId, text: &str) -> Result<Vec<Self>, Error> {
         text.lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())
-            .map(|line| Self::of(name, version, line))
+            .map(|line| Self::of(package, line))
             .collect()
     }
 
     /// The advisory of one trimmed line: an id, a space, a title.
-    fn of(name: &PackageName, version: &Version, line: &str) -> Result<Self, Error> {
-        let (name, version) = (name.clone(), version.clone());
+    fn of(package: &PackageId, line: &str) -> Result<Self, Error> {
         line.split_once(' ')
             .map(|(id, title)| Self {
-                name: name.clone(),
-                version: version.clone(),
+                package: package.clone(),
                 id: id.to_owned(),
                 title: title.trim().to_owned(),
             })
-            .ok_or_else(|| Error::Line { name, version, line: line.to_owned() })
+            .ok_or_else(|| Error::Line { id: package.clone(), line: line.to_owned() })
     }
 }

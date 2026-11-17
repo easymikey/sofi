@@ -19,7 +19,7 @@ mod tests {
     }
 
     fn whats(old: &Generated, new: &Generated) -> Vec<String> {
-        sofi::diff(old, new).into_iter().map(|change| change.what).collect()
+        sofi::diff(old, new).into_iter().map(|change| change.message).collect()
     }
 
     #[test]

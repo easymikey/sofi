@@ -10,7 +10,7 @@ use std::{
 use wildmatch::WildMatch;
 
 use crate::{
-    Backend, Cache, Diagnostic, Error, Errors, Generated, GlobProblem, ImportBase, Pin,
+    Backend, Cache, Diagnostic, Error, Errors, Generated, GlobProblem, ImportBase, Pins,
     RenameProblem, Scripts, TagName,
     backend::Erased,
     codegen,
@@ -48,8 +48,9 @@ pub struct Elements<B> {
     types: Option<PathBuf>,
     imports: ImportBase,
     cache: Option<Cache>,
-    /// The packages pinned for the library, read instead of a lock.
-    pins: Option<Vec<Pin>>,
+    /// The packages pinned for the library, given instead of the `sofi.toml`
+    /// ones.
+    pins: Option<Pins>,
     tags: Tags,
     rename: Rename,
     backend: B,
@@ -140,11 +141,12 @@ impl<B: Backend + Default> Elements<B> {
         Self { cache: Some(cache), ..self }
     }
 
-    /// Every package of the library's tree, read instead of a
-    /// package-lock.json when looking for the `.d.ts` files and import map
-    /// entries of its dependencies.
-    pub fn pins(self, pins: impl IntoIterator<Item = Pin>) -> Self {
-        Self { pins: Some(pins.into_iter().collect()), ..self }
+    /// Every package of the library's tree, used when looking for the `.d.ts`
+    /// files and import map entries of its dependencies. Default: the
+    /// `[pins]` of the `sofi.toml` in `$CARGO_MANIFEST_DIR` (a build script
+    /// runs there), else in the current directory; no file, no pins.
+    pub fn pins(self, pins: Pins) -> Self {
+        Self { pins: Some(pins), ..self }
     }
 
     /// Reads the manifest, package.json and `.d.ts` files, then generates
@@ -165,7 +167,7 @@ impl<B: Backend + Default> Elements<B> {
     /// As [`generate`](Self::generate), without the check that an element is
     /// kept.
     fn generate_unchecked(&self) -> Result<Generated, Errors> {
-        let packages = Packages { cache: self.cache.as_ref(), pins: self.pins.as_deref() };
+        let packages = Packages { cache: self.cache.as_ref(), pins: self.pins.as_ref() };
         let settings =
             |read| after_settings(both(self.tags.parse_among(&[]), self.rename.parse()), read);
         let inputs = read::read(&self.manifest, self.types.as_deref(), &self.imports, packages)
@@ -224,7 +226,7 @@ impl Tags {
 }
 
 fn parse_globs(globs: &[String], tags: &[&str]) -> Result<Vec<Glob>, Errors> {
-    all(globs.iter().map(|glob| Glob::parse(glob, tags).map_err(Errors::from)))
+    all(globs.iter().map(|glob| Glob::parse(glob, tags)))
 }
 
 /// [`Tags`] with every glob parsed.
@@ -323,8 +325,7 @@ impl Rename {
 
     /// The rules parsed, or every bad one.
     pub(crate) fn parse(&self) -> Result<Rules, Errors> {
-        all(self.rules.iter().map(|(from, to)| Rule::parse(from, to).map_err(Errors::from)))
-            .map(Rules)
+        all(self.rules.iter().map(|(from, to)| Rule::parse(from, to))).map(Rules)
     }
 }
 
@@ -455,7 +456,7 @@ impl Rules {
     /// `tags`.
     pub(crate) fn unused<'tag>(&self, tags: impl Iterator<Item = &'tag str>) -> Vec<Diagnostic> {
         let used: BTreeSet<usize> =
-            tags.filter_map(|tag| self.first(tag).map(|(at, ..)| at)).collect();
+            tags.filter_map(|tag| self.first(tag)).map(|(at, ..)| at).collect();
         self.0
             .iter()
             .enumerate()
@@ -495,7 +496,7 @@ pub(crate) fn rename_all(
     elements: impl IntoIterator<Item = model::Element>,
     rules: &Rules,
 ) -> Result<Vec<model::Element>, Errors> {
-    all(elements.into_iter().map(|element| rename_element(element, rules).map_err(Errors::from)))
+    all(elements.into_iter().map(|element| rename_element(element, rules)))
 }
 
 /// `element` with its tag and dependencies renamed.
@@ -581,15 +582,14 @@ fn unresolved(element: &model::Element) -> Option<Diagnostic> {
     let names: Vec<String> = element
         .attributes
         .iter()
-        .filter(|attribute| matches!(attribute.ty.kind, model::AttributeKind::Unknown(_)))
+        .filter(|attribute| attribute.ty.kind.is_unknown())
         .map(|attribute| attribute.name.clone())
         .chain(
             element
                 .properties
                 .iter()
                 .filter(|property| {
-                    property.access == model::Access::ReadWrite
-                        && matches!(property.kind, model::AttributeKind::Unknown(_))
+                    property.access == model::Access::ReadWrite && property.kind.is_unknown()
                 })
                 .map(|property| property.name.clone()),
         )

@@ -1,9 +1,9 @@
 //! `sofi gen`: write or check the Rust modules of each job, and the editor
 //! custom data.
 
-pub(crate) mod config_jobs;
 pub(crate) mod job;
 pub(crate) mod report;
+pub(crate) mod served;
 
 use std::path::{Path, PathBuf};
 
@@ -11,12 +11,11 @@ use crate::error::{Error as JobError, Nested};
 use job::{Entry, Job, Layout};
 use report::{Mode, Report, View};
 use sofi::{Cache, CustomDataData, Effect, Error, Errors};
-use sofi_core::{
-    config,
-    file::{Cause, Error as FileError},
-};
+use sofi_core::config;
 
-use crate::{Outcome, dependencies::package_field, render::CoreError};
+use sofi_core::report::ExitStatus;
+
+use crate::{dependencies::package_field, render::CoreError};
 
 pub(crate) use sofi_core::app::Generate;
 
@@ -24,7 +23,7 @@ pub(crate) use sofi_core::app::Generate;
 pub(crate) struct Run {
     pub(crate) report: Report,
     /// The worst of its jobs.
-    pub(crate) outcome: Outcome,
+    pub(crate) status: ExitStatus,
 }
 
 /// Every job of the flags or the config file, each planned, written or
@@ -38,7 +37,7 @@ pub(crate) fn run(args: &Generate, quiet: bool) -> Run {
     };
     match jobs(args) {
         Err(problems) => {
-            Run { report: report::rendered(problems, view.format), outcome: Outcome::Failed }
+            Run { report: report::rendered(problems, view.format), status: ExitStatus::Error }
         }
         Ok(jobs) => run_jobs(&jobs, args, view),
     }
@@ -48,8 +47,8 @@ pub(crate) fn run(args: &Generate, quiet: bool) -> Run {
 /// custom data of all of them.
 fn run_jobs(jobs: &[Job], args: &Generate, view: View) -> Run {
     let runs: Vec<Run> = jobs.iter().map(|job| run_job(job, view)).collect();
-    let outcome = runs.iter().map(|run| run.outcome).max().unwrap_or(Outcome::Clean);
-    let editor = if view.mode == Mode::Write && outcome != Outcome::Failed {
+    let status = runs.iter().map(|run| run.status).max().unwrap_or(ExitStatus::Success);
+    let editor = if view.mode == Mode::Write && status != ExitStatus::Error {
         write_editor_data(args, jobs)
     } else {
         Ok(())
@@ -58,7 +57,7 @@ fn run_jobs(jobs: &[Job], args: &Generate, view: View) -> Run {
         .err()
         .map(|errors| report::rendered(errors.into_iter().map(CoreError::from), view.format));
     Run {
-        outcome: failure.as_ref().map(|_| Outcome::Failed).unwrap_or(outcome),
+        status: failure.as_ref().map(|_| ExitStatus::Error).unwrap_or(status),
         report: runs.into_iter().map(|run| run.report).chain(failure).collect(),
     }
 }
@@ -99,22 +98,23 @@ fn overlaps_of<'a>(
         .collect()
 }
 
-/// The job given by flags, else every entry of the config file.
+/// The job the flags give; a run without one is the core's, so what is left is
+/// a flag that only the entries of the config file set.
 fn jobs(args: &Generate) -> Result<Vec<Job>, Vec<JobError>> {
     args.output
         .as_ref()
         .filter(|_| !args.manifests.is_empty())
         .map(|output| flag_job(args, output))
-        .unwrap_or_else(|| configured_jobs(args))
+        .unwrap_or_else(|| Err(flags_without_manifests(args)))
         .map(|jobs| {
             jobs.into_iter().map(|job| job.cache(args.cache.clone().map(Cache::new))).collect()
         })
 }
 
-/// Every entry of the config file, as jobs; a generation flag, which only
-/// the entries set here, is a problem.
-fn configured_jobs(args: &Generate) -> Result<Vec<Job>, Vec<JobError>> {
-    let flags: Vec<JobError> = [
+/// A generation flag, which only the entries of the config file set, is a
+/// problem.
+fn flags_without_manifests(args: &Generate) -> Vec<JobError> {
+    [
         ("--output", args.output.is_some()),
         ("--types", args.types.is_some()),
         ("--only", !args.only.is_empty()),
@@ -126,23 +126,7 @@ fn configured_jobs(args: &Generate) -> Result<Vec<Job>, Vec<JobError>> {
     .into_iter()
     .filter(|(_, given)| *given)
     .map(|(flag, _)| JobError::FlagWithConfig { flag, config: args.config.clone() })
-    .collect();
-    if !flags.is_empty() {
-        return Err(flags);
-    }
-    std::fs::read_to_string(&args.config)
-        .map_err(|error| {
-            let cause = Cause(error.kind());
-            vec![JobError::File(FileError::Read { path: args.config.clone(), cause })]
-        })
-        .and_then(|text| {
-            config_jobs::parse_config(
-                &args.config,
-                &text,
-                args.print_features.into(),
-                args.cache.clone().map(Cache::new).or_else(Cache::user).as_ref(),
-            )
-        })
+    .collect()
 }
 
 /// The one job the flags give, writing to `output`.
@@ -185,16 +169,16 @@ fn run_job(job: &Job, view: View) -> Run {
     });
     match result {
         Ok(effects) => Run {
-            outcome: if view.mode == Mode::Check && effects.iter().any(Effect::changes_disk) {
-                Outcome::Drift
+            status: if view.mode == Mode::Check && effects.iter().any(Effect::changes_disk) {
+                ExitStatus::Failure
             } else {
-                Outcome::Clean
+                ExitStatus::Success
             },
             report: report::effects(&effects, view),
         },
         Err(errors) => Run {
             report: report::rendered(errors.into_iter().map(CoreError::from), view.format),
-            outcome: Outcome::Failed,
+            status: ExitStatus::Error,
         },
     }
 }
@@ -228,8 +212,20 @@ fn write_file(path: &Path, text: &str) -> Result<(), Error> {
 /// each once, from the elements of every manifest of `jobs` under their
 /// renamed tags.
 fn write_editor_data(flags: &Generate, jobs: &[Job]) -> Result<(), Errors> {
-    if flags.vscode_data.is_none() && flags.css_data.is_none() {
-        return Ok(());
+    editor_files(flags.vscode_data.as_ref(), flags.css_data.as_ref(), jobs)?
+        .iter()
+        .try_for_each(|(path, text)| write_file(path, text).map_err(Errors::from))
+}
+
+/// The text of the `--vscode-data` and `--css-data` files that were asked for,
+/// from the elements of every manifest of `jobs` under their renamed tags.
+pub(crate) fn editor_files(
+    vscode: Option<&PathBuf>,
+    css: Option<&PathBuf>,
+    jobs: &[Job],
+) -> Result<Vec<(PathBuf, String)>, Errors> {
+    if vscode.is_none() && css.is_none() {
+        return Ok(Vec::new());
     }
     let editor: Vec<sofi::CustomDataElement> = jobs
         .iter()
@@ -240,12 +236,10 @@ fn write_editor_data(flags: &Generate, jobs: &[Job]) -> Result<(), Errors> {
         .iter()
         .flat_map(|generated| CustomDataData::from(generated).0)
         .collect();
-    [(&flags.vscode_data, html_data(&editor)), (&flags.css_data, css_data(&editor))]
+    Ok([(vscode, html_data(&editor)), (css, css_data(&editor))]
         .into_iter()
-        .filter_map(|(path, value)| path.as_ref().map(|path| (path, value)))
-        .try_for_each(|(path, value)| {
-            write_file(path, &format!("{value:#}\n")).map_err(Errors::from)
-        })
+        .filter_map(|(path, value)| path.map(|path| (path.clone(), format!("{value:#}\n"))))
+        .collect())
 }
 
 /// VS Code `html.customData`: tags with their attributes and literal values.
@@ -298,7 +292,7 @@ fn css_data(elements: &[sofi::CustomDataElement]) -> serde_json::Value {
 }
 
 /// The module name of `manifest`, from the package.json beside it.
-fn module(manifest: &Path) -> String {
+pub(crate) fn module(manifest: &Path) -> String {
     module_name(
         manifest,
         std::fs::read_to_string(manifest.with_file_name("package.json")).ok().as_deref(),

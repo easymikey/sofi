@@ -44,7 +44,7 @@ fn specifier(
     let path = package_json
         .get("exports")
         .and_then(|exports| reverse_export(exports, &format!("./{path}"), BROWSER))
-        .and_then(|subpath| subpath.strip_prefix("./").map(str::to_owned))
+        .and_then(|subpath| Some(subpath.strip_prefix("./")?.to_owned()))
         .unwrap_or(path);
     Some(Module::Specifier(ModuleSpecifier::new(name, &path)))
 }

@@ -3700,6 +3700,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sofi-compile-tests",
+ "sofi-types",
  "strsim",
  "swc_common",
  "swc_ecma_ast",
@@ -3707,6 +3708,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "thiserror 2.0.21",
+ "toml",
  "wildmatch",
 ]
 
@@ -3750,15 +3752,31 @@ dependencies = [
 name = "sofi-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "clap",
+ "miette",
+ "rstest",
+ "serde",
+ "serde_json",
+ "similar",
+ "sofi-types",
+ "thiserror 2.0.21",
+ "toml",
+ "toml_edit",
+]
+
+[[package]]
+name = "sofi-types"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
  "miette",
  "nodejs-semver",
  "rstest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "toml",
- "toml_edit",
+ "url",
 ]
 
 [[package]]

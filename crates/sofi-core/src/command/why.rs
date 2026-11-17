@@ -1,20 +1,21 @@
 //! `sofi why`: the entries of `[dependencies]` that pull a package in.
 
 use alloc::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::{
     command::{Command, Libraries},
-    config::{Config, ConfigDoc},
+    config::{Config, SofiTomlMut},
     error,
     file::{self, Paths},
+    npmrc::Registries,
     package::PackageName,
     plan::{
         Plan, Project, Resolvable,
         answer::{Read, Resolved},
     },
     report::{Format, IntoReport, Report},
-    resolve::{Resolution, Roots},
+    resolve::{Preferences, Requirements, Resolution},
 };
 
 /// Says which entries of `[dependencies]` pull a package in, and through whom.
@@ -38,7 +39,6 @@ impl Command for Why {
             .try_map(Entered::of) //              pure:   text -> the entries
             .read() //                            effect: the package.json of every path library
             .try_map(Entered::rooted) //          pure:   what each library asks for
-            .routes() //                          effect: .npmrc
             .resolve() //                         effect: packuments of the trees
             .try_map(Pulled::of) //               pure:   the search -> the chains to the package
             .report() //                          pure:   Pulled -> Report
@@ -78,6 +78,10 @@ impl Paths for Why {
     fn paths(&self) -> Vec<PathBuf> {
         vec![self.config.clone()]
     }
+
+    fn npmrc(&self) -> Option<PathBuf> {
+        Some(self.config.parent().map(Path::to_path_buf).unwrap_or_default())
+    }
 }
 
 /// The config, and what each path library asks for.
@@ -95,13 +99,13 @@ struct Entered {
 impl Entered {
     /// The config file read.
     fn of(read: Read<Why>) -> Result<Self, error::Error> {
-        let (Why { package, config, .. }, files) = read.into_parts();
+        let (Why { package, config, .. }, files, registries) = read.into_registered();
         let missing = || file::Error::Missing { path: config };
         let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
-        let doc = ConfigDoc::parse(&path, &text).map_err(super::add::whole_file)?;
+        let doc = SofiTomlMut::parse(&path, &text).map_err(super::add::whole_file)?;
         let libraries = Libraries::of(&doc)?;
         Ok(Self {
-            config: super::add::config_of(&path, &doc)?,
+            config: super::add::config_of(&path, &doc, registries)?,
             entries: doc.names(),
             package,
             path,
@@ -123,12 +127,16 @@ impl Paths for Entered {
 }
 
 impl Resolvable for Entered {
-    fn config(&self) -> &Config {
-        &self.config
+    fn kept_preferences(&self) -> Preferences {
+        self.config.pins().clone()
     }
 
-    fn requirements(&self) -> Roots {
+    fn requirements(&self) -> Requirements {
         self.libraries.requirements(&self.config, &Vec::new())
+    }
+
+    fn registries(&self) -> &Registries {
+        self.config.registries()
     }
 }
 
@@ -177,10 +185,8 @@ fn chain(
         .get(from)?
         .release
         .dependencies
-        .as_ref()
-        .ok()?
-        .keys()
-        .find_map(|next| chain(next, to, resolution, &seen))
+        .iter()
+        .find_map(|(next, _)| chain(next, to, resolution, &seen))
         .map(|rest| core::iter::once(from.clone()).chain(rest).collect())
 }
 
@@ -196,9 +202,9 @@ impl Pulled {
     /// The chain from each entry that reaches the package, or an error naming
     /// the entries when none does.
     fn of(resolved: Resolved<Entered>) -> Result<Self, error::Error> {
-        let (Entered { package, path, config, entries, libraries }, _, resolution) =
+        let (Entered { package, path, config, entries, libraries }, resolution) =
             resolved.into_parts();
-        let registry = config.roots().iter().map(|(name, _)| Entry::Registry(name.clone()));
+        let registry = config.requirements().iter().map(|(name, _)| Entry::Registry(name.clone()));
         let libraries = libraries.roots.into_iter().map(|(key, roots)| Entry::Library {
             key,
             asks: roots.into_iter().map(|(name, _)| name).collect(),
@@ -232,7 +238,7 @@ mod tests {
     use crate::{
         app::{failed, reported, requested, run},
         event::Verbosity,
-        exchange::{Auth, Request, Responses, Route},
+        exchange::{Registry, Request, Responses},
         file::File,
         package::RegistryUrl,
         secret::Text,
@@ -247,10 +253,9 @@ kit = { version = \"^1\", output = \"kit.rs\" }
 lit = \"^3\"
 ui = { path = \"ui\", output = \"ui.rs\" }
 ";
-    const KIT: &str = r#"{"versions":{"1.0.0":{"dist":{"tarball":"https://r/kit.tgz","integrity":"sha512-k"},"dependencies":{"icons":"^1"}}}}"#;
-    const ICONS: &str = r#"{"versions":{"1.0.0":{"dist":{"tarball":"https://r/icons.tgz","integrity":"sha512-i"},"dependencies":{"kit":"^1"}}}}"#;
-    const LIT: &str =
-        r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-l"}}}}"#;
+    const KIT: &str = r#"{"versions":{"1.0.0":{"dist":{"tarball":"https://r/kit.tgz","integrity":"sha512-aw=="},"dependencies":{"icons":"^1"}}}}"#;
+    const ICONS: &str = r#"{"versions":{"1.0.0":{"dist":{"tarball":"https://r/icons.tgz","integrity":"sha512-aQ=="},"dependencies":{"kit":"^1"}}}}"#;
+    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-bA=="}}}}"#;
     const UI: &str = r#"{"dependencies":{"icons":"^1"}}"#;
 
     fn why(package: &str, format: Format) -> Why {
@@ -265,8 +270,8 @@ ui = { path = \"ui\", output = \"ui.rs\" }
     }
 
     fn responses(config: &str) -> Result<Responses, Box<dyn core::error::Error>> {
-        let route = Route { registry: RegistryUrl::npmjs(), auth: Auth::Anonymous };
-        let key = |name| PackageName::try_from(name).map(|name| (name, route.clone()));
+        let registry = Registry { url: RegistryUrl::npmjs(), token: None };
+        let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
         let packument = [("kit", KIT), ("icons", ICONS), ("lit", LIT)]
             .into_iter()
             .map(|(name, text)| Ok((key(name)?, Ok(text.to_owned()))))

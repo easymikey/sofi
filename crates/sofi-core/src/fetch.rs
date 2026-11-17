@@ -2,9 +2,9 @@
 //! how asking a registry fails.
 
 use crate::{
-    exchange::Route,
+    exchange::Registry,
     file::Cause,
-    package::{Integrity, PackageName, RegistryUrl, TarballUrl, Version},
+    package::{Integrity, PackageId, PackageName, PinDiff, RegistryUrl},
 };
 
 /// Why a registry did not hand something over.
@@ -58,12 +58,10 @@ pub enum RegistryError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
     /// The tarball could not be downloaded.
-    #[error("cannot download {name} {version}")]
+    #[error("cannot download {id}")]
     Download {
-        /// The package.
-        name: PackageName,
-        /// The release.
-        version: Version,
+        /// The package release.
+        id: PackageId,
         /// Why the registry did not hand it over.
         #[source]
         #[diagnostic_source]
@@ -74,14 +72,9 @@ pub enum Error {
     #[diagnostic(help("set XDG_CACHE_HOME or HOME"))]
     NoCache,
     /// The tarball is not the one pinned.
-    #[error("the registry changed the tarball of {name} {version}")]
+    #[error("the registry changed the tarball of {0}")]
     #[diagnostic(help("check it, then run again with --accept-tarball-change"))]
-    Changed {
-        /// The package.
-        name: PackageName,
-        /// The release.
-        version: Version,
-    },
+    Changed(PackageId),
 }
 
 /// What to do when a pinned version's tarball is no longer the one pinned.
@@ -112,55 +105,58 @@ impl From<bool> for Tarball {
     }
 }
 
-/// How a tarball is known to be the right one.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Check {
-    /// Whatever digest the registry gives for the release now.
-    Registry,
-    /// The digest of a pin; the registry names the tarball.
-    Pinned(Integrity),
-    /// A lock entry: where the tarball is served and the digest it must
-    /// have, the registry not asked. Boxed so a request stays small.
-    Locked(Box<(TarballUrl, Integrity)>),
-}
-
-impl Check {
-    /// The digest the check names itself; none for the registry's own.
+impl Tarball {
+    /// `diff`, unless it is a repacked pin that this choice refuses.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Changed`] for a repacked pin when `self` is [`Tarball::Refuse`].
     ///
     /// # Examples
     ///
     /// ```
-    /// # use sofi_core::fetch::Check;
-    /// assert_eq!(Check::Registry.digest(), None);
+    /// # use sofi_core::{fetch::Tarball, package::{Integrity, Pin, Pins, PackageName, Version}};
+    /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
+    /// let pin = |integrity: &str| -> Result<Pin, Box<dyn core::error::Error>> {
+    ///     Ok(Pin { version: Version::parse("1.2.0")?, integrity: integrity.parse::<Integrity>()? })
+    /// };
+    /// let name = "lit".parse::<PackageName>()?;
+    /// let old: Pins = [(name.clone(), pin("sha512-eA==")?)].into_iter().collect();
+    /// let new: Pins = [(name, pin("sha512-eQ==")?)].into_iter().collect();
+    /// let change = old.diff(&new).next().ok_or("no change")?;
+    /// assert!(Tarball::Refuse.allow(change.clone()).is_err());
+    /// assert_eq!(Tarball::Accept.allow(change.clone())?, change);
+    /// # Ok(())
+    /// # }
     /// ```
-    #[must_use]
-    pub const fn digest(&self) -> Option<&Integrity> {
-        match self {
-            Self::Registry => None,
-            Self::Pinned(integrity) => Some(integrity),
-            Self::Locked(located) => Some(&located.1),
+    pub fn allow(self, diff: PinDiff) -> Result<PinDiff, Error> {
+        let repacked = match &diff {
+            PinDiff::Repacked { name, to, .. } => Some(PackageId::from((name, to))),
+            PinDiff::Added(..) | PinDiff::Removed(..) | PinDiff::Updated { .. } => None,
+        };
+        match (repacked, self) {
+            (Some(id), Self::Refuse) => Err(Error::Changed(id)),
+            (Some(_), Self::Accept) | (None, _) => Ok(diff),
         }
     }
 }
 
-/// One package to put into the cache, with the route to get it by.
+/// One package to put into the cache, with the registry to get it by.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Package {
-    /// The package.
-    pub name: PackageName,
-    /// The release.
-    pub version: Version,
+    /// The package release.
+    pub id: PackageId,
     /// Where to ask for it, and how.
-    pub route: Route,
-    /// What the tarball must be.
-    pub check: Check,
+    pub registry: Registry,
+    /// The digest the tarball must have.
+    pub integrity: Integrity,
 }
 
 /// A value that can be followed by `.fetch()`.
 #[diagnostic::on_unimplemented(
     message = "`fetch` needs pinned packages: `{Self}` names none",
     label = "nothing here is pinned yet",
-    note = "resolve and pin first: `.routes().resolve().map(Resolved::pin).fetch()`"
+    note = "resolve and pin first: `.resolve().map(Resolved::pin).fetch()`"
 )]
 pub trait Packages {
     /// The packages to put into the cache.

@@ -1,0 +1,214 @@
+//! `sofi fetch --manifest` and `sofi vendor --manifest` on the built binary: the
+//! `dependencies` of the library's package.json go through a local registry, and
+//! no `package-lock.json` is read.
+
+use std::{
+    collections::BTreeSet,
+    io,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+use sofi_core::package::Integrity;
+
+use crate::{shared::tarball_integrity, support::MiniRegistry};
+
+type TestResult<T = ()> = Result<T, Box<dyn core::error::Error>>;
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
+}
+
+/// The files under `dir`, relative and sorted.
+fn listed(dir: &Path) -> io::Result<Vec<String>> {
+    let entries = std::fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
+    let files = entries.iter().map(files_of).collect::<io::Result<Vec<Vec<String>>>>()?;
+    Ok(files.into_iter().flatten().collect::<BTreeSet<_>>().into_iter().collect())
+}
+
+/// `entry` if it is a file, else the files under it, relative to its parent.
+fn files_of(entry: &std::fs::DirEntry) -> io::Result<Vec<String>> {
+    let name = entry.file_name().to_string_lossy().into_owned();
+    let inner = entry.path().is_dir().then(|| listed(&entry.path())).transpose()?;
+    Ok(inner.map_or_else(
+        || vec![name.clone()],
+        |files| files.into_iter().map(|file| format!("{name}/{file}")).collect(),
+    ))
+}
+
+/// A library `kit` 1.0.0 in `lib/` of a temp dir, whose package.json says
+/// `dependencies` and whose `.npmrc` names `registry`; its manifest is in `dist/`.
+fn library(registry: &MiniRegistry, dependencies: &str) -> TestResult<tempfile::TempDir> {
+    let tmp = tempfile::tempdir()?;
+    let lib = tmp.path().join("lib");
+    std::fs::create_dir_all(lib.join("dist"))?;
+    std::fs::write(
+        lib.join("package.json"),
+        format!(r#"{{"name": "kit", "version": "1.0.0", "dependencies": {{{dependencies}}}}}"#),
+    )?;
+    std::fs::write(lib.join(".npmrc"), format!("registry={}\n", registry.url))?;
+    let button = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sofi/tests/fixtures/button.json");
+    std::fs::copy(button, lib.join("dist/custom-elements.json"))?;
+    Ok(tmp)
+}
+
+fn manifest(tmp: &Path) -> PathBuf {
+    tmp.join("lib/dist/custom-elements.json")
+}
+
+/// `sofi <command> <args>` with the cache and an empty home in `tmp`.
+fn sofi(tmp: &Path, command: &str, args: &[&Path]) -> io::Result<Output> {
+    Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .arg(command)
+        .args(args)
+        .arg("--manifest")
+        .arg(manifest(tmp))
+        .arg("--cache")
+        .arg(tmp.join("cache"))
+        .env("HOME", tmp.join("home"))
+        .output()
+}
+
+fn fetch(tmp: &Path) -> io::Result<Output> {
+    sofi(tmp, "fetch", &[])
+}
+
+fn vendor(tmp: &Path) -> io::Result<Output> {
+    sofi(tmp, "vendor", &[&tmp.join("out")])
+}
+
+/// The cache holds the package with `integrity`, lit 3.3.1, and runtime files.
+fn cache_lit(tmp: &Path, integrity: &str) -> TestResult {
+    let package = tmp.join("cache/npm").join(integrity.parse::<Integrity>()?.cache_path());
+    std::fs::create_dir_all(package.join("node_modules/inner"))?;
+    ["index.js", "index.js.map", "index.d.ts", "package.json", "node_modules/inner/x.js"]
+        .iter()
+        .try_for_each(|file| std::fs::write(package.join(file), "{}"))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fetch_resolves_the_package_json_through_the_registry_and_ignores_a_lock() {
+        // given a library whose lock is not even JSON
+        let registry = MiniRegistry::start(None).unwrap();
+        let tmp = library(&registry, r#""lit": "^3.0.0""#).unwrap();
+        std::fs::write(tmp.path().join("lib/package-lock.json"), "not json").unwrap();
+
+        // when fetch runs
+        let output = fetch(tmp.path()).unwrap();
+
+        // then the highest lit the range allows is in the cache
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(stdout(&output).contains("fetched lit 3.3.1\n"), "{}", stdout(&output));
+        assert!(
+            stdout(&output).contains("package.json: 1 fetched, 0 already cached"),
+            "{}",
+            stdout(&output)
+        );
+        let lit = tarball_integrity("lit/lit-3.3.1.tgz").unwrap().parse::<Integrity>().unwrap();
+        assert!(tmp.path().join("cache/npm").join(lit.cache_path()).join("package.json").is_file());
+    }
+
+    #[test]
+    fn fetch_leaves_a_package_that_is_cached_alone() {
+        let registry = MiniRegistry::start(None).unwrap();
+        let tmp = library(&registry, r#""lit": "^3.0.0""#).unwrap();
+        assert!(fetch(tmp.path()).unwrap().status.success());
+
+        let again = fetch(tmp.path()).unwrap();
+
+        assert!(again.status.success(), "{}", stderr(&again));
+        assert!(stdout(&again).contains("0 fetched, 1 already cached"), "{}", stdout(&again));
+    }
+
+    #[test]
+    fn fetch_without_a_package_json_names_the_file() {
+        let registry = MiniRegistry::start(None).unwrap();
+        let tmp = library(&registry, "").unwrap();
+        std::fs::remove_file(tmp.path().join("lib/package.json")).unwrap();
+
+        let output = fetch(tmp.path()).unwrap();
+
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert!(stderr(&output).contains("package.json"), "{}", stderr(&output));
+    }
+
+    #[test]
+    fn vendor_copies_the_files_the_import_map_reaches_once() {
+        // given a library with built JavaScript and a cached dependency
+        let registry = MiniRegistry::start(None).unwrap();
+        let tmp = library(&registry, r#""lit": "^3.0.0""#).unwrap();
+        let lib = tmp.path().join("lib");
+        std::fs::create_dir_all(lib.join("dist/src")).unwrap();
+        std::fs::write(lib.join("dist/src/a.js"), "export {}").unwrap();
+        std::fs::write(lib.join("dist/src/a.d.ts"), "export {}").unwrap();
+        cache_lit(tmp.path(), &tarball_integrity("lit/lit-3.3.1.tgz").unwrap()).unwrap();
+
+        // when vendor runs twice
+        let first = vendor(tmp.path()).unwrap();
+        let second = vendor(tmp.path()).unwrap();
+
+        // then only runtime files are copied, and the second run writes nothing
+        assert!(first.status.success(), "{}", stderr(&first));
+        assert_eq!(
+            listed(&tmp.path().join("out")).unwrap(),
+            [
+                "kit@1.0.0/dist/custom-elements.json",
+                "kit@1.0.0/dist/src/a.js",
+                "kit@1.0.0/package.json",
+                "lit@3.3.1/index.js",
+                "lit@3.3.1/package.json",
+            ]
+        );
+        assert!(stdout(&second).contains("0 files written"), "{}", stdout(&second));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn vendor_gives_a_copied_file_the_mode_of_its_source() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // given a library with an executable script and no dependencies
+        let registry = MiniRegistry::start(None).unwrap();
+        let tmp = library(&registry, "").unwrap();
+        let script = tmp.path().join("lib/dist/run.js");
+        std::fs::write(&script, "export {}").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o750)).unwrap();
+
+        // when vendor runs
+        let output = vendor(tmp.path()).unwrap();
+
+        // then the copy has the same mode
+        assert!(output.status.success(), "{}", stderr(&output));
+        let copy = tmp.path().join("out/kit@1.0.0/dist/run.js");
+        assert_eq!(std::fs::metadata(copy).unwrap().permissions().mode() & 0o7777, 0o750);
+    }
+
+    #[test]
+    fn vendor_refuses_a_package_the_cache_holds_with_another_integrity() {
+        // given a cache holding lit with an integrity the registry does not give
+        let registry = MiniRegistry::start(None).unwrap();
+        let tmp = library(&registry, r#""lit": "^3.0.0""#).unwrap();
+        cache_lit(tmp.path(), "sha512-ZXZpbA==").unwrap();
+
+        // when vendor runs
+        let output = vendor(tmp.path()).unwrap();
+
+        // then it fails and says to fetch, writing nothing
+        assert!(!output.status.success());
+        assert!(
+            stderr(&output).contains("  × lit@3.3.1 is not in the cache\n  help: run sofi fetch"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(!tmp.path().join("out").exists());
+    }
+}

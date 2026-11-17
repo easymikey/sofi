@@ -8,7 +8,7 @@ mod sealed {
 }
 
 /// A stage of a plan. Sealed, as every mark below is: the stages are the
-/// thirteen of this module, and each has the marks this module gives it.
+/// twelve of this module, and each has the marks this module gives it.
 pub trait Stage: sealed::Sealed {
     /// The stage a pure step leaves the plan at.
     type Settled: Stage;
@@ -21,12 +21,9 @@ pub enum Start {}
 /// which; every other step goes on from a missing file as from an error.
 #[derive(Debug)]
 pub enum Configured {}
-/// The plan holds its first value: a config, a lock, or one it was given.
+/// The plan holds its first value: a config, or one it was given.
 #[derive(Debug)]
 pub enum Loaded {}
-/// `.npmrc` is read.
-#[derive(Debug)]
-pub enum Routed {}
 /// The packuments are read and the search is over.
 #[derive(Debug)]
 pub enum Resolved {}
@@ -142,15 +139,12 @@ macro_rules! stages {
 }
 
 stages! {
-    $ "the order is `.routes().resolve().audit().fetch().describe()`, each at most once, pure steps between"
-    [Start Configured Loaded Routed Resolved Audited Fetched Described Reported]
+    $ "the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between"
+    [Start Configured Loaded Resolved Audited Fetched Described Reported]
     effects {
-        /// The stages `routes` may follow.
-        routes: Unrouted, Configured => Routed,
-            "too late for `routes`: it goes once, before `.resolve()`, `.fetch()` and `.describe()`";
         /// The stages `resolve` may follow.
         resolve: Unresolved, Configured => Resolved,
-            "too late for `resolve` at `{Self}`: it goes once, after `.routes()` and before `.fetch()`";
+            "too late for `resolve` at `{Self}`: it goes once, before `.fetch()`";
         /// The stage `audit` may follow: the one `resolve` leaves the plan at.
         audit: Unaudited, Resolved => Audited,
             "no `audit` at `{Self}`: it goes once, straight after `.resolve()`";
@@ -168,9 +162,9 @@ stages! {
     }
 }
 
-/// The stage `config`, `lock` and `ready` open a plan at.
+/// The stage `config` and `ready` open a plan at.
 #[diagnostic::on_unimplemented(
-    message = "already started: `config`, `lock` and `ready` open a plan, and only one of them does",
+    message = "already started: `config` and `ready` open a plan, and only one of them does",
     label = "this plan is at `{Self}`",
     note = "a second file is a `.read()` of a value with `impl file::Paths`"
 )]
@@ -181,7 +175,7 @@ pub trait Unstarted: Stage + marks::Unstarted {}
 #[diagnostic::on_unimplemented(
     message = "no `read`, `list`, `ask`, `then` or `report` at `{Self}`",
     label = "this plan is at `{Self}`",
-    note = "after `read`, `list` or `ask` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config`, `lock` or `ready`; after `report` or `then` it is over"
+    note = "after `read`, `list` or `ask` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over"
 )]
 pub trait Settled: Stage + marks::Settled {}
 

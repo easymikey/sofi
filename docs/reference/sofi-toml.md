@@ -6,7 +6,7 @@ An entry is keyed by the npm package name and generates the library's `customEle
 An entry needs exactly one of `path` and `version`: neither is the error `has neither path nor version`, both is `has both path and version`. A file without a `[dependencies]` table is an error that says to run `sofi add`.
 
 - `path`: path, exclusive with `version`. The library directory. Its `package.json` must have a `name` equal to the key and a `customElements` field; the manifest is that file. The library's `dependencies` and `peerDependencies` come from `[pins]` and the cache, as for a registry dependency; its `package-lock.json`, if any, is not read.
-- `version`: npm range, exclusive with `path`. A registry dependency: the library is the package `[pins]` holds for the key, in the cache `sofi fetch` fills (`<cache>/npm/<name>@<version>`); its `package.json` is read as for a path. The pin must satisfy the range. `sofi gen` never uses the network.
+- `version`: npm range, exclusive with `path`. A registry dependency: the library is the package `[pins]` holds for the key, in the cache `sofi fetch` fills (`<cache>/npm/<algorithm>/<hex>`, named by the pin's integrity); its `package.json` is read as for a path. The pin must satisfy the range. `sofi gen` never uses the network.
 - `output`: path, required for a library. A `.rs` file, or a directory. An entry without it is a script dependency.
 - `types`: path, default: `types` in the package.json next to the manifest, else the manifest's directory. Directory of the `.d.ts` files the module paths map onto.
 - `backend`: `"html"`, `"maud"`, `"dioxus"` or `"leptos"`, default `"html"`. What the generated code plugs into.

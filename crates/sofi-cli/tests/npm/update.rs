@@ -7,7 +7,7 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::support::{Added, KIT, MiniRegistry};
+use crate::support::{Added, KIT, MiniRegistry, cached_dir};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -67,7 +67,7 @@ mod tests {
         let dir = added.project.path();
         loosen_ranges(dir).unwrap();
         std::fs::write(
-            dir.join("cache/npm/@acme/ui-kit@1.0.0/dist/custom-elements.json"),
+            cached_dir(dir, KIT).unwrap().join("dist/custom-elements.json"),
             r#"{ "schemaVersion": "1.0.0", "modules": [] }"#,
         )
         .unwrap();
@@ -81,10 +81,10 @@ mod tests {
         let at = |pointer: &str| value(dir, pointer);
         assert_eq!(at("/pins/@acme~1ui-kit/version").unwrap().as_deref(), Some("1.1.0"));
         assert_eq!(at("/dependencies/@acme~1ui-kit/version").unwrap().as_deref(), Some("^1.0.0"));
-        assert!(dir.join("cache/npm/@acme/ui-kit@1.1.0").is_dir());
+        assert!(cached_dir(dir, KIT).unwrap().is_dir());
         let said = stdout(&updated);
         assert!(said.contains("~ @acme/ui-kit 1.0.0 -> 1.1.0"), "{said}");
-        assert!(said.contains("additive <"), "{said}");
+        assert!(said.contains("minor <"), "{said}");
         assert!(said.contains("> element added"), "{said}");
     }
 
@@ -96,7 +96,7 @@ mod tests {
         let added = added(&registry, &["@acme/ui-kit@~1.0.0"]);
         let dir = added.project.path();
         loosen_ranges(dir).unwrap();
-        let old = dir.join("cache/npm/@acme/ui-kit@1.0.0/dist/custom-elements.json");
+        let old = cached_dir(dir, KIT).unwrap().join("dist/custom-elements.json");
         let text = std::fs::read_to_string(&old).unwrap();
         std::fs::write(&old, text.replace("\"name\": \"count\"", "\"name\": \"tally\"")).unwrap();
 
@@ -106,7 +106,7 @@ mod tests {
         // then the output lists the attribute change, not only added elements
         assert!(updated.status.success(), "{}", stderr(&updated));
         let said = stdout(&updated);
-        assert!(said.contains("breaking <ui-button> attribute `tally` removed"), "{said}");
+        assert!(said.contains("major <ui-button> attribute `tally` removed"), "{said}");
     }
 
     #[test]
@@ -117,7 +117,7 @@ mod tests {
         let added = added(&registry, &["@acme/ui-kit@~1.0.0"]);
         let dir = added.project.path();
         loosen_ranges(dir).unwrap();
-        std::fs::write(dir.join("cache/npm/@acme/ui-kit@1.0.0/dist/custom-elements.json"), "{")
+        std::fs::write(cached_dir(dir, KIT).unwrap().join("dist/custom-elements.json"), "{")
             .unwrap();
 
         // when everything is updated
@@ -131,15 +131,14 @@ mod tests {
     }
 
     #[test]
-    fn a_cached_old_version_that_fails_its_integrity_is_not_described() {
-        // given the kit pinned at 1.0.0 under ^1.0.0, whose cached 1.0.0 holds
-        // another digest than its pin
+    fn a_cached_old_version_that_is_gone_is_not_described() {
+        // given the kit pinned at 1.0.0 under ^1.0.0, whose cached 1.0.0 was
+        // removed from the cache
         let registry = MiniRegistry::start(None).unwrap();
         let added = added(&registry, &["@acme/ui-kit@~1.0.0"]);
         let dir = added.project.path();
         loosen_ranges(dir).unwrap();
-        std::fs::write(dir.join("cache/npm/@acme/ui-kit@1.0.0/.sofi-integrity"), "sha512-tampered")
-            .unwrap();
+        std::fs::remove_dir_all(cached_dir(dir, KIT).unwrap()).unwrap();
 
         // when everything is updated
         let updated = update(dir, &[]).unwrap();
@@ -150,7 +149,7 @@ mod tests {
         let said = stdout(&updated);
         assert!(said.contains("~ @acme/ui-kit 1.0.0 -> 1.1.0"), "{said}");
         assert!(said.contains("⚠ cannot compare the elements of @acme/ui-kit"), "{said}");
-        assert!(said.contains("@acme/ui-kit 1.0.0 is not in the cache"), "{said}");
+        assert!(said.contains("@acme/ui-kit@1.0.0 is not in the cache"), "{said}");
         assert!(!said.contains("element added"), "{said}");
     }
 
@@ -265,7 +264,7 @@ mod tests {
         // the served digest and says so
         let text = stderr(&refused);
         assert!(!refused.status.success(), "{text}");
-        assert!(text.contains("  × the registry changed the tarball of lit 3.3.1\n  help: check it, then run again with --accept-tarball-change"), "{text}");
+        assert!(text.contains("  × the registry changed the tarball of lit@3.3.1\n  help: check it, then run again with --accept-tarball-change"), "{text}");
         assert_eq!(kept, before);
         assert!(accepted.status.success(), "{}", stderr(&accepted));
         assert_eq!(value(dir, "/pins/lit/integrity").unwrap(), Some(served));

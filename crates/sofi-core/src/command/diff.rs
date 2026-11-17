@@ -6,10 +6,10 @@ use std::path::PathBuf;
 
 use crate::{
     command::Command,
-    elements::{self, Impact, Kept, Manifest, Manifests, Request, Selection},
+    elements::{self, Kept, Magnitude, Manifest, Manifests, Request, Selection},
     plan::answer::Described,
     plan::{Plan, Project},
-    report::{Format, IntoReport, Report, Verdict},
+    report::{ExitStatus, Format, IntoReport, Report},
 };
 
 /// Why two manifests cannot be compared.
@@ -106,15 +106,15 @@ impl Changes {
 
 /// A change as `--format json` prints it.
 fn json(change: &elements::Change) -> String {
-    let impact = match change.impact {
-        Impact::Breaking => "breaking",
-        Impact::Additive => "additive",
+    let magnitude = match change.magnitude {
+        Magnitude::Major => "major",
+        Magnitude::Minor => "minor",
     };
     serde_json::json!({
         "kind": "change",
-        "impact": impact,
+        "magnitude": magnitude,
         "tag": change.tag,
-        "change": change.what,
+        "change": change.message,
     })
     .to_string()
 }
@@ -125,8 +125,8 @@ impl IntoReport for Changes {
             Format::Text => change.to_string(),
             Format::Json => json(change),
         };
-        let breaking = self.changes.iter().find(|change| change.impact == Impact::Breaking);
-        let verdict = breaking.map(|_| Verdict::Drift).unwrap_or(Verdict::Clean);
+        let breaking = self.changes.iter().find(|change| change.magnitude == Magnitude::Major);
+        let verdict = breaking.map(|_| ExitStatus::Failure).unwrap_or(ExitStatus::Success);
         Report { lines: self.changes.iter().map(line).collect(), verdict, ..Report::default() }
     }
 }
@@ -155,8 +155,8 @@ mod tests {
         }
     }
 
-    fn change(impact: Impact, tag: &str, what: &str) -> Change {
-        Change { impact, tag: Tag(tag.to_owned()), what: what.to_owned() }
+    fn change(magnitude: Magnitude, tag: &str, message: &str) -> Change {
+        Change { magnitude, tag: Tag(tag.to_owned()), message: message.to_owned() }
     }
 
     /// The answers to the one request of `diff`.
@@ -186,30 +186,27 @@ mod tests {
     #[test]
     fn a_removed_element_is_breaking_and_an_added_one_is_not() -> Fallible {
         let changes = vec![
-            change(Impact::Breaking, "x-a", "element removed"),
-            change(Impact::Additive, "x-b", "element added"),
+            change(Magnitude::Major, "x-a", "element removed"),
+            change(Magnitude::Minor, "x-b", "element added"),
         ];
         let responses = answered(&diff(&[]), &Ok(module(Kept::Elements, changes)));
         let report = reported(run(diff(&[]), &responses, Verbosity::Normal)).ok_or("not done")?;
-        assert_eq!(
-            report.lines,
-            ["breaking <x-a> element removed", "additive <x-b> element added"]
-        );
-        assert_eq!(report.verdict, Verdict::Drift);
+        assert_eq!(report.lines, ["major <x-a> element removed", "minor <x-b> element added"]);
+        assert_eq!(report.verdict, ExitStatus::Failure);
         Ok(())
     }
 
     #[test]
     fn additive_changes_alone_are_clean_and_json_has_one_object_per_change() -> Fallible {
-        let changes = vec![change(Impact::Additive, "x-new", "element added")];
+        let changes = vec![change(Magnitude::Minor, "x-new", "element added")];
         let json = Diff { format: Format::Json, ..diff(&[]) };
         let responses = answered(&json, &Ok(module(Kept::Elements, changes)));
         let report = reported(run(json, &responses, Verbosity::Normal)).ok_or("not done")?;
         assert_eq!(
             report.lines,
-            [r#"{"kind":"change","impact":"additive","tag":"x-new","change":"element added"}"#]
+            [r#"{"kind":"change","magnitude":"minor","tag":"x-new","change":"element added"}"#]
         );
-        assert_eq!(report.verdict, Verdict::Clean);
+        assert_eq!(report.verdict, ExitStatus::Success);
         Ok(())
     }
 

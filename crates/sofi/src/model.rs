@@ -320,6 +320,11 @@ impl AttributeKind {
         }
     }
 
+    /// Whether the type could not be modelled.
+    pub(crate) fn is_unknown(&self) -> bool {
+        matches!(self, Self::Unknown(_))
+    }
+
     /// The members of a union, declared or not; `None` for any other type.
     pub(crate) fn union_members(&self) -> Option<&[UnionMember]> {
         match self {

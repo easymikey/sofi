@@ -59,15 +59,16 @@ pub use backend::Unsupported;
 pub use backend::{Backend, Content, Equality, Html, Interop, Scripts, Setters, obeys_name_law};
 pub use custom_data::{CustomDataData, CustomDataElement, CustomDataName, EditorAttribute};
 pub use error::{Diagnostic, Error, Errors, GlobProblem, PlacementProblem, RenameProblem};
-pub use lint::{Finding, FindingKind, Linter, Syntax};
+pub use lint::{Linter, MarkupError, MarkupErrorKind, Syntax};
 pub use manifest::tag::{InvalidTagName, TagName};
 #[doc(hidden)]
-pub use packages::exports::{is_type_only, package_file};
-pub use packages::{Cache, PackageDir, Pin};
-pub use plan::diff::{Change, Impact, diff};
+pub use packages::exports::package_file;
+pub use packages::{Cache, PackageDir};
+pub use plan::diff::{Change, Magnitude, diff};
 pub use plan::elements::{Elements, html};
 pub use plan::import_map::ImportBase;
 pub use plan::placement::{Codegen, Effect, FeatureTable, Input};
+pub use sofi_types::package::{Pin, Pins};
 
 /// Adds `key` to `set`; whether it was new.
 #[expect(

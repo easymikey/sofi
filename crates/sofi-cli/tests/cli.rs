@@ -1,4 +1,5 @@
 //! `sofi gen` end to end on the built binary.
+#![expect(clippy::disallowed_methods, reason = "tests check what the binary wrote on disk")]
 
 mod support;
 
@@ -46,11 +47,6 @@ fn sofi(args: &[&OsStr]) -> io::Result<Output> {
     bin().arg("gen").args(args).arg("--cache").arg(fixture("cache")).output()
 }
 
-/// `sofi fetch --manifest {manifest}` with the cache at `cache`.
-fn fetch(manifest: &Path, cache: &Path) -> io::Result<Output> {
-    bin().args(["fetch", "--manifest"]).arg(manifest).arg("--cache").arg(cache).output()
-}
-
 fn stderr(output: &Output) -> String {
     String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
 }
@@ -79,79 +75,6 @@ fn fetch_in(dir: &Path) -> io::Result<Output> {
         .output()
 }
 
-/// `sofi fetch` of a manifest beside a lock with the text `lock`.
-fn fetch_with_lock(lock: &str) -> TestResult<Output> {
-    let tmp = tempfile::tempdir()?;
-    let manifest = tmp.path().join("custom-elements.json");
-    std::fs::copy(fixture("button.json"), &manifest)?;
-    std::fs::write(tmp.path().join("package-lock.json"), lock)?;
-    Ok(fetch(&manifest, &tmp.path().join("cache"))?)
-}
-
-/// The base URL of a loopback server that answers its first request with
-/// `body`, and the thread that does.
-fn serve_once(body: Vec<u8>) -> TestResult<(String, std::thread::JoinHandle<io::Result<()>>)> {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-    let url = format!("http://{}", listener.local_addr()?);
-    let server = std::thread::spawn(move || {
-        let (stream, _) = listener.accept()?;
-        io::BufRead::lines(io::BufReader::new(&stream))
-            .take_while(|line| line.as_ref().is_ok_and(|line| !line.is_empty()))
-            .for_each(drop);
-        let head = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
-        io::Write::write_all(&mut &stream, head.as_bytes())?;
-        io::Write::write_all(&mut &stream, &body)
-    });
-    Ok((url, server))
-}
-
-/// `sofi fetch` of a library whose lock names a lit tarball at `url` with `integrity`.
-fn fetch_lit_by_lock(url: &str, integrity: &str) -> TestResult<(tempfile::TempDir, Output)> {
-    let tmp = tempfile::tempdir()?;
-    let manifest = tmp.path().join("custom-elements.json");
-    std::fs::copy(fixture("button.json"), &manifest)?;
-    std::fs::write(
-        tmp.path().join("package-lock.json"),
-        format!(
-            r#"{{"packages": {{"node_modules/lit": {{"version": "3.3.1",
-            "resolved": "{url}/lit-3.3.1.tgz", "integrity": "{integrity}"}}}}}}"#
-        ),
-    )?;
-    let output = fetch(&manifest, &tmp.path().join("cache"))?;
-    Ok((tmp, output))
-}
-
-fn utf8_name(entry: &std::fs::DirEntry) -> TestResult<String> {
-    Ok(entry.file_name().into_string().map_err(|name| format!("not UTF-8: {}", name.display()))?)
-}
-
-/// The files under `dir`, relative and sorted.
-fn listed(dir: &Path) -> TestResult<Vec<String>> {
-    let entries = std::fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
-    let (dirs, files): (Vec<_>, Vec<_>) = entries.iter().partition(|entry| entry.path().is_dir());
-    let inner = dirs
-        .iter()
-        .map(|entry| {
-            let name = utf8_name(entry)?;
-            Ok(listed(&entry.path())?
-                .into_iter()
-                .map(|file| format!("{name}/{file}"))
-                .collect::<Vec<_>>())
-        })
-        .collect::<TestResult<Vec<_>>>()?
-        .concat();
-    let names = files.iter().map(|entry| utf8_name(entry)).collect::<TestResult<Vec<_>>>()?;
-    Ok(names
-        .into_iter()
-        .chain(inner)
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect())
-}
-
 /// `sofi gen --config {dir}/sofi.toml` with `[dependencies]` `entries` and
 /// the extra `args`.
 fn gen_config(dir: &Path, entries: &str, args: &[&OsStr]) -> io::Result<Output> {
@@ -173,7 +96,7 @@ fn json_error(args: &[&OsStr]) -> TestResult<(Option<i32>, String)> {
     Ok((output.status.code(), message.to_owned()))
 }
 
-const KIT_ONLY: &str = "[dependencies]\nkit = { version = \"^1\", output = \"kit.rs\" }\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-k\" }\n";
+const KIT_ONLY: &str = "[dependencies]\nkit = { version = \"^1\", output = \"kit.rs\" }\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }\n";
 
 /// The manifest declaration of a custom element class `name` with the tag `x-a`.
 fn class(name: &str) -> String {
@@ -186,18 +109,6 @@ fn diff(extra: &[&OsStr]) -> io::Result<Output> {
         .arg("diff")
         .args([fixture("diff-old.json"), fixture("diff-new.json")])
         .args(extra)
-        .output()
-}
-
-/// `sofi vendor` into `out` of the manifest of the library `lib`, its cache in `out`.
-fn vendor(out: &Path, lib: &Path) -> io::Result<Output> {
-    bin()
-        .arg("vendor")
-        .arg(out.join("out"))
-        .arg("--manifest")
-        .arg(lib.join("dist/custom-elements.json"))
-        .arg("--cache")
-        .arg(out.join("cache"))
         .output()
 }
 
@@ -382,7 +293,6 @@ mod tests {
         )
         .unwrap();
         copy_dir(&fixture("lion/dist-types"), &dir.join("dist-types")).unwrap();
-        std::fs::copy(fixture("lion/package-lock.json"), dir.join("package-lock.json")).unwrap();
         let discovered =
             sofi(&[manifest.as_os_str(), "-o".as_ref(), dir.as_os_str(), "-q".as_ref()]).unwrap();
         assert!(discovered.status.success(), "{}", stderr(&discovered));
@@ -401,43 +311,6 @@ mod tests {
             std::fs::read_to_string(dir.join("ui.rs")).unwrap(),
             std::fs::read_to_string(explicit).unwrap()
         );
-    }
-
-    #[test]
-    fn fetch_without_a_lock_file_says_to_run_npm_install() {
-        let tmp = tempfile::tempdir().unwrap();
-        let manifest = tmp.path().join("custom-elements.json");
-        std::fs::copy(fixture("button.json"), &manifest).unwrap();
-        let output = fetch(&manifest, &tmp.path().join("cache")).unwrap();
-        assert_eq!(output.status.code(), Some(2));
-        assert!(
-            stderr(&output).contains("has no package-lock.json; run npm install there once"),
-            "{}",
-            stderr(&output)
-        );
-    }
-
-    #[test]
-    fn fetch_leaves_a_package_that_is_cached_alone() {
-        let tmp = tempfile::tempdir().unwrap();
-        let manifest = tmp.path().join("custom-elements.json");
-        std::fs::copy(fixture("button.json"), &manifest).unwrap();
-        let integrity = support::tarball_integrity("lit/lit-3.3.1.tgz").unwrap();
-        std::fs::write(
-            tmp.path().join("package-lock.json"),
-            format!(
-                r#"{{"lockfileVersion": 3, "packages": {{"": {{}}, "node_modules/lit": {{
-                "version": "3.3.1", "resolved": "https://registry.npmjs.org/lit/-/lit-3.3.1.tgz",
-                "integrity": "{integrity}"}}}}}}"#
-            ),
-        )
-        .unwrap();
-        let cache = tmp.path().join("cache");
-        std::fs::create_dir_all(cache.join("npm/lit@3.3.1")).unwrap();
-        std::fs::write(cache.join("npm/lit@3.3.1/.sofi-integrity"), &integrity).unwrap();
-        let output = fetch(&manifest, &cache).unwrap();
-        assert!(output.status.success(), "{}", stderr(&output));
-        assert!(stdout(&output).contains("0 fetched, 1 already cached"), "{}", stdout(&output));
     }
 
     #[test]
@@ -528,155 +401,6 @@ mod tests {
         assert_eq!(output.status.code(), Some(2), "{said}");
         assert!(said.contains("cannot use the entry kit of sofi.toml"), "{said}");
         assert!(said.contains("names other, not kit"), "{said}");
-    }
-
-    #[test]
-    fn fetch_refuses_a_lock_entry_without_a_sha512_digest() {
-        let output = fetch_with_lock(
-            r#"{"packages": {"node_modules/lit": {"version": "3.3.1",
-                "resolved": "https://registry.npmjs.org/lit/-/lit-3.3.1.tgz", "integrity": "sha1-a"}}}"#,
-        ).unwrap();
-        let said = stderr(&output);
-        assert_eq!(output.status.code(), Some(2), "{said}");
-        assert!(said.contains("cannot use the lock entry lit 3.3.1"), "{said}");
-        assert!(said.contains("sha1-a has no sha512 digest"), "{said}");
-    }
-
-    #[test]
-    fn fetch_refuses_a_lock_that_is_not_json() {
-        let output = fetch_with_lock("not json").unwrap();
-        let said = stderr(&output);
-        assert_eq!(output.status.code(), Some(2), "{said}");
-        assert!(said.contains("cannot read the lock"), "{said}");
-    }
-
-    #[test]
-    fn fetch_downloads_the_tarball_a_lock_entry_names() {
-        let tarball = std::fs::read(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/registry/tarballs/lit/lit-3.3.1.tgz"),
-        )
-        .unwrap();
-        let (url, server) = serve_once(tarball).unwrap();
-        let (tmp, output) =
-            fetch_lit_by_lock(&url, &support::tarball_integrity("lit/lit-3.3.1.tgz").unwrap())
-                .unwrap();
-        assert!(output.status.success(), "{}", stderr(&output));
-        assert!(stdout(&output).contains("fetched lit 3.3.1\n"), "{}", stdout(&output));
-        assert!(stdout(&output).contains("1 fetched, 0 already cached"), "{}", stdout(&output));
-        assert!(tmp.path().join("cache/npm/lit@3.3.1/package.json").is_file());
-        server.join().expect("the server panicked").unwrap();
-    }
-
-    #[test]
-    fn fetch_refuses_a_lock_tarball_that_does_not_match_its_digest() {
-        let tarball = std::fs::read(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/registry/tarballs/lit/lit-3.3.1.tgz"),
-        )
-        .unwrap();
-        let (url, server) = serve_once(tarball).unwrap();
-        let (tmp, output) = fetch_lit_by_lock(&url, "sha512-x").unwrap();
-        let said = stderr(&output);
-        assert_eq!(output.status.code(), Some(2), "{said}");
-        assert!(said.contains("cannot download lit 3.3.1"), "{said}");
-        assert!(said.contains("the tarball does not match its pinned integrity"), "{said}");
-        assert!(!tmp.path().join("cache/npm/lit@3.3.1").exists());
-        server.join().expect("the server panicked").unwrap();
-    }
-
-    #[test]
-    fn vendor_copies_the_files_the_import_map_reaches_once() {
-        // given a library with a lock, built JavaScript and a cached dependency
-        let tmp = tempfile::tempdir().unwrap();
-        let lib = tmp.path().join("lib");
-        std::fs::create_dir_all(lib.join("dist/src")).unwrap();
-        std::fs::copy(fixture("button.json"), lib.join("dist/custom-elements.json")).unwrap();
-        std::fs::write(lib.join("package.json"), r#"{"name": "kit", "version": "1.0.0"}"#).unwrap();
-        std::fs::write(lib.join("dist/src/a.js"), "export {}").unwrap();
-        std::fs::write(lib.join("dist/src/a.d.ts"), "export {}").unwrap();
-        std::fs::write(
-            lib.join("package-lock.json"),
-            r#"{"lockfileVersion": 3, "packages": {"": {}, "node_modules/lit": {
-                "version": "3.3.1", "resolved": "https://registry.npmjs.org/lit/-/lit-3.3.1.tgz", "integrity": "sha512-x"}}}"#,
-        ).unwrap();
-        let package = tmp.path().join("cache/npm/lit@3.3.1");
-        std::fs::create_dir_all(package.join("node_modules/inner")).unwrap();
-        ["index.js", "index.js.map", "index.d.ts", "package.json", "node_modules/inner/x.js"]
-            .iter()
-            .try_for_each(|file| std::fs::write(package.join(file), "{}"))
-            .unwrap();
-        std::fs::write(package.join(".sofi-integrity"), "sha512-x").unwrap();
-
-        // when vendor runs twice
-        let first = vendor(tmp.path(), &lib).unwrap();
-        let second = vendor(tmp.path(), &lib).unwrap();
-
-        // then only runtime files are copied, and the second run writes nothing
-        assert!(first.status.success(), "{}", stderr(&first));
-        assert_eq!(
-            listed(&tmp.path().join("out")).unwrap(),
-            [
-                "kit@1.0.0/dist/custom-elements.json",
-                "kit@1.0.0/dist/src/a.js",
-                "kit@1.0.0/package-lock.json",
-                "kit@1.0.0/package.json",
-                "lit@3.3.1/index.js",
-                "lit@3.3.1/package.json",
-            ]
-        );
-        assert!(stdout(&second).contains("0 files written"), "{}", stdout(&second));
-    }
-
-    #[test]
-    fn vendor_refuses_a_locked_package_the_cache_holds_with_another_integrity() {
-        // given a lock naming lit with one integrity and a cache holding another
-        let tmp = tempfile::tempdir().unwrap();
-        std::fs::copy(fixture("button.json"), tmp.path().join("custom-elements.json")).unwrap();
-        std::fs::write(
-            tmp.path().join("package-lock.json"),
-            r#"{"lockfileVersion": 3, "packages": {"": {}, "node_modules/lit": {
-                "version": "3.3.1", "resolved": "https://registry.npmjs.org/lit/-/lit-3.3.1.tgz", "integrity": "sha512-real"}}}"#,
-        ).unwrap();
-        let package = tmp.path().join("cache/npm/lit@3.3.1");
-        std::fs::create_dir_all(&package).unwrap();
-        std::fs::write(package.join("index.js"), "export {}").unwrap();
-        std::fs::write(package.join(".sofi-integrity"), "sha512-evil").unwrap();
-
-        // when vendor runs
-        let output = bin()
-            .arg("vendor")
-            .arg(tmp.path().join("out"))
-            .arg("--manifest")
-            .arg(tmp.path().join("custom-elements.json"))
-            .arg("--cache")
-            .arg(tmp.path().join("cache"))
-            .output()
-            .unwrap();
-
-        // then it fails and says to fetch, writing nothing
-        assert!(!output.status.success());
-        assert!(
-            stderr(&output).contains("  × lit 3.3.1 is not in the cache\n  help: run sofi fetch"),
-            "{}",
-            stderr(&output)
-        );
-        assert!(!tmp.path().join("out").exists());
-    }
-
-    /// The runtime packages of `fixtures/ui-kit` from the real registry.
-    #[test]
-    #[ignore = "network"]
-    fn fetch_installs_the_locked_packages_of_ui_kit() {
-        let tmp = tempfile::tempdir().unwrap();
-        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/ui-kit/dist/custom-elements.json");
-        let output = fetch(&manifest, tmp.path()).unwrap();
-        assert!(output.status.success(), "{}", stderr(&output));
-        assert!(tmp.path().join("npm/lit@3.3.1/package.json").is_file());
-        assert!(!tmp.path().join("npm/typescript@5.9.2").exists());
-        let again = fetch(&manifest, tmp.path()).unwrap();
-        assert!(stdout(&again).contains("0 fetched"), "{}", stdout(&again));
     }
 
     #[test]
@@ -995,7 +719,7 @@ mod tests {
     }
 
     #[test]
-    fn diff_classifies_changes_and_fails_on_breaking() {
+    fn diff_classifies_changes_and_fails_on_major() {
         let old = fixture("diff-old.json");
         let new = fixture("diff-new.json");
         let diff = |extra: &[&str]| bin().arg("diff").args([&old, &new]).args(extra).output();
@@ -1003,15 +727,15 @@ mod tests {
         assert_eq!(output.status.code(), Some(1));
         let text = stdout(&output);
         let expected = [
-            "breaking <x-button> attribute `label` removed",
-            "breaking <x-button> attribute `size` type `f64` → `String`",
-            "breaking <x-button> attribute `variant` variant \"danger\" removed",
-            "additive <x-button> attribute `variant` variant \"neutral\" added",
-            "additive <x-button> attribute `pill` added",
-            "breaking <x-button> slot `prefix` removed",
-            "additive <x-button> slot `suffix` added",
-            "additive <x-new> element added",
-            "breaking <x-old> element removed",
+            "major <x-button> attribute `label` removed",
+            "major <x-button> attribute `size` type `f64` → `String`",
+            "major <x-button> attribute `variant` variant \"danger\" removed",
+            "minor <x-button> attribute `variant` variant \"neutral\" added",
+            "minor <x-button> attribute `pill` added",
+            "major <x-button> slot `prefix` removed",
+            "minor <x-button> slot `suffix` added",
+            "minor <x-new> element added",
+            "major <x-old> element removed",
         ];
         let missing: Vec<&str> =
             expected.into_iter().filter(|line| !text.lines().any(|l| l == *line)).collect();
@@ -1020,7 +744,7 @@ mod tests {
         assert!(additive.status.success());
         assert_eq!(
             stdout(&additive).trim(),
-            r#"{"kind":"change","impact":"additive","tag":"x-new","change":"element added"}"#
+            r#"{"kind":"change","magnitude":"minor","tag":"x-new","change":"element added"}"#
         );
         let typo = diff(&["--only", "typo-*"]).unwrap();
         assert_eq!(typo.status.code(), Some(2));
@@ -1065,7 +789,7 @@ mod tests {
     }
 
     #[test]
-    fn lint_prints_findings_and_fails() {
+    fn lint_prints_errors_and_fails() {
         let page = fixture("lint/page.html");
         let output = bin()
             .arg("lint")
@@ -1087,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn lint_json_lines_are_findings_with_a_kind() {
+    fn lint_json_lines_are_errors_with_a_kind() {
         let page = fixture("lint/page.html");
         let output = bin()
             .arg("lint")
@@ -1102,7 +826,7 @@ mod tests {
         let typo = lines
             .iter()
             .find(|line| line.pointer("/line") == Some(&serde_json::json!(13)))
-            .ok_or("no finding on line 13")
+            .ok_or("no error on line 13")
             .unwrap();
         assert_eq!(
             typo,

@@ -8,10 +8,10 @@ use super::{Command, Plan, Project, answer::Read};
 use crate::{
     app::{failed, reported, requested, run},
     event::Verbosity,
-    exchange::{Auth, Request, Responses, Route},
+    exchange::{Registry, Request, Responses},
     file::{File, Paths},
     package::{PackageName, RegistryUrl},
-    report::{Report, Verdict, Write},
+    report::{Report, Write},
     secret::Text,
 };
 
@@ -19,12 +19,12 @@ type TestResult = Result<(), Box<dyn core::error::Error>>;
 
 const CONFIG: &str = "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\" }\n";
 const LIT: &str =
-    r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-x"}}}}"#;
+    r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eA=="}}}}"#;
 
 /// A report that says `lines` and writes `out.txt`.
 fn saying(lines: Vec<String>) -> Report {
     let files = [(PathBuf::from("out.txt"), (vec![1], None))].into_iter().collect();
-    Report { files, lines, warnings: Vec::new(), verdict: Verdict::Clean }
+    Report { files, lines, ..Report::default() }
 }
 
 /// The report of a round, as its lines and how many files it writes.
@@ -36,7 +36,13 @@ fn lines_of(command: impl Command, responses: &Responses) -> Option<(Vec<String>
 /// The answers of a project whose `path` is `text`.
 fn file(path: &str, text: &str) -> Responses {
     let found = File::Found { path: path.into(), bytes: text.as_bytes().to_vec(), mode: None };
-    Responses { read: [(path.into(), Ok(found))].into_iter().collect(), ..Responses::default() }
+    Responses { read: [(path.into(), Ok(found))].into_iter().collect(), ..app_npmrc() }
+}
+
+/// The answers of a project whose `app/.npmrc` is empty.
+fn app_npmrc() -> Responses {
+    let npmrc = [("app".into(), Ok(Text::new(String::new())))].into_iter().collect();
+    Responses { npmrc, ..Responses::default() }
 }
 
 struct Wanted;
@@ -68,7 +74,7 @@ impl Command for Count {
 }
 
 fn roots_of(config: &crate::config::Config) -> Report {
-    saying(vec![config.roots().len().to_string()])
+    saying(vec![config.requirements().len().to_string()])
 }
 
 /// Reads the config, or an empty one when it is not there.
@@ -94,16 +100,16 @@ impl Command for Strict {
 }
 
 fn pins_of(resolved: super::answer::Resolved<crate::config::Config>) -> Report {
-    let pins = resolved.into_parts().2.pins();
+    let pins = crate::package::Pins::from(&resolved.into_parts().1);
     saying(pins.into_iter().map(|(name, pin)| format!("{name} {}", pin.version)).collect())
 }
 
-/// Reads the config, routes it and resolves it: the lines are the pins.
+/// Reads the config and resolves it: the lines are the pins.
 struct Pinned;
 
 impl Command for Pinned {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project.config(Path::new("app/sofi.toml")).routes().resolve().map(pins_of).report()
+        project.config(Path::new("app/sofi.toml")).resolve().map(pins_of).report()
     }
 }
 
@@ -134,7 +140,7 @@ fn a_file_that_is_not_there_reads_as_empty() {
 fn a_config_that_is_not_there_is_empty_after_or_default_and_a_failure_without() {
     let missing = File::Missing { path: "app/sofi.toml".into() };
     let read = [("app/sofi.toml".into(), Ok(missing))].into_iter().collect();
-    let responses = Responses { read, ..Responses::default() };
+    let responses = Responses { read, ..app_npmrc() };
     assert_eq!(lines_of(Counted, &responses), Some((vec!["0".to_owned()], 1)));
     let failure = failed(run(Strict, &responses, Verbosity::Normal));
     assert_eq!(
@@ -150,16 +156,15 @@ fn a_config_that_is_there_is_read_for_its_roots() {
 
 #[test]
 fn a_search_asks_for_one_packument_at_a_time_and_ends_with_the_pins() -> TestResult {
-    let npmrc = [("app".into(), Ok(Text::new(String::new())))].into_iter().collect();
-    let routed = Responses { npmrc, ..file("app/sofi.toml", CONFIG) };
-    let lit = PackageName::try_from("lit")?;
-    let route = Route { registry: RegistryUrl::npmjs(), auth: Auth::Anonymous };
+    let routed = file("app/sofi.toml", CONFIG);
+    let lit = "lit".parse::<PackageName>()?;
+    let registry = Registry { url: RegistryUrl::npmjs(), token: None };
     let before = requested(run(Pinned, &routed, Verbosity::Normal));
     assert_eq!(
         before.map(|(request, _)| request),
-        Some(Request::Packument { name: lit.clone(), route: route.clone() })
+        Some(Request::Packument { name: lit.clone(), registry: registry.clone() })
     );
-    let packument: BTreeMap<_, _> = [((lit, route), Ok(LIT.to_owned()))].into_iter().collect();
+    let packument: BTreeMap<_, _> = [((lit, registry), Ok(LIT.to_owned()))].into_iter().collect();
     let responses = Responses { packument, ..routed };
     assert_eq!(lines_of(Pinned, &responses), Some((vec!["lit 3.0.0".to_owned()], 1)));
     Ok(())

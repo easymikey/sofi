@@ -1,9 +1,9 @@
 #!/bin/sh
-# Style gate for what clippy cannot check: `for`/`while`/`loop`/`let mut`, control flow in tests, asserts in sources,
-# IO outside the shell modules, file size. Everything else (mutating collection methods, panics, IO bans in the core)
-# is in the `clippy.toml` files and `[workspace.lints.clippy]`. See sofi-briefs/STYLE.md.
+# Style gate for what clippy cannot check: `for`/`while`/`loop`/`let mut`, control flow in tests,
+# file size. Everything else (mutating collection methods, panics, asserts, IO) is in the `clippy.toml` files and `[workspace.lints.clippy]`. See sofi-briefs/STYLE.md.
 cd "$(dirname "$0")/.." || exit 2
-# Exempt: the `mut` of a Dioxus `use_signal` binding (the README example is verbatim).
+# Exempt: the `mut` of a Dioxus `use_signal` binding (the README example is verbatim), and a
+# `let mut` whose line says why after `// mut:` (an API that changes a value only through `&mut`).
 # Text inside `quote! { ... }` is generated code, not a call: skipped by brace depth (strings and chars blanked first).
 hits=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |
   awk '
@@ -25,6 +25,7 @@ hits=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |
         next
       }
       if (code ~ /use_signal\(/) next
+      if (text ~ /\/\/ mut: /) next
       rule = ""
       if (code ~ /(^|[^A-Za-z0-9_])let mut /) rule = "let mut"
       else if (code ~ /(^|[^A-Za-z0-9_])while /) rule = "while"
@@ -59,29 +60,10 @@ inline=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |
       if (text ~ /^[ \t]*(unsafe )?impl[ <]/) next
       if (text ~ /(^|[^A-Za-z0-9_-])(if|else|match|for|while|loop)([^A-Za-z0-9_-]|$)/) print file ":" num ": control flow in an inline test"
     }')
-# Sources may not assert (panic_in_result_fn is allowed for tests); same test-module cut-off as above.
-asserts=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |
-  awk '
-    {
-      split($0, p, ":")
-      file = p[1]; num = p[2]
-      text = substr($0, length(file) + length(num) + 3)
-      if (file != cur) { cur = file; on = (file ~ /_cases\.rs$/) }  # `_cases.rs` files are test-only modules
-      if (text ~ /^mod tests \{/) on = 1
-      if (on) next
-      gsub(/"([^"\\]|\\.)*"/, "\"\"", text)
-      sub(/\/\/.*/, "", text)
-      if (text ~ /(^|[^A-Za-z0-9_])(debug_)?assert(_eq|_ne)?!/) print file ":" num ": assert in a source"
-    }')
-# The layer rules on paths live in crates/sofi/tests/architecture.rs; what stays here are method calls and constructors it cannot see by path.
-io=$(rg -n --no-heading --glob 'crates/sofi/src/**/*.rs' \
-  --glob '!crates/sofi/src/{files,packages}.rs' --glob '!crates/sofi/src/{files,packages}/*.rs' \
-  -e '\.(exists|try_exists|is_file|is_dir|read_dir|canonicalize)\(\)|Resolver(Generic)?::new' crates |
-  sed 's/^\([^:]*:[0-9]*\):.*/\1: IO outside the files and packages modules/')
 # Size: no hand-written source file above 1600 lines.
 long=$(find crates/*/src crates/*/tests -name '*.rs' -not -path '*/generated/*' -exec wc -l {} + |
   awk '$2 != "total" && $1 > 1600 { print $2 ": " $1 " lines, over 1600" }')
-hits=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$hits" "$tests" "$inline" "$asserts" "$io" "$long" | sed '/^$/d')
+hits=$(printf '%s\n%s\n%s\n%s\n' "$hits" "$tests" "$inline" "$long" | sed '/^$/d')
 if [ -n "$hits" ]; then
   printf '%s\n' "$hits"
   printf 'style: %s violation(s)\n' "$(printf '%s\n' "$hits" | wc -l | tr -d ' ')"

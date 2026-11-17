@@ -13,11 +13,13 @@ description = "The pure part of the sofi binary: everything except the real worl
 
 # No dependency here can reach a file, a socket or a terminal.
 [dependencies]
+base64.workspace = true
 clap.workspace = true
 miette.workspace = true
-nodejs-semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+similar.workspace = true
+sofi-types.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
@@ -89,7 +91,7 @@ expect_used = "deny"
 get_unwrap = "deny"
 indexing_slicing = "deny"
 panic = "deny"
-# Tests assert; sources may not panic (`panic`, `unwrap_used`, `expect_used` stay deny, scripts/style.sh bans asserts in sources).
+# Tests assert; sources may not panic (`panic`, `unwrap_used`, `expect_used` stay deny, `just lint` bans asserts in sources).
 panic_in_result_fn = "allow"
 string_slice = "deny"
 todo = "deny"
@@ -133,7 +135,8 @@ undocumented_unsafe_blocks = "deny"
 missing_errors_doc = "deny"
 missing_panics_doc = "deny"
 
-disallowed_macros = "deny"
+# Tests assert: `just lint` denies this lint for `--lib --bins` only.
+disallowed_macros = "allow"
 disallowed_methods = "deny"
 disallowed_types = "deny"
 

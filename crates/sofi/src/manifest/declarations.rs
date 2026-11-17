@@ -247,8 +247,7 @@ impl Declarations {
         !packages.contains(package) && packages.len() >= MAX_PACKAGE_DEPTH
     }
 
-    /// The `<cache>/<name>@<version>` (or `<cache>/@scope/<name>@<version>`)
-    /// directory `file` lies in, if any.
+    /// The `<cache>/<algorithm>/<hex>` directory `file` lies in, if any.
     fn dependency_root<'f>(&self, file: &'f Path) -> Option<&'f Path> {
         let cache = self.cache.as_deref()?;
         let foreign = !self.own.as_deref().is_some_and(|own| file.starts_with(own));
@@ -261,16 +260,9 @@ impl Declarations {
     }
 }
 
-/// Whether `dir` is a package directory of `cache`: in it, or in an
-/// `@scope` directory in it.
+/// Whether `dir` is a package directory of `cache`: `<algorithm>/<hex>` in it.
 fn is_package_dir(dir: &Path, cache: &Path) -> bool {
-    dir.parent().is_some_and(|parent| {
-        parent == cache
-            || (parent.parent() == Some(cache)
-                && parent
-                    .file_name()
-                    .is_some_and(|scope| scope.as_encoded_bytes().starts_with(b"@")))
-    })
+    dir.parent().and_then(Path::parent) == Some(cache)
 }
 
 /// Whether `module` declares the name of `link` or imports or re-exports it
@@ -323,7 +315,7 @@ fn alias_instance(
             ty.kind
         };
     let ty = AttributeType { kind, ..ty };
-    (!matches!(ty.kind, AttributeKind::Unknown(_))).then_some((name, ty))
+    (!ty.kind.is_unknown()).then_some((name, ty))
 }
 
 /// The enum of `members` named as `link` names it, as a required union; an
@@ -347,7 +339,7 @@ pub(crate) fn parse(source: &str, resolve: impl Fn(&str) -> Resolution) -> Decla
     };
     let entries: Vec<(String, Definition)> =
         parsed.body.iter().flat_map(|item| item_definitions(item, source)).collect();
-    let declared = parsed.body.iter().filter_map(|item| item_decl(item).and_then(declared_name));
+    let declared = parsed.body.iter().filter_map(item_decl).filter_map(declared_name);
     let stars: Vec<String> = parsed
         .body
         .iter()
@@ -609,37 +601,45 @@ fn enum_member(member: &TsEnumMember, next: &mut f64) -> Option<UnionMember> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::packages::{Cache, Lock, exports::Scope};
+    use crate::packages::{Cache, exports::Scope};
+    use sofi_types::package::{PackageName, Pin, Pins};
 
     /// The declarations under `root` that `modules` name and everything they
     /// import.
     fn load(root: &str, modules: &[&str]) -> Declarations {
         let root = Path::new(root);
-        let (lock, cache) = (lion_lock(), Cache::new("tests/fixtures/cache"));
+        let (pins, cache) = (lion_pins(), Cache::new("tests/fixtures/cache"));
         crate::packages::exports::declarations(
             root,
             root,
             modules.iter().map(|module| entry(root, module)),
-            &fixture_scope(&lock, &cache),
+            &fixture_scope(&pins, &cache),
         )
         .0
     }
 
-    /// The packages of `tests/fixtures/lion/package-lock.json`, which the
-    /// cache fixture holds.
-    fn lion_lock() -> Lock<'static> {
-        let value = serde_json::json!({ "packages": {
-            "node_modules/awesome-phonenumber": { "version": "6.0.0" },
-            "node_modules/cycle-a": { "version": "1.0.0" },
-            "node_modules/cycle-b": { "version": "1.0.0" },
-            "node_modules/deeper-package": { "version": "1.0.0" }
-        } });
-        Lock::File { path: PathBuf::from("package-lock.json"), value }
+    /// The packages of lion that the cache fixture holds, each at the
+    /// directory its digest names.
+    fn lion_pins() -> Pins {
+        [
+            ("awesome-phonenumber", "6.0.0", "sha512-AQ=="),
+            ("cycle-a", "1.0.0", "sha512-Ag=="),
+            ("cycle-b", "1.0.0", "sha512-Aw=="),
+            ("deeper-package", "1.0.0", "sha512-BA=="),
+        ]
+        .into_iter()
+        .map(|(name, version, integrity)| pin(name, version, integrity))
+        .collect()
     }
 
-    /// No library, `lock`, and `cache`.
-    fn fixture_scope<'a>(lock: &'a Lock<'a>, cache: &'a Cache) -> Scope<'a> {
-        Scope { library: None, lock: Some(lock), cache: Some(cache) }
+    fn pin(name: &str, version: &str, integrity: &str) -> (PackageName, Pin) {
+        let pin = Pin { version: version.parse().unwrap(), integrity: integrity.parse().unwrap() };
+        (name.parse().unwrap(), pin)
+    }
+
+    /// No library, `pins`, and `cache`.
+    fn fixture_scope<'a>(pins: &'a Pins, cache: &'a Cache) -> Scope<'a> {
+        Scope { library: None, pins: Some(pins), cache: Some(cache) }
     }
 
     /// `name` looked up in `file` without arguments, as the first link.
@@ -654,7 +654,7 @@ mod tests {
         let package = load(root, &["components/input-tel/src/LionInputTel.js"]);
         let tel = entry(Path::new(root), "components/input-tel/src/LionInputTel.js");
         assert!(lookup(&package, &tel, "RegionCode").is_some());
-        assert!(reaches(&package, "npm/awesome-phonenumber@6.0.0/index.d.ts"));
+        assert!(reaches(&package, "npm/sha512/01/index.d.ts"));
     }
 
     /// Whether the first read file ending in `suffix` resolves `Deeper` or
@@ -669,13 +669,13 @@ mod tests {
     /// Two packages re-exporting each other end the lookup.
     #[test]
     fn package_cycle_terminates() {
-        let cycle = Path::new("tests/fixtures/cache/npm/cycle-a@1.0.0/index.d.ts");
-        let (lock, cache) = (lion_lock(), Cache::new("tests/fixtures/cache"));
+        let cycle = Path::new("tests/fixtures/cache/npm/sha512/02/index.d.ts");
+        let (pins, cache) = (lion_pins(), Cache::new("tests/fixtures/cache"));
         let package = crate::packages::exports::declarations(
             Path::new("tests/fixtures/lion/dist-types"),
             Path::new("tests/fixtures/lion/dist-types"),
             [cycle.to_path_buf()],
-            &fixture_scope(&lock, &cache),
+            &fixture_scope(&pins, &cache),
         )
         .0;
         assert!(lookup(&package, cycle, "Missing").is_none());
@@ -729,12 +729,11 @@ mod tests {
     }
 
     #[test]
-    fn dependency_root_of_plain_and_scoped_packages() {
+    fn dependency_root_is_the_algorithm_and_hex_directory() {
         let package =
             Declarations::new(PathBuf::new(), BTreeMap::new(), Some("/c/npm".into()), None);
         let root = |path: &str| package.dependency_root(Path::new(path)).map(Path::to_path_buf);
-        assert_eq!(root("/c/npm/b@1/c/d.d.ts"), Some("/c/npm/b@1".into()));
-        assert_eq!(root("/c/npm/@s/b@1/d.d.ts"), Some("/c/npm/@s/b@1".into()));
+        assert_eq!(root("/c/npm/sha512/0a/c/d.d.ts"), Some("/c/npm/sha512/0a".into()));
         assert_eq!(root("/a/b.d.ts"), None);
     }
 }

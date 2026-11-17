@@ -161,7 +161,8 @@ pub(crate) fn split_with(
             let exported = mine
                 .iter()
                 .filter(|((_, _, item), _)| !attached(item) && public(item))
-                .filter_map(|((key, ..), _)| key.as_ref().map(|key| format_ident!("{key}")))
+                .filter_map(|((key, ..), _)| key.as_ref())
+                .map(|key| format_ident!("{key}"))
                 .collect();
             let needed = mine.iter().flat_map(|((_, names, _), _)| names.iter().cloned()).collect();
             let mine = mine.into_iter().map(|((_, _, item), _)| item).collect();

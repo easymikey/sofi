@@ -1,8 +1,10 @@
 //! A library on disk named in `[dependencies]` generates what its manifest
 //! given as a flag generates.
+#![expect(clippy::disallowed_methods, reason = "tests check what the binary wrote on disk")]
 
 mod support;
 
+use sofi_core::package::Integrity;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -27,16 +29,14 @@ fn gen_in(dir: &Path, args: &[&str]) -> io::Result<Output> {
         .output()
 }
 
-/// A cache in `dir` holding lit 3.3.1, which the ui-kit fixture depends on.
-fn cache_lit(dir: &Path) -> TestResult {
-    let package = dir.join("cache/npm/lit@3.3.1");
+/// A cache in `dir` holding lit 3.3.1, which the ui-kit fixture depends on,
+/// and the directory it is in.
+fn cache_lit(dir: &Path) -> TestResult<PathBuf> {
+    let integrity = support::tarball_integrity("lit/lit-3.3.1.tgz")?.parse::<Integrity>()?;
+    let package = dir.join("cache/npm").join(integrity.cache_path());
     std::fs::create_dir_all(&package)?;
     std::fs::write(package.join("package.json"), r#"{ "name": "lit" }"#)?;
-    std::fs::write(
-        package.join(".sofi-integrity"),
-        support::tarball_integrity("lit/lit-3.3.1.tgz")?,
-    )?;
-    Ok(())
+    Ok(package)
 }
 
 fn lit_pin() -> io::Result<String> {
@@ -194,8 +194,8 @@ mod tests {
             r#"{ "name": "@acme/ui", "version": "1.0.0", "customElements": "c.json", "dependencies": { "lit": "3.3.1" } }"#,
         ).unwrap();
         std::fs::write(project.path().join("ui/index.js"), "export {}").unwrap();
-        cache_lit(project.path()).unwrap();
-        std::fs::write(project.path().join("cache/npm/lit@3.3.1/index.js"), "export {}").unwrap();
+        let lit = cache_lit(project.path()).unwrap();
+        std::fs::write(lit.join("index.js"), "export {}").unwrap();
 
         // when sofi vendor runs
         let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
@@ -212,6 +212,25 @@ mod tests {
     }
 
     #[test]
+    fn vendor_copies_a_library_of_thousands_of_files() {
+        // given a path library of 3000 one-byte files
+        let project = project_with_library(
+            r#"{ "name": "ui", "version": "1.0.0", "customElements": "c.json" }"#,
+        )
+        .unwrap();
+        (0..3000)
+            .try_for_each(|n| std::fs::write(project.path().join(format!("ui/f{n}.js")), "x"))
+            .unwrap();
+
+        // when sofi vendor runs
+        let output = vendor(project.path(), "out").unwrap();
+
+        // then it succeeds and copies them all
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(project.path().join("out/ui@1.0.0/f2999.js").is_file());
+    }
+
+    #[test]
     fn vendor_refuses_a_pin_the_cache_lacks() {
         // given a pinned lit that was never fetched
         let project = project(&format!("[dependencies]\n{}", lit_pin().unwrap())).unwrap();
@@ -222,7 +241,7 @@ mod tests {
         // then it fails and says to fetch
         assert!(!output.status.success());
         assert!(
-            stderr(&output).contains("  × lit 3.3.1 is not in the cache\n  help: run sofi fetch"),
+            stderr(&output).contains("  × lit@3.3.1 is not in the cache\n  help: run sofi fetch"),
             "{}",
             stderr(&output)
         );

@@ -6,27 +6,20 @@ made by hand.
 
 ## Answers
 
-A `Routed` or a `Resolved` cannot be made by hand, so `resolve` cannot be
-reached without the `.npmrc` being read:
+A `Resolved` cannot be made by hand, so `audit` cannot be reached without the
+search having run:
 
 ```compile_fail,E0451
-use sofi_core::{Plan, Project, npmrc::Routing, plan::{answer::{Resolved, Routed}, stage}, plan::Resolvable};
-fn forged<R: Resolvable>(project: Project, roots: R) -> Plan<Resolved<R>, stage::Resolved> {
-    project.ready(Routed { value: roots, routing: Routing::default() }).resolve()
+use sofi_core::{Plan, Project, plan::{answer::Resolved, stage, Resolvable}, resolve::Resolution};
+fn forged<R: Resolvable>(project: Project, roots: R, found: Resolution) -> Plan<stage::Audited> {
+    project.ready(Resolved { value: roots, resolution: found }).audit()
 }
 ```
 
 ```compile_fail,E0599
 use sofi_core::{Plan, Project, plan::{answer::Resolved, stage, Resolvable}, resolve::Resolution};
-fn forged<R: Resolvable>(project: Project, roots: R, found: Resolution) -> Plan<Resolved<R>, stage::Resolved> {
-    project.ready(Resolved::of(roots, found)).resolve()
-}
-```
-
-```compile_fail,E0451
-use sofi_core::{Plan, npmrc::Routing, plan::{answer::{Resolved, Routed}, stage}, plan::Resolvable};
-fn forged<R: Resolvable>(plan: Plan<R, stage::Loaded>) -> Plan<Resolved<R>, stage::Resolved> {
-    plan.map(|roots| Routed { value: roots, routing: Routing::default() }).resolve()
+fn forged<R: Resolvable>(project: Project, roots: R, found: Resolution) -> Plan<stage::Audited> {
+    project.ready(Resolved::of(roots, found)).audit()
 }
 ```
 
@@ -44,7 +37,7 @@ fn twice(project: Project) {
 ```compile_fail,E0277
 use sofi_core::Project;
 fn late(project: Project) {
-    let _plan = project.config("sofi.toml".as_ref()).routes().config("sofi.toml".as_ref());
+    let _plan = project.config("sofi.toml".as_ref()).resolve().config("sofi.toml".as_ref());
 }
 ```
 
@@ -78,36 +71,12 @@ fn late(project: Project) {
 }
 ```
 
-`routes`: twice, and after `resolve`.
-
-```compile_fail,E0277
-use sofi_core::Project;
-fn twice(project: Project) {
-    let _plan = project.config("sofi.toml".as_ref()).routes().routes();
-}
-```
+`resolve`: twice ("too late for `resolve`").
 
 ```compile_fail,E0277
 use sofi_core::{Plan, config::Config, plan::{answer::Resolved, stage}};
-fn late(resolved: Plan<Resolved<Config>, stage::Resolved>) {
-    let _plan = resolved.map(|resolved| resolved.into_parts().0).routes();
-}
-```
-
-`resolve`: twice ("too late for `resolve`"), and before `routes`
-("`resolve` needs the routes `.routes()` reads").
-
-```compile_fail,E0277
-use sofi_core::{Plan, Project, config::Config, plan::{answer::Resolved, stage}};
-fn twice(project: Project) -> Plan<Resolved<Config>, stage::Resolved> {
-    project.config("sofi.toml".as_ref()).routes().resolve().resolve()
-}
-```
-
-```compile_fail,E0277
-use sofi_core::{Plan, Project, config::Config, plan::{answer::Resolved, stage}};
-fn early(project: Project) -> Plan<Resolved<Config>, stage::Resolved> {
-    project.config("sofi.toml".as_ref()).resolve()
+fn twice(resolved: Plan<Resolved<Config>, stage::Resolved>) {
+    let _plan = resolved.map(|resolved| resolved.into_parts().0).resolve();
 }
 ```
 
@@ -117,7 +86,7 @@ picked"), and twice ("no `audit` at `Audited`").
 ```compile_fail,E0277
 use sofi_core::Project;
 fn early(project: Project) {
-    let _plan = project.config("sofi.toml".as_ref()).routes().audit();
+    let _plan = project.config("sofi.toml".as_ref()).audit();
 }
 ```
 
@@ -132,8 +101,8 @@ fn twice(resolved: Plan<Resolved<Config>, stage::Resolved>) {
 
 ```compile_fail,E0277
 use sofi_core::{Plan, fetch::Packages, plan::stage};
-fn twice<P: Packages>(routed: Plan<P, stage::Routed>) {
-    let _plan = routed.fetch().map(|fetched| fetched.into_value()).fetch();
+fn twice<P: Packages>(loaded: Plan<P, stage::Loaded>) {
+    let _plan = loaded.fetch().map(|fetched| fetched.into_value()).fetch();
 }
 ```
 
@@ -211,8 +180,8 @@ A plan is consumed by the step that follows it:
 ```compile_fail,E0382
 use sofi_core::{Plan, config::Config, plan::stage};
 fn twice(plan: Plan<Config, stage::Loaded>) {
-    let _first = plan.routes();
-    let _second = plan.routes();
+    let _first = plan.resolve();
+    let _second = plan.resolve();
 }
 ```
 

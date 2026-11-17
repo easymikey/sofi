@@ -15,7 +15,7 @@ use crate::{elements, package::PackageName};
 /// # use sofi_core::{elements::{Error, Manifest}, package::PackageName, report::Warning};
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
 /// let why = Error::NoElements { manifest: Manifest::File("m.json".into()) };
-/// let warning = Warning::NotCompared { name: PackageName::try_from("lit")?, why };
+/// let warning = Warning::NotCompared { name: "lit".parse::<PackageName>()?, why };
 /// assert_eq!(warning.to_string(), "cannot compare the elements of lit");
 /// # Ok(())
 /// # }
@@ -35,14 +35,27 @@ pub enum Warning {
     },
 }
 
-/// How a run that did not fail ended.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Verdict {
-    /// Nothing to flag.
+/// How a run ended: the worst of its parts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ExitStatus {
+    /// Nothing to flag: exit code 0.
     #[default]
-    Clean,
-    /// Drift under `--check`, a breaking change, a lint finding.
-    Drift,
+    Success,
+    /// Drift under `--check`, a breaking change, a lint error: exit code 1.
+    Failure,
+    /// A part of the run failed, and said why on stderr; the other parts were
+    /// done: exit code 2.
+    Error,
+}
+
+impl From<ExitStatus> for std::process::ExitCode {
+    fn from(status: ExitStatus) -> Self {
+        match status {
+            ExitStatus::Success => Self::SUCCESS,
+            ExitStatus::Failure => Self::from(1),
+            ExitStatus::Error => Self::from(2),
+        }
+    }
 }
 
 /// What a run wants done and said, as data: nothing here has happened yet.
@@ -50,8 +63,8 @@ pub enum Verdict {
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::report::{Report, Verdict};
-/// let report = Report { files: Default::default(), lines: vec!["done".to_owned()], warnings: Vec::new(), verdict: Verdict::Clean };
+/// # use sofi_core::report::{Report, ExitStatus};
+/// let report = Report { lines: vec!["done".to_owned()], ..Report::default() };
 /// assert_eq!(report.lines.len(), 1);
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -60,12 +73,16 @@ pub struct Report {
     /// Each path to its new whole content, and the Unix mode to give it
     /// (`None`: what the platform gives a new file, or the mode it has).
     pub files: BTreeMap<PathBuf, (Vec<u8>, Option<u32>)>,
+    /// The files to delete.
+    pub removed: Vec<PathBuf>,
     /// Lines for stdout.
     pub lines: Vec<String>,
+    /// Lines for stderr.
+    pub stderr: Vec<String>,
     /// What the shell says after the lines, in its own way.
     pub warnings: Vec<Warning>,
     /// How the run ended.
-    pub verdict: Verdict,
+    pub verdict: ExitStatus,
 }
 
 impl Report {
@@ -76,9 +93,9 @@ impl Report {
     /// # Examples
     ///
     /// ```
-    /// # use sofi_core::report::{Format, Report, Verdict};
+    /// # use sofi_core::report::{Format, Report, ExitStatus};
     /// let files = [("a.rs".into(), (vec![1], None))].into_iter().collect();
-    /// let report = Report { files, lines: vec!["done".to_owned()], warnings: Vec::new(), verdict: Verdict::Clean };
+    /// let report = Report { files, lines: vec!["done".to_owned()], ..Report::default() };
     /// let preview = report.preview(Format::Text);
     /// assert_eq!(preview.lines, ["would write a.rs", "done"]);
     /// assert!(preview.files.is_empty());
@@ -151,7 +168,7 @@ impl From<bool> for Write {
 }
 
 /// How lines for a program or a person are laid out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum)]
 pub enum Format {
     /// Human-readable lines.
     Text,

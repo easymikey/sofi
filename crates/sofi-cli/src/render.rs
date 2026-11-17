@@ -9,8 +9,6 @@ use miette::{
     ReportHandler as _,
 };
 
-use crate::Outcome;
-
 pub(crate) use sofi_core::report::Format;
 
 /// An error of sofi on its way to the user. It gives no advice: its
@@ -64,33 +62,6 @@ impl fmt::Display for Drawn<'_> {
             .with_wrap_lines(false)
             .render_report(f, self.0)
     }
-}
-
-/// Writes the lines of each of `errors` to `stderr`; the run failed.
-pub(crate) fn fail(
-    stderr: &mut impl std::io::Write,
-    errors: impl IntoIterator<Item = impl Diagnostic>,
-    format: Format,
-) -> Outcome {
-    // A closed stderr loses the lines, not the failure.
-    errors
-        .into_iter()
-        .flat_map(|error| render(&error, format))
-        .for_each(|line| drop(writeln!(stderr, "{line}")));
-    Outcome::Failed
-}
-
-/// What a text report says, without its drawing: the lines of `error` with
-/// the tree glyphs and the blank lines gone.
-#[cfg(test)]
-pub(crate) fn words(error: &dyn Diagnostic) -> Vec<String> {
-    render(error, Format::Text)
-        .iter()
-        .map(|line| line.trim_start_matches(|c: char| c.is_whitespace() || "│├╰─▶×⚠".contains(c)))
-        .map(str::trim_end)
-        .filter(|line| !line.is_empty())
-        .map(str::to_owned)
-        .collect()
 }
 
 #[cfg(test)]

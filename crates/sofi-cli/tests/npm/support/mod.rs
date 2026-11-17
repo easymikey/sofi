@@ -8,16 +8,34 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     ops::Deref,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output},
     sync::mpsc::{self, Receiver, Sender},
 };
+
+use sofi_core::package::Integrity;
 
 /// The kit every npm test adds, as the registry fixtures name it.
 pub(crate) const KIT: &str = "@acme/ui-kit";
 
 /// The icon package remove tests add next to the kit.
 pub(crate) const ICONS: &str = "@acme/icons";
+
+/// The directory the cache of `project` keeps the package `name` in: the one
+/// the integrity pinned for `name` in its sofi.toml names.
+pub(crate) fn cached_dir(
+    project: &Path,
+    name: &str,
+) -> Result<PathBuf, Box<dyn core::error::Error>> {
+    let table: toml::Table = std::fs::read_to_string(project.join("sofi.toml"))?.parse()?;
+    let integrity = table
+        .get("pins")
+        .and_then(|pins| pins.get(name))
+        .and_then(|pin| pin.get("integrity"))
+        .and_then(toml::Value::as_str)
+        .ok_or("the package is not pinned")?;
+    Ok(project.join("cache/npm").join(integrity.parse::<Integrity>()?.cache_path()))
+}
 
 pub(crate) struct MiniRegistry {
     pub(crate) url: String,

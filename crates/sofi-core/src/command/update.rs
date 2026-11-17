@@ -1,24 +1,25 @@
 //! `sofi update`: pins moved to the newest versions their ranges allow,
 //! without rewriting a range.
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeSet;
 use core::ops::ControlFlow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::{
     command::{Command, Libraries, add},
-    config::{Config, ConfigDoc},
+    config::{Config, SofiTomlMut},
     elements::{Manifest, Manifests, Request},
     error,
     fetch::{self, Package, Packages, Tarball},
     file::{self, Paths},
-    package::{PackageName, Pin},
+    npmrc::Registries,
+    package::{PackageId, PackageName, Pin, PinDiff, Pins},
     plan::{
         Plan, Project, Resolvable,
         answer::{Described, Fetched, Read, Resolved},
     },
     report::{Report, Warning},
-    resolve::{self, Packuments, Pins, Roots, tree_of},
+    resolve::{self, Packuments, Preferences, Requirements, tree_of},
 };
 
 /// Moves the pinned versions to the newest the ranges allow.
@@ -45,7 +46,6 @@ impl Command for Update {
             .try_map(Loosened::of) //              pure:   the names are known; the config without a name's pin
             .read() //                             effect: the package.json of every path library
             .try_map(Loosened::rooted) //          pure:   every requirement the search starts from
-            .routes() //                           effect: .npmrc
             .resolve() //                          effect: packuments of the trees
             .try_map(Moved::of) //                 pure:   the search -> the new pins, and what moved
             .fetch() //                            effect: tarballs into the cache
@@ -71,6 +71,10 @@ impl Paths for Update {
     fn paths(&self) -> Vec<PathBuf> {
         vec![self.config.clone()]
     }
+
+    fn npmrc(&self) -> Option<PathBuf> {
+        Some(self.config.parent().map(Path::to_path_buf).unwrap_or_default())
+    }
 }
 
 /// The config, and the packages whose pins the search may move.
@@ -78,10 +82,10 @@ impl Paths for Update {
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct Loosened {
     path: PathBuf,
-    doc: ConfigDoc,
+    doc: SofiTomlMut,
     config: Config,
     /// The pins as the file has them.
-    stored: BTreeMap<PackageName, Pin>,
+    stored: Pins,
     /// The packages whose trees move; none moves every pin.
     names: BTreeSet<PackageName>,
     /// The path libraries, whose dependencies the search needs too.
@@ -90,14 +94,15 @@ struct Loosened {
 }
 
 /// `names` as package names, each an entry or a pin of `doc`.
-fn known(names: Vec<String>, doc: &ConfigDoc) -> Result<BTreeSet<PackageName>, Error> {
+fn known(names: Vec<String>, doc: &SofiTomlMut) -> Result<BTreeSet<PackageName>, Error> {
     let (pins, entries) = (doc.pins(), doc.names());
     names
         .into_iter()
         .map(|name| {
-            PackageName::try_from(name.as_str())
+            name.as_str()
+                .parse::<PackageName>()
                 .ok()
-                .filter(|parsed| pins.contains_key(parsed) || entries.contains(&name))
+                .filter(|parsed| pins.get(parsed).is_some() || entries.contains(&name))
                 .ok_or(Error::UnknownPackage { name })
         })
         .collect()
@@ -106,16 +111,17 @@ fn known(names: Vec<String>, doc: &ConfigDoc) -> Result<BTreeSet<PackageName>, E
 impl Loosened {
     /// The config file read: the names must be in it.
     fn of(read: Read<Update>) -> Result<Self, error::Error> {
-        let (Update { names, config, accept_tarball_change, .. }, files) = read.into_parts();
+        let (Update { names, config, accept_tarball_change, .. }, files, registries) =
+            read.into_registered();
         let missing = || file::Error::Missing { path: config.clone() };
         let (path, bytes) = files.into_iter().next().ok_or_else(missing)?.or_empty();
         let text =
             String::from_utf8(bytes).map_err(|_| file::Error::NotText { path: path.clone() })?;
-        let doc = ConfigDoc::parse(&path, &text).map_err(add::whole_file)?;
+        let doc = SofiTomlMut::parse(&path, &text).map_err(add::whole_file)?;
         let names = known(names, &doc)?;
         let libraries = Libraries::of(&doc)?;
         Ok(Self {
-            config: add::config_of(&path, &doc)?,
+            config: add::config_of(&path, &doc, registries)?,
             stored: doc.pins(),
             path,
             doc,
@@ -139,12 +145,16 @@ impl Paths for Loosened {
 }
 
 impl Resolvable for Loosened {
-    fn config(&self) -> &Config {
-        &self.config
+    fn kept_preferences(&self) -> Preferences {
+        self.config.pins().clone()
     }
 
-    fn requirements(&self) -> Roots {
+    fn requirements(&self) -> Requirements {
         self.libraries.requirements(&self.config, &Vec::new())
+    }
+
+    fn registries(&self) -> &Registries {
+        self.config.registries()
     }
 
     /// The pins outside the trees of the named packages, which are walked
@@ -152,8 +162,8 @@ impl Resolvable for Loosened {
     fn kept_within(
         &self,
         known: &Packuments,
-    ) -> ControlFlow<Result<Pins, resolve::Error>, PackageName> {
-        let old: Pins =
+    ) -> ControlFlow<Result<Preferences, resolve::Error>, PackageName> {
+        let old: Preferences =
             self.stored.iter().map(|(name, pin)| (name.clone(), pin.version.clone())).collect();
         tree_of(&self.names, &old, known)
             .map_break(|tree| tree.map(|tree| outside(&self.names, old, &tree)))
@@ -162,19 +172,12 @@ impl Resolvable for Loosened {
 
 /// The pins of `old` that stay: none when `names` is empty, else those
 /// outside `tree`.
-fn outside(names: &BTreeSet<PackageName>, old: Pins, tree: &BTreeSet<PackageName>) -> Pins {
+fn outside(
+    names: &BTreeSet<PackageName>,
+    old: Preferences,
+    tree: &BTreeSet<PackageName>,
+) -> Preferences {
     old.into_iter().filter(|(name, _)| !names.is_empty() && !tree.contains(name)).collect()
-}
-
-/// A line for each pin of `old` that `new` lacks.
-pub(super) fn gone(
-    old: &BTreeMap<PackageName, Pin>,
-    new: &BTreeMap<PackageName, Pin>,
-) -> Vec<String> {
-    old.iter()
-        .filter(|(name, _)| !new.contains_key(*name))
-        .map(|(name, pin)| format!("- {name} {}", pin.version))
-        .collect()
 }
 
 /// The new pins, what moved, and what is to be written.
@@ -183,7 +186,7 @@ pub(super) fn gone(
 struct Moved {
     /// The config file and its new text; none when no pin changed.
     write: Option<(PathBuf, String)>,
-    pins: BTreeMap<PackageName, Pin>,
+    pins: Pins,
     packages: Vec<Package>,
     /// The entries whose version moved, with the old and the new pin.
     libraries: Vec<(PackageName, Pin, Pin)>,
@@ -195,18 +198,21 @@ struct Moved {
 impl Moved {
     /// The search done: a pin whose tarball changed stops it unless accepted.
     fn of(resolved: Resolved<Loosened>) -> Result<Self, fetch::Error> {
-        let (loosened, routing, resolution) = resolved.into_parts();
-        let pins = resolution.pins();
+        let (loosened, resolution) = resolved.into_parts();
+        let pins = Pins::from(&resolution);
         let Loosened { path, doc, stored, tarball, .. } = loosened;
-        let accepted = add::tarball_changes(&stored, &pins, tarball)?;
-        let said: Vec<String> = add::changes(&stored, &pins)
-            .into_iter()
-            .chain(gone(&stored, &pins))
-            .chain(accepted)
-            .collect();
-        let packages = add::packages(&pins, &routing);
+        let changes: Vec<PinDiff> =
+            stored.diff(&pins).map(|change| tarball.allow(change)).collect::<Result<_, _>>()?;
+        let said: Vec<String> = changes.iter().map(ToString::to_string).collect();
+        let packages = add::packages(&pins, loosened.config.registries());
         // No pin changed: no version moved either, and nothing is written.
-        let libraries = moved_entries(&doc.names(), &stored, &pins);
+        let entries = doc.names();
+        let libraries = changes
+            .iter()
+            .filter_map(PinDiff::updated)
+            .filter(|(name, ..)| entries.iter().any(|entry| entry == name.as_str()))
+            .map(|(name, from, to)| (name.clone(), from.clone(), to.clone()))
+            .collect();
         let write = (!said.is_empty()).then(|| (path, doc.with_pins(&pins).text()));
         let lines = Some(said)
             .filter(|said| !said.is_empty())
@@ -223,28 +229,11 @@ impl Moved {
     }
 }
 
-/// The entries of `names` whose version moved from `old` to `new`.
-fn moved_entries(
-    names: &[String],
-    old: &BTreeMap<PackageName, Pin>,
-    new: &BTreeMap<PackageName, Pin>,
-) -> Vec<(PackageName, Pin, Pin)> {
-    names
-        .iter()
-        .filter_map(|entry| PackageName::try_from(entry.as_str()).ok())
-        .filter_map(|name| {
-            let (was, now) = (old.get(&name)?.clone(), new.get(&name)?.clone());
-            (was.version != now.version).then_some((name, was, now))
-        })
-        .collect()
-}
-
 /// The changes of the cached `name` from the pin `old` to the pin `new`.
 fn request(name: &PackageName, old: &Pin, new: &Pin) -> Request {
-    let cached = |Pin { version, integrity }: &Pin| Manifest::Cached {
-        name: name.clone(),
-        version: version.clone(),
-        integrity: Box::new(integrity.clone()),
+    let cached = |Pin { version, integrity }: &Pin| {
+        let id = PackageId { name: name.clone(), version: version.clone() };
+        Manifest::Cached(Box::new((id, integrity.clone())))
     };
     Request { manifest: cached(new), since: Box::new(cached(old)), select: Box::default() }
 }
@@ -288,13 +277,13 @@ fn updated(described: Described<Moved>) -> Report {
 mod tests {
     use super::*;
     use crate::elements::{self, Module};
-    use crate::fetch::{Check, Fresh};
+    use crate::fetch::Fresh;
     use crate::package::Version;
     use crate::{
         app::{failed, reported, requested, run},
-        elements::{Change, Impact, Tag},
+        elements::{Change, Magnitude, Tag},
         event::Verbosity,
-        exchange::{self, Auth, Responses, Route},
+        exchange::{self, Registry, Responses},
         fetch::{Kind, Unpacked},
         file::File,
         package::{Integrity, RegistryUrl},
@@ -303,8 +292,8 @@ mod tests {
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 
-    const CONFIG: &str = "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\" }\n\n[pins]\nlit = { version = \"3.0.0\", integrity = \"sha512-x\" }\n";
-    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-x"}},"3.1.0":{"dist":{"tarball":"https://r/lit31.tgz","integrity":"sha512-y"}}}}"#;
+    const CONFIG: &str = "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\" }\n\n[pins]\nlit = { version = \"3.0.0\", integrity = \"sha512-eA==\" }\n";
+    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eA=="}},"3.1.0":{"dist":{"tarball":"https://r/lit31.tgz","integrity":"sha512-eQ=="}}}}"#;
 
     fn update(names: &[&str]) -> Update {
         Update {
@@ -315,47 +304,47 @@ mod tests {
         }
     }
 
-    fn module(changes: &[(Impact, &str, &str)]) -> Module {
+    fn module(changes: &[(Magnitude, &str, &str)]) -> Module {
         Module {
             manifest: Manifest::File("m.json".into()),
             changes: changes
                 .iter()
-                .map(|(impact, tag, what)| Change {
-                    impact: *impact,
+                .map(|(magnitude, tag, message)| Change {
+                    magnitude: *magnitude,
                     tag: Tag((*tag).to_owned()),
-                    what: (*what).to_owned(),
+                    message: (*message).to_owned(),
                 })
                 .collect(),
             kept: elements::Kept::Elements,
         }
     }
 
-    fn route() -> Route {
-        Route { registry: RegistryUrl::npmjs(), auth: Auth::Anonymous }
+    fn registry() -> Registry {
+        Registry { url: RegistryUrl::npmjs(), token: None }
     }
 
-    fn lit(version: &str) -> Result<Package, Box<dyn core::error::Error>> {
+    fn lit(version: &str, integrity: &str) -> Result<Package, Box<dyn core::error::Error>> {
         Ok(Package {
-            name: PackageName::try_from("lit")?,
-            version: Version::parse(version)?,
-            route: route(),
-            check: Check::Registry,
+            id: PackageId {
+                name: "lit".parse::<PackageName>()?,
+                version: Version::parse(version)?,
+            },
+            registry: registry(),
+            integrity: integrity.parse::<Integrity>()?,
         })
     }
 
     fn cached(version: &str, integrity: &str) -> Result<Manifest, Box<dyn core::error::Error>> {
-        Ok(Manifest::Cached {
-            name: PackageName::try_from("lit")?,
-            version: Version::parse(version)?,
-            integrity: Box::new(Integrity::try_from(integrity)?),
-        })
+        let id =
+            PackageId { name: "lit".parse::<PackageName>()?, version: Version::parse(version)? };
+        Ok(Manifest::Cached(Box::new((id, integrity.parse::<Integrity>()?))))
     }
 
     /// The manifest of lit 3.0.0 as the config pins it, and the one of 3.1.0.
     fn lit_request() -> Result<Request, Box<dyn core::error::Error>> {
         Ok(Request {
-            manifest: cached("3.1.0", "sha512-y")?,
-            since: Box::new(cached("3.0.0", "sha512-x")?),
+            manifest: cached("3.1.0", "sha512-eQ==")?,
+            since: Box::new(cached("3.0.0", "sha512-eA==")?),
             select: Box::default(),
         })
     }
@@ -363,11 +352,12 @@ mod tests {
     /// The answers of a project that pins lit 3.0.0 under `^3`, whose registry
     /// has 3.0.0 and 3.1.0, and whose cache has both.
     fn responses(config: &str) -> Result<Responses, Box<dyn core::error::Error>> {
-        let name = PackageName::try_from("lit")?;
+        let name = "lit".parse::<PackageName>()?;
         let unpacked = Unpacked { fresh: Fresh::Cached, kind: Kind::Library };
-        let install = ["3.0.0", "3.1.0"]
+        let entry = |package| ((package, Tarball::Refuse), Ok(unpacked));
+        let fetch = [("3.0.0", "sha512-eA=="), ("3.1.0", "sha512-eQ==")]
             .into_iter()
-            .map(|version| lit(version).map(|package| ((package, Tarball::Refuse), Ok(unpacked))))
+            .map(|(version, integrity)| lit(version, integrity).map(entry))
             .collect::<Result<_, _>>()?;
         Ok(Responses {
             read: [(
@@ -381,8 +371,8 @@ mod tests {
             .into_iter()
             .collect(),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
-            packument: [((name, route()), Ok(LIT.to_owned()))].into_iter().collect(),
-            install,
+            packument: [((name, registry()), Ok(LIT.to_owned()))].into_iter().collect(),
+            fetch,
             ..Responses::default()
         })
     }
@@ -418,8 +408,8 @@ mod tests {
     #[test]
     fn a_moved_pin_is_written_and_its_element_changes_listed() -> Fallible {
         let changes = module(&[
-            (Impact::Breaking, "x-a", "attribute `size` removed"),
-            (Impact::Additive, "x-b", "element added"),
+            (Magnitude::Major, "x-a", "attribute `size` removed"),
+            (Magnitude::Minor, "x-b", "element added"),
         ]);
         let describe = [(lit_request()?, Ok(changes))].into_iter().collect();
         let responses = Responses { describe, ..responses(CONFIG)? };
@@ -432,14 +422,16 @@ mod tests {
             [
                 "[pins]: 0 fetched, 1 already cached",
                 "~ lit 3.0.0 -> 3.1.0",
-                "breaking <x-a> attribute `size` removed",
-                "additive <x-b> element added"
+                "major <x-a> attribute `size` removed",
+                "minor <x-b> element added"
             ]
         );
-        let (bytes, _) =
-            report.files.get(std::path::Path::new("sofi.toml")).ok_or("not written")?;
+        let (bytes, _) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
         let text = String::from_utf8(bytes.clone())?;
-        assert!(text.contains("lit = { version = \"3.1.0\", integrity = \"sha512-y\" }"), "{text}");
+        assert!(
+            text.contains("lit = { version = \"3.1.0\", integrity = \"sha512-eQ==\" }"),
+            "{text}"
+        );
         assert!(text.contains("version = \"^3\""), "{text}");
         Ok(())
     }
@@ -457,7 +449,7 @@ mod tests {
         assert_eq!(
             report.warnings,
             [Warning::NotCompared {
-                name: PackageName::try_from("lit")?,
+                name: "lit".parse::<PackageName>()?,
                 why: elements::Error::NoElements { manifest: Manifest::File("m.json".into()) },
             }]
         );
@@ -467,12 +459,12 @@ mod tests {
 
     #[test]
     fn a_tarball_the_registry_changed_stops_the_update() -> Fallible {
-        let changed = CONFIG.replace("sha512-x", "sha512-old").replace("^3", "~3.0.0");
+        let changed = CONFIG.replace("sha512-eA==", "sha512-b2xk").replace("^3", "~3.0.0");
         let round = run(update(&[]), &responses(&changed)?, Verbosity::Normal);
 
         let error = failed(round).ok_or("did not fail")?;
 
-        assert_eq!(error.to_string(), "the registry changed the tarball of lit 3.0.0");
+        assert_eq!(error.to_string(), "the registry changed the tarball of lit@3.0.0");
         Ok(())
     }
 }

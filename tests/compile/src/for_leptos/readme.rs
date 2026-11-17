@@ -1,5 +1,5 @@
 //! The leptos example of `readme.md`, checked verbatim by
-//! `sofi/tests/readme.rs`; `just check-leptos` compiles it.
+//! `sofi/tests/readme.rs`; `just check-backend leptos` compiles it.
 
 use super::shoelace;
 

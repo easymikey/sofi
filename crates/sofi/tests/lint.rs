@@ -1,19 +1,19 @@
-//! `Linter` on fixtures with each finding kind.
+//! `Linter` on fixtures with each error kind.
 
-use sofi::{Finding, Linter, Syntax, html::Elements};
+use sofi::{Linter, MarkupError, Syntax, html::Elements};
 
 const MANIFEST: &str = "tests/fixtures/button.json";
 
-/// Findings in `source` against the button fixture.
+/// Errors in `source` against the button fixture.
 #[expect(clippy::expect_used, reason = "a test helper on a known fixture")]
-fn findings(source: &str, syntax: Syntax) -> Vec<Finding> {
+fn errors(source: &str, syntax: Syntax) -> Vec<MarkupError> {
     let generated = Elements::new(MANIFEST).generate().expect("the button fixture generates");
     Linter::new(&generated).check(source, syntax)
 }
 
-/// `line: message` for every finding.
+/// `line: message` for every error.
 fn lines(source: &str, syntax: Syntax) -> Vec<String> {
-    findings(source, syntax).iter().map(|finding| format!("{}: {finding}", finding.line)).collect()
+    errors(source, syntax).iter().map(|error| format!("{}: {error}", error.line)).collect()
 }
 
 #[cfg(test)]
@@ -21,7 +21,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn html_findings() {
+    fn html_errors() {
         assert_eq!(
             lines(include_str!("fixtures/lint/page.html"), Syntax::Html),
             [
@@ -34,7 +34,7 @@ mod tests {
     }
 
     #[test]
-    fn maud_findings() {
+    fn maud_errors() {
         assert_eq!(
             lines(include_str!("fixtures/lint/page.rs"), Syntax::Maud),
             [
@@ -49,17 +49,17 @@ mod tests {
     #[test]
     fn html_check_is_empty_for_good_markup() {
         assert_eq!(
-            findings(r#"<sl-button variant="danger" slot="x"></sl-button>"#, Syntax::Html),
+            errors(r#"<sl-button variant="danger" slot="x"></sl-button>"#, Syntax::Html),
             []
         );
-        assert_eq!(findings("<sl-button sise></sl-button>", Syntax::Html).len(), 1);
+        assert_eq!(errors("<sl-button sise></sl-button>", Syntax::Html).len(), 1);
     }
 
     #[test]
     fn renamed_tags_are_checked_under_the_new_name() {
         let generated = Elements::new(MANIFEST).rename("sl-*", "x-*").generate().unwrap();
-        let findings = Linter::new(&generated)
+        let errors = Linter::new(&generated)
             .check("<x-button varient></x-button><sl-button></sl-button>", Syntax::Html);
-        assert_eq!(findings.len(), 1);
+        assert_eq!(errors.len(), 1);
     }
 }

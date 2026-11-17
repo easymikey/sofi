@@ -155,7 +155,7 @@ enum Warning {
     Kept { path: PathBuf },
 }
 
-fn lines(effect: &Effect, view: View) -> Vec<String> {
+pub(crate) fn lines(effect: &Effect, view: View) -> Vec<String> {
     match (effect, view.mode, view.warnings) {
         (Effect::Warn { manifest, diagnostic }, _, Warnings::Show) => text_or_json(
             &Line::Warn { manifest, diagnostic },

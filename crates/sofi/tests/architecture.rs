@@ -2,6 +2,7 @@
 //!
 //! Limits: a path hidden behind an alias (`use std::io; io::stdout()`) and tokens inside a macro that is not a
 //! comma-separated list of expressions are not seen; `clippy.toml` bans the remaining items.
+#![expect(clippy::disallowed_methods, reason = "the test walks the source tree on disk")]
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -337,8 +338,6 @@ mod tests {
     #[case("sofi-core/src", &[])]
     // the backends are modules of `sofi`, so they are scanned with the generator
     #[case("sofi/src", &["files", "packages"])]
-    // the dependency cores of the CLI: only the two files that read and write the project are the shell
-    #[case("sofi-cli/src/dependencies", &["config_file", "package_json"])]
     fn pure_sources_do_no_io(#[case] dir: &str, #[case] exempt: &[&str]) {
         let found = layer_violations(dir, exempt).unwrap();
 

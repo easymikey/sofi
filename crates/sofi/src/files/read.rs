@@ -1,17 +1,20 @@
 //! Reading the inputs of a run: the manifest, the package.json next to it,
-//! the lock and the declaration files its types come from.
+//! the pins and the declaration files its types come from.
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
+
+use sofi_types::package::{PackageName, Pin, Pins};
 
 use crate::{
     Diagnostic, Error, ImportBase, Input,
     manifest::cem::Manifest,
     manifest::declarations::{self, Declarations},
     packages::{
-        Cache, Lock,
+        Cache, env_path,
         exports::{self, Library, Packages, Scope, dir_or_here},
+        sofi_toml_pins,
     },
     plan::import_map::Imports,
 };
@@ -23,7 +26,7 @@ pub(crate) struct Inputs {
     pub(crate) manifest: Result<Parsed, Error>,
     /// The package.json next to the manifest, when it was read.
     pub(crate) package_json: Option<PackageJson>,
-    /// The `.d.ts` files, the lock and the cached package.json files read,
+    /// The `.d.ts` files, the sofi.toml and the cached package.json files read,
     /// sorted, as a run reports them.
     pub(crate) read_files: Vec<Input>,
 }
@@ -60,7 +63,6 @@ pub(crate) fn read(
     let text = std::fs::read_to_string(manifest)
         .map_err(|source| Error::Read { path: manifest.to_path_buf(), source })?;
     let shown = manifest.parent().map(Path::to_path_buf).unwrap_or_default();
-    let places = Places::new(&shown, cache.as_ref());
     // A leading `..` of a relative path is not a place on its own, so the paths
     // that reach it are absolute.
     let absolute = |path: &Path| {
@@ -68,7 +70,7 @@ pub(crate) fn read(
             .map_err(|source| Error::Read { path: path.to_path_buf(), source })
     };
     let dir = absolute(&shown)?;
-    // One package.json and one lock serve both the import map and the types.
+    // One package.json and one set of pins serve both the import map and the types.
     let owning: Option<(PathBuf, Result<serde_json::Value, String>)> =
         owning_package_json(manifest).map(|(path, raw)| {
             (path, serde_json::from_str(&raw).map_err(|problem| problem.to_string()))
@@ -79,17 +81,20 @@ pub(crate) fn read(
         .filter(|(path, _)| *path == manifest.with_file_name("package.json"))
         .and_then(|(_, value)| value.as_ref().ok());
     let package = types.map(absolute).unwrap_or_else(|| Ok(types_dir(adjacent, &dir)))?;
-    // The lock is the nearest package-lock.json above the types, else above
-    // the manifest.
-    let lock = packages.pins.map(Lock::Pins).or_else(|| {
-        nearest_lock([package.as_path(), dir.as_path()].into_iter().flat_map(Path::ancestors))
-    });
+    // The pins are the ones given, else the `[pins]` of the sofi.toml of the
+    // package a build script runs for, as cargo reads the Cargo.lock there.
+    let config = match packages.pins {
+        Some(_) => None,
+        None => sofi_toml_pins(&env_path("CARGO_MANIFEST_DIR").unwrap_or_default())?,
+    };
+    let pins = packages.pins.or_else(|| config.as_ref().map(|(_, pins)| pins));
+    let places = Places::new(&shown, cache.as_ref(), pins);
     let library_root = owning.as_ref().and_then(|(path, _)| absolute(path.parent()?).ok());
     let library = owning
         .as_ref()
         .zip(library_root.as_deref())
         .and_then(|((_, value), root)| Some(Library { root, package_json: value.as_ref().ok()? }));
-    let scope = Scope { library, lock: lock.as_ref(), cache: cache.as_ref() };
+    let scope = Scope { library, pins, cache: cache.as_ref() };
     let parsed = serde_json::from_str(&text)
         .map(|cem: Manifest| {
             let (declarations, missing) = exports::declarations(
@@ -104,11 +109,12 @@ pub(crate) fn read(
     let package_json = owning.map(|(path, value)| PackageJson {
         path: places.shown(&path),
         value,
-        imports: lock_imports(lock.as_ref(), base, cache.as_ref()),
+        imports: pins_imports(pins, base, cache.as_ref()),
     });
     let read_files = parsed
         .iter()
         .flat_map(|parsed| parsed.declarations.read_files())
+        .chain(config.iter().map(|(path, _)| path.clone()))
         .chain(package_json.iter().flat_map(|found| found.imports.read_files.iter().cloned()))
         .map(|file| places.input(&file))
         .collect::<BTreeSet<_>>()
@@ -125,16 +131,22 @@ struct Places {
     given: PathBuf,
     /// The manifest's directory, canonical.
     real: Option<PathBuf>,
-    /// The packages directory of the cache, canonical.
-    cache: Option<PathBuf>,
+    /// The canonical directory of each pinned package the cache holds, with
+    /// the package: the directory is named by the digest, not the package.
+    packages: Vec<(PathBuf, Input)>,
 }
 
 impl Places {
-    fn new(given: &Path, cache: Option<&Cache>) -> Self {
+    fn new(given: &Path, cache: Option<&Cache>, pins: Option<&Pins>) -> Self {
+        let packages = cache
+            .zip(pins)
+            .into_iter()
+            .flat_map(|(cache, pins)| pins.iter().filter_map(|(name, pin)| held(cache, name, pin)))
+            .collect();
         Self {
             given: given.to_path_buf(),
             real: std::fs::canonicalize(dir_or_here(given)).ok(),
-            cache: cache.and_then(|cache| std::fs::canonicalize(cache.npm()).ok()),
+            packages,
         }
     }
 
@@ -142,8 +154,8 @@ impl Places {
     fn input(&self, file: &Path) -> Input {
         std::fs::canonicalize(file)
             .ok()
-            .zip(self.cache.as_deref())
-            .and_then(|(real, cache)| real.strip_prefix(cache).ok().and_then(cached_package))
+            .and_then(|real| self.packages.iter().find(|(dir, _)| real.starts_with(dir)))
+            .map(|(_, input)| input.clone())
             .unwrap_or_else(|| Input::Project { path: self.shown(file) })
     }
 
@@ -160,6 +172,13 @@ impl Places {
     }
 }
 
+/// The canonical directory the `cache` holds `pin` in, with the package, when
+/// it is there.
+fn held(cache: &Cache, name: &PackageName, pin: &Pin) -> Option<(PathBuf, Input)> {
+    let dir = std::fs::canonicalize(cache.package(&pin.integrity).path()).ok()?;
+    Some((dir, Input::Cached { name: name.to_string(), version: pin.version.to_string() }))
+}
+
 /// The path from `dir` to `file`, both canonical: `..` up to the first
 /// directory above `dir` that holds `file`, then down.
 fn relative(dir: &Path, file: &Path) -> Option<PathBuf> {
@@ -167,20 +186,6 @@ fn relative(dir: &Path, file: &Path) -> Option<PathBuf> {
         let rest = file.strip_prefix(above).ok()?;
         Some(std::iter::repeat_n(Path::new(".."), up).collect::<PathBuf>().join(rest))
     })
-}
-
-/// The package a path under the packages directory of the cache lies in:
-/// `<name>@<version>/...` or `@scope/<name>@<version>/...`.
-fn cached_package(rest: &Path) -> Option<Input> {
-    let parts: Vec<&str> =
-        rest.components().filter_map(|part| part.as_os_str().to_str()).take(2).collect();
-    let package = match parts.as_slice() {
-        [scope, name] if scope.starts_with('@') => format!("{scope}/{name}"),
-        [name, ..] => (*name).to_owned(),
-        [] => return None,
-    };
-    let (name, version) = package.rsplit_once('@').filter(|(name, _)| !name.is_empty())?;
-    Some(Input::Cached { name: name.to_owned(), version: version.to_owned() })
 }
 
 /// The package.json of the library `manifest` belongs to: the one next to it,
@@ -206,34 +211,11 @@ fn declaring_package_json(manifest: &Path) -> Option<(PathBuf, String)> {
     })
 }
 
-/// The import map entries of the packages `lock` names, with the package.json
-/// files of the `cache` that hold the integrity the lock names.
-fn lock_imports(lock: Option<&Lock<'_>>, base: &ImportBase, cache: Option<&Cache>) -> Imports {
-    lock.map(|lock| {
-        let imports = Imports::of_lock(
-            lock,
-            |name, version| cached(lock, cache?, (name, version)),
-            base.clone(),
-        );
-        Imports {
-            read_files: lock
-                .path()
-                .map(Path::to_path_buf)
-                .into_iter()
-                .chain(imports.read_files)
-                .collect(),
-            ..imports
-        }
-    })
-    .unwrap_or_else(|| Imports { base: base.clone(), ..Imports::default() })
-}
-
-/// The package-lock.json in the first of `dirs` where it reads and parses.
-fn nearest_lock<'a>(dirs: impl IntoIterator<Item = &'a Path>) -> Option<Lock<'static>> {
-    dirs.into_iter().map(|at| at.join("package-lock.json")).find_map(|path| {
-        let value = read_json(&path)?;
-        Some(Lock::File { path, value })
-    })
+/// The import map entries of the packages `pins` names, with the package.json
+/// files of the `cache` that hold the integrity the pins name.
+fn pins_imports(pins: Option<&Pins>, base: &ImportBase, cache: Option<&Cache>) -> Imports {
+    pins.map(|pins| Imports::of_pins(pins, |_, pin| cached(cache?, pin), base.clone()))
+        .unwrap_or_else(|| Imports { base: base.clone(), ..Imports::default() })
 }
 
 /// The JSON document at `path`, when it reads and parses.
@@ -241,20 +223,10 @@ pub(crate) fn read_json(path: &Path) -> Option<serde_json::Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-/// The path and the document of the package.json of `name` at `version` in
-/// the `cache`, when the cached package holds the integrity `lock` names.
-fn cached(
-    lock: &Lock<'_>,
-    cache: &Cache,
-    (name, version): (&str, &str),
-) -> Option<(PathBuf, serde_json::Value)> {
-    // An entry without integrity (a link) has nothing to check the cache against.
-    let (_, integrity) = lock.locked(name)?;
-    let path = cache
-        .package(name, version)
-        .filter(|dir| integrity.is_none_or(|integrity| dir.verified(integrity)))?
-        .path()
-        .join("package.json");
+/// The path and the document of the package.json of `pin` in the `cache`,
+/// when the cache holds the package under the integrity the pin names.
+fn cached(cache: &Cache, pin: &Pin) -> Option<(PathBuf, serde_json::Value)> {
+    let path = cache.package(&pin.integrity).path().join("package.json");
     let value = read_json(&path)?;
     Some((path, value))
 }
@@ -285,29 +257,29 @@ pub(crate) fn out_dir() -> Result<PathBuf, Error> {
 mod tests {
     use super::*;
     use crate::test_support::integrity;
+    use sofi_types::package::Integrity;
 
-    /// A library in a temporary directory whose lock names lit 3.3.1 by the
-    /// integrity of its tarball `lit 3.3.1`, and a cache where lit holds `held`.
-    fn library(held: &str) -> std::io::Result<tempfile::TempDir> {
+    /// A library in a temporary directory whose sofi.toml pins lit 3.3.1 by the
+    /// integrity of its tarball `lit 3.3.1`, and a cache that holds a package
+    /// under the integrity `held`.
+    fn library(held: &Integrity) -> std::io::Result<tempfile::TempDir> {
         let tmp = tempfile::tempdir()?;
         let real = integrity(b"lit 3.3.1");
         std::fs::write(
-            tmp.path().join("package-lock.json"),
-            format!(
-                r#"{{ "packages": {{ "node_modules/lit": {{ "version": "3.3.1", "integrity": "{real}" }} }} }}"#
-            ),
+            tmp.path().join("sofi.toml"),
+            format!("[pins]\nlit = {{ version = \"3.3.1\", integrity = \"{real}\" }}\n"),
         )?;
-        let lit = Cache::new(tmp.path().join("cache"))
-            .package("lit", "3.3.1")
-            .ok_or_else(|| std::io::Error::other("name"))?;
         let package_json = r#"{ "main": "index.js" }"#;
-        lit.install(held, |into| std::fs::write(into.join("package.json"), package_json))?;
+        Cache::new(tmp.path().join("cache"))
+            .package(held)
+            .store(|into| std::fs::write(into.join("package.json"), package_json))?;
         Ok(tmp)
     }
 
     fn imports(dir: &Path) -> Imports {
         let cache = Cache::new(dir.join("cache"));
-        lock_imports(nearest_lock(dir.ancestors()).as_ref(), &ImportBase::default(), Some(&cache))
+        let pins = sofi_toml_pins(dir).unwrap().map(|(_, pins)| pins);
+        pins_imports(pins.as_ref(), &ImportBase::default(), Some(&cache))
     }
 
     #[test]
@@ -315,40 +287,31 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join("lib/dist")).unwrap();
         std::fs::write(tmp.path().join("lib/dist/x.d.ts"), "").unwrap();
-        std::fs::write(tmp.path().join("package-lock.json"), "{}").unwrap();
+        std::fs::write(tmp.path().join("sofi.toml"), "").unwrap();
         let real = |path: &str| std::fs::canonicalize(tmp.path().join(path)).unwrap();
-        let places = Places { given: PathBuf::from("lib"), real: Some(real("lib")), cache: None };
+        let places =
+            Places { given: PathBuf::from("lib"), real: Some(real("lib")), packages: vec![] };
         assert_eq!(places.shown(&real("lib/dist/x.d.ts")), Path::new("lib/dist/x.d.ts"));
-        assert_eq!(places.shown(&real("package-lock.json")), Path::new("lib/../package-lock.json"));
-    }
-
-    /// The cached package `name` at `version`, as a run reports it.
-    fn package(name: &str, version: &str) -> Input {
-        Input::Cached { name: name.to_owned(), version: version.to_owned() }
+        assert_eq!(places.shown(&real("sofi.toml")), Path::new("lib/../sofi.toml"));
     }
 
     #[test]
-    fn a_cached_file_is_named_by_its_package() {
-        let cached = |path: &str| cached_package(Path::new(path));
-        assert_eq!(cached("lit@3.3.1/index.d.ts"), Some(package("lit", "3.3.1")));
-        assert_eq!(
-            cached("@lit/reactive-element@2.0.0/x.d.ts"),
-            Some(package("@lit/reactive-element", "2.0.0"))
-        );
-        assert_eq!(cached("@lit"), None);
-        assert_eq!(cached(""), None);
-    }
-
-    #[test]
-    fn the_map_names_the_lock_and_the_cached_package_json_it_read() {
+    fn a_cached_file_is_named_by_the_package_that_pins_its_directory() {
         let tmp = library(&integrity(b"lit 3.3.1")).unwrap();
-        assert_eq!(
-            imports(tmp.path()).read_files,
-            [
-                tmp.path().join("package-lock.json"),
-                tmp.path().join("cache/npm/lit@3.3.1/package.json")
-            ]
-        );
+        let cache = Cache::new(tmp.path().join("cache"));
+        let pins = sofi_toml_pins(tmp.path()).unwrap().map(|(_, pins)| pins);
+        let places = Places::new(tmp.path(), Some(&cache), pins.as_ref());
+        let file = cache.package(&integrity(b"lit 3.3.1")).path().join("package.json");
+        let lit = Input::Cached { name: "lit".to_owned(), version: "3.3.1".to_owned() };
+        assert_eq!(places.input(&file), lit);
+        assert!(matches!(places.input(&tmp.path().join("sofi.toml")), Input::Project { .. }));
+    }
+
+    #[test]
+    fn the_map_names_the_cached_package_json_it_read() {
+        let tmp = library(&integrity(b"lit 3.3.1")).unwrap();
+        let dir = Cache::new(tmp.path().join("cache")).package(&integrity(b"lit 3.3.1"));
+        assert_eq!(imports(tmp.path()).read_files, [dir.path().join("package.json")]);
     }
 
     #[test]

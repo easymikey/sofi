@@ -5,41 +5,16 @@
 use alloc::collections::BTreeMap;
 use std::path::PathBuf;
 
+pub use crate::command::generate::work::{Answer, Asked, Editor, Effect, Kind, Library};
 use crate::{
     ask, elements,
     fetch::{self, Package, RegistryError, Tarball, Unpacked},
     file::{self, Dir, File},
-    package::{Integrity, PackageName, RegistryUrl, Version},
+    package::{Integrity, PackageId, PackageName, RegistryUrl},
     secret::{Bearer, Text},
 };
 
-/// One release the cache is asked for, by the digest it must have.
-///
-/// # Examples
-///
-/// ```
-/// # use sofi_core::{exchange::Release, package::{Integrity, PackageName, Version}};
-/// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-/// let release = Release {
-///     name: PackageName::try_from("lit")?,
-///     version: Version::parse("3.3.1")?,
-///     integrity: Integrity::try_from("sha512-x")?,
-/// };
-/// assert_eq!(release.name.as_str(), "lit");
-/// # Ok(())
-/// # }
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Release {
-    /// The package.
-    pub name: PackageName,
-    /// The release.
-    pub version: Version,
-    /// The digest the cached release must have.
-    pub integrity: Integrity,
-}
-
-/// What the cache holds of a [`Release`].
+/// What the cache holds under a digest.
 ///
 /// # Examples
 ///
@@ -49,53 +24,44 @@ pub struct Release {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InCache {
-    /// It is there with that digest, unpacked in this directory.
+    /// It is there, unpacked in this directory.
     Dir(PathBuf),
-    /// The cache does not hold it, or holds another digest.
+    /// The cache does not hold it.
     Absent,
     /// The world has no cache directory at all.
     NoCache,
 }
 
-/// A value that can be followed by `.cached()`: it names the releases it
-/// wants to know the cache state of.
+/// A value that can be followed by `.cached()`: it names the digests it wants
+/// to know the cache state of.
 #[diagnostic::on_unimplemented(
-    message = "`cached` needs releases: `{Self}` names none",
-    label = "this value has no releases to look up",
-    note = "`.cached()` goes on a value with `impl exchange::Releases`"
+    message = "`cached` needs cache keys: `{Self}` names none",
+    label = "this value has no cache keys to look up",
+    note = "`.cached()` goes on a value with `impl exchange::CacheKeys`"
 )]
-pub trait Releases {
-    /// The releases to look up.
-    fn releases(&self) -> Vec<Release>;
+pub trait CacheKeys {
+    /// The digests to look up.
+    fn cache_keys(&self) -> Vec<Integrity>;
 }
 
-/// How a request is signed.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Auth {
-    /// No token.
-    Anonymous,
-    /// The token of `.npmrc` for the registry.
-    Bearer(Bearer),
-}
-
-/// Where to ask for a package, and how.
+/// The registry a package is asked from, and the token it takes, if any.
 ///
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{exchange::{Auth, Route}, package::RegistryUrl};
+/// # use sofi_core::{exchange::Registry, package::RegistryUrl};
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-/// let route = Route { registry: RegistryUrl::npmjs(), auth: Auth::Anonymous };
-/// assert!(route < Route { registry: RegistryUrl::try_from("https://z.dev")?, auth: Auth::Anonymous });
+/// let registry = Registry { url: RegistryUrl::npmjs(), token: None };
+/// assert!(registry < Registry { url: RegistryUrl::try_from("https://z.dev")?, token: None });
 /// # Ok(())
 /// # }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Route {
+pub struct Registry {
     /// The registry to ask.
-    pub registry: RegistryUrl,
-    /// How to sign the request.
-    pub auth: Auth,
+    pub url: RegistryUrl,
+    /// The token of `.npmrc` for the registry, if it has one.
+    pub token: Option<Bearer>,
 }
 
 /// Something outside the process a plan has to know before it can go on.
@@ -104,41 +70,39 @@ pub struct Route {
 pub enum Request {
     /// A file.
     Read(PathBuf),
-    /// The nearest `package-lock.json` above this manifest.
-    Lock(PathBuf),
     /// Where the dir is, and the files under it, relative to it.
     List(Dir),
     /// The `.npmrc` of this directory over the user's.
     Npmrc(PathBuf),
-    /// What the registry of `route` says of `name`, as sent.
+    /// What the registry of `registry` says of `name`, as sent.
     Packument {
         /// The package.
         name: PackageName,
         /// Where to ask, and how.
-        route: Route,
+        registry: Registry,
     },
-    /// What the registry of `route` warns of `name` at `version`, an advisory per line.
+    /// What the registry of `registry` warns of the release `id`, an advisory per line.
     Advisories {
-        /// The package.
-        name: PackageName,
-        /// The release.
-        version: Version,
+        /// The package release.
+        id: PackageId,
         /// Where to ask, and how.
-        route: Route,
+        registry: Registry,
     },
     /// Download, verify and unpack unless the cache has it.
-    Install {
+    Fetch {
         /// The package.
         package: Box<Package>,
         /// What to do when the tarball is not the one pinned.
         tarball: Tarball,
     },
-    /// Where the cache keeps a release, when it has it with that digest.
-    Cached(Release),
+    /// Where the cache keeps the package with that digest, when it has it.
+    Cached(Integrity),
     /// The elements of a manifest.
     Describe(elements::Request),
     /// The mistakes of markup files, against the elements of a manifest.
     Lint(elements::Check),
+    /// The code of the jobs of a config file, planned by the generator.
+    Generate(Box<Asked>),
     /// What the person picked from the labels.
     Choose {
         /// The question.
@@ -171,24 +135,24 @@ pub enum Request {
 pub struct Responses {
     /// The files read.
     pub read: BTreeMap<PathBuf, Result<File, file::Error>>,
-    /// The locks found, by manifest.
-    pub lock: BTreeMap<PathBuf, Result<File, file::Error>>,
     /// The directories listed: where each is, and its files relative to it.
     pub list: BTreeMap<Dir, Result<(PathBuf, Vec<PathBuf>), file::Error>>,
     /// The `.npmrc` texts, by directory.
     pub npmrc: BTreeMap<PathBuf, Result<Text, file::Error>>,
     /// The packuments, as sent.
-    pub packument: BTreeMap<(PackageName, Route), Result<String, RegistryError>>,
+    pub packument: BTreeMap<(PackageName, Registry), Result<String, RegistryError>>,
     /// The advisories, an advisory per line.
-    pub advisories: BTreeMap<(PackageName, Version, Route), Result<String, RegistryError>>,
+    pub advisories: BTreeMap<(PackageId, Registry), Result<String, RegistryError>>,
     /// The packages put into the cache.
-    pub install: BTreeMap<(Package, Tarball), Result<Unpacked, fetch::Error>>,
-    /// What the cache holds, by release.
-    pub cached: BTreeMap<Release, InCache>,
+    pub fetch: BTreeMap<(Package, Tarball), Result<Unpacked, fetch::Error>>,
+    /// What the cache holds, by digest.
+    pub cached: BTreeMap<Integrity, InCache>,
     /// The manifests described.
     pub describe: BTreeMap<elements::Request, Result<elements::Module, elements::Error>>,
     /// The mistakes found, by what was checked.
-    pub lint: BTreeMap<elements::Check, Result<Vec<elements::Finding>, elements::Error>>,
+    pub lint: BTreeMap<elements::Check, Result<Vec<elements::MarkupError>, elements::Error>>,
+    /// What the generator planned, by the jobs asked.
+    pub generate: BTreeMap<Asked, Answer>,
     /// The menu picks, by question number.
     pub choose: BTreeMap<usize, Result<ask::Choice, ask::Error>>,
     /// The typed lines, by question number.

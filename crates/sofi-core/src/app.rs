@@ -138,12 +138,12 @@ Exit status: 0 done, 2 error or cancelled."
     /// `sofi diff`.
     #[command(
         about = "Compare the elements of two manifests",
-        long_about = "Compare the elements of two manifests\n\nElements are compared as the generated Rust sees them. Exits 1 when a change is breaking.",
+        long_about = "Compare the elements of two manifests\n\nElements are compared as the generated Rust sees them. Exits 1 when a change is major.",
         after_help = "EXAMPLES
   $ sofi diff old/custom-elements.json new/custom-elements.json
   $ sofi diff old.json new.json --only 'sl-*' --format json
 
-Exit status: 0 no breaking change, 1 breaking change, 2 error."
+Exit status: 0 no major change, 1 major change, 2 error."
     )]
     Diff(Diff),
     /// `sofi lint`.
@@ -154,13 +154,13 @@ Exit status: 0 no breaking change, 1 breaking change, 2 error."
   $ sofi lint --manifest custom-elements.json templates/*.html
   $ sofi lint --manifest custom-elements.json src/pages.rs --format json
 
-Exit status: 0 no finding, 1 finding, 2 error."
+Exit status: 0 no error, 1 error, 2 error."
     )]
     Lint(Lint),
     /// `sofi fetch`.
     #[command(
         about = "Download the pinned packages into the cache",
-        long_about = "Download the pinned packages into the cache\n\n`sofi gen` reads dependency types from this cache and never uses the network. With --manifest, fetches the packages the library's package-lock.json names instead of the [pins] of sofi.toml.",
+        long_about = "Download the pinned packages into the cache\n\n`sofi gen` reads dependency types from this cache and never uses the network. With --manifest, fetches the packages the library's package.json asks for, resolved like a registry library's, instead of the [pins] of sofi.toml.",
         after_help = "EXAMPLES
   $ sofi fetch
   $ sofi fetch --manifest ui/custom-elements.json
@@ -344,7 +344,10 @@ pub fn execute(Cli { quiet, verbose, command }: Cli, responses: &Responses) -> O
         Subcommand::Diff(diff) => Some(run(diff, responses, verbosity)),
         Subcommand::Fetch(fetch) => Some(run(fetch, responses, verbosity)),
         Subcommand::Init(init) => Some(run(init, responses, verbosity)),
-        Subcommand::Generate(_) | Subcommand::Vendor(_) => None,
+        Subcommand::Generate(generate) => generate
+            .runs_in_core()
+            .then(|| run(Generate { quiet, ..*generate }, responses, verbosity)),
+        Subcommand::Vendor(vendor) => Some(run(vendor, responses, verbosity)),
     }
 }
 
@@ -395,7 +398,8 @@ mod tests {
 
     #[test]
     fn a_command_without_a_plan_is_left_to_the_caller() -> Fallible {
-        let cli = Cli::try_parse_from(["sofi", "vendor", "dir"])?;
+        let cli =
+            Cli::try_parse_from(["sofi", "gen", "--output", "out.rs", "custom-elements.json"])?;
         assert!(execute(cli, &Responses::default()).is_none());
         Ok(())
     }

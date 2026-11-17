@@ -1,6 +1,6 @@
 //! The config file `sofi.toml` as text: the values it shares with the command
 //! line, its `[dependencies]` and `[pins]` read from text, and edited as a
-//! [`ConfigDoc`] by the commands that write it. Reading and writing the file
+//! [`SofiTomlMut`] by the commands that write it. Reading and writing the file
 //! are the binary's.
 use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
 use crate::{
-    package::{PackageName, ParseError, Pin, Range},
+    npmrc::Registries,
+    package::{PackageName, ParseError, Pin, Pins, Range, RegistryUrl},
     resolve::{self, Requester, Requirement},
 };
 
@@ -71,7 +72,9 @@ impl TryFrom<String> for RenameRule {
 /// assert_eq!(Backend::default(), Backend::Html);
 /// assert_eq!(Backend::Maud.name(), "maud");
 /// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum, serde::Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Backend {
     /// Plain markup strings.
@@ -109,7 +112,9 @@ impl Backend {
 /// assert_eq!(Layout::default(), Layout::File);
 /// assert_eq!(Layout::Features.name(), "features");
 /// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum, serde::Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Layout {
     /// A file per manifest.
@@ -377,16 +382,16 @@ struct WrittenFile {
     // Absent is told apart from empty, for a clearer error.
     dependencies: Option<BTreeMap<String, Written>>,
     #[serde(default)]
-    pins: BTreeMap<PackageName, Pin>,
+    pins: Pins,
 }
 
 /// The config file, every entry checked.
 #[derive(Debug)]
-pub struct File {
+pub struct SofiToml {
     /// The entries by key.
-    pub dependencies: BTreeMap<String, Dependency>,
+    pub dependencies: BTreeMap<PackageName, Dependency>,
     /// The `[pins]`.
-    pub pins: BTreeMap<PackageName, Pin>,
+    pub pins: Pins,
 }
 
 /// The config file `path` with `text`, and the directory its paths are
@@ -410,7 +415,7 @@ pub struct File {
 /// assert_eq!(file.dependencies.len(), 1);
 /// # Ok::<(), String>(())
 /// ```
-pub fn read_file(path: &Path, text: &str) -> Result<(PathBuf, File), Vec<Problem>> {
+pub fn read_file(path: &Path, text: &str) -> Result<(PathBuf, SofiToml), Vec<Problem>> {
     let written: WrittenFile = toml::from_str(text).map_err(|source| {
         vec![Problem::File(Error::Toml { path: path.to_path_buf(), source: Box::new(source) })]
     })?;
@@ -418,21 +423,21 @@ pub fn read_file(path: &Path, text: &str) -> Result<(PathBuf, File), Vec<Problem
     let dependencies = dependencies
         .ok_or_else(|| vec![Problem::File(Error::NoDependencies { path: path.to_path_buf() })])?;
     let dependencies =
-        together(dependencies.into_iter().map(|(name, Written(raw))| checked(path, name, raw)))?;
-    let file = File { dependencies: dependencies.into_iter().collect(), pins };
+        together(dependencies.into_iter().map(|(name, Written(raw))| checked(path, &name, raw)))?;
+    let file = SofiToml { dependencies: dependencies.into_iter().collect(), pins };
     Ok((path.parent().map(Path::to_path_buf).unwrap_or_default(), file))
 }
 
 /// The entry `name` of the config file `path` written as `raw`, checked.
 fn checked(
     path: &Path,
-    name: String,
+    key: &str,
     raw: RawDependency,
-) -> Result<(String, Dependency), Vec<Problem>> {
-    let key = name.clone();
-    Dependency::try_from(raw)
-        .map(|dependency| (name, dependency))
-        .map_err(|cause| vec![Problem::Entry { path: path.to_path_buf(), name: key, cause }])
+) -> Result<(PackageName, Dependency), Vec<Problem>> {
+    let entry =
+        |cause| vec![Problem::Entry { path: path.to_path_buf(), name: key.to_owned(), cause }];
+    let name = key.parse::<PackageName>().map_err(|cause| entry(Error::from(cause)))?;
+    Dependency::try_from(raw).map(|dependency| (name, dependency)).map_err(entry)
 }
 
 /// The values of `results`, or every problem of the failed ones.
@@ -474,9 +479,9 @@ pub fn together<T, E>(results: impl Iterator<Item = Result<T, Vec<E>>>) -> Resul
 /// use sofi_core::config::fetch_entries;
 ///
 /// let text = "[dependencies]\nlocal = { path = \"../l\", output = \"l.rs\" }\n";
-/// let (libraries, pins) = fetch_entries(Path::new("sofi.toml"), text).map_err(|p| format!("{p:?}"))?;
-/// assert_eq!(libraries.len(), 1);
-/// assert!(pins.is_empty());
+/// let entries = fetch_entries(Path::new("sofi.toml"), text).map_err(|p| format!("{p:?}"))?;
+/// assert_eq!(entries.libraries.len(), 1);
+/// assert!(entries.pins.is_empty());
 /// # Ok::<(), String>(())
 /// ```
 pub fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Problem>> {
@@ -484,22 +489,36 @@ pub fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Proble
     let libraries = file
         .dependencies
         .into_iter()
-        .filter_map(|(name, dependency)| dependency.into_library().map(|lib| (name, lib)))
+        .filter_map(|(name, dependency)| Some((name, dependency.into_library()?)))
         .filter_map(|(name, library)| match library.source {
             Source::Path(library) => Some((name, dir.join(library))),
             Source::Registry(_) => None,
         })
         .collect();
-    Ok((libraries, file.pins))
+    Ok(FetchEntries { libraries, pins: file.pins })
 }
 
 /// The path dependencies, by key and library directory, and the pins of a
 /// config file.
-pub type FetchEntries = (Vec<(String, PathBuf)>, BTreeMap<PackageName, Pin>);
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::config::FetchEntries;
+/// let entries = FetchEntries::default();
+/// assert!(entries.libraries.is_empty() && entries.pins.is_empty());
+/// ```
+#[derive(Debug, Default)]
+pub struct FetchEntries {
+    /// Each path dependency: its key and library directory.
+    pub libraries: Vec<(PackageName, PathBuf)>,
+    /// The `[pins]`.
+    pub pins: Pins,
+}
 
-/// A config file read for the resolver: the directory its paths and its
-/// `.npmrc` are relative to, the registry packages its libraries ask for, and
-/// its pins.
+/// A config read for the resolver: the directory its paths are relative to,
+/// the registry packages its libraries ask for, its pins, and the registries
+/// the `.npmrc` beside the config file names.
 ///
 /// A script entry (`htmx = "^2"`) is kept by neither: the config file reader
 /// drops its range.
@@ -507,8 +526,9 @@ pub type FetchEntries = (Vec<(String, PathBuf)>, BTreeMap<PackageName, Pin>);
 #[must_use = "a config does nothing until the plan goes on from it"]
 pub struct Config {
     dir: PathBuf,
-    roots: resolve::Roots,
-    pins: resolve::Pins,
+    requirements: resolve::Requirements,
+    preferences: resolve::Preferences,
+    registries: Registries,
 }
 
 impl Config {
@@ -517,14 +537,14 @@ impl Config {
     /// # Examples
     ///
     /// ```
-    /// # use sofi_core::config::Config;
-    /// assert!(Config::empty("app".into()).roots().is_empty());
+    /// # use sofi_core::{config::Config, npmrc::Registries};
+    /// assert!(Config::empty("app".into(), Registries::default()).requirements().is_empty());
     /// ```
-    pub const fn empty(dir: PathBuf) -> Self {
-        Self { dir, roots: Vec::new(), pins: BTreeMap::new() }
+    pub const fn empty(dir: PathBuf, registries: Registries) -> Self {
+        Self { dir, requirements: Vec::new(), preferences: BTreeMap::new(), registries }
     }
 
-    /// The config file `path` with `text`.
+    /// The config file `path` with `text`, and the `registries` of the `.npmrc` beside it.
     ///
     /// # Errors
     ///
@@ -534,19 +554,37 @@ impl Config {
     ///
     /// ```
     /// # use std::path::Path;
-    /// # use sofi_core::config::Config;
+    /// # use sofi_core::{config::Config, npmrc::Registries};
     /// let text = "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\" }\n";
-    /// let config = Config::read(Path::new("app/sofi.toml"), text).map_err(|p| format!("{p:?}"))?;
-    /// assert_eq!(config.roots().len(), 1);
+    /// let config = Config::read(Path::new("app/sofi.toml"), text, Registries::default())
+    ///     .map_err(|p| format!("{p:?}"))?;
+    /// assert_eq!(config.requirements().len(), 1);
     /// # Ok::<(), String>(())
     /// ```
-    pub fn read(path: &Path, text: &str) -> Result<Self, Vec<Problem>> {
+    pub fn read(path: &Path, text: &str, registries: Registries) -> Result<Self, Vec<Problem>> {
         let (dir, file) = read_file(path, text)?;
-        let roots = together(
-            file.dependencies.into_iter().filter_map(registry_entry).map(|entry| root(path, entry)),
-        )?;
-        let pins = file.pins.into_iter().map(|(name, pin)| (name, pin.version)).collect();
-        Ok(Self { dir, roots, pins })
+        let requirements = file
+            .dependencies
+            .into_iter()
+            .filter_map(registry_entry)
+            .map(|(name, range)| (name, Requirement { range, by: Requester::Project }))
+            .collect();
+        let preferences = file.pins.versions();
+        Ok(Self { dir, requirements, preferences, registries })
+    }
+
+    /// The same config with `scope` sent to `registry` as well: all a pure
+    /// step may change of what `.npmrc` answered. It adds or moves one scope;
+    /// it cannot drop a registry or touch a token.
+    pub fn scoped(self, scope: &str, registry: RegistryUrl) -> Self {
+        Self { registries: self.registries.scoped(scope, registry), ..self }
+    }
+
+    /// The registries and tokens of the `.npmrc` beside the config file.
+    #[must_use]
+    #[expect(clippy::same_name_method, reason = "the inherent borrows what the trait copies")]
+    pub const fn registries(&self) -> &Registries {
+        &self.registries
     }
 
     /// The directory the file is in.
@@ -555,38 +593,27 @@ impl Config {
         &self.dir
     }
 
-    /// The asks the resolution starts from.
+    /// The requirements the resolution starts from.
     #[must_use]
-    pub fn roots(&self) -> &[(PackageName, Requirement)] {
-        &self.roots
+    #[expect(clippy::same_name_method, reason = "the inherent borrows what the trait copies")]
+    pub fn requirements(&self) -> &[(PackageName, Requirement)] {
+        &self.requirements
     }
 
     /// The versions the file pins.
     #[must_use]
-    pub const fn pins(&self) -> &resolve::Pins {
-        &self.pins
+    pub const fn pins(&self) -> &resolve::Preferences {
+        &self.preferences
     }
 }
 
 /// The entry of a library that comes from a registry: its key and range.
-fn registry_entry((key, dependency): (String, Dependency)) -> Option<(String, Range)> {
+fn registry_entry((key, dependency): (PackageName, Dependency)) -> Option<(PackageName, Range)> {
     match dependency {
         Dependency::Library(Library { source: Source::Registry(range), .. })
         | Dependency::Script(range) => Some((key, range)),
         Dependency::Library(Library { source: Source::Path(_), .. }) => None,
     }
-}
-
-/// The ask of the registry package the key of a library names.
-fn root(
-    path: &Path,
-    (key, range): (String, Range),
-) -> Result<(PackageName, Requirement), Vec<Problem>> {
-    PackageName::try_from(key.as_str())
-        .map(|name| (name, Requirement { range, by: Requester::Root }))
-        .map_err(|cause| {
-            vec![Problem::Entry { path: path.to_path_buf(), name: key, cause: Error::from(cause) }]
-        })
 }
 
 /// Where a `[dependencies]` entry takes its library from.
@@ -605,7 +632,7 @@ impl Source {
     fn read(path: Option<String>, version: Option<&str>) -> Result<Self, Error> {
         match (path, version) {
             (Some(path), None) => Ok(Self::Path(path)),
-            (None, Some(range)) => Ok(Self::Registry(Range::try_from(range)?)),
+            (None, Some(range)) => Ok(Self::Registry(range.parse::<Range>()?)),
             (None, None) => Err(Error::NoSource),
             (Some(_), Some(_)) => Err(Error::TwoSources),
         }
@@ -640,7 +667,7 @@ pub enum Kind {
 #[derive(Debug, Clone)]
 pub struct Edit {
     /// The dependency key.
-    pub name: String,
+    pub name: PackageName,
     /// What the entry does with its source.
     pub source: SourceEdit,
     /// What the entry is for.
@@ -648,11 +675,11 @@ pub struct Edit {
 }
 
 /// The config file as written, comments and layout kept, for the commands
-/// that edit it; it reads the same keys as [`File`].
+/// that edit it; it reads the same keys as [`SofiToml`].
 #[derive(Debug, Clone)]
-pub struct ConfigDoc {
+pub struct SofiTomlMut {
     doc: DocumentMut,
-    pins: BTreeMap<PackageName, Pin>,
+    pins: Pins,
     /// The config file, to name in the problems of its entries.
     path: PathBuf,
 }
@@ -661,10 +688,10 @@ pub struct ConfigDoc {
 #[derive(serde::Deserialize)]
 struct PinsOnly {
     #[serde(default)]
-    pins: BTreeMap<PackageName, Pin>,
+    pins: Pins,
 }
 
-impl ConfigDoc {
+impl SofiTomlMut {
     /// The config file `path` with `text`; an empty text is an empty file. A
     /// pin that does not parse is an error, so no edit drops it silently.
     ///
@@ -677,10 +704,10 @@ impl ConfigDoc {
     /// ```
     /// use std::path::Path;
     ///
-    /// use sofi_core::config::ConfigDoc;
+    /// use sofi_core::config::SofiTomlMut;
     ///
     /// # fn main() -> Result<(), sofi_core::config::Error> {
-    /// let doc = ConfigDoc::parse(Path::new("sofi.toml"), "# c\n[dependencies]\n")?;
+    /// let doc = SofiTomlMut::parse(Path::new("sofi.toml"), "# c\n[dependencies]\n")?;
     /// assert_eq!(doc.text(), "# c\n[dependencies]\n");
     /// # Ok(())
     /// # }
@@ -715,7 +742,7 @@ impl ConfigDoc {
 
     /// The `[pins]` entries.
     #[must_use]
-    pub fn pins(&self) -> BTreeMap<PackageName, Pin> {
+    pub fn pins(&self) -> Pins {
         self.pins.clone()
     }
 
@@ -759,7 +786,7 @@ impl ConfigDoc {
 
     /// The doc with its `[pins]` replaced by `pins`; no pins add no table.
     #[must_use]
-    pub fn with_pins(mut self, pins: &BTreeMap<PackageName, Pin>) -> Self {
+    pub fn with_pins(mut self, pins: &Pins) -> Self {
         let table: Table = pins.iter().map(|(name, pin)| (name.as_str(), pin_item(pin))).collect();
         let untouched = pins.is_empty() && self.doc.get(PINS).is_none();
         drop((!untouched).then(|| self.doc.insert(PINS, Item::Table(table))));
@@ -781,24 +808,19 @@ impl ConfigDoc {
 
 /// Writes `edit` into the `[dependencies]` table `entries`.
 fn edit_entries(entries: &mut dyn TableLike, edit: &Edit) -> Result<(), Error> {
-    let state = entries
-        .get(&edit.name)
-        .map(|item| {
-            item.as_str().map(|range| Entry::Bare(range.to_owned())).unwrap_or(Entry::Table)
-        })
-        .unwrap_or(Entry::Missing);
+    let state = entries.get(edit.name.as_str()).map(Entry::of).unwrap_or(Entry::Missing);
     if let Some(range) = bare_range(edit, &state) {
-        drop(entries.insert(&edit.name, value(range)));
+        drop(entries.insert(edit.name.as_str(), value(range)));
         return Ok(());
     }
     // A bare range has no output yet, as a new entry has none.
     let fresh = !matches!(state, Entry::Table);
     if let Entry::Bare(range) = state {
         let table: InlineTable = [(VERSION, range)].into_iter().collect();
-        drop(entries.insert(&edit.name, Item::Value(Value::InlineTable(table))));
+        drop(entries.insert(edit.name.as_str(), Item::Value(Value::InlineTable(table))));
     }
     let entry = entries
-        .entry(&edit.name)
+        .entry(edit.name.as_str())
         .or_insert(Item::Value(Value::InlineTable(InlineTable::new())))
         .as_table_like_mut()
         .ok_or(Error::DependenciesNotATable)?;
@@ -814,6 +836,13 @@ enum Entry {
     Bare(String),
     /// A table.
     Table,
+}
+
+impl Entry {
+    /// The entry an existing `item` is.
+    fn of(item: &Item) -> Self {
+        item.as_str().map(|range| Self::Bare(range.to_owned())).unwrap_or(Self::Table)
+    }
 }
 
 /// The bare range `edit` writes when it is a script whose entry is missing or
@@ -860,8 +889,7 @@ fn text_of<'a>(item: &'a Item, key: &'static str) -> Result<Option<&'a str>, Err
 
 /// `pin` as an inline table.
 fn pin_item(pin: &Pin) -> Item {
-    let fields =
-        [(VERSION, pin.version.to_string()), (INTEGRITY, pin.integrity.as_str().to_owned())];
+    let fields = [(VERSION, pin.version.to_string()), (INTEGRITY, pin.integrity.to_string())];
     Item::Value(Value::InlineTable(fields.into_iter().collect()))
 }
 
@@ -883,7 +911,9 @@ fn edited(entry: &mut dyn TableLike, edit: &Edit, fresh: bool) {
     if let Some(backend) = backend {
         set(entry, BACKEND, backend.name());
     }
-    if let Some(output) = output.clone().or_else(|| fresh.then(|| default_output(&edit.name))) {
+    if let Some(output) =
+        output.clone().or_else(|| fresh.then(|| default_output(edit.name.as_str())))
+    {
         set(entry, OUTPUT, &output);
     }
 }
@@ -905,22 +935,22 @@ mod tests {
 
     /// The pin of `version` with `integrity`.
     fn pin(version: &str, integrity: &str) -> Result<Pin, Box<dyn Error>> {
-        Ok(Pin { version: Version::parse(version)?, integrity: Integrity::try_from(integrity)? })
+        Ok(Pin { version: Version::parse(version)?, integrity: integrity.parse::<Integrity>()? })
     }
 
     /// `@acme/ui-kit@^1.1.0` added with maud to a doc with one path entry,
     /// and lit pinned.
-    fn edited() -> Result<(ConfigDoc, BTreeMap<PackageName, Pin>), Box<dyn Error>> {
-        let doc = ConfigDoc::parse(
+    fn edited() -> Result<(SofiTomlMut, Pins), Box<dyn Error>> {
+        let doc = SofiTomlMut::parse(
             Path::new("sofi.toml"),
             "# c\n[dependencies]\nlocal = { path = \"../l\", output = \"src/l.rs\" }\n",
         )?;
         let edit = Edit {
-            name: "@acme/ui-kit".to_owned(),
-            source: SourceEdit::Set(Source::Registry(Range::try_from("^1.1.0")?)),
+            name: "@acme/ui-kit".parse::<PackageName>()?,
+            source: SourceEdit::Set(Source::Registry("^1.1.0".parse::<Range>()?)),
             kind: Kind::Library { backend: Some(Backend::Maud), output: None },
         };
-        let pins = BTreeMap::from([(PackageName::try_from("lit")?, pin("3.3.1", "sha512-x")?)]);
+        let pins = Pins::from_iter([("lit".parse::<PackageName>()?, pin("3.3.1", "sha512-eA==")?)]);
         Ok((doc.with_dependency(&edit)?.with_pins(&pins), pins))
     }
 
@@ -928,8 +958,10 @@ mod tests {
     fn a_script_is_a_root_of_the_resolution() -> Outcome {
         let text =
             "[dependencies]\nhtmx = \"^2\"\nlit = { version = \"^3\", output = \"lit.rs\" }\n";
-        let config = Config::read(Path::new("sofi.toml"), text).map_err(|p| format!("{p:?}"))?;
-        let names: Vec<_> = config.roots().iter().map(|(name, _)| name.to_string()).collect();
+        let config = Config::read(Path::new("sofi.toml"), text, Registries::default())
+            .map_err(|p| format!("{p:?}"))?;
+        let names: Vec<_> =
+            config.requirements().iter().map(|(name, _)| name.to_string()).collect();
         assert_eq!(names, ["htmx", "lit"]);
         Ok(())
     }
@@ -938,7 +970,7 @@ mod tests {
     fn a_new_entry_and_the_pins_are_written_as_inline_tables() -> Outcome {
         assert_eq!(
             edited()?.0.text(),
-            "# c\n[dependencies]\nlocal = { path = \"../l\", output = \"src/l.rs\" }\n\"@acme/ui-kit\" = { version = \"^1.1.0\", backend = \"maud\", output = \"src/ui_kit.rs\" }\n\n[pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-x\" }\n"
+            "# c\n[dependencies]\nlocal = { path = \"../l\", output = \"src/l.rs\" }\n\"@acme/ui-kit\" = { version = \"^1.1.0\", backend = \"maud\", output = \"src/ui_kit.rs\" }\n\n[pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-eA==\" }\n"
         );
         Ok(())
     }
@@ -950,19 +982,19 @@ mod tests {
         let ui_kit = file
             .dependencies
             .into_iter()
-            .find(|(name, _)| name == "@acme/ui-kit")
+            .find(|(name, _)| name.as_str() == "@acme/ui-kit")
             .and_then(|(_, dependency)| dependency.into_library())
             .ok_or("no library entry")?;
         assert_eq!(file.pins, pins);
         assert_eq!(doc.pins(), pins);
-        assert_eq!(ui_kit.source, Source::Registry(Range::try_from("^1.1.0")?));
+        assert_eq!(ui_kit.source, Source::Registry("^1.1.0".parse::<Range>()?));
         assert_eq!(ui_kit.backend, Backend::Maud);
         assert_eq!(ui_kit.output, Path::new("src/ui_kit.rs"));
         assert_eq!(
             doc.dependencies().map_err(debug)?,
             [
                 ("local".to_owned(), Source::Path("../l".to_owned())),
-                ("@acme/ui-kit".to_owned(), Source::Registry(Range::try_from("^1.1.0")?)),
+                ("@acme/ui-kit".to_owned(), Source::Registry("^1.1.0".parse::<Range>()?)),
             ]
         );
         Ok(())
@@ -973,7 +1005,7 @@ mod tests {
         let config = Path::new("sofi.toml");
         let entry =
             Problem::Entry { path: config.to_path_buf(), name: "both".to_owned(), cause: problem };
-        assert_eq!(ConfigDoc::parse(config, text)?.dependencies().err(), Some(vec![entry]));
+        assert_eq!(SofiTomlMut::parse(config, text)?.dependencies().err(), Some(vec![entry]));
         Ok(())
     }
 
@@ -995,28 +1027,29 @@ mod tests {
 
     #[test]
     fn a_registry_source_replaces_the_path_of_an_entry() -> Outcome {
-        let doc = ConfigDoc::parse(
+        let doc = SofiTomlMut::parse(
             Path::new("sofi.toml"),
             "[dependencies]\nlocal = { path = \"../l\", output = \"l.rs\" }\n",
         )?;
         let edit = Edit {
-            name: "local".to_owned(),
-            source: SourceEdit::Set(Source::Registry(Range::try_from("^1")?)),
+            name: "local".parse::<PackageName>()?,
+            source: SourceEdit::Set(Source::Registry("^1".parse::<Range>()?)),
             kind: Kind::Library { backend: None, output: None },
         };
         let text = doc.with_dependency(&edit)?.text();
         assert_eq!(text, "[dependencies]\nlocal = { output = \"l.rs\" , version = \"^1\" }\n");
         assert_eq!(
-            ConfigDoc::parse(Path::new("sofi.toml"), &text)?.dependencies().map_err(debug)?,
-            [("local".to_owned(), Source::Registry(Range::try_from("^1")?))]
+            SofiTomlMut::parse(Path::new("sofi.toml"), &text)?.dependencies().map_err(debug)?,
+            [("local".to_owned(), Source::Registry("^1".parse::<Range>()?))]
         );
         Ok(())
     }
 
     /// The edit that adds the script `name` at `range`.
     fn script(name: &str, range: &str) -> Result<Edit, ParseError> {
-        Range::try_from(range).map(|range| Edit {
-            name: name.to_owned(),
+        let name = name.parse::<PackageName>()?;
+        range.parse::<Range>().map(|range| Edit {
+            name,
             source: SourceEdit::Set(Source::Registry(range)),
             kind: Kind::Script,
         })
@@ -1025,7 +1058,7 @@ mod tests {
     #[test]
     fn a_script_dependency_is_a_bare_range_that_gen_skips() -> Outcome {
         // given a script added to a doc, once fresh and once over a table
-        let doc = ConfigDoc::parse(
+        let doc = SofiTomlMut::parse(
             Path::new("sofi.toml"),
             "[dependencies]\nhtmx = { version = \"^1\" }\n",
         )?;
@@ -1039,11 +1072,11 @@ mod tests {
             text,
             "[dependencies]\nhtmx = { version = \"^1\" }\n\"htmx.org\" = \"^2.0.0\"\nalpinejs = \"^3.0.0\"\n"
         );
-        let read_back = ConfigDoc::parse(Path::new("sofi.toml"), &text)?;
+        let read_back = SofiTomlMut::parse(Path::new("sofi.toml"), &text)?;
         let read_back = read_back.dependencies().map_err(debug)?;
         assert_eq!(
             read_back.get(1),
-            Some(&("htmx.org".to_owned(), Source::Registry(Range::try_from("^2.0.0")?)))
+            Some(&("htmx.org".to_owned(), Source::Registry("^2.0.0".parse::<Range>()?)))
         );
         // and all three are entries of the file
         let (_, file) = read_file(Path::new("sofi.toml"), &text).map_err(debug)?;
@@ -1052,10 +1085,24 @@ mod tests {
     }
 
     #[test]
+    fn a_key_that_is_no_package_name_is_an_error_of_its_entry() -> Outcome {
+        let path = Path::new("sofi.toml");
+        let text = "[dependencies]\n\"a/b\" = \"^1\"\n";
+        let cause = "a/b".parse::<PackageName>().err().ok_or("parsed")?;
+        let entry = Problem::Entry {
+            path: path.to_path_buf(),
+            name: "a/b".to_owned(),
+            cause: cause.into(),
+        };
+        assert_eq!(read_file(path, text).err(), Some(vec![entry]));
+        Ok(())
+    }
+
+    #[test]
     fn a_library_over_a_bare_range_becomes_a_table() -> Outcome {
-        let doc = ConfigDoc::parse(Path::new("sofi.toml"), "[dependencies]\nlit = \"^3\"\n")?;
+        let doc = SofiTomlMut::parse(Path::new("sofi.toml"), "[dependencies]\nlit = \"^3\"\n")?;
         let edit = Edit {
-            name: "lit".to_owned(),
+            name: "lit".parse::<PackageName>()?,
             source: SourceEdit::Keep,
             kind: Kind::Library { backend: None, output: None },
         };

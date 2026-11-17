@@ -8,10 +8,9 @@ use std::{
 
 use serde_json::Value;
 
-use crate::packages::{
-    Lock,
-    exports::{BROWSER, export_target, type_only},
-};
+use sofi_types::package::{PackageName, Pin, Pins, Version};
+
+use crate::packages::exports::{BROWSER, export_target, type_only};
 
 /// Where the packages of the import map are served from.
 ///
@@ -59,24 +58,23 @@ impl ImportMap {
 pub(crate) struct Imports {
     pub(crate) base: ImportBase,
     pub(crate) dependencies: ImportMap,
-    /// The files the map was built from: the lock and the cached package.json
-    /// files, so a build script reruns when one changes.
+    /// The files the map was built from: the cached package.json files, so a
+    /// build script reruns when one changes.
     pub(crate) read_files: Vec<PathBuf>,
 }
 
 impl Imports {
-    /// The entries of every package `lock` names and `read` finds the
+    /// The entries of every package of `pins` that `read` finds the
     /// package.json of, with its path (self-hosted); the prefix entry covers
     /// subpaths such as `lit/decorators.js`.
-    pub(crate) fn of_lock(
-        lock: &Lock<'_>,
-        read: impl Fn(&str, &str) -> Option<(PathBuf, Value)>,
+    pub(crate) fn of_pins(
+        pins: &Pins,
+        read: impl Fn(&PackageName, &Pin) -> Option<(PathBuf, Value)>,
         base: ImportBase,
     ) -> Self {
-        let (read_files, entries): (Vec<_>, Vec<_>) = lock
-            .packages()
-            .into_iter()
-            .map(|(name, version)| package_entries(&base, read(name, version), name, version))
+        let (read_files, entries): (Vec<_>, Vec<_>) = pins
+            .iter()
+            .map(|(name, pin)| package_entries(&base, read(name, pin), name, &pin.version))
             .unzip();
         Self {
             base,
@@ -109,10 +107,10 @@ impl Imports {
 fn package_entries(
     base: &ImportBase,
     found: Option<(PathBuf, Value)>,
-    name: &str,
-    version: &str,
+    name: &PackageName,
+    version: &Version,
 ) -> (Option<PathBuf>, Vec<(String, String)>) {
-    let package = base.package(name, version);
+    let package = base.package(name.as_str(), &version.to_string());
     let (path, json) = found.unzip();
     let skipped = path
         .as_deref()
@@ -122,7 +120,7 @@ fn package_entries(
     let entries = if skipped {
         Vec::new()
     } else {
-        json.map(|json| (name.to_owned(), format!("{package}/{}", entry(&json))))
+        json.map(|json| (name.to_string(), format!("{package}/{}", entry(&json))))
             .into_iter()
             .chain([(format!("{name}/"), format!("{package}/"))])
             .collect()
@@ -180,7 +178,7 @@ mod tests {
 
     use super::*;
 
-    fn read(name: &str, _version: &str) -> Option<(PathBuf, Value)> {
+    fn read(name: &PackageName, _: &Pin) -> Option<(PathBuf, Value)> {
         [
             (
                 "lit",
@@ -193,24 +191,23 @@ mod tests {
             ),
         ]
         .into_iter()
-        .find(|(known, _)| *known == name)
+        .find(|(known, _)| *known == name.as_str())
         .map(|(known, package)| (PathBuf::from(known).join("package.json"), package))
     }
 
-    /// `value` as a package-lock.json.
-    fn file(value: Value) -> Lock<'static> {
-        Lock::File { path: PathBuf::from("package-lock.json"), value }
+    /// The pins of the packages at the `versions` given as `name@version`.
+    fn pins(versions: &[(&str, &str)]) -> Pins {
+        versions.iter().map(|(name, version)| pin(name, version)).collect()
     }
 
-    fn lock() -> Value {
-        json!({ "packages": {
-            "": { "name": "ui" },
-            "node_modules/lit": { "version": "3.3.1" },
-            "node_modules/@lit/shim": { "version": "1.0.0" },
-            "node_modules/lit/node_modules/nested": { "version": "9.0.0" },
-            "node_modules/tsc": { "version": "5.0.0", "dev": true },
-            "node_modules/missing": { "version": "2.0.0" },
-        } })
+    fn pin(name: &str, version: &str) -> (PackageName, Pin) {
+        let pin =
+            Pin { version: version.parse().unwrap(), integrity: "sha512-AQ==".parse().unwrap() };
+        (name.parse().unwrap(), pin)
+    }
+
+    fn lock() -> Pins {
+        pins(&[("lit", "3.3.1"), ("@lit/shim", "1.0.0"), ("missing", "2.0.0")])
     }
 
     fn library() -> Value {
@@ -234,7 +231,7 @@ mod tests {
 
     #[test]
     fn a_self_hosted_map_points_each_package_at_its_entry_file() {
-        let imports = Imports::of_lock(&file(lock()), read, ImportBase::default());
+        let imports = Imports::of_pins(&lock(), read, ImportBase::default());
         assert_eq!(
             pairs(&map(&imports, &[])),
             [
@@ -250,12 +247,8 @@ mod tests {
 
     #[test]
     fn a_package_without_javascript_gets_no_entry() {
-        let lock = file(json!({ "packages": {
-            "": { "name": "ui" },
-            "node_modules/@types/tiny": { "version": "1.0.0" },
-            "node_modules/@lit/shim": { "version": "1.0.0" },
-        } }));
-        let imports = Imports::of_lock(&lock, read, ImportBase::default());
+        let lock = pins(&[("@types/tiny", "1.0.0"), ("@lit/shim", "1.0.0")]);
+        let imports = Imports::of_pins(&lock, read, ImportBase::default());
         assert_eq!(
             pairs(&imports.dependencies.0),
             [
@@ -267,7 +260,7 @@ mod tests {
 
     #[test]
     fn a_library_module_points_at_the_file_its_exports_name() {
-        let imports = Imports::of_lock(&file(json!({})), read, ImportBase::default());
+        let imports = Imports::of_pins(&Pins::default(), read, ImportBase::default());
         assert_eq!(
             pairs(&map(&imports, &["@ui/kit/button.js", "other/x.js"])),
             [
@@ -279,16 +272,16 @@ mod tests {
 
     #[test]
     fn the_map_names_the_package_json_files_it_read() {
-        let imports = Imports::of_lock(&file(lock()), read, ImportBase::default());
+        let imports = Imports::of_pins(&lock(), read, ImportBase::default());
         assert_eq!(
             imports.read_files,
-            [PathBuf::from("lit/package.json"), PathBuf::from("@lit/shim/package.json")]
+            [PathBuf::from("@lit/shim/package.json"), PathBuf::from("lit/package.json")]
         );
     }
 
     #[test]
     fn a_sibling_package_with_a_longer_name_is_not_a_library_module() {
-        let imports = Imports::of_lock(&file(json!({})), read, ImportBase::default());
+        let imports = Imports::of_pins(&Pins::default(), read, ImportBase::default());
         let library = json!({ "name": "@acme/ui", "version": "1.0.0", "main": "index.js" });
         let specifiers = ["@acme/ui-icons/icon.js", "@acme/ui/button.js"];
         assert_eq!(
@@ -302,7 +295,7 @@ mod tests {
 
     #[test]
     fn the_json_keeps_markup_out_of_the_script() {
-        let imports = Imports::of_lock(&file(json!({})), read, ImportBase("/</script>".to_owned()));
+        let imports = Imports::of_pins(&Pins::default(), read, ImportBase("/</script>".to_owned()));
         assert_eq!(
             imports.with_library(&library(), [].into_iter()).json(),
             r#"{"imports":{"@ui/kit":"/\u003c/script>/@ui/kit@0.0.0/dist/index.js"}}"#

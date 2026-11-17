@@ -3,7 +3,7 @@
 
 use std::process::Output;
 
-use crate::support::{MiniRegistry, add};
+use crate::support::{MiniRegistry, add, cached_dir};
 
 fn stdout(output: &Output) -> String {
     String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
@@ -53,7 +53,7 @@ mod tests {
         let config = std::fs::read_to_string(added.project.path().join("sofi.toml")).unwrap();
         assert!(config.contains("lit = { version = \"3.3.1\", integrity = \"sha512-"), "{config}");
         assert_eq!(pinned(&added).get(1).map(String::as_str), Some("@acme/ui-kit@1.1.0"));
-        assert!(added.project.path().join("cache/npm/lit@3.3.1").is_dir());
+        assert!(cached_dir(added.project.path(), "lit").unwrap().is_dir());
     }
 
     #[test]
@@ -67,7 +67,7 @@ mod tests {
         // then nothing is pinned and the error names lit and both requesters
         assert_eq!(output.status.code(), Some(2));
         assert!(stderr(&output).contains(
-            "no version of lit satisfies ^2.0.0 asked by @acme/legacy 1.0.0 and ^3.1.0 asked by @acme/ui-kit 1.1.0"
+            "no version of lit satisfies ^2.0.0 asked by @acme/legacy@1.0.0 and ^3.1.0 asked by @acme/ui-kit@1.1.0"
         ));
     }
 

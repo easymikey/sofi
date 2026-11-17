@@ -1,5 +1,5 @@
 //! The dioxus backend: the generated code is snapshotted and generation is
-//! deterministic. `just check-dioxus` compiles it against `dioxus`.
+//! deterministic. `just check-backend dioxus` compiles it against `dioxus`.
 
 #[path = "dioxus/common/mod.rs"]
 mod common;

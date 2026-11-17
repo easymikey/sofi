@@ -4,6 +4,7 @@
 //! `OUT_DIR` is read from the environment, which a test cannot set safely, so
 //! the build scripts below are `#[ignore]`d tests that the real tests run as
 //! child processes with `OUT_DIR` set.
+#![expect(clippy::disallowed_methods, reason = "tests check what the plan wrote on disk")]
 
 #[cfg(test)]
 mod tests {

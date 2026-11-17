@@ -27,6 +27,14 @@ fn invalid_name(tag: &TagName, name: &str) -> Option<crate::Diagnostic> {
         .then(|| crate::Diagnostic::InvalidName { tag: tag.clone(), name: name.to_owned() })
 }
 
+/// `attribute`, or the diagnostic when its name is no markup name.
+fn valid_name(tag: &TagName, attribute: Attribute) -> Result<Attribute, crate::Diagnostic> {
+    match invalid_name(tag, &attribute.name) {
+        Some(diagnostic) => Err(diagnostic),
+        None => Ok(attribute),
+    }
+}
+
 /// The `Ok` values of `items`, and the diagnostics of the `Err` ones.
 fn split<T>(
     items: impl Iterator<Item = Result<T, crate::Diagnostic>>,
@@ -141,12 +149,8 @@ fn candidate_element(
         return (None, vec![duplicate]);
     }
     let members = members(index, path, declaration);
-    let (attributes, invalid) = split(
-        members
-            .attributes
-            .into_iter()
-            .map(|attribute| invalid_name(tag, &attribute.name).map(Err).unwrap_or(Ok(attribute))),
-    );
+    let (attributes, invalid) =
+        split(members.attributes.into_iter().map(|attribute| valid_name(tag, attribute)));
     let (slots, bad_slots) = checked_slots(tag, members.slots);
     let (dependencies, bad_dependencies) = parsed_dependencies(tag, declaration);
     let element = Element {
@@ -516,11 +520,13 @@ fn typed_attribute(
 ) -> (AttributeType, Option<String>) {
     let scope = type_scope(package, path, ty);
     let first = parse_typed(ty, scope.as_ref());
-    let split = matches!(first.kind, AttributeKind::Unknown(_))
+    let split = first
+        .kind
+        .is_unknown()
         .then(|| split_host(&ty.text, scope.as_ref()))
         .flatten()
         .and_then(|(renderable, host)| Some((parse_in(&renderable?, scope.as_ref()), host)));
-    let rescued = split.filter(|(kept, _)| !matches!(kept.kind, AttributeKind::Unknown(_)));
+    let rescued = split.filter(|(kept, _)| !kept.kind.is_unknown());
     let (parsed, dropped) = rescued.map(|(kept, host)| (kept, Some(host))).unwrap_or((first, None));
     // Nothing renderable: server render treats it as any unmodelled type.
     let kind = match parsed.kind {

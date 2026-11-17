@@ -16,12 +16,12 @@ With `--format json`, `gen`, `diff` and `lint` print `{"kind":"error","message",
 - Refused request (401 or 403): `cannot look up @acme/ui-kit`, the cause `the registry npm.acme.dev refused to send @acme/ui-kit without a token`, then `help: add the line //npm.acme.dev/:_authToken=${NPM_TOKEN} to .npmrc`. Add the line and set `NPM_TOKEN`; sofi never writes a token.
 - Unset variable: `the variable NPM_TOKEN that .npmrc uses is not set`, then `help: set NPM_TOKEN, or remove the .npmrc line that uses it`. Export the variable the token line names.
 - Unknown package of an unrouted scope: `cannot look up @acme/ui-kit`, the cause `package @acme/ui-kit was not found on registry.npmjs.org`, then `help: if @acme is private, add the line @acme:registry=<URL> to .npmrc`. Any registry failure of a package comes under `cannot look up <name>`, with the failure as the cause. Add the line, or run `sofi add` with `--registry URL`.
-- Changed tarball: `the registry changed the tarball of lit 3.3.1`, then `help: check it, then run again with --accept-tarball-change`. The registry served another integrity for a pinned version, and nothing is written. Check the package, then rerun with the flag to pin the new integrity.
+- Changed tarball: `the registry changed the tarball of lit@3.3.1`, then `help: check it, then run again with --accept-tarball-change`. The registry served another integrity for a pinned version, and nothing is written. Check the package, then rerun with the flag to pin the new integrity.
 
 ## Resolution
 
-- Conflict: `no version of lit satisfies ^2.0.0 asked by @acme/legacy 1.0.0 and ^3.1.0 asked by @acme/ui-kit 1.1.0`. Two roots ask ranges no version meets. Change the range of one entry in `[dependencies]`, or update the package that asks the older range.
-- Unreadable dependency: `@acme/ui-kit 1.1.0 has a dependency lit that cannot be read`, with the cause `<range> is not an npm range` (or `<name> is not a package name`). Tell the library's author about the range in its package.json.
+- Conflict: `no version of lit satisfies ^2.0.0 asked by @acme/legacy@1.0.0 and ^3.1.0 asked by @acme/ui-kit@1.1.0`. Two roots ask ranges no version meets. Change the range of one entry in `[dependencies]`, or update the package that asks the older range.
+- Unreadable dependency: `@acme/ui-kit@1.1.0 has a dependency lit that cannot be read`, with the cause `<range> is not an npm range` (or `<name> is not a package name`). Tell the library's author about the range in its package.json.
 
 ## `[pins]` and the cache
 
@@ -35,7 +35,7 @@ error: cannot use the entry @acme/ui of sofi.toml
 
 - Missing pin: `@acme/ui has no pin in [pins]` as the cause, then `help: run sofi update`. A registry dependency, or a dependency of a path library, has no pin.
 - Pin outside the range: `the pin 1.2.3 does not satisfy ^2`, then `help: run sofi update`. The range in `[dependencies]` was edited by hand.
-- Not cached: `@acme/ui 1.2.3 is not in the cache`, then `help: run sofi fetch`, from `sofi gen` and `sofi vendor` alike. The cache lacks the package, or holds it with another integrity than the pin.
+- Not cached: `@acme/ui@1.2.3 is not in the cache`, then `help: run sofi fetch`, from `sofi gen` and `sofi vendor` alike. The cache lacks the package, or holds it with another integrity than the pin.
 - No cache directory: from `sofi gen` `there is no cache directory`, then `help: set XDG_CACHE_HOME or HOME`; from the commands that fetch `no cache directory: set XDG_CACHE_HOME or HOME`.
 - Tarball mismatch, from `sofi fetch`: `@acme/ui@1.0.0: the tarball does not match its integrity hash`. The downloaded file differs from the pin or lock entry; nothing is installed. A lock entry with only a `sha1-` integrity says `only sha512 integrity is supported`.
 
@@ -51,7 +51,7 @@ error: cannot use the entry @acme/ui of sofi.toml
 A step that fails after the work is done, and leaves it as it was, prints a block like an error with the head `warning:`, and the command ends with status 0.
 
 - `sofi remove` cannot resolve what remains, so it keeps every pin: `warning: cannot prune the pins`, a `cause:` line for the failure and `help: run sofi update`. When the cause is a broken entry of `sofi.toml` there is one block per entry, with `help: fix the entry, then run sofi update`.
-- `sofi update` cannot compare the elements of a dependency whose pin moved: `warning: cannot compare the elements of @acme/ui-kit`, with the reason as the cause: `@acme/ui-kit 1.1.0 is not in the cache` (then `help: run sofi fetch`), `@acme/ui-kit 1.1.0 has no customElements`, `cannot read the package.json of @acme/ui-kit 1.1.0` with the system's reason, or an error of the manifest. Each error of a manifest is its own block.
+- `sofi update` cannot compare the elements of a dependency whose pin moved: `warning: cannot compare the elements of @acme/ui-kit`, with the reason as the cause: `@acme/ui-kit@1.1.0 is not in the cache` (then `help: run sofi fetch`), `@acme/ui-kit 1.1.0 has no customElements`, `cannot read the package.json of @acme/ui-kit 1.1.0` with the system's reason, or an error of the manifest. Each error of a manifest is its own block.
 - `sofi gen` warns of what a manifest skips, as `warning: in custom-elements.json, duplicate tag <x-a> in "a.js", keeping the first`, and of a file in the output it did not write, as `warning: src/ui.rs is not generated by sofi so it is kept`; `--quiet` hides both.
 
 ## Generation

@@ -4,12 +4,20 @@
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
-    use sofi::{Cache, Diagnostic, html::Elements};
+    use sofi::{Cache, Diagnostic, Pin, Pins, html::Elements};
+
+    /// The pin of `dep`, whose cache fixture holds this digest.
+    fn dep() -> Pins {
+        let pin =
+            Pin { version: "1.0.0".parse().unwrap(), integrity: "sha512-BQ==".parse().unwrap() };
+        Pins::from_iter(["dep".parse().unwrap()].into_iter().zip([pin]))
+    }
 
     /// The diagnostics of the fixture `boundary/{dir}`.
     fn diagnostics(dir: &str) -> Vec<Diagnostic> {
         Elements::new(format!("tests/fixtures/boundary/{dir}/custom-elements.json"))
             .cache(Cache::new("tests/fixtures/cache"))
+            .pins(dep())
             .generate()
             .unwrap()
             .diagnostics()
@@ -32,14 +40,13 @@ mod tests {
         );
     }
 
-    /// `mode` is typed `Mode` from `dep`, which the package's lock puts in the
-    /// cache.
+    /// `mode` is typed `Mode` from `dep`, which the pins put in the cache.
     #[test]
     fn types_from_a_cached_dependency_are_read() {
         assert_eq!(diagnostics("inside-ok"), []);
     }
 
-    /// The lock names `dep`, but the cache lacks it: a diagnostic, not a silent
+    /// The pins name `dep`, but the cache lacks it: a diagnostic, not a silent
     /// `Unknown`.
     #[test]
     fn a_locked_dependency_missing_from_the_cache_is_reported() {
@@ -49,6 +56,7 @@ mod tests {
         let found: Vec<Diagnostic> =
             Elements::new("tests/fixtures/boundary/inside-ok/custom-elements.json")
                 .cache(Cache::new(empty.path()))
+                .pins(dep())
                 .generate()
                 .unwrap()
                 .diagnostics()

@@ -140,9 +140,9 @@ pub(super) fn parse_typed(ty: &cem::TypeText, scope: Option<&TypeLookup<'_>>) ->
     let parsed = parse_in(&ty.text, scope);
     ty.fallback
         .as_deref()
-        .filter(|_| matches!(parsed.kind, AttributeKind::Unknown(_)))
+        .filter(|_| parsed.kind.is_unknown())
         .map(|fallback| parse_in(fallback, scope))
-        .filter(|resolved| !matches!(resolved.kind, AttributeKind::Unknown(_)))
+        .filter(|resolved| !resolved.kind.is_unknown())
         .unwrap_or(parsed)
 }
 

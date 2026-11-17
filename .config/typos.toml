@@ -1,0 +1,7 @@
+[files]
+extend-exclude = ["crates/sofi/tests/fixtures/", "crates/sofi/tests/generated/", "crates/sofi/tests/snapshots/"]
+
+[default.extend-words]
+buton = "buton"
+varient = "varient"
+sise = "sise"

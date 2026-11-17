@@ -1,16 +1,16 @@
 //! `sofi pins`: the versions `[pins]` holds, read from the config alone.
 
-use alloc::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::{
     command::{Command, add},
-    config::ConfigDoc,
+    config::SofiTomlMut,
     error,
     file::{self, Paths},
     package::{PackageName, Version},
     plan::{Plan, Project, answer::Read},
     report::{Format, IntoReport, Report},
+    resolve::Preferences,
 };
 
 /// Lists the pinned versions of the config.
@@ -48,7 +48,7 @@ impl Paths for Pins {
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct Pinned {
-    pins: BTreeMap<PackageName, Version>,
+    pins: Preferences,
 }
 
 impl Pinned {
@@ -57,8 +57,8 @@ impl Pinned {
         let (Pins { config, .. }, files) = read.into_parts();
         let missing = || file::Error::Missing { path: config };
         let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
-        let doc = ConfigDoc::parse(&path, &text).map_err(add::whole_file)?;
-        let pins = doc.pins().into_iter().map(|(name, pin)| (name, pin.version)).collect();
+        let doc = SofiTomlMut::parse(&path, &text).map_err(add::whole_file)?;
+        let pins = doc.pins().versions();
         Ok(Self { pins })
     }
 }
@@ -82,7 +82,7 @@ impl IntoReport for Pinned {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::report::Verdict;
+    use crate::report::ExitStatus;
     use crate::{
         app::{failed, reported, requested, run},
         event::Verbosity,
@@ -96,8 +96,8 @@ mod tests {
 kit = { version = \"^1\", output = \"kit.rs\" }
 
 [pins]
-lit = { version = \"3.0.0\", integrity = \"sha512-l\" }
-kit = { version = \"1.0.0\", integrity = \"sha512-k\" }
+lit = { version = \"3.0.0\", integrity = \"sha512-bA==\" }
+kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
 ";
 
     fn pins(format: Format) -> Pins {
@@ -140,7 +140,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-k\" }
             ]
         );
         assert!(text.files.is_empty() && json.files.is_empty());
-        assert_eq!(text.verdict, Verdict::Clean);
+        assert_eq!(text.verdict, ExitStatus::Success);
         Ok(())
     }
 

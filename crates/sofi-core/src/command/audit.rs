@@ -12,7 +12,7 @@ use crate::{
         answer::{Audited, Resolved},
     },
     registry::advisory::Advisory,
-    report::{Format, IntoReport, Report, Verdict},
+    report::{ExitStatus, Format, IntoReport, Report},
 };
 
 /// Tells what the registries warn of each package the config resolves to.
@@ -31,7 +31,6 @@ impl Command for Audit {
         let path = self.config;
         project
             .config(&path) //                                      effect: sofi.toml
-            .routes() //                                           effect: .npmrc
             .resolve() //                                          effect: packuments of the pinned trees
             .audit() //                                            effect: advisories of every pin
             .report() //                                           pure:   Audited<Resolved<Config>> -> Report
@@ -55,13 +54,13 @@ struct Line<'a> {
 /// A line per advisory, and drift when there is one: nothing is written.
 impl IntoReport for Audited<Resolved<Config>> {
     fn report(self, format: Format) -> Report {
-        let line = |Advisory { name, version, id, title }: &Advisory| match format {
-            Format::Text => format!("{name} {version}: {id} {title}"),
+        let line = |Advisory { package, id, title }: &Advisory| match format {
+            Format::Text => format!("{} {}: {id} {title}", package.name, package.version),
             // A line of strings always serializes.
             Format::Json => serde_json::to_string(&Line {
                 kind: "advisory",
-                name: name.as_str(),
-                version,
+                name: package.name.as_str(),
+                version: &package.version,
                 id,
                 title,
             })
@@ -69,7 +68,7 @@ impl IntoReport for Audited<Resolved<Config>> {
             .collect(),
         };
         let lines: Vec<String> = self.advisories().iter().map(line).collect();
-        let verdict = lines.first().map(|_| Verdict::Drift).unwrap_or(Verdict::Clean);
+        let verdict = lines.first().map(|_| ExitStatus::Failure).unwrap_or(ExitStatus::Success);
         Report { lines, verdict, ..Report::default() }
     }
 }
@@ -80,9 +79,9 @@ mod tests {
     use crate::{
         app::{failed, reported, requested, run},
         event::Verbosity,
-        exchange::{Auth, Request, Responses, Route},
+        exchange::{Registry, Request, Responses},
         file::File,
-        package::{PackageName, RegistryUrl},
+        package::{PackageId, PackageName, RegistryUrl},
         secret::Text,
     };
 
@@ -92,20 +91,23 @@ mod tests {
 kit = { version = \"^1\", output = \"kit.rs\" }
 
 [pins]
-kit = { version = \"1.0.0\", integrity = \"sha512-k\" }
+kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
 ";
 
     /// The responses of a project with a `kit` at 1.0.0, whose registry says `advisories`.
     fn responses(advisories: &str) -> Result<Responses, Box<dyn core::error::Error>> {
         let found =
             File::Found { path: "sofi.toml".into(), bytes: CONFIG.as_bytes().to_vec(), mode: None };
-        let route = Route { registry: RegistryUrl::npmjs(), auth: Auth::Anonymous };
+        let registry = Registry { url: RegistryUrl::npmjs(), token: None };
         let packument = serde_json::json!({
-            "versions": { "1.0.0": { "dist": { "tarball": "https://r/x.tgz", "integrity": "sha512-x" } } }
+            "versions": { "1.0.0": { "dist": { "tarball": "https://r/x.tgz", "integrity": "sha512-eA==" } } }
         })
         .to_string();
-        let key = (PackageName::try_from("kit")?, route.clone());
-        let asked = (PackageName::try_from("kit")?, Version::parse("1.0.0")?, route);
+        let key = ("kit".parse::<PackageName>()?, registry.clone());
+        let asked = (
+            PackageId { name: "kit".parse::<PackageName>()?, version: Version::parse("1.0.0")? },
+            registry,
+        );
         Ok(Responses {
             read: [("sofi.toml".into(), Ok(found))].into_iter().collect(),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
@@ -136,7 +138,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-k\" }
         let json = report("GHSA-1 prototype pollution\n", Format::Json)?;
 
         assert_eq!(text.lines, ["kit 1.0.0: GHSA-1 prototype pollution"]);
-        assert_eq!(text.verdict, Verdict::Drift);
+        assert_eq!(text.verdict, ExitStatus::Failure);
         assert_eq!(
             json.lines,
             [
@@ -152,7 +154,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-k\" }
         let report = report("", Format::Text)?;
 
         assert_eq!(report.lines, [""; 0]);
-        assert_eq!(report.verdict, Verdict::Clean);
+        assert_eq!(report.verdict, ExitStatus::Success);
         Ok(())
     }
 
@@ -168,7 +170,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-k\" }
             chain.map(ToString::to_string).collect::<Vec<_>>(),
             [
                 "cannot audit the packages",
-                "`GHSA-1` is not an advisory of kit 1.0.0: an id, a space, a title"
+                "`GHSA-1` is not an advisory of kit@1.0.0: an id, a space, a title"
             ]
         );
         Ok(())

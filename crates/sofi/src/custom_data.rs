@@ -85,7 +85,8 @@ fn editor_elements(elements: &[model::Element]) -> Vec<CustomDataElement> {
                         .union_members()
                         .unwrap_or_default()
                         .iter()
-                        .filter_map(|member| member.literal_text().map(str::to_owned))
+                        .filter_map(model::UnionMember::literal_text)
+                        .map(str::to_owned)
                         .collect(),
                 })
                 .collect(),

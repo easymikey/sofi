@@ -7,13 +7,13 @@ use std::{io::ErrorKind, path::PathBuf};
 use crate::{
     command::Command,
     config::RenameRule,
-    elements::{Check, Finding, Source, Syntax},
+    elements::{Check, MarkupError, Source, Syntax},
     file::{self, Cause, Paths},
     plan::{
         Plan, Project,
         answer::{Linted, Read},
     },
-    report::{Format, IntoReport, Report, Verdict},
+    report::{ExitStatus, Format, IntoReport, Report},
 };
 
 /// Finds unknown custom elements in HTML and maud files.
@@ -28,7 +28,7 @@ pub struct Lint {
     /// Rename tags as `sofi gen --rename` does, for example `sl-*=acme-*`; repeatable, the first rule that matches renames the tag
     #[arg(long, value_name = "FROM=TO")]
     pub rename: Vec<RenameRule>,
-    /// How findings are printed on stdout: `text`, or `json` for one object per line
+    /// How errors are printed on stdout: `text`, or `json` for one object per line
     #[arg(long, value_enum, default_value_t = Format::Text)]
     pub format: Format,
     /// HTML files, and `.rs` files whose maud `html! { … }` blocks are checked
@@ -92,7 +92,7 @@ fn unreadable(error: file::Error) -> file::Error {
     }
 }
 
-/// A finding as `--format json` prints it.
+/// A error as `--format json` prints it.
 #[derive(serde::Serialize)]
 struct Line<'a> {
     kind: &'static str,
@@ -104,29 +104,28 @@ struct Line<'a> {
     message: &'a str,
 }
 
-/// `finding` as one line of `format`.
-fn shown(finding: &Finding, format: Format) -> String {
+/// `error` as one line of `format`.
+fn shown(error: &MarkupError, format: Format) -> String {
     match format {
-        Format::Text => format!("{}:{}: {}", finding.file.display(), finding.line, finding.message),
+        Format::Text => format!("{}:{}: {}", error.file.display(), error.line, error.message),
         // A line of text always serializes.
         Format::Json => serde_json::to_string(&Line {
             kind: "finding",
-            path: &finding.file,
-            at: finding.line,
-            tag: &finding.tag.0,
-            message: &finding.message,
+            path: &error.file,
+            at: error.line,
+            tag: &error.tag.0,
+            message: &error.message,
         })
         .into_iter()
         .collect(),
     }
 }
 
-/// A line per finding, and drift when there is one: nothing is written.
+/// A line per error, and drift when there is one: nothing is written.
 impl IntoReport for Linted {
     fn report(self, format: Format) -> Report {
-        let lines: Vec<String> =
-            self.findings().iter().map(|finding| shown(finding, format)).collect();
-        let verdict = lines.first().map(|_| Verdict::Drift).unwrap_or(Verdict::Clean);
+        let lines: Vec<String> = self.errors().iter().map(|error| shown(error, format)).collect();
+        let verdict = lines.first().map(|_| ExitStatus::Failure).unwrap_or(ExitStatus::Success);
         Report { lines, verdict, ..Report::default() }
     }
 }
@@ -170,7 +169,7 @@ mod tests {
     }
 
     fn responses(read: File) -> Responses {
-        let finding = Finding {
+        let error = MarkupError {
             file: "page.html".into(),
             line: 13,
             tag: Tag("sl-buton".to_owned()),
@@ -178,7 +177,7 @@ mod tests {
         };
         Responses {
             read: [("page.html".into(), Ok(read))].into_iter().collect(),
-            lint: [(check(), Ok(vec![finding]))].into_iter().collect(),
+            lint: [(check(), Ok(vec![error]))].into_iter().collect(),
             ..Responses::default()
         }
     }
@@ -198,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn a_finding_is_a_line_and_drift_in_either_format() -> Fallible {
+    fn a_error_is_a_line_and_drift_in_either_format() -> Fallible {
         let text = reported(run(lint(Format::Text), &responses(page()), Verbosity::Normal))
             .ok_or("not done")?;
         let json = reported(run(lint(Format::Json), &responses(page()), Verbosity::Normal))
@@ -208,7 +207,7 @@ mod tests {
             text.lines,
             ["page.html:13: unknown element <sl-buton> (did you mean <sl-button>?)"]
         );
-        assert_eq!(text.verdict, Verdict::Drift);
+        assert_eq!(text.verdict, ExitStatus::Failure);
         assert_eq!(
             json.lines,
             [
@@ -229,7 +228,7 @@ mod tests {
             reported(run(lint(Format::Text), &answered, Verbosity::Normal)).ok_or("not done")?;
 
         assert_eq!(report.lines, [""; 0]);
-        assert_eq!(report.verdict, Verdict::Clean);
+        assert_eq!(report.verdict, ExitStatus::Success);
         Ok(())
     }
 

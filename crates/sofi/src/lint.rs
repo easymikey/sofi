@@ -3,22 +3,22 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{Generated, model};
+use crate::{Generated, manifest::tag::TagName, model};
 
 /// One mistake in markup.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Finding {
+pub struct MarkupError {
     /// 1-based line of the element's start.
     pub line: usize,
     /// The element's tag.
-    pub tag: String,
+    pub tag: TagName,
     /// What is wrong.
-    pub kind: FindingKind,
+    pub kind: MarkupErrorKind,
 }
 
-/// What a [`Finding`] reports.
+/// What a [`MarkupError`] reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FindingKind {
+pub enum MarkupErrorKind {
     /// A tag with the library's prefix that the manifest does not define.
     UnknownElement {
         /// The closest known tag.
@@ -49,31 +49,31 @@ pub enum FindingKind {
     },
 }
 
-impl std::fmt::Display for Finding {
+impl std::fmt::Display for MarkupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write_finding(self, f)
+        write_error(self, f)
     }
 }
 
-fn write_finding(finding: &Finding, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+fn write_error(error: &MarkupError, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     let mean = |suggestion: &Option<String>| {
         suggestion.as_ref().map(|s| format!(" (did you mean \"{s}\"?)")).unwrap_or_default()
     };
-    match &finding.kind {
-        FindingKind::UnknownElement { suggestion } => {
+    match &error.kind {
+        MarkupErrorKind::UnknownElement { suggestion } => {
             let suggestion =
                 suggestion.as_ref().map(|s| format!(" (did you mean <{s}>?)")).unwrap_or_default();
-            write!(f, "unknown element <{}>{suggestion}", finding.tag)
+            write!(f, "unknown element <{}>{suggestion}", error.tag)
         }
-        FindingKind::UnknownAttribute { name, suggestion } => {
-            write!(f, "<{}> unknown attribute \"{name}\"{}", finding.tag, mean(suggestion))
+        MarkupErrorKind::UnknownAttribute { name, suggestion } => {
+            write!(f, "<{}> unknown attribute \"{name}\"{}", error.tag, mean(suggestion))
         }
-        FindingKind::BadValue { name, value, allowed } => {
+        MarkupErrorKind::BadValue { name, value, allowed } => {
             let allowed: Vec<String> = allowed.iter().map(|v| format!("\"{v}\"")).collect();
-            write!(f, "<{}> {name}: value \"{value}\" not in {}", finding.tag, allowed.join(" | "))
+            write!(f, "<{}> {name}: value \"{value}\" not in {}", error.tag, allowed.join(" | "))
         }
-        FindingKind::UnknownSlot { slot, suggestion } => {
-            write!(f, "<{}> unknown slot \"{slot}\"{}", finding.tag, mean(suggestion))
+        MarkupErrorKind::UnknownSlot { slot, suggestion } => {
+            write!(f, "<{}> unknown slot \"{slot}\"{}", error.tag, mean(suggestion))
         }
     }
 }
@@ -95,9 +95,9 @@ pub enum Syntax {
 /// use sofi::{Linter, Syntax, html::Elements};
 ///
 /// let generated = Elements::new("custom-elements.json").generate()?;
-/// let findings =
+/// let errors =
 ///     Linter::new(&generated).check("<x-b size=\"m\"></x-b>", Syntax::Html);
-/// # let _ = findings;
+/// # let _ = errors;
 /// # Ok(())
 /// # }
 /// ```
@@ -115,7 +115,7 @@ impl Linter {
         let elements: BTreeMap<String, Known> = generated.elements().iter().map(known).collect();
         let prefixes = elements
             .keys()
-            .filter_map(|tag| tag.find('-').and_then(|end| tag.get(..=end)))
+            .filter_map(|tag| tag.get(..=tag.find('-')?))
             .map(str::to_owned)
             .collect();
         Self { elements, prefixes }
@@ -124,12 +124,12 @@ impl Linter {
     /// Every mistake in `source`: unknown elements with the library's tag
     /// prefix, attributes, literal values and slots.
     #[must_use]
-    pub fn check(&self, source: &str, syntax: Syntax) -> Vec<Finding> {
+    pub fn check(&self, source: &str, syntax: Syntax) -> Vec<MarkupError> {
         let tags = match syntax {
             Syntax::Html => html_tags(source),
             Syntax::Maud => maud_tags(source),
         };
-        tags.iter().flat_map(|tag| tag_findings(self, tag)).collect()
+        tags.iter().flat_map(|tag| tag_errors(self, tag)).collect()
     }
 }
 
@@ -161,7 +161,7 @@ fn known(element: &model::Element) -> (String, Known) {
 
 /// Every mistake in one tag: its slot in the parent, then the element or its
 /// attributes.
-fn tag_findings(linter: &Linter, tag: &Tag) -> Vec<Finding> {
+fn tag_errors(linter: &Linter, tag: &Tag) -> Vec<MarkupError> {
     let slot = unknown_slot(linter, tag);
     let Some(known) = linter.elements.get(&tag.name) else {
         return slot.into_iter().chain(unknown_element(linter, tag)).collect();
@@ -169,50 +169,48 @@ fn tag_findings(linter: &Linter, tag: &Tag) -> Vec<Finding> {
     let attributes = tag
         .attributes
         .iter()
-        .filter_map(|(name, value)| attribute_finding(tag, known, name, value.as_ref()));
+        .filter_map(|(name, value)| attribute_error(tag, known, name, value.as_ref()));
     slot.into_iter().chain(attributes).collect()
 }
 
 /// A `slot` value the library parent of `tag` does not have.
-fn unknown_slot(linter: &Linter, tag: &Tag) -> Option<Finding> {
+fn unknown_slot(linter: &Linter, tag: &Tag) -> Option<MarkupError> {
     let parent = tag.parent.as_ref()?;
     let known = linter.elements.get(parent)?;
     let slot = tag.attributes.iter().find(|(name, _)| name == "slot")?.1.as_ref()?;
-    let kind = || FindingKind::UnknownSlot {
+    let kind = || MarkupErrorKind::UnknownSlot {
         slot: slot.clone(),
         suggestion: closest(slot, known.slots.iter()).map(str::to_owned),
     };
-    (!known.slots.contains(slot)).then(|| Finding {
-        line: tag.line,
-        tag: parent.clone(),
-        kind: kind(),
-    })
+    let parent = parent.parse().ok()?;
+    (!known.slots.contains(slot)).then(|| MarkupError { line: tag.line, tag: parent, kind: kind() })
 }
 
 /// `tag` when it has the library's prefix but no element.
-fn unknown_element(linter: &Linter, tag: &Tag) -> Option<Finding> {
-    let kind = || FindingKind::UnknownElement {
+fn unknown_element(linter: &Linter, tag: &Tag) -> Option<MarkupError> {
+    let kind = || MarkupErrorKind::UnknownElement {
         suggestion: closest(&tag.name, linter.elements.keys()).map(str::to_owned),
     };
     let library = linter.prefixes.iter().any(|prefix| tag.name.starts_with(prefix.as_str()));
-    library.then(|| Finding { line: tag.line, tag: tag.name.clone(), kind: kind() })
+    let name = tag.name.parse().ok()?;
+    library.then(|| MarkupError { line: tag.line, tag: name, kind: kind() })
 }
 
 /// The mistake in attribute `name` of `tag`: unknown, or a value outside its
 /// literals.
-fn attribute_finding(
+fn attribute_error(
     tag: &Tag,
     known: &Known,
     name: &str,
     value: Option<&String>,
-) -> Option<Finding> {
+) -> Option<MarkupError> {
     let kind = match known.attributes.get(name) {
-        None if !global(name) => Some(FindingKind::UnknownAttribute {
+        None if !global(name) => Some(MarkupErrorKind::UnknownAttribute {
             name: name.to_owned(),
             suggestion: closest(name, known.attributes.keys()).map(str::to_owned),
         }),
         Some(Some(allowed)) => {
-            value.filter(|value| !allowed.contains(*value)).map(|value| FindingKind::BadValue {
+            value.filter(|value| !allowed.contains(*value)).map(|value| MarkupErrorKind::BadValue {
                 name: name.to_owned(),
                 value: value.clone(),
                 allowed: allowed.clone(),
@@ -220,7 +218,7 @@ fn attribute_finding(
         }
         None | Some(None) => None,
     };
-    kind.map(|kind| Finding { line: tag.line, tag: tag.name.clone(), kind })
+    Some(MarkupError { line: tag.line, tag: tag.name.parse().ok()?, kind: kind? })
 }
 
 /// The literals a closed union allows; `None` for any other type.

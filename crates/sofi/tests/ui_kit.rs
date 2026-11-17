@@ -1,5 +1,6 @@
 //! The `fixtures/ui-kit` library, generated from its own directory only: no
 //! `node_modules` above it; its package.json sits above the manifest.
+#![expect(clippy::disallowed_methods, reason = "the test looks for files on disk")]
 
 use std::path::{Path, PathBuf};
 

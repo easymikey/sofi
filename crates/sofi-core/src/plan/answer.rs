@@ -1,4 +1,4 @@
-//! The answers of the shell: [`Routed`], [`Resolved`], [`Audited`], [`Read`],
+//! The answers of the shell: [`Resolved`], [`Audited`], [`Read`],
 //! [`Listed`], [`Fetched`] and [`Described`]. Their fields are private to the
 //! parent module, and only the effect steps of [`Plan`](super::Plan) build
 //! them: a value of one of these types is proof that the effect ran. Their
@@ -11,65 +11,31 @@
 use std::path::PathBuf;
 
 use crate::{
-    elements::{Error, Finding, Module},
-    exchange::InCache,
+    elements::{Error, MarkupError, Module},
+    exchange::{Answer, InCache},
     fetch::Unpacked,
     file::{Dir, File},
-    npmrc::Routing,
-    package::{PackageName, RegistryUrl},
+    npmrc::Registries,
+    package::PackageName,
     registry::advisory::Advisory,
     resolve::Resolution,
 };
 
-/// A value and the routing of its project: what `.routes()` answered. Only
-/// [`Plan::routes`](super::Plan::routes) makes one.
-#[derive(Debug)]
-#[must_use = "routes do nothing until `.resolve()` or `.fetch()` uses them"]
-pub struct Routed<T> {
-    pub(super) value: T,
-    pub(super) routing: Routing,
-}
-
-impl<T> Routed<T> {
-    /// The value the routes were read for.
-    pub const fn value(&self) -> &T {
-        &self.value
-    }
-
-    /// The value, the routes dropped.
-    pub fn into_value(self) -> T {
-        self.value
-    }
-
-    /// The value and its routing, each owned.
-    pub fn into_parts(self) -> (T, Routing) {
-        (self.value, self.routing)
-    }
-
-    /// The same value with `scope` sent to `registry` as well: all a pure
-    /// step may change of what `.npmrc` answered. It adds or moves one
-    /// scope; it cannot drop a route, touch a token or bring routes of its own.
-    pub fn with_scope(self, scope: &str, registry: RegistryUrl) -> Self {
-        Self { value: self.value, routing: self.routing.scoped(scope, registry) }
-    }
-}
-
-/// A value, the routing it was resolved by, and what the search found: what
-/// `.resolve()` answered. Only [`Plan::resolve`](super::Plan::resolve) and
+/// A value and what the search found: what `.resolve()` answered. Only
+/// [`Plan::resolve`](super::Plan::resolve) and
 /// [`Plan::try_resolve`](super::Plan::try_resolve) make one, and a failed
 /// search never does.
 #[derive(Debug)]
 #[must_use = "a finished search does nothing until a pure step reads what it found"]
 pub struct Resolved<T> {
     pub(super) value: T,
-    pub(super) routing: Routing,
     pub(super) resolution: Resolution,
 }
 
 impl<T> Resolved<T> {
-    /// The value, its routing and what was found, each owned.
-    pub fn into_parts(self) -> (T, Routing, Resolution) {
-        (self.value, self.routing, self.resolution)
+    /// The value and what was found, each owned.
+    pub fn into_parts(self) -> (T, Resolution) {
+        (self.value, self.resolution)
     }
 }
 
@@ -102,12 +68,20 @@ impl<T> Audited<T> {
 pub struct Read<T> {
     pub(super) value: T,
     pub(super) files: Vec<File>,
+    pub(super) registries: Registries,
 }
 
 impl<T> Read<T> {
     /// The value and its files, each owned.
     pub fn into_parts(self) -> (T, Vec<File>) {
         (self.value, self.files)
+    }
+
+    /// The value, its files and the registries of the `.npmrc` it named
+    /// ([`Paths::npmrc`](crate::file::Paths::npmrc)), each owned; the default
+    /// registries when it named none.
+    pub fn into_registered(self) -> (T, Vec<File>, Registries) {
+        (self.value, self.files, self.registries)
     }
 }
 
@@ -124,6 +98,11 @@ impl<T> Listed<T> {
     /// Each directory, where it is, and its files.
     pub fn dirs(&self) -> &[(Dir, PathBuf, Vec<PathBuf>)] {
         &self.dirs
+    }
+
+    /// The value and its directories, each owned.
+    pub fn into_parts(self) -> (T, Vec<(Dir, PathBuf, Vec<PathBuf>)>) {
+        (self.value, self.dirs)
     }
 }
 
@@ -181,18 +160,34 @@ pub struct Described<T> {
     pub(super) modules: Vec<Result<Module, Error>>,
 }
 
+/// A value and what the generator planned for its jobs: what `.generate()`
+/// answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use = "the generator's answer does nothing until a pure step reports it"]
+pub struct Generated<T> {
+    pub(super) value: T,
+    pub(super) answer: Answer,
+}
+
+impl<T> Generated<T> {
+    /// The value and the answer, each owned.
+    pub fn into_parts(self) -> (T, Answer) {
+        (self.value, self.answer)
+    }
+}
+
 /// The mistakes found in the markup files: what `.lint()` answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[must_use = "findings do nothing until a pure step uses them"]
+#[must_use = "errors do nothing until a pure step uses them"]
 pub struct Linted {
-    pub(super) findings: Vec<Finding>,
+    pub(super) errors: Vec<MarkupError>,
 }
 
 impl Linted {
     /// The mistakes, file by file in the order of the sources.
     #[must_use]
-    pub fn findings(&self) -> &[Finding] {
-        &self.findings
+    pub fn errors(&self) -> &[MarkupError] {
+        &self.errors
     }
 }
 

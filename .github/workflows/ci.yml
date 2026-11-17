@@ -39,10 +39,10 @@ jobs:
       - run: cargo bin prek run --all-files --stage pre-push
       - name: commit messages on push
         if: github.event_name == 'push'
-        run: cargo bin committed --no-merge-commit origin/main..HEAD
+        run: cargo bin committed --config .config/committed.toml --no-merge-commit origin/main..HEAD
       - name: commit messages on pull request
         if: github.event_name == 'pull_request'
-        run: cargo bin committed --no-merge-commit origin/${{ github.base_ref }}..HEAD
+        run: cargo bin committed --config .config/committed.toml --no-merge-commit origin/${{ github.base_ref }}..HEAD
   frameworks:
     name: check-${{ matrix.recipe }}
     runs-on: ubuntu-latest

@@ -1,5 +1,5 @@
 //! The Dioxus example of `readme.md`, checked verbatim by
-//! `sofi/tests/readme.rs`; `just check-dioxus` compiles it.
+//! `sofi/tests/readme.rs`; `just check-backend dioxus` compiles it.
 
 use super::shoelace;
 

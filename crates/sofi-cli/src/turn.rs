@@ -2,11 +2,7 @@
 //! answers so far, bring what the plan stopped at, plan again, and at the end
 //! write what the report asks and say what it says.
 
-use std::{
-    collections::BTreeMap,
-    io::{ErrorKind, Write as _},
-    path::PathBuf,
-};
+use std::{collections::BTreeMap, io::Write as _, ops::ControlFlow, path::PathBuf};
 
 use sofi::Cache;
 use sofi_core::{
@@ -15,17 +11,14 @@ use sofi_core::{
     event::{Event, Verbosity},
     execute,
     file::{self, Cause, Dir},
-    report::{Format, Report, Verdict},
+    report::{ExitStatus, Format, Report},
 };
 
-use crate::{Outcome, prompt, render, shell};
-
-/// The error of a world that cannot do it yet.
-const UNSUPPORTED: Cause = Cause(ErrorKind::Unsupported);
+use crate::{commands::generate, prompt, render, shell};
 
 /// Runs `cli` to its end.
-pub(crate) fn run(cli: &Cli) -> Outcome {
-    turn(cli, cache_of(cli).as_ref(), Responses::default(), 0)
+pub(crate) fn run(cli: &Cli) -> ExitStatus {
+    turn(cli, cache_of(cli).as_ref())
 }
 
 /// The cache the command fills: the one `--cache` names, else the user's.
@@ -35,10 +28,10 @@ fn cache_of(cli: &Cli) -> Option<Cache> {
         Subcommand::Update(update) => update.cache.as_ref(),
         Subcommand::Fetch(fetch) => fetch.cache.as_ref(),
         Subcommand::Init(init) => init.cache.as_ref(),
-        Subcommand::Generate(_)
-        | Subcommand::Diff(_)
+        Subcommand::Generate(generate) => generate.cache.as_ref(),
+        Subcommand::Vendor(vendor) => vendor.cache.as_ref(),
+        Subcommand::Diff(_)
         | Subcommand::Lint(_)
-        | Subcommand::Vendor(_)
         | Subcommand::Remove(_)
         | Subcommand::Why(_)
         | Subcommand::Outdated(_)
@@ -49,41 +42,68 @@ fn cache_of(cli: &Cli) -> Option<Cache> {
     named.map(Cache::new).or_else(Cache::user)
 }
 
-/// Plans over `answers`; `told` events are out already, each round repeats
-/// the ones of the rounds before it.
-fn turn(cli: &Cli, cache: Option<&Cache>, responses: Responses, told: usize) -> Outcome {
+/// Rounds until the plan is done; a round that stops at a request goes on with
+/// the answer, so the rounds never nest: a plan of thousands of requests does
+/// not grow the stack.
+fn turn(cli: &Cli, cache: Option<&Cache>) -> ExitStatus {
+    std::iter::repeat(())
+        .try_fold((Responses::default(), 0), |state, ()| round(cli, cache, state))
+        .break_value()
+        // The rounds repeat for ever: only a `Break` ends them.
+        .unwrap_or(ExitStatus::Error)
+}
+
+/// Plans over `responses`; `told` events are out already, each round repeats
+/// the ones of the rounds before it. Goes on with the answers to what it stops
+/// at, or breaks with how the run ended.
+fn round(
+    cli: &Cli,
+    cache: Option<&Cache>,
+    (responses, told): (Responses, usize),
+) -> ControlFlow<ExitStatus, (Responses, usize)> {
     match execute(cli.clone(), &responses) {
         None => {
             // A command of the binary itself is never given to this loop.
             drop(writeln!(std::io::stderr(), "this command has no plan yet"));
-            Outcome::Failed
+            ControlFlow::Break(ExitStatus::Error)
         }
         Some(Round::Requests { request, events }) => {
             events.iter().skip(told).for_each(tell);
-            turn(cli, cache, fulfil(request, cache, responses), events.len())
+            ControlFlow::Continue((fulfil(request, cli, cache, responses), events.len()))
         }
         Some(Round::Done { result, format, events }) => {
             events.iter().skip(told).for_each(tell);
-            let verbosity = Verbosity::from((cli.quiet, cli.verbose));
-            ended(result.map(|report| carry_out(report, verbosity)), format)
+            // `sofi gen` writes without a line per file, as it always has.
+            let verbosity = matches!(cli.command, Subcommand::Generate(_))
+                .then_some(Verbosity::Quiet)
+                .unwrap_or_else(|| Verbosity::from((cli.quiet, cli.verbose)));
+            ControlFlow::Break(ended(result.map(|report| carry_out(report, verbosity)), format))
         }
     }
 }
 
 /// How the run ended: the plan's failure, the failure to carry its report out,
-/// or the verdict.
-fn ended(result: Result<Result<Verdict, file::Error>, Box<Error>>, format: Format) -> Outcome {
+/// or the report's own status.
+fn ended(
+    result: Result<Result<ExitStatus, file::Error>, Box<Error>>,
+    format: Format,
+) -> ExitStatus {
     let error = match result {
-        Ok(Ok(Verdict::Clean)) => return Outcome::Clean,
-        Ok(Ok(Verdict::Drift)) => return Outcome::Drift,
+        Ok(Ok(status)) => return status,
         Ok(Err(error)) => error.into(),
         Err(error) => *error,
     };
     // The person cancelled; there is nothing to tell them.
     if matches!(error, Error::Ask(ask::Error::Cancelled)) {
-        return Outcome::Failed;
+        return ExitStatus::Error;
     }
-    render::fail(&mut std::io::stderr(), [error], format)
+    // A closed stderr loses the lines, not the failure.
+    error
+        .separately()
+        .iter()
+        .flat_map(|report| render::render(report.as_ref(), format))
+        .for_each(|line| drop(writeln!(std::io::stderr(), "{line}")));
+    ExitStatus::Error
 }
 
 /// `map` with `key` and `value` added.
@@ -93,7 +113,7 @@ fn with<K: Ord, V>(map: BTreeMap<K, V>, key: K, value: V) -> BTreeMap<K, V> {
 
 /// `answers` and the answer to `need`. A need that no ported command plans yet
 /// is refused as unsupported; the port of the command that plans it serves it.
-fn fulfil(request: Request, cache: Option<&Cache>, responses: Responses) -> Responses {
+fn fulfil(request: Request, cli: &Cli, cache: Option<&Cache>, responses: Responses) -> Responses {
     match request {
         Request::Read(path) => {
             let found = shell::found(&path);
@@ -103,32 +123,27 @@ fn fulfil(request: Request, cache: Option<&Cache>, responses: Responses) -> Resp
             let text = shell::npmrc_beside(&dir);
             Responses { npmrc: with(responses.npmrc, dir, text), ..responses }
         }
-        Request::Packument { name, route } => {
-            let text = shell::packument_text(&name, &route);
-            Responses { packument: with(responses.packument, (name, route), text), ..responses }
-        }
-        Request::Lock(manifest) => {
-            let lock = shell::lock_found(&manifest);
-            Responses { lock: with(responses.lock, manifest, lock), ..responses }
+        Request::Packument { name, registry } => {
+            let text = shell::packument_text(&name, &registry);
+            Responses { packument: with(responses.packument, (name, registry), text), ..responses }
         }
         Request::List(dir) => {
-            let refusal = Err(unlisted(&dir));
-            Responses { list: with(responses.list, dir, refusal), ..responses }
+            let files = listed(&dir, cli);
+            Responses { list: with(responses.list, dir, files), ..responses }
         }
-        Request::Advisories { name, version, route } => {
-            let text = shell::advisory_text(&name, &version, &route);
-            Responses {
-                advisories: with(responses.advisories, (name, version, route), text),
-                ..responses
-            }
+        Request::Advisories { id, registry } => {
+            let text = shell::advisory_text(&id, &registry);
+            Responses { advisories: with(responses.advisories, (id, registry), text), ..responses }
         }
-        Request::Install { package, tarball } => {
-            let result = shell::install(cache, &package);
-            Responses { install: with(responses.install, (*package, tarball), result), ..responses }
+        Request::Fetch { package, tarball } => {
+            // A closed stream only loses the line, not the run.
+            drop(writeln!(std::io::stderr(), "installing {}", package.id));
+            let result = shell::fetch(cache, &package);
+            Responses { fetch: with(responses.fetch, (*package, tarball), result), ..responses }
         }
-        Request::Cached(release) => {
-            let held = shell::in_cache(cache, &release);
-            Responses { cached: with(responses.cached, release, held), ..responses }
+        Request::Cached(key) => {
+            let held = shell::in_cache(cache, &key);
+            Responses { cached: with(responses.cached, key, held), ..responses }
         }
         Request::Describe(request) => {
             let module = shell::described(cache, &request);
@@ -137,6 +152,10 @@ fn fulfil(request: Request, cache: Option<&Cache>, responses: Responses) -> Resp
         Request::Lint(check) => {
             let found = shell::linted(&check);
             Responses { lint: with(responses.lint, check, found), ..responses }
+        }
+        Request::Generate(asked) => {
+            let answer = generate::served::run(&asked, cache);
+            Responses { generate: with(responses.generate, *asked, answer), ..responses }
         }
         Request::Choose { title, labels, asked } => {
             let picked = prompt::choose(title, &labels);
@@ -149,13 +168,23 @@ fn fulfil(request: Request, cache: Option<&Cache>, responses: Responses) -> Resp
     }
 }
 
-/// Why `dir` was not listed.
-fn unlisted(dir: &Dir) -> file::Error {
+/// The directory `cli` writes the files of a listed folder into, as it is now.
+fn out_dir(cli: &Cli) -> Option<PathBuf> {
+    let Subcommand::Vendor(vendor) = &cli.command else {
+        return None;
+    };
+    std::fs::canonicalize(&vendor.dir).ok()
+}
+
+/// Where `dir` is and the files under it; a folder never lists the directory
+/// `cli` writes into. The plan asks for a package of the cache by its folder.
+fn listed(dir: &Dir, cli: &Cli) -> Result<(PathBuf, Vec<PathBuf>), file::Error> {
     match dir {
-        Dir::Folder(path) => file::Error::Read { path: path.clone(), cause: UNSUPPORTED },
-        Dir::Cached { name, version } => {
-            file::Error::Uncached { name: name.clone(), version: version.clone() }
+        Dir::Folder(path) => {
+            let out = out_dir(cli);
+            shell::listed(path, out.as_deref()).map(|files| (path.clone(), files))
         }
+        Dir::Cached(id) => Err(file::Error::Uncached(id.clone())),
     }
 }
 
@@ -166,12 +195,15 @@ fn tell(event: &Event) {
 }
 
 /// `report` done: its files in path order, then its lines.
-fn carry_out(report: Report, verbosity: Verbosity) -> Result<Verdict, file::Error> {
-    // shortcut: the mode of a file is not applied, until `vendor` is ported.
+fn carry_out(report: Report, verbosity: Verbosity) -> Result<ExitStatus, file::Error> {
     report
         .files
         .into_iter()
-        .try_for_each(|(path, (content, _))| write(path, &content, verbosity))?;
+        .try_for_each(|(path, (content, mode))| write(path, &content, mode, verbosity))?;
+    report.removed.iter().try_for_each(|path| {
+        std::fs::remove_file(path)
+            .map_err(|error| file::Error::Write { path: path.clone(), cause: Cause(error.kind()) })
+    })?;
     // A closed stream only loses the lines, not the run.
     report
         .lines
@@ -179,12 +211,25 @@ fn carry_out(report: Report, verbosity: Verbosity) -> Result<Verdict, file::Erro
         .cloned()
         .chain(report.warnings.iter().flat_map(|warning| render::warn(warning)))
         .for_each(|line| drop(writeln!(std::io::stdout(), "{line}")));
+    report.stderr.iter().for_each(|line| drop(writeln!(std::io::stderr(), "{line}")));
     Ok(report.verdict)
 }
 
-/// `content` as the whole of `path`, told when `verbosity` shows it.
-fn write(path: PathBuf, content: &[u8], verbosity: Verbosity) -> Result<(), file::Error> {
-    shell::replace(&path, content)
+/// `content` as the whole of `path` with `mode`, told when `verbosity` shows it.
+fn write(
+    path: PathBuf,
+    content: &[u8],
+    mode: Option<u32>,
+    verbosity: Verbosity,
+) -> Result<(), file::Error> {
+    // A generated module may go into a directory that is not there yet.
+    let parent = path.parent().filter(|dir| !dir.as_os_str().is_empty());
+    let placed = parent
+        .map(std::fs::create_dir_all)
+        .unwrap_or(Ok(()))
+        .and_then(|()| shell::replace(&path, content))
+        .and_then(|()| mode.map(|mode| shell::chmod(&path, mode)).unwrap_or(Ok(())));
+    placed
         .map_err(|error| file::Error::Write { path: path.clone(), cause: Cause(error.kind()) })?;
     let wrote = Event::Wrote(path);
     if wrote.level() <= verbosity {

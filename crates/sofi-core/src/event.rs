@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::{
     elements,
     file::Dir,
-    package::{PackageName, RegistryUrl, Version},
+    package::{PackageId, PackageName, RegistryUrl},
 };
 
 /// How much of what happens is told. A setting of the entry: `-q`, `-v`.
@@ -58,7 +58,7 @@ pub enum Event {
     Reading(PathBuf),
     /// The `.npmrc` of this directory is read.
     #[error("routing by {}", .0.join(".npmrc").display())]
-    Routing(PathBuf),
+    Npmrc(PathBuf),
     /// A directory is listed.
     #[error("listing {0}")]
     Listing(Dir),
@@ -74,22 +74,12 @@ pub enum Event {
         registry: RegistryUrl,
     },
     /// The advisories of one release are asked of a registry.
-    #[error("auditing {name} {version} at {}", registry.as_str())]
+    #[error("auditing {id} at {}", registry.as_str())]
     Auditing {
-        /// The package.
-        name: PackageName,
-        /// The release.
-        version: Version,
+        /// The package release.
+        id: PackageId,
         /// The registry asked.
         registry: RegistryUrl,
-    },
-    /// A tarball is put into the cache.
-    #[error("installing {name} {version}")]
-    Installing {
-        /// The package.
-        name: PackageName,
-        /// The release.
-        version: Version,
     },
     /// An answer of the person was refused.
     #[error("`{answer}` will not do: {reason}")]
@@ -118,11 +108,8 @@ impl Event {
         use Verbosity::{Normal, Quiet, Verbose};
         match self {
             Self::Rejected { .. } => Quiet,
-            Self::LookingUp { .. }
-            | Self::Auditing { .. }
-            | Self::Installing { .. }
-            | Self::Wrote(_) => Normal,
-            Self::Reading(_) | Self::Routing(_) | Self::Listing(_) | Self::Describing(_) => Verbose,
+            Self::LookingUp { .. } | Self::Auditing { .. } | Self::Wrote(_) => Normal,
+            Self::Reading(_) | Self::Npmrc(_) | Self::Listing(_) | Self::Describing(_) => Verbose,
         }
     }
 }

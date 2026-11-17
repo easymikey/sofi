@@ -103,13 +103,13 @@ mod tests {
         assert!(code.contains("pub struct"), "{}", code.chars().take(300).collect::<String>());
     }
 
-    /// How many findings the linter reports on `source` as maud, on the default
+    /// How many errors the linter reports on `source` as maud, on the default
     /// 2 MiB stack.
     fn lint_maud(source: String) -> usize {
-        small_stack(move || findings_in(&source))
+        small_stack(move || errors_in(&source))
     }
 
-    fn findings_in(source: &str) -> usize {
+    fn errors_in(source: &str) -> usize {
         let generated = sofi::html::Elements::new("tests/fixtures/button.json").generate().unwrap();
         sofi::Linter::new(&generated).check(source, sofi::Syntax::Maud).len()
     }

@@ -7,7 +7,7 @@ use alloc::{
 };
 use core::str::FromStr;
 
-use crate::package::{Integrity, PackageName, ParseError, Range, RegistryUrl, TarballUrl, Version};
+use crate::package::{Dependencies, Integrity, PackageName, RegistryUrl, TarballUrl, Version};
 
 pub mod advisory;
 
@@ -52,44 +52,24 @@ pub struct Packument {
 /// # use sofi_core::{package::{Integrity, TarballUrl}, registry::Release};
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
 /// let release = Release {
-///     dependencies: Ok(Default::default()),
+///     dependencies: Default::default(),
 ///     tarball: TarballUrl::try_from("https://r/x.tgz")?,
-///     integrity: Integrity::try_from("sha512-x")?,
+///     integrity: "sha512-eA==".parse::<Integrity>()?,
 /// };
-/// assert!(release.dependencies.is_ok());
+/// assert_eq!(release.dependencies.iter().count(), 0);
 /// # Ok(())
 /// # }
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct Release {
-    /// Package name to npm range: `dependencies` and `peerDependencies`
-    /// without the optional ones. Err keeps today's behaviour: a bad range
-    /// fails only when the resolver tries this release.
-    pub dependencies: Result<BTreeMap<PackageName, Range>, BadDependency>,
+    /// `dependencies` and `peerDependencies` without the optional ones. A range
+    /// that cannot be read is an Err entry: it fails only when the resolver
+    /// reaches it.
+    pub dependencies: Dependencies,
     /// Where the tarball is served.
     pub tarball: TarballUrl,
     /// The digest the tarball must have.
     pub integrity: Integrity,
-}
-
-/// A dependency of a release whose name or range cannot be read: its name as
-/// written, and which of the two is wrong.
-#[derive(Debug, Clone, PartialEq)]
-pub struct BadDependency {
-    /// The dependency's name as written.
-    pub dependency: String,
-    /// Which of its name and range is wrong.
-    pub source: ParseError,
-}
-
-/// A raw dependency entry, read; [`BadDependency`] when the name or the range
-/// does not parse.
-pub(crate) fn dependency(
-    (name, range): (String, String),
-) -> Result<(PackageName, Range), BadDependency> {
-    PackageName::try_from(name.as_str())
-        .and_then(|package| Range::try_from(range.as_str()).map(|parsed| (package, parsed)))
-        .map_err(|source| BadDependency { dependency: name, source })
 }
 
 /// What a registry sends of one package, as far as the resolver reads it.
@@ -129,7 +109,7 @@ struct RawDist {
 
 impl RawRelease {
     /// The release, unless it has no usable tarball URL or no sha512 digest to
-    /// verify it with.
+    /// verify it with, or a dependency named by no package name.
     // shortcut: a release with only a legacy `shasum` is skipped; upgrade when
     // a library depends on one.
     fn into_release(self) -> Option<Release> {
@@ -149,10 +129,10 @@ impl RawRelease {
                 .into_iter()
                 .chain(self.dependencies)
                 .filter(|(name, _)| !skipped.contains(name))
-                .map(dependency)
-                .collect(),
+                .map(|(name, range)| Some((name.parse::<PackageName>().ok()?, range.parse())))
+                .collect::<Option<_>>()?,
             tarball: self.dist.tarball.and_then(|url| TarballUrl::try_from(url.as_str()).ok())?,
-            integrity: self.dist.integrity.and_then(|text| Integrity::try_from(text).ok())?,
+            integrity: self.dist.integrity.and_then(|text| text.parse::<Integrity>().ok())?,
         })
     }
 }
@@ -188,12 +168,13 @@ impl FromStr for Packument {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::package::ParseError;
 
     #[test]
     fn a_release_without_a_digest_is_left_out_and_latest_must_be_kept()
     -> Result<(), serde_json::Error> {
         let text = r#"{"versions":{
-            "1.0.0":{"dist":{"tarball":"https://r/a.tgz","integrity":"sha512-x"}},
+            "1.0.0":{"dist":{"tarball":"https://r/a.tgz","integrity":"sha512-eA=="}},
             "2.0.0":{"dist":{"tarball":"https://r/b.tgz"}}},
             "dist-tags":{"latest":"2.0.0"}}"#;
         let packument: Packument = text.parse()?;
@@ -217,22 +198,19 @@ mod tests {
                 "optionalDependencies": {"fsevents": "^2"},
                 "peerDependencies": {"b": "^2", "c": "^3"},
                 "peerDependenciesMeta": {"c": {"optional": true}},
-                "dist": {"tarball": "https://r/x.tgz", "integrity": "sha512-x"}
+                "dist": {"tarball": "https://r/x.tgz", "integrity": "sha512-eA=="}
               },
               "1.1.0": {"dist": {"tarball": "https://r/y.tgz"}},
-              "1.2.0": {"dist": {"tarball": "https://r/z.tgz", "integrity": "sha1-z"}},
-              "1.3.0": {"dist": {"tarball": "http://r/w.tgz", "integrity": "sha512-w"}},
+              "1.2.0": {"dist": {"tarball": "https://r/z.tgz", "integrity": "sha1-eg=="}},
+              "1.3.0": {"dist": {"tarball": "http://r/w.tgz", "integrity": "sha512-dw=="}},
               "not-a-version": {"dist": {"tarball": "t", "integrity": "i"}}
             }}"#
         .parse()?;
         let release =
             packument.releases.get(&Version::parse("1.0.0")?).ok_or("1.0.0 is missing")?;
         assert_eq!(
-            release
-                .dependencies
-                .as_ref()
-                .map(|names| names.keys().map(PackageName::as_str).collect()),
-            Ok(alloc::vec!["a", "b"])
+            release.dependencies.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+            ["a", "b"]
         );
         assert_eq!(packument.releases.len(), 1);
         assert_eq!(packument.latest, Some(Version::parse("1.0.0")?));
@@ -240,18 +218,17 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_dependency_range_waits_in_its_release() -> TestResult {
+    fn a_bad_dependency_range_waits_in_its_entry() -> TestResult {
         let packument: Packument = r#"{"versions": {"1.0.0": {
                 "dependencies": {"a": "^1", "b": "banana"},
-                "dist": {"tarball": "https://r/x.tgz", "integrity": "sha512-x"}
+                "dist": {"tarball": "https://r/x.tgz", "integrity": "sha512-eA=="}
             }}}"#
             .parse()?;
-        let bad = packument
-            .releases
-            .get(&Version::parse("1.0.0")?)
-            .and_then(|release| release.dependencies.clone().err())
-            .map(|bad| (bad.dependency, bad.source));
-        assert_eq!(bad, Some((String::from("b"), ParseError::Range { text: "banana".into() })));
+        let release =
+            packument.releases.get(&Version::parse("1.0.0")?).ok_or("1.0.0 is missing")?;
+        let bad = release.dependencies.get(&"b".parse::<PackageName>()?);
+        assert_eq!(bad, Some(&Err(ParseError::Range { text: "banana".into() })));
+        assert!(release.dependencies.get(&"a".parse::<PackageName>()?).is_some_and(Result::is_ok));
         Ok(())
     }
 }

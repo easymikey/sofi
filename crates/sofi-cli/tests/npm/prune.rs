@@ -16,8 +16,8 @@ const STALE: &str = "[dependencies]
 \"@acme/icons\" = { version = \"^1\", output = \"icons.rs\" }
 
 [pins]
-\"@acme/icons\" = { version = \"1.2.0\", integrity = \"sha512-i\" }
-lit = { version = \"3.3.1\", integrity = \"sha512-l\" }
+\"@acme/icons\" = { version = \"1.2.0\", integrity = \"sha512-aQ==\" }
+lit = { version = \"3.3.1\", integrity = \"sha512-bA==\" }
 ";
 
 /// The icons alone, with their own pin only.
@@ -25,7 +25,7 @@ const TIDY: &str = "[dependencies]
 \"@acme/icons\" = { version = \"^1\", output = \"icons.rs\" }
 
 [pins]
-\"@acme/icons\" = { version = \"1.2.0\", integrity = \"sha512-i\" }
+\"@acme/icons\" = { version = \"1.2.0\", integrity = \"sha512-aQ==\" }
 ";
 
 /// A project with `config` as its `sofi.toml` and `registry` as its registry.

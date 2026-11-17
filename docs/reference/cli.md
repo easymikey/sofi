@@ -197,7 +197,7 @@ Exit status: 0 done, 2 error or cancelled.
 ```text
 Compare the elements of two manifests
 
-Elements are compared as the generated Rust sees them. Exits 1 when a change is breaking.
+Elements are compared as the generated Rust sees them. Exits 1 when a change is major.
 
 Usage: sofi diff [OPTIONS] <OLD> <NEW>
 
@@ -234,7 +234,7 @@ EXAMPLES
   $ sofi diff old/custom-elements.json new/custom-elements.json
   $ sofi diff old.json new.json --only 'sl-*' --format json
 
-Exit status: 0 no breaking change, 1 breaking change, 2 error.
+Exit status: 0 no major change, 1 major change, 2 error.
 ```
 
 ## sofi lint
@@ -261,7 +261,7 @@ Options:
           Rename tags as `sofi gen --rename` does, for example `sl-*=acme-*`; repeatable, the first rule that matches renames the tag
 
       --format <FORMAT>
-          How findings are printed on stdout: `text`, or `json` for one object per line
+          How errors are printed on stdout: `text`, or `json` for one object per line
 
           Possible values:
           - text: Human-readable lines
@@ -276,7 +276,7 @@ EXAMPLES
   $ sofi lint --manifest custom-elements.json templates/*.html
   $ sofi lint --manifest custom-elements.json src/pages.rs --format json
 
-Exit status: 0 no finding, 1 finding, 2 error.
+Exit status: 0 no error, 1 error, 2 error.
 ```
 
 ## sofi add
@@ -517,18 +517,18 @@ Exit status: 0 done, 2 error, also when every pin is needed.
 
 ## sofi fetch
 
-A library's dependencies are not in a `node_modules`: `sofi gen` reads their types from a cache, at the versions `[pins]` holds, for registry and path dependencies alike. `sofi fetch` fills that cache from the registry `.npmrc` routes each package to, checks each tarball against the pin's `integrity` hash, and skips packages that are already there. `sofi add`, `update` and `init` fetch the same way; `sofi gen` and `build.rs` read the cache offline. A path library's dependency that is not pinned or not cached is a problem naming it: run `sofi add` or `sofi fetch`. With `--manifest` (no config file) the packages come from the library's `package-lock.json`, the nearest one above the manifest; without a lock that is an error: run `npm install` in it once.
+A library's dependencies are not in a `node_modules`: `sofi gen` reads their types from a cache, at the versions `[pins]` holds, for registry and path dependencies alike. `sofi fetch` fills that cache from the registry `.npmrc` routes each package to, checks each tarball against the pin's `integrity` hash, and skips packages that are already there. `sofi add`, `update` and `init` fetch the same way; `sofi gen` and `build.rs` read the cache offline. A path library's dependency that is not pinned or not cached is a problem naming it: run `sofi add` or `sofi fetch`. With `--manifest` (no config file) the packages are the `dependencies` and `peerDependencies` of the nearest `package.json` above the manifest, resolved through the registry like a registry library's; no lockfile of the library is read, so the versions can differ from the ones its author locked.
 
 ```text
 Download the pinned packages into the cache
 
-`sofi gen` reads dependency types from this cache and never uses the network. With --manifest, fetches the packages the library's package-lock.json names instead of the [pins] of sofi.toml.
+`sofi gen` reads dependency types from this cache and never uses the network. With --manifest, fetches the packages the library's package.json asks for, resolved like a registry library's, instead of the [pins] of sofi.toml.
 
 Usage: sofi fetch [OPTIONS]
 
 Options:
       --manifest <MANIFEST>
-          The library's custom-elements.json; its package-lock.json is the nearest one above it [default: the `[pins]` of the config file]
+          The library's custom-elements.json; the nearest package.json above it is resolved like a registry library's [default: the `[pins]` of the config file]
 
       --config <PATH>
           The config file read when there is no `--manifest`
@@ -546,7 +546,7 @@ The cache is $XDG_CACHE_HOME/sofi, else ~/.cache/sofi.
 Exit status: 0 done, 2 error.
 ```
 
-A package is at `<cache>/npm/<name>@<version>/`. `sofi fetch` writes the verified integrity into the file `.sofi-integrity` of that directory. `sofi gen`, `sofi vendor` and a later `sofi fetch` count a cached package only when that file holds the integrity of the pin or lock entry; any other package is fetched again or reported as not cached.
+A package is at `<cache>/npm/<algorithm>/<hex>/`, named by the integrity of its tarball (`sha512` and the digest in lowercase hex). `sofi fetch` unpacks into a sibling directory and renames it into place only after the tarball matched the integrity, so a directory that exists is verified and nothing is stored beside the files. `sofi gen`, `sofi vendor` and a later `sofi fetch` look for the directory of the integrity of the pin; a package that is not there is fetched again or reported as not cached. Directories named `<name>@<version>` from an older sofi are ignored.
 
 ## sofi pins
 
@@ -569,7 +569,7 @@ Arguments:
 
 Options:
       --manifest <MANIFEST>
-          The library's custom-elements.json; its package-lock.json is the nearest one above it [default: the path libraries and the `[pins]` of the config file]
+          The library's custom-elements.json; the nearest package.json above it is resolved like a registry library's [default: the path libraries and the `[pins]` of the config file]
 
       --config <PATH>
           The config file read when there is no `--manifest`
@@ -595,7 +595,7 @@ With `--format json` every line on the output is one JSON object with a `kind`; 
 | `gen` | `{"kind":"write","path","diff"}`, `{"kind":"remove","path"}`, `{"kind":"keep","path"}` |
 | `gen` | `{"kind":"warn","manifest","diagnostic":{..}}` |
 | any | on an error, `{"message","severity","causes":[..],"labels":[],"related":[..]}` and `"help"` when there is one, as miette's JSON report prints it |
-| `diff` | `{"kind":"change","impact":"breaking"\|"additive","tag","change"}` |
+| `diff` | `{"kind":"change","magnitude":"major"\|"minor","tag","change"}` |
 | `lint` | `{"kind":"finding","file","line","tag","message"}` |
 
 With `gen --check --format json`, each effect is one line.

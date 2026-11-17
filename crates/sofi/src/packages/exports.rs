@@ -1,12 +1,14 @@
 //! Resolving specifiers to declaration files: package.json `exports`, the
-//! lock, the package cache and the boundary files may be read from.
+//! pins, the package cache and the boundary files may be read from.
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::ControlFlow,
     path::{Path, PathBuf},
 };
 
-use super::{Cache, Lock, Pin};
+use sofi_types::package::Pins;
+
+use super::Cache;
 use crate::{
     Diagnostic,
     manifest::declarations::{self, DeclarationFile, Declarations, Resolution, Uncached},
@@ -29,10 +31,7 @@ pub(crate) fn declarations(
         known.values().flatten().flat_map(DeclarationFile::missing).cloned().collect();
     let declarations = Declarations::new(
         root.to_path_buf(),
-        known
-            .into_iter()
-            .filter_map(|(file, module)| module.map(|module| (file, module)))
-            .collect(),
+        known.into_iter().filter_map(|(file, module)| Some((file, module?))).collect(),
         cache.and_then(|cache| std::fs::canonicalize(cache.npm()).ok()),
         std::fs::canonicalize(root).ok(),
     );
@@ -100,7 +99,7 @@ fn read_module(scope: &Scope<'_>, boundary: &Boundary, file: &Path) -> Option<De
 }
 
 /// The first of [`candidates`] that is a file, else the first of those of the
-/// package `specifier` names in the cache, at the version the lock names: the
+/// package `specifier` names in the cache, at the version pinned for it: the
 /// only other place a bare specifier leads.
 fn resolve(from: &Path, specifier: &str, scope: &Scope<'_>) -> Resolution {
     let own = candidates(from, specifier, scope.library.as_ref());
@@ -139,28 +138,28 @@ pub(crate) struct Library<'a> {
     pub(crate) package_json: &'a serde_json::Value,
 }
 
-/// What a bare specifier resolves against: the library and its lock file.
+/// What a bare specifier resolves against: the library and its pins.
 pub(crate) struct Scope<'a> {
     pub(crate) library: Option<Library<'a>>,
-    /// The package-lock.json or the pins that stand in for it.
-    pub(crate) lock: Option<&'a Lock<'a>>,
+    /// The packages of the library's tree.
+    pub(crate) pins: Option<&'a Pins>,
     /// The cache; none when there is no home to put one in.
     pub(crate) cache: Option<&'a Cache>,
 }
 
 impl Scope<'_> {
-    /// The cache directory of the version the lock names for `name`, or that
-    /// version when the cache lacks it; `None` when the lock names none.
+    /// The cache directory of the version pinned for `name`, or that version
+    /// when the cache lacks it; `None` when `name` is not pinned.
     fn locked(&self, name: &str) -> Option<Result<PathBuf, Uncached>> {
-        let (version, integrity) = self.lock?.locked(name)?;
+        let pin = self.pins?.get(name)?;
         let dir = self
             .cache
-            .and_then(|cache| cache.package(name, version))
+            .map(|cache| cache.package(&pin.integrity))
             .filter(|dir| dir.path().join("package.json").is_file())
-            // An entry without integrity (a link) has nothing to check the cache against.
-            .filter(|dir| integrity.is_none_or(|integrity| dir.verified(integrity)))
             .map(|dir| dir.path().to_path_buf());
-        Some(dir.ok_or_else(|| Uncached { name: name.to_owned(), version: version.to_owned() }))
+        Some(
+            dir.ok_or_else(|| Uncached { name: name.to_owned(), version: pin.version.to_string() }),
+        )
     }
 }
 
@@ -228,7 +227,8 @@ fn bare_candidates(specifier: &str, library: &Library<'_>) -> Vec<PathBuf> {
         .unwrap_or_else(|| (subpath != ".").then(|| subpath.clone()));
     let fields = ["types", "typings"]
         .into_iter()
-        .filter_map(|key| package_json.get(key)?.as_str().map(str::to_owned))
+        .filter_map(|key| package_json.get(key)?.as_str())
+        .map(str::to_owned)
         .filter(|_| subpath == ".");
     exported
         .into_iter()
@@ -359,13 +359,13 @@ fn condition_target(
 /// ```
 /// use std::path::Path;
 ///
-/// let dir = Path::new("/c/npm/kit@1.0.0");
+/// let dir = Path::new("/c/npm/sha512/010203");
 /// assert_eq!(
 ///     sofi::package_file(dir, "./dist/cem.json"),
 ///     Some(dir.join("dist/cem.json"))
 /// );
 /// assert_eq!(sofi::package_file(dir, "/etc/hosts"), None);
-/// assert_eq!(sofi::package_file(dir, "../other@1/cem.json"), None);
+/// assert_eq!(sofi::package_file(dir, "../040506/cem.json"), None);
 /// ```
 #[doc(hidden)]
 #[must_use]
@@ -412,11 +412,12 @@ fn escape(part: &str) -> Option<(u8, &str)> {
 }
 
 /// Where the packages of the library's tree come from: the [`Cache`] and
-/// the pins that stand in for the package-lock.json.
+/// the pins given to [`Elements::pins`](crate::Elements::pins), else those
+/// of `sofi.toml`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Packages<'a> {
     pub(crate) cache: Option<&'a Cache>,
-    pub(crate) pins: Option<&'a [Pin]>,
+    pub(crate) pins: Option<&'a Pins>,
 }
 
 /// `dir`, or the current directory for the empty path.
@@ -480,32 +481,11 @@ fn runtime_target(target: &serde_json::Value) -> bool {
     }
 }
 
-/// Whether the cached package in `dir` has no JavaScript a browser could
-/// load, so `sofi vendor` leaves it out; one without a readable package.json
-/// is not.
-///
-/// # Examples
-///
-/// ```
-/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let dir = std::env::temp_dir().join("sofi-type-only-doc");
-/// std::fs::create_dir_all(&dir)?;
-/// std::fs::write(dir.join("package.json"), r#"{"types": "index.d.ts"}"#)?;
-/// assert!(sofi::is_type_only(&dir));
-/// # std::fs::remove_dir_all(&dir)?;
-/// # Ok(())
-/// # }
-/// ```
-#[must_use]
-pub fn is_type_only(dir: &Path) -> bool {
-    crate::files::read::read_json(&dir.join("package.json"))
-        .is_some_and(|json| type_only(dir, &json))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::integrity;
+    use sofi_types::package::Pin;
 
     #[test]
     fn only_typescript_files_are_read() {
@@ -527,23 +507,22 @@ mod tests {
     }
 
     #[test]
-    fn a_cached_package_counts_only_with_the_integrity_the_lock_names() {
-        // given lit in the cache, installed by a lock with another integrity
+    fn a_cached_package_counts_only_under_the_integrity_the_lock_names() {
+        // given lit in the cache under another integrity
         let tmp = tempfile::tempdir().unwrap();
         let cache = Cache::new(tmp.path());
-        let dir = cache.package("lit", "3.3.1").unwrap();
         let package_json = |into: &Path| std::fs::write(into.join("package.json"), "{}");
         let real = integrity(b"lit 3.3.1");
-        dir.install(&integrity(b"evil"), package_json).unwrap();
-        let lit = serde_json::json!({ "version": "3.3.1", "integrity": real });
-        let value = serde_json::json!({ "packages": { "node_modules/lit": lit } });
-        let lock = Lock::File { path: PathBuf::from("package-lock.json"), value };
-        let scope = Scope { library: None, lock: Some(&lock), cache: Some(&cache) };
+        cache.package(&integrity(b"evil")).store(package_json).unwrap();
+        let pin = Pin { version: "3.3.1".parse().unwrap(), integrity: real.clone() };
+        let pins = Pins::from_iter([("lit".parse().unwrap(), pin)]);
+        let scope = Scope { library: None, pins: Some(&pins), cache: Some(&cache) };
 
-        // then it is missing, until it holds the lock's integrity
+        // then it is missing, until it is under the lock's integrity
         let uncached = Uncached { name: "lit".to_owned(), version: "3.3.1".to_owned() };
         assert_eq!(scope.locked("lit"), Some(Err(uncached)));
-        dir.install(&real, package_json).unwrap();
+        let dir = cache.package(&real);
+        dir.store(package_json).unwrap();
         assert_eq!(scope.locked("lit"), Some(Ok(dir.path().to_path_buf())));
     }
 

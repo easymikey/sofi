@@ -1,4 +1,4 @@
-//! The leptos backend: the generated code is snapshotted. `just check-leptos`
+//! The leptos backend: the generated code is snapshotted. `just check-backend leptos`
 //! compiles it against `leptos`.
 
 #[path = "leptos/common/mod.rs"]

@@ -12,14 +12,15 @@ use crate::{
     error,
     fetch::RegistryError,
     file::{self, File, Paths},
+    npmrc::Registries,
     package::{PackageName, Range, RegistryUrl},
     plan::{
         Plan, Project, Resolvable, Unsearched,
-        answer::{Read, Resolved, Routed},
+        answer::{Read, Resolved},
         stage::{self, Settled, Stage},
     },
     report::Report,
-    resolve::{self, Requester, Requirement, Roots},
+    resolve::{self, Preferences, Requester, Requirement, Requirements},
 };
 
 /// Asks what to add and how to use it, then adds it.
@@ -207,36 +208,47 @@ struct Probe {
     name: PackageName,
     range: Option<Range>,
     config: Config,
-    roots: Roots,
+    roots: Requirements,
+}
+
+/// The `.npmrc` of the project folder is what the probe reads.
+impl Paths for Wanted {
+    fn paths(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    fn npmrc(&self) -> Option<PathBuf> {
+        Some(self.init.dir().to_path_buf())
+    }
 }
 
 impl Probe {
-    fn of(Wanted { init, name, range }: Wanted) -> Result<Self, resolve::Error> {
+    /// The `.npmrc` read: `--registry` sends the scope of the package to its
+    /// registry, as `sofi add` does.
+    fn of(read: Read<Wanted>) -> Result<Self, resolve::Error> {
+        let (Wanted { init, name, range }, _, registries) = read.into_registered();
         let wanted = range.clone().map(Ok).unwrap_or_else(|| add::any_range(&name))?;
-        let roots = vec![(name.clone(), Requirement { range: wanted, by: Requester::Root })];
-        let config = Config::empty(init.dir().to_path_buf());
+        let roots = vec![(name.clone(), Requirement { range: wanted, by: Requester::Project })];
+        let config = Config::empty(init.dir().to_path_buf(), registries);
+        let config = match (init.registry.clone(), name.scope()) {
+            (Some(registry), Some(scope)) => config.scoped(scope, registry),
+            (None, _) | (Some(_), None) => config,
+        };
         Ok(Self { init, name, range, config, roots })
     }
 }
 
 impl Resolvable for Probe {
-    fn config(&self) -> &Config {
-        &self.config
+    fn kept_preferences(&self) -> Preferences {
+        self.config.pins().clone()
     }
 
-    fn requirements(&self) -> Roots {
+    fn requirements(&self) -> Requirements {
         self.roots.clone()
     }
-}
 
-impl Routed<Probe> {
-    /// `--registry` sends the scope of the package to its registry, as `sofi add` does.
-    fn scoped(self) -> Self {
-        let probe = self.value();
-        match (probe.init.registry.clone(), probe.name.scope().map(str::to_owned)) {
-            (Some(registry), Some(scope)) => self.with_scope(&scope, registry),
-            (None, _) | (Some(_), None) => self,
-        }
+    fn registries(&self) -> &Registries {
+        self.config.registries()
     }
 }
 
@@ -298,9 +310,8 @@ fn registry_url(text: &str) -> Result<Option<RegistryUrl>, String> {
 /// and `sofi add` says what is wrong with it.
 fn probed(plan: Plan<'_, Wanted, stage::Loaded>) -> Plan<'_, Report> {
     let chosen = plan
-        .try_map(Probe::of) //                      pure:   the search from the package
-        .routes() //                                effect: .npmrc
-        .map(Routed::scoped) //                     pure:   --registry joins the routes
+        .read() //                                  effect: .npmrc
+        .try_map(Probe::of) //                      pure:   the search from the package, --registry joining the routes
         .try_resolve() //                           effect: packuments, the miss survived
         .map(Probed::of) //                         pure:   what the registry said
         .ask(Probed::registry) //                   effect: "Registry URL for @scope", again until it parses
@@ -363,7 +374,12 @@ struct Known {
 impl Known {
     fn of(read: Read<Chosen>) -> Result<Self, error::Error> {
         let (chosen, files) = read.into_parts();
-        let (name, manifest) = named(&chosen, files.into_iter().next())?;
+        let (name, manifest) = match &chosen.spec {
+            Spec::Registry(name, _) => (chosen.init.usage() != Some(Use::BuildRs))
+                .then(|| (name.to_string(), None))
+                .ok_or_else(|| Error::BuildRsRegistry { name: name.clone() })?,
+            Spec::Path(dir) => library(dir, files.into_iter().next())?,
+        };
         Ok(Self { chosen, name, manifest })
     }
 
@@ -377,26 +393,16 @@ impl Known {
     }
 }
 
-/// The name of what is added, and the manifest of a library; a package has none,
-/// and build.rs cannot use it.
-fn named(chosen: &Chosen, file: Option<File>) -> Result<(String, Option<PathBuf>), error::Error> {
-    match (&chosen.spec, file) {
-        (Spec::Registry(name, _), _) if chosen.init.usage() == Some(Use::BuildRs) => {
-            Err(Error::BuildRsRegistry { name: name.clone() }.into())
-        }
-        (Spec::Registry(name, _), _) => Ok((name.to_string(), None)),
-        (Spec::Path(dir), file) => library(dir, file),
-    }
-}
-
-/// The name and the manifest of the library in `dir`, from its package.json.
+/// The name and the manifest of the library in `dir`, from its package.json; a
+/// package has no manifest, and build.rs cannot use it.
 fn library(dir: &str, file: Option<File>) -> Result<(String, Option<PathBuf>), error::Error> {
     let missing = File::Missing { path: Path::new(dir).join("package.json") };
     let (path, text) = file.unwrap_or(missing).found()?;
-    let package = add::json(&path, &text)?;
-    let name = add::library_name(&path, &package)?;
-    let field = package.get("customElements").and_then(serde_json::Value::as_str);
-    Ok((name, field.and_then(|field| package_file(Path::new(dir), field))))
+    let package = add::package_json(&path, &text)?;
+    let name = add::typed_name(&path, &package)?.to_string();
+    let manifest =
+        package.custom_elements.as_deref().and_then(|field| package_file(Path::new(dir), field));
+    Ok((name, manifest))
 }
 
 // shortcut: the generator's `package_file` also refuses `%2F` and `node_modules` segments;
@@ -566,16 +572,15 @@ mod tests {
         app::{failed, reported, requested, run},
         ask::Choice,
         event::Verbosity,
-        exchange::{Auth, Request, Responses, Route},
+        exchange::{Registry, Request, Responses},
         fetch::{Fresh, Kind, Package, Tarball, Unpacked},
-        package::{ParseError, Version},
+        package::{PackageId, ParseError, Version},
         secret::Text,
     };
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 
-    const LIT: &str =
-        r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-x"}}}}"#;
+    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eA=="}}}}"#;
 
     fn init(spec: Option<&str>) -> Result<Init, ParseError> {
         Ok(Init {
@@ -592,13 +597,12 @@ mod tests {
 
     /// The answers of an empty project whose registry has `lit` 3.0.0.
     fn responses() -> Result<Responses, Box<dyn core::error::Error>> {
-        let route = Route { registry: RegistryUrl::npmjs(), auth: Auth::Anonymous };
-        let name = PackageName::try_from("lit")?;
+        let registry = Registry { url: RegistryUrl::npmjs(), token: None };
+        let name = "lit".parse::<PackageName>()?;
         let package = Package {
-            name: name.clone(),
-            version: Version::parse("3.0.0")?,
-            route: route.clone(),
-            check: crate::fetch::Check::Registry,
+            id: PackageId { name: name.clone(), version: Version::parse("3.0.0")? },
+            registry: registry.clone(),
+            integrity: "sha512-eA==".parse()?,
         };
         let unpacked = Unpacked { fresh: Fresh::Downloaded, kind: Kind::Library };
         Ok(Responses {
@@ -606,8 +610,8 @@ mod tests {
                 .into_iter()
                 .collect(),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
-            packument: [((name, route), Ok(LIT.to_owned()))].into_iter().collect(),
-            install: [((package, Tarball::Refuse), Ok(unpacked))].into_iter().collect(),
+            packument: [((name, registry), Ok(LIT.to_owned()))].into_iter().collect(),
+            fetch: [((package, Tarball::Refuse), Ok(unpacked))].into_iter().collect(),
             ..Responses::default()
         })
     }
@@ -664,14 +668,14 @@ mod tests {
 
     #[test]
     fn a_scope_no_line_routes_that_the_registry_misses_is_asked_for_its_registry() -> Fallible {
-        let route = Route { registry: RegistryUrl::npmjs(), auth: Auth::Anonymous };
-        let name = PackageName::try_from("@acme/ui")?;
+        let registry = Registry { url: RegistryUrl::npmjs(), token: None };
+        let name = "@acme/ui".parse::<PackageName>()?;
         let miss = RegistryError::NotFound { name: name.clone(), registry: RegistryUrl::npmjs() };
         let answers = Responses {
             choose: [(0, Ok(Choice::At(0)))].into_iter().collect(),
             line: [(1, Ok("@acme/ui".to_owned()))].into_iter().collect(),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
-            packument: [((name, route), Err(miss))].into_iter().collect(),
+            packument: [((name, registry), Err(miss))].into_iter().collect(),
             ..Responses::default()
         };
 

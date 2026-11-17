@@ -177,7 +177,7 @@ The `sha512-...` hash of a package's tarball, kept in its pin; `sofi fetch` refu
 _Avoid_: checksum
 
 **Cache**:
-Where fetched packages live, `$XDG_CACHE_HOME/sofi` else `~/.cache/sofi`, a package at `npm/<name>@<version>/`. `sofi gen` reads dependency types from it and never uses the network.
+Where fetched packages live, `$XDG_CACHE_HOME/sofi` else `~/.cache/sofi`, a package at `npm/<algorithm>/<hex>/`, named by its tarball integrity. `sofi gen` reads dependency types from it and never uses the network.
 
 **Input**:
 A file a run read, as `Effect::Input` reports it: a file of the project by its path relative to the manifest's directory as the manifest path was given, a file of a cached package by the package's name and version only.

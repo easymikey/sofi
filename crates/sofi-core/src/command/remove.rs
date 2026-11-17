@@ -5,16 +5,18 @@ use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    command::{Command, add, update::gone},
-    config::{Config, ConfigDoc, Problem},
+    command::{Command, add},
+    config::{Config, Problem, SofiTomlMut},
     error,
     file::{self, Paths},
-    package::{PackageName, Pin},
+    npmrc::Registries,
+    package::{PackageName, Pin, PinDiff, Pins},
     plan::{
         Plan, Project, Resolvable, Unsearched,
         answer::{Read, Resolved},
     },
     report::Report,
+    resolve::{Preferences, Requirements},
 };
 
 /// Deletes a `[dependencies]` entry and the pins its tree no longer needs.
@@ -33,7 +35,6 @@ impl Command for Remove {
             .ready(self) //                                           pure:   the flags
             .read() //                                                effect: sofi.toml
             .try_map(Removal::of) //                                  pure:   text -> Removal
-            .routes() //                                              effect: .npmrc
             .try_resolve() //                                         effect: packuments of the entries left; a failure of the search is kept
             .map(pruned) //                                           pure:   the search, or its error -> Report
             .report() //                                              pure:   the report as it is
@@ -65,6 +66,10 @@ impl Paths for Remove {
     fn paths(&self) -> Vec<PathBuf> {
         vec![self.config.clone()]
     }
+
+    fn npmrc(&self) -> Option<PathBuf> {
+        Some(self.config.parent().map(Path::to_path_buf).unwrap_or_default())
+    }
 }
 
 /// The config without the entry, its pins as they were.
@@ -72,8 +77,8 @@ impl Paths for Remove {
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct Removal {
     path: PathBuf,
-    doc: ConfigDoc,
-    stored: BTreeMap<PackageName, Pin>,
+    doc: SofiTomlMut,
+    stored: Pins,
     /// Said when the entry had an output file, which stays.
     note: Option<String>,
     /// The entries that are left, to search from; empty when `unread` is not.
@@ -85,10 +90,10 @@ struct Removal {
 impl Removal {
     /// The file read: the entry must be in it.
     fn of(read: Read<Remove>) -> Result<Self, error::Error> {
-        let (Remove { config: asked, name }, files) = read.into_parts();
+        let (Remove { config: asked, name }, files, registries) = read.into_registered();
         let missing = || file::Error::Missing { path: asked };
         let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
-        let doc = ConfigDoc::parse(&path, &text).map_err(add::whole_file)?;
+        let doc = SofiTomlMut::parse(&path, &text).map_err(add::whole_file)?;
         let known = doc.names();
         let absent = match (known.contains(&name), known.as_slice()) {
             (true, _) => None,
@@ -102,14 +107,14 @@ impl Removal {
         let stored = doc.pins();
         let doc = doc.without_dependency(&name).map_err(add::whole_file)?;
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let (config, unread) = Config::read(&path, &doc.text())
+        let (config, unread) = Config::read(&path, &doc.text(), registries.clone())
             .map(|rest| (rest, Vec::new()))
-            .unwrap_or_else(|problems| (Config::empty(dir), problems));
+            .unwrap_or_else(|problems| (Config::empty(dir, registries), problems));
         Ok(Self { path, doc, stored, note, config, unread })
     }
 
     /// The config to write when the search found `found`, or why the pins stay.
-    fn pruned(self, found: Result<BTreeMap<PackageName, Pin>, Unsearched>) -> Report {
+    fn pruned(self, found: Result<Pins, Unsearched>) -> Report {
         let Self { path, doc, stored, note, unread, .. } = self;
         let (doc, lines) = match (unread.is_empty(), found) {
             (true, Ok(found)) => dropped(doc, &stored, found),
@@ -126,23 +131,28 @@ impl Removal {
 
 /// `doc` with the pins `found`, each with its stored integrity when the
 /// version is the same, and a line for each pin that is gone.
-fn dropped(
-    doc: ConfigDoc,
-    stored: &BTreeMap<PackageName, Pin>,
-    found: BTreeMap<PackageName, Pin>,
-) -> (ConfigDoc, Vec<String>) {
+fn dropped(doc: SofiTomlMut, stored: &Pins, found: Pins) -> (SofiTomlMut, Vec<String>) {
     let keep = |(name, pin): (PackageName, Pin)| {
         let was = stored.get(&name).filter(|was| was.version == pin.version);
         (name, was.cloned().unwrap_or(pin))
     };
-    let pins: BTreeMap<_, _> = found.into_iter().map(keep).collect();
-    let lines = gone(stored, &pins);
+    let pins: Pins = found.into_iter().map(keep).collect();
+    let lines =
+        stored.diff(&pins).filter(PinDiff::is_removed).map(|change| change.to_string()).collect();
     (doc.with_pins(&pins), lines)
 }
 
 impl Resolvable for Removal {
-    fn config(&self) -> &Config {
-        &self.config
+    fn requirements(&self) -> Requirements {
+        self.config.requirements().to_vec()
+    }
+
+    fn kept_preferences(&self) -> Preferences {
+        self.config.pins().clone()
+    }
+
+    fn registries(&self) -> &Registries {
+        self.config.registries()
     }
 }
 
@@ -179,8 +189,8 @@ fn warned(warnings: impl IntoIterator<Item = Unpruned>) -> Vec<String> {
 fn pruned(search: Result<Resolved<Removal>, (Removal, Unsearched)>) -> Report {
     match search {
         Ok(resolved) => {
-            let (removal, _, resolution) = resolved.into_parts();
-            removal.pruned(Ok(resolution.pins()))
+            let (removal, resolution) = resolved.into_parts();
+            removal.pruned(Ok(Pins::from(&resolution)))
         }
         Err((removal, error)) => removal.pruned(Err(error)),
     }
@@ -192,7 +202,7 @@ mod tests {
     use crate::{
         app::{failed, reported, requested, run},
         event::Verbosity,
-        exchange::{Auth, Request, Responses, Route},
+        exchange::{Registry, Request, Responses},
         file::File,
         package::RegistryUrl,
         secret::Text,
@@ -205,13 +215,11 @@ kit = { version = \"^1\", output = \"kit.rs\" }
 lit = { version = \"^3\", output = \"lit.rs\" }
 
 [pins]
-kit = { version = \"1.0.0\", integrity = \"sha512-k\" }
-lit = { version = \"3.0.0\", integrity = \"sha512-old\" }
+kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
+lit = { version = \"3.0.0\", integrity = \"sha512-b2xk\" }
 ";
-    const LIT: &str =
-        r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-x"}}}}"#;
-    const LIT_2: &str =
-        r#"{"versions":{"2.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-x"}}}}"#;
+    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eA=="}}}}"#;
+    const LIT_2: &str = r#"{"versions":{"2.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eA=="}}}}"#;
 
     fn remove(name: &str) -> Remove {
         Remove { name: name.to_owned(), config: "sofi.toml".into() }
@@ -225,9 +233,10 @@ lit = { version = \"3.0.0\", integrity = \"sha512-old\" }
     ) -> Result<Responses, Box<dyn core::error::Error>> {
         let found =
             File::Found { path: "sofi.toml".into(), bytes: config.as_bytes().to_vec(), mode: None };
-        let route = Route { registry: RegistryUrl::npmjs(), auth: Auth::Anonymous };
-        let name = PackageName::try_from("lit")?;
-        let packument = lit.map(|text| ((name, route), Ok(text.to_owned()))).into_iter().collect();
+        let registry = Registry { url: RegistryUrl::npmjs(), token: None };
+        let name = "lit".parse::<PackageName>()?;
+        let packument =
+            lit.map(|text| ((name, registry), Ok(text.to_owned()))).into_iter().collect();
         Ok(Responses {
             read: [("sofi.toml".into(), Ok(found))].into_iter().collect(),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
@@ -256,7 +265,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-old\" }
         );
         let (bytes, mode) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
         let text = String::from_utf8(bytes.clone())?;
-        assert!(text.contains("lit = { version = \"3.0.0\", integrity = \"sha512-old\" }"));
+        assert!(text.contains("lit = { version = \"3.0.0\", integrity = \"sha512-b2xk\" }"));
         assert!(!text.contains("kit"));
         assert_eq!(*mode, None);
         Ok(())
@@ -271,7 +280,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-old\" }
         assert_eq!(report.lines.get(1).map(String::as_str), Some("help: run sofi update"));
         let (bytes, _) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
         let text = String::from_utf8(bytes.clone())?;
-        assert!(text.contains("kit = { version = \"1.0.0\", integrity = \"sha512-k\" }"));
+        assert!(text.contains("kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }"));
         assert!(!text.contains("kit.rs"));
         Ok(())
     }
@@ -290,7 +299,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-old\" }
             Some("help: fix the entry, then run sofi update")
         );
         let (bytes, _) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
-        assert!(String::from_utf8(bytes.clone())?.contains("integrity = \"sha512-k\""));
+        assert!(String::from_utf8(bytes.clone())?.contains("integrity = \"sha512-aw==\""));
         Ok(())
     }
 

@@ -22,7 +22,7 @@ New pages start from the `_template.md` of their section.
 - [sofi.toml](reference/sofi-toml.md): the keys of a `[dependencies]` entry.
 - [Type mapping](reference/type-mapping.md): TypeScript types to Rust.
 - [Errors](reference/errors.md): the errors sofi reports.
-- [Glossary](../GLOSSARY.md): the vocabulary of the CLI, `sofi.toml`, the docs and the API.
+- [Glossary](reference/glossary.md): the vocabulary of the CLI, `sofi.toml`, the docs and the API.
 
 ## Explanation
 

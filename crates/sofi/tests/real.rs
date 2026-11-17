@@ -1,15 +1,43 @@
 //! Real component library manifests: generation, compilation and unresolved
 //! types.
 
-use sofi::{Cache, Diagnostic, html::Elements};
+use sofi::{Cache, Diagnostic, Pin, Pins, html::Elements};
 
 use sofi_compile_tests::for_html as generated;
+use sofi_types::package::PackageName;
+
+/// The pins of the packages of the cache fixture that the manifest `source`
+/// depends on, each with the digest that names its directory.
+fn pins(source: &str) -> Pins {
+    let lion = [
+        ("awesome-phonenumber", "6.0.0", "sha512-AQ=="),
+        ("cycle-a", "1.0.0", "sha512-Ag=="),
+        ("cycle-b", "1.0.0", "sha512-Aw=="),
+        ("deeper-package", "1.0.0", "sha512-BA=="),
+    ];
+    [lion]
+        .into_iter()
+        .filter(|_| source == LION)
+        .flatten()
+        .map(|(name, version, integrity)| pin(name, version, integrity))
+        .collect()
+}
+
+#[expect(clippy::unwrap_used, reason = "a test helper on known fixtures")]
+fn pin(name: &str, version: &str, integrity: &str) -> (PackageName, Pin) {
+    let pin = Pin { version: version.parse().unwrap(), integrity: integrity.parse().unwrap() };
+    (name.parse().unwrap(), pin)
+}
+
+/// `source` with the cache and pins of the fixtures, and `package` for types.
+fn elements(source: &str, package: Option<&str>) -> Elements {
+    let cached = Elements::new(source).cache(Cache::new("tests/fixtures/cache")).pins(pins(source));
+    package.into_iter().fold(cached, Elements::types)
+}
 
 /// Snapshot of the generated code of a fixture.
 fn assert_generated(name: &str, source: &str, package: Option<&str>) {
-    let elements = package
-        .into_iter()
-        .fold(Elements::new(source).cache(Cache::new("tests/fixtures/cache")), Elements::types);
+    let elements = elements(source, package);
     let fresh = elements
         .generate()
         .map(|generated| generated.to_string())
@@ -21,11 +49,7 @@ fn assert_generated(name: &str, source: &str, package: Option<&str>) {
 /// properties whose types sofi does not model.
 #[expect(clippy::unwrap_used, reason = "a test helper on a known fixture")]
 fn assert_unresolved(name: &str, source: &str, package: Option<&str>) {
-    let generated = package
-        .into_iter()
-        .fold(Elements::new(source).cache(Cache::new("tests/fixtures/cache")), Elements::types)
-        .generate()
-        .unwrap();
+    let generated = elements(source, package).generate().unwrap();
     let report = generated
         .diagnostics()
         .filter(|diagnostic| matches!(diagnostic, Diagnostic::Unresolved { .. }))

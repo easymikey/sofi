@@ -1,7 +1,4 @@
-//! What `sofi vendor` and the generation jobs share: a library's package.json
-//! and its lock.
-
-pub(crate) mod package_json;
+//! What the generation jobs share: a library's package.json.
 
 /// A string field of package.json.
 pub(crate) fn package_field(package_json: &str, key: &str) -> Option<String> {

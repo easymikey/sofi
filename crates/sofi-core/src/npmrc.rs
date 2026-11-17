@@ -2,14 +2,12 @@
 //! which token that registry gets. The text and the variables come in as
 //! values; reading them is the world's job.
 
-use alloc::collections::BTreeMap;
-use std::path::PathBuf;
-
 use crate::{
-    exchange::{Auth, Route},
+    exchange::Registry,
     package::{PackageName, ParseError, RegistryUrl},
     secret::{Bearer, Text},
 };
+use alloc::collections::BTreeMap;
 
 /// Why an `.npmrc` text cannot be used.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
@@ -34,7 +32,7 @@ pub enum Error {
 }
 
 /// Which registry serves which package.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Routes {
     /// `registry=URL`.
     default: Option<RegistryUrl>,
@@ -63,20 +61,8 @@ impl Routes {
     }
 }
 
-/// A value that can be followed by `.routes()`: it names the directory whose
-/// `.npmrc` routes its packages.
-#[diagnostic::on_unimplemented(
-    message = "`routes` needs a value that holds the config: `{Self}` holds none",
-    label = "no `.npmrc` is beside this",
-    note = "call `.routes()` on a `Config`, a `(Config, flags)` pair, or a struct of yours with `impl plan::Roots`; put the pure step that drops the config after `.routes()`"
-)]
-pub trait Beside {
-    /// The directory of the `.npmrc`.
-    fn dir(&self) -> PathBuf;
-}
-
 /// `//host/path/:_authToken=TOKEN` tokens, by `//host/path/`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Tokens(BTreeMap<String, Bearer>);
 
 impl Tokens {
@@ -93,30 +79,30 @@ impl Tokens {
     }
 }
 
-/// The routes of a project and the tokens its `.npmrc` names, as a plan holds
-/// them: a pure step gets a [`Route`] per package and never the text of a token.
+/// The registries of a project, from its `.npmrc`: the routes and the tokens, as a config holds
+/// them: a pure step gets a [`Registry`] per package and never the text of a token.
 ///
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{exchange::Auth, npmrc::Routing, package::PackageName, secret::Text};
+/// # use sofi_core::{npmrc::Registries, package::PackageName, secret::Text};
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
 /// let text = Text::new("@acme:registry=https://npm.acme.dev\n//npm.acme.dev/:_authToken=s3cret\n".to_owned());
-/// let routing = Routing::read(&text)?;
-/// assert!(matches!(routing.of(&PackageName::try_from("@acme/ui")?).auth, Auth::Bearer(_)));
-/// assert_eq!(routing.of(&PackageName::try_from("lit")?).auth, Auth::Anonymous);
+/// let registries = Registries::read(&text)?;
+/// assert!(registries.of(&"@acme/ui".parse::<PackageName>()?).token.is_some());
+/// assert!(registries.of(&"lit".parse::<PackageName>()?).token.is_none());
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Default)]
-#[must_use = "routing does nothing until a plan resolves or fetches by it"]
-pub struct Routing {
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[must_use = "registries do nothing until a plan resolves or fetches by them"]
+pub struct Registries {
     routes: Routes,
     tokens: Tokens,
 }
 
-impl Routing {
-    /// The routing of `text`, the `.npmrc` the shell brought with its
+impl Registries {
+    /// The registries of `text`, the `.npmrc` the shell brought with its
     /// variables filled.
     ///
     /// # Errors
@@ -127,7 +113,7 @@ impl Routing {
         parse(text.as_str()).map(|(routes, tokens)| Self { routes, tokens })
     }
 
-    /// The same routing with `scope` going to `registry` as well: it adds or
+    /// The same registries with `scope` going to `registry` as well: it adds or
     /// moves one scope and touches no token.
     pub fn scoped(self, scope: &str, registry: RegistryUrl) -> Self {
         Self { routes: self.routes.routed(scope, registry), ..self }
@@ -141,14 +127,10 @@ impl Routing {
 
     /// Where to ask for `name`, and how: its registry and that registry's token.
     #[must_use]
-    pub fn of(&self, name: &PackageName) -> Route {
-        let registry = self.routes.registry_for(name);
-        let auth = self
-            .tokens
-            .for_url(&registry)
-            .map(|token| Auth::Bearer(token.clone()))
-            .unwrap_or(Auth::Anonymous);
-        Route { registry, auth }
+    pub fn of(&self, name: &PackageName) -> Registry {
+        let url = self.routes.registry_for(name);
+        let token = self.tokens.for_url(&url).cloned();
+        Registry { url, token }
     }
 }
 
@@ -177,12 +159,9 @@ fn entries(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
 ///
 /// [`Error::MissingVariable`] when `env` does not know a variable.
 pub fn interpolate(value: &str, env: &impl Fn(&str) -> Option<String>) -> Result<String, Error> {
-    match value
-        .split_once("${")
-        .and_then(|(before, rest)| rest.split_once('}').map(|(name, after)| (before, name, after)))
-    {
+    match value.split_once("${").and_then(|(before, rest)| Some((before, rest.split_once('}')?))) {
         None => Ok(value.to_owned()),
-        Some((before, name, after)) => {
+        Some((before, (name, after))) => {
             let var = env(name).ok_or_else(|| Error::MissingVariable { name: name.to_owned() })?;
             Ok(format!("{before}{var}{}", interpolate(after, env)?))
         }
@@ -196,10 +175,8 @@ fn picked(
     key_of: impl Fn(&str) -> Option<&str>,
 ) -> Result<BTreeMap<String, String>, Error> {
     all.iter()
-        .filter_map(|(key, value)| {
-            key_of(key)
-                .map(|name| interpolate(value, &|_| None).map(|value| (name.to_owned(), value)))
-        })
+        .filter_map(|(key, value)| Some((key_of(key)?, value)))
+        .map(|(name, value)| Ok((name.to_owned(), interpolate(value, &|_| None)?)))
         .collect()
 }
 
@@ -219,13 +196,16 @@ fn parse(text: &str) -> Result<(Routes, Tokens), Error> {
     let all: BTreeMap<String, String> = entries(text).collect();
     let default = all
         .get("registry")
-        .map(|url| interpolate(url, &|_| None).and_then(|url| registry_url("registry", &url)))
+        .map(|url| interpolate(url, &|_| None))
+        .transpose()?
+        .map(|url| registry_url("registry", &url))
         .transpose()?;
     let scopes =
         picked(&all, |key| key.strip_suffix(":registry").filter(|scope| scope.starts_with('@')))?
             .into_iter()
             .map(|(scope, url)| {
-                registry_url(&format!("{scope}:registry"), &url).map(|url| (scope, url))
+                let url = registry_url(&format!("{scope}:registry"), &url)?;
+                Ok((scope, url))
             })
             .collect::<Result<_, _>>()?;
     let tokens =
@@ -245,12 +225,12 @@ mod tests {
 
     /// The `Authorization` value `tokens` give a registry at `url`.
     fn bearer(tokens: &Tokens, url: &str) -> Result<Option<String>, ParseError> {
-        RegistryUrl::try_from(url)
-            .map(|url| tokens.for_url(&url).map(|token| token.expose().to_owned()))
+        let url = RegistryUrl::try_from(url)?;
+        Ok(tokens.for_url(&url).map(|token| token.expose().to_owned()))
     }
 
     fn registry_of(routes: &Routes, name: &str) -> Result<RegistryUrl, ParseError> {
-        PackageName::try_from(name).map(|name| routes.registry_for(&name))
+        name.parse::<PackageName>().map(|name| routes.registry_for(&name))
     }
 
     #[test]
@@ -294,8 +274,8 @@ mod tests {
         assert_eq!(registry_of(&both, "@other/ui")?, RegistryUrl::try_from("https://public")?);
         assert_eq!(registry_of(&both, "lit")?, RegistryUrl::try_from("https://public")?);
         assert_eq!(registry_of(&Routes::default(), "lit")?, RegistryUrl::npmjs());
-        assert!(both.is_routed(&PackageName::try_from("@acme/ui")?));
-        assert!(!both.is_routed(&PackageName::try_from("@other/ui")?));
+        assert!(both.is_routed(&"@acme/ui".parse::<PackageName>()?));
+        assert!(!both.is_routed(&"@other/ui".parse::<PackageName>()?));
         Ok(())
     }
 

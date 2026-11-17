@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::{
     config::RenameRule,
     file,
-    package::{Integrity, PackageName, Version},
+    package::{Integrity, PackageId},
 };
 
 /// Why a manifest could not be described.
@@ -49,23 +49,16 @@ pub enum Error {
 pub enum Manifest {
     /// A file of the project.
     File(PathBuf),
-    /// The manifest of a package in the cache, read only when the cache holds
-    /// the release with this integrity.
-    Cached {
-        /// The package.
-        name: PackageName,
-        /// The release.
-        version: Version,
-        /// The digest the cached release must have.
-        integrity: Box<Integrity>,
-    },
+    /// The manifest of the package release in the cache, in the directory
+    /// the integrity of its tarball names.
+    Cached(Box<(PackageId, Integrity)>),
 }
 
 impl fmt::Display for Manifest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::File(path) => write!(f, "{}", path.display()),
-            Self::Cached { name, version, .. } => write!(f, "{name}@{version}"),
+            Self::Cached(release) => write!(f, "{}", release.0),
         }
     }
 }
@@ -153,11 +146,11 @@ pub trait Manifests {
 
 /// How much a change breaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Impact {
-    /// Code using the old module may stop compiling or behave differently.
-    Breaking,
+pub enum Magnitude {
     /// New API only.
-    Additive,
+    Minor,
+    /// Code using the old module may stop compiling or behave differently.
+    Major,
 }
 
 /// One difference between two manifests as the generated Rust sees it.
@@ -165,32 +158,32 @@ pub enum Impact {
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::elements::{Change, Impact, Tag};
+/// # use sofi_core::elements::{Change, Magnitude, Tag};
 /// let change = Change {
-///     impact: Impact::Breaking,
+///     magnitude: Magnitude::Major,
 ///     tag: Tag("x-a".to_owned()),
-///     what: "attribute `size` removed".to_owned(),
+///     message: "attribute `size` removed".to_owned(),
 /// };
-/// assert_eq!(change.to_string(), "breaking <x-a> attribute `size` removed");
+/// assert_eq!(change.to_string(), "major <x-a> attribute `size` removed");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     /// How much it breaks.
-    pub impact: Impact,
+    pub magnitude: Magnitude,
     /// The element.
     pub tag: Tag,
     /// What changed, as a sentence fragment such as ``attribute `size`
     /// removed``.
-    pub what: String,
+    pub message: String,
 }
 
 impl fmt::Display for Change {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let impact = match self.impact {
-            Impact::Breaking => "breaking",
-            Impact::Additive => "additive",
+        let magnitude = match self.magnitude {
+            Magnitude::Major => "major",
+            Magnitude::Minor => "minor",
         };
-        write!(f, "{impact} <{}> {}", self.tag, self.what)
+        write!(f, "{magnitude} <{}> {}", self.tag, self.message)
     }
 }
 
@@ -246,7 +239,7 @@ pub struct Check {
 
 /// One mistake in markup.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Finding {
+pub struct MarkupError {
     /// The file.
     pub file: PathBuf,
     /// 1-based line of the element's start.

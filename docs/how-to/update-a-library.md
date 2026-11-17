@@ -16,7 +16,7 @@ The library is a registry dependency in `sofi.toml`. `sofi update` stays within 
    sofi update @acme/ui-kit
    ```
 
-   Without a name, every pin moves. For each pin that moved, sofi prints `~ name old -> new`, then the element changes of the libraries that moved, as `sofi diff` prints them. Each change is marked `breaking` or `additive`.
+   Without a name, every pin moves. For each pin that moved, sofi prints `~ name old -> new`, then the element changes of the libraries that moved, as `sofi diff` prints them. Each change is marked `major` or `minor`.
 
 2. Regenerate the code:
 
@@ -32,7 +32,7 @@ To compare two manifests without updating, for example a folder library before a
 sofi diff old/custom-elements.json new/custom-elements.json
 ```
 
-It exits 1 when a change is breaking.
+It exits 1 when a change is major.
 
 ## Check
 

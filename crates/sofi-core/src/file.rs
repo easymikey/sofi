@@ -3,7 +3,7 @@
 use core::fmt;
 use std::path::PathBuf;
 
-use crate::package::{PackageName, Version};
+use crate::package::PackageId;
 
 /// The kind of an IO failure alone, so no `(os error 13)` reaches the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -44,14 +44,9 @@ pub enum Error {
         path: PathBuf,
     },
     /// A package is not unpacked in the cache.
-    #[error("{name} {version} is not in the cache")]
+    #[error("{0} is not in the cache")]
     #[diagnostic(help("run sofi fetch"))]
-    Uncached {
-        /// The package.
-        name: PackageName,
-        /// The release.
-        version: Version,
-    },
+    Uncached(PackageId),
 }
 
 /// A file as the world read it.
@@ -121,12 +116,7 @@ impl File {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Dir {
     /// An unpacked package of the cache.
-    Cached {
-        /// The package.
-        name: PackageName,
-        /// The release.
-        version: Version,
-    },
+    Cached(PackageId),
     /// A folder of the project.
     Folder(PathBuf),
 }
@@ -134,7 +124,7 @@ pub enum Dir {
 impl fmt::Display for Dir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Cached { name, version } => write!(f, "{name}@{version}"),
+            Self::Cached(id) => write!(f, "{id}"),
             Self::Folder(dir) => write!(f, "{}", dir.display()),
         }
     }
@@ -149,6 +139,14 @@ impl fmt::Display for Dir {
 pub trait Paths {
     /// The files to read.
     fn paths(&self) -> Vec<PathBuf>;
+
+    /// The directory whose `.npmrc` is read with the files, as the config
+    /// file it sits beside is: its registries come with the answer
+    /// ([`Read::into_registered`](crate::plan::answer::Read::into_registered)).
+    /// None for a read that wants no registries.
+    fn npmrc(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// A value that can be followed by `.list()`: it names directories.

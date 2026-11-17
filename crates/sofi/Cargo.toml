@@ -12,6 +12,15 @@ categories = ["development-tools"]
 description = "Rust types from a Custom Elements Manifest: the build-script API"
 include = ["src/**/*.rs", "Cargo.toml"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[package.metadata.release]
+pre-release-replacements = [
+    { file = "../../CHANGELOG.md", search = "## Unreleased", replace = "## Unreleased\n\n## {{version}} ({{date}})", exactly = 1 },
+]
+
 [[test]]
 name = "facade"
 required-features = ["maud", "leptos"]
@@ -49,36 +58,34 @@ maud = []
 leptos = []
 dioxus = []
 
-[package.metadata.docs.rs]
-all-features = true
-rustdoc-args = ["--cfg", "docsrs"]
-
 [dependencies]
 deunicode.workspace = true
 heck.workspace = true
-wildmatch.workspace = true
-strsim.workspace = true
-swc_common.workspace = true
-swc_ecma_ast.workspace = true
-swc_ecma_parser.workspace = true
 prettyplease.workspace = true
 proc-macro2.workspace = true
 quote.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
+sofi-types.workspace = true
+strsim.workspace = true
+swc_common.workspace = true
+swc_ecma_ast.workspace = true
+swc_ecma_parser.workspace = true
 syn.workspace = true
 thiserror.workspace = true
+toml.workspace = true
+wildmatch.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
+cargo_metadata = "0.23"
 insta.workspace = true
+maud = "=0.27.0"
 rstest.workspace = true
 sha2.workspace = true
-tempfile.workspace = true
 sofi-compile-tests = { path = "../../tests/compile", features = ["maud"] }
-maud = "=0.27.0"
-cargo_metadata = "0.23"
 syn = { workspace = true, features = ["visit"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true

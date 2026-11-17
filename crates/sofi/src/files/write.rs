@@ -32,10 +32,10 @@ pub(crate) fn read_target(root: &Path, placed: &[Placed]) -> Result<OnDisk, Erro
         .flat_map(|placed| placed.paths(root))
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .map(|path| read_existing(&path).map(|text| text.map(|text| (path, text))))
-        .collect::<Result<Vec<_>, _>>()?
+        .map(|path| Ok((read_existing(&path)?, path)))
+        .collect::<Result<Vec<_>, Error>>()?
         .into_iter()
-        .flatten();
+        .filter_map(|(text, path)| Some((path, text?)));
     Ok(listed.chain(planned).collect())
 }
 
@@ -43,7 +43,7 @@ pub(crate) fn read_target(root: &Path, placed: &[Placed]) -> Result<OnDisk, Erro
 fn list_rs(dir: &Path) -> Result<Vec<PathBuf>, Error> {
     match std::fs::read_dir(dir) {
         Ok(entries) => {
-            entries.map(|entry| entry.map(|entry| entry.path())).collect::<Result<Vec<_>, _>>()
+            entries.map(|entry| Ok(entry?.path())).collect::<Result<Vec<_>, std::io::Error>>()
         }
         Err(source) if source.kind() == ErrorKind::NotFound => Ok(Vec::new()),
         Err(source) => Err(source),

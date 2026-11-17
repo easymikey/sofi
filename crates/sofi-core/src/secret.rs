@@ -24,7 +24,7 @@ impl Text {
         Self(text)
     }
 
-    /// The text, for `Routing::read`, which keeps its tokens sealed.
+    /// The text, for `Registries::read`, which keeps its tokens sealed.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0

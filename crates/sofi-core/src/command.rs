@@ -18,12 +18,12 @@ pub(crate) mod why;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    config::{Config, ConfigDoc, Source},
+    config::{Config, SofiTomlMut, Source},
     error,
     file::File,
     plan::{Plan, Project},
     report::{Format, Report, Write},
-    resolve::Roots,
+    resolve::Requirements,
 };
 
 /// What a command could not do: the head line, with the error of the
@@ -87,6 +87,10 @@ pub enum Error {
     #[error(transparent)]
     #[diagnostic(transparent)]
     Update(#[from] update::Error),
+    /// `sofi vendor`: its errors keep the words of the command's own.
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Vendor(#[from] vendor::Error),
     /// `sofi why`.
     #[error("cannot say why the package is there")]
     Why(
@@ -151,12 +155,12 @@ pub(crate) struct Libraries {
     /// By key and folder, until the package.json is read.
     dirs: Vec<(String, String)>,
     /// By key, with the requirements of each.
-    pub(super) roots: Vec<(String, Roots)>,
+    pub(super) roots: Vec<(String, Requirements)>,
 }
 
 impl Libraries {
     /// The path libraries of `doc`.
-    pub(crate) fn of(doc: &ConfigDoc) -> Result<Self, error::Error> {
+    pub(crate) fn of(doc: &SofiTomlMut) -> Result<Self, error::Error> {
         let dirs = doc
             .dependencies()
             .map_err(|problems| error::Error::Config { problems })?
@@ -186,8 +190,8 @@ impl Libraries {
     }
 
     /// The requirements of `config`, then `own`, then those of the libraries.
-    pub(crate) fn requirements(&self, config: &Config, own: &Roots) -> Roots {
+    pub(crate) fn requirements(&self, config: &Config, own: &Requirements) -> Requirements {
         let asked = self.roots.iter().flat_map(|(_, roots)| roots.iter().cloned());
-        config.roots().iter().cloned().chain(own.iter().cloned()).chain(asked).collect()
+        config.requirements().iter().cloned().chain(own.iter().cloned()).chain(asked).collect()
     }
 }

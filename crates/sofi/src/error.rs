@@ -13,13 +13,22 @@ use crate::manifest::tag::TagName;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// The manifest file could not be read.
+    /// The manifest or the `sofi.toml` could not be read.
     #[error("cannot read {}", path.display())]
     Read {
-        /// The manifest path.
+        /// The path of the file.
         path: PathBuf,
         /// Why reading failed.
         source: std::io::Error,
+    },
+    /// The `sofi.toml` the generator reads its pins from is not valid TOML
+    /// or has a pin that does not parse.
+    #[error("cannot read the pins of {}", path.display())]
+    Pins {
+        /// The `sofi.toml` path.
+        path: PathBuf,
+        /// What is wrong with it.
+        source: Box<toml::de::Error>,
     },
     /// The output file could not be written.
     #[error("cannot write {}", path.display())]
@@ -235,13 +244,14 @@ pub(crate) fn both<A, B>(a: Result<A, Errors>, b: Result<B, Errors>) -> Result<(
 }
 
 /// All values when every result succeeds, else every error of every result.
-pub(crate) fn all<T>(
-    results: impl IntoIterator<Item = Result<T, Errors>>,
+pub(crate) fn all<T, E: Into<Errors>>(
+    results: impl IntoIterator<Item = Result<T, E>>,
 ) -> Result<Vec<T>, Errors> {
     let (values, errors): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
     errors
         .into_iter()
         .filter_map(Result::err)
+        .map(Into::into)
         .reduce(Errors::combine)
         .map(Err)
         .unwrap_or_else(|| Ok(values.into_iter().filter_map(Result::ok).collect()))
@@ -563,7 +573,7 @@ mod tests {
 
     #[test]
     fn all_keeps_every_value_in_order() {
-        let values = all([Ok(1), Ok(2), Ok(3)]).ok();
+        let values = all([Ok::<_, Errors>(1), Ok(2), Ok(3)]).ok();
         assert_eq!(values, Some(vec![1, 2, 3]));
     }
 }

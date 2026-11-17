@@ -1,0 +1,28 @@
+[package]
+name = "sofi-types"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+authors.workspace = true
+keywords = ["custom-elements", "web-components", "codegen"]
+categories = ["development-tools"]
+description = "Shared types of sofi; internal, re-exported by `sofi`"
+include = ["src/**/*.rs", "Cargo.toml"]
+
+[dependencies]
+base64.workspace = true
+miette.workspace = true
+nodejs-semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+rstest.workspace = true
+
+[lints]
+workspace = true

@@ -9,23 +9,23 @@ use crate::{
 
 /// Whether a [`Change`] can break code written against the old module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Impact {
-    /// Code using the old module may stop compiling or behave differently.
-    Breaking,
+pub enum Magnitude {
     /// New API only.
-    Additive,
+    Minor,
+    /// Code using the old module may stop compiling or behave differently.
+    Major,
 }
 
 /// One difference between two manifests as seen from the generated Rust.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Change {
     /// Whether it breaks users.
-    pub impact: Impact,
+    pub magnitude: Magnitude,
     /// The element's tag.
     pub tag: String,
     /// What changed, as a sentence fragment such as ``attribute `size`
     /// removed``.
-    pub what: String,
+    pub message: String,
 }
 
 /// Changes from `old` to `new`, by tag.
@@ -36,21 +36,21 @@ pub(crate) fn elements(old: &[Element], new: &[Element]) -> Vec<Change> {
     tags.into_iter()
         .flat_map(|tag| {
             let changes = match (old.get(tag), new.get(tag)) {
-                (Some(_), None) => vec![(Impact::Breaking, "element removed".to_owned())],
-                (None, Some(_)) => vec![(Impact::Additive, "element added".to_owned())],
+                (Some(_), None) => vec![(Magnitude::Major, "element removed".to_owned())],
+                (None, Some(_)) => vec![(Magnitude::Minor, "element added".to_owned())],
                 (Some(old), Some(new)) => element(old, new),
                 (None, None) => vec![],
             };
-            changes.into_iter().map(move |(impact, what)| Change {
-                impact,
+            changes.into_iter().map(move |(magnitude, message)| Change {
+                magnitude,
                 tag: tag.to_owned(),
-                what,
+                message,
             })
         })
         .collect()
 }
 
-type Found = Vec<(Impact, String)>;
+type Found = Vec<(Magnitude, String)>;
 
 fn element(old: &Element, new: &Element) -> Found {
     let attrs = |e: &Element| -> BTreeMap<String, AttributeKind> {
@@ -98,19 +98,19 @@ fn compare<V>(
     let removed_or_common = old.iter().flat_map(|(name, before)| {
         new.get(name)
             .map(|after| common(name, before, after))
-            .unwrap_or_else(|| vec![(Impact::Breaking, format!("{} removed", label(name)))])
+            .unwrap_or_else(|| vec![(Magnitude::Major, format!("{} removed", label(name)))])
     });
     let added = new
         .keys()
         .filter(|name| !old.contains_key(*name))
-        .map(|name| (Impact::Additive, format!("{} added", label(name))));
+        .map(|name| (Magnitude::Minor, format!("{} added", label(name))));
     removed_or_common.chain(added).collect()
 }
 
 /// A changed detail type of an event in both versions.
 fn event_detail_change<V: PartialEq + std::fmt::Display>(name: &str, old: &V, new: &V) -> Found {
     (old != new)
-        .then(|| (Impact::Breaking, format!("event `{name}` detail type `{old}` → `{new}`")))
+        .then(|| (Magnitude::Major, format!("event `{name}` detail type `{old}` → `{new}`")))
         .into_iter()
         .collect()
 }
@@ -118,9 +118,9 @@ fn event_detail_change<V: PartialEq + std::fmt::Display>(name: &str, old: &V, ne
 /// Removed and added literal variants of an attribute or property.
 fn variant_changes(noun: &str, name: &str, before: &[String], after: &[String]) -> Found {
     let removed =
-        |value: &String| (Impact::Breaking, format!("{noun} `{name}` variant {value} removed"));
+        |value: &String| (Magnitude::Major, format!("{noun} `{name}` variant {value} removed"));
     let added =
-        |value: &String| (Impact::Additive, format!("{noun} `{name}` variant {value} added"));
+        |value: &String| (Magnitude::Minor, format!("{noun} `{name}` variant {value} added"));
     before
         .iter()
         .filter(|v| !after.contains(v))
@@ -139,7 +139,7 @@ fn typed(
             variant_changes(noun, name, &before, &after)
         }
         _ if old != new => vec![(
-            Impact::Breaking,
+            Magnitude::Major,
             format!("{noun} `{name}` type `{}` → `{}`", rust_type(old), rust_type(new)),
         )],
         _ => vec![],
@@ -260,9 +260,9 @@ mod tests {
         let added = diff(None, &module);
         let removed = diff(&module, None);
         assert_eq!(added.len(), module.elements().len());
-        assert!(added.iter().all(|change| change.what == "element added"));
+        assert!(added.iter().all(|change| change.message == "element added"));
         assert_eq!(removed.len(), added.len());
-        assert!(removed.iter().all(|change| change.what == "element removed"));
+        assert!(removed.iter().all(|change| change.message == "element removed"));
     }
 
     #[test]

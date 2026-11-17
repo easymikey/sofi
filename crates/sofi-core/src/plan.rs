@@ -5,19 +5,22 @@
 //! - pure steps take a function of the command: [`Plan::ready`], [`Plan::map`],
 //!   [`Plan::try_map`], [`Plan::and_then`], and [`Plan::report`], which ends every plan;
 //! - effect steps take nothing and exist only at the stages that allow them:
-//!   [`Plan::config`], [`Plan::lock`], [`Plan::read`],
-//!   [`Plan::list`], [`Plan::routes`], [`Plan::resolve`], [`Plan::fetch`],
+//!   [`Plan::config`], [`Plan::read`],
+//!   [`Plan::list`], [`Plan::resolve`], [`Plan::fetch`],
 //!   [`Plan::audit`], [`Plan::describe`], [`Plan::ask`], [`Plan::then`];
 //! - [`Plan::or_default`], straight after `config` only, takes a missing
 //!   config file for an empty config; any other step fails on it.
 //!
+//! The `.npmrc` beside a config file is read with it: the registries and
+//! tokens it names are part of the [`Config`], or of what a read brings
+//! ([`Paths::npmrc`]).
+//!
 //! | stage | effects allowed | next stage |
 //! |---|---|---|
-//! | `Start` | `lock` (and pure `ready`) | `Loaded` |
+//! | `Start` | pure `ready` | `Loaded` |
 //! | `Start` | `config` | `Configured` |
 //! | `Configured` | `or_default`; a pure step | `Loaded` |
-//! | `Configured`, `Loaded` | `routes` | `Routed` |
-//! | `Configured` to `Routed` | `resolve`, `try_resolve` | `Resolved` |
+//! | `Configured`, `Loaded` | `resolve`, `try_resolve` | `Resolved` |
 //! | `Resolved` | `audit` | `Audited` |
 //! | `Configured` to `Audited` | `fetch` | `Fetched` |
 //! | `Configured` to `Fetched` | `describe` | `Described` |
@@ -49,90 +52,93 @@ use std::path::{Path, PathBuf};
 use crate::{
     app::{self, Round},
     ask::{Choice, Menu, Prompt},
-    command::Command,
+    command::{Command, generate::work::Generations},
     config::Config,
-    elements::{self, Check, Finding, Manifests, Module},
+    elements::{self, Check, Manifests, MarkupError, Module},
     error,
     event::{Event, Verbosity},
-    exchange::{InCache, Release, Releases, Request, Responses, Route},
+    exchange::{Answer, Asked, CacheKeys, InCache, Registry, Request, Responses},
     fetch::{Package, Packages, RegistryError, Tarball, Unpacked},
     file::{self, Dir, Dirs, File, Paths},
-    lock::Locked,
-    npmrc::{Beside, Routing},
-    package::{PackageName, Version},
+    npmrc::Registries,
+    package::{Integrity, PackageId, PackageName, Pins},
     registry::{
         self, Packument,
         advisory::{self, Advisory},
     },
     report::{Format, IntoReport, Report, Write},
-    resolve::{self, Packuments, Pins, Resolution},
+    resolve::{self, Packuments, Preferences, Resolution},
     secret::Text,
 };
-use answer::{Audited, Cached, Described, Fetched, Linted, Listed, Read, Resolved, Routed};
+use answer::{Audited, Cached, Described, Fetched, Generated, Linted, Listed, Read, Resolved};
 
-use stage::{Settled, Stage, Unaudited, Undescribed, Unfetched, Unresolved, Unrouted, Unstarted};
+use stage::{Settled, Stage, Unaudited, Undescribed, Unfetched, Unresolved, Unstarted};
 
-/// A value that can be followed by `.resolve()`: it holds the config whose
-/// entries are the roots, and says which pins the search should keep where
-/// they still fit.
+/// A value that can be followed by `.resolve()`: it says which requirements
+/// the search starts from and which preferences it keeps where they still
+/// fit, and which registries serve the packages.
 ///
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{config::Config, plan::Resolvable};
-/// let config = Config::empty("app".into());
-/// assert!(config.config().roots().is_empty());
+/// # use sofi_core::{config::Config, npmrc::Registries, plan::Resolvable};
+/// let config = Config::empty("app".into(), Registries::default());
+/// assert!(config.requirements().is_empty());
 /// ```
 #[diagnostic::on_unimplemented(
-    message = "`resolve` needs roots: `{Self}` holds no config to resolve",
+    message = "`resolve` needs requirements: `{Self}` holds no config to resolve",
     label = "this value has no entries to search from",
     note = "resolve a `Config`, a `(Config, flags)` pair, or a struct of yours with `impl plan::Resolvable`"
 )]
 pub trait Resolvable {
-    /// The config whose entries the search starts from.
-    fn config(&self) -> &Config;
+    /// The requirements the search starts from: the config's, plus any the
+    /// value adds of its own (a library folder's dependencies).
+    fn requirements(&self) -> resolve::Requirements;
 
-    /// The requirements the search starts from: the config's, unless the value adds
-    /// some of its own (a library folder's dependencies).
-    fn requirements(&self) -> resolve::Roots {
-        self.config().roots().to_vec()
-    }
+    /// The preferences the search keeps where they still fit.
+    fn kept_preferences(&self) -> Preferences;
 
-    /// The pins the search keeps where they still fit.
-    fn kept_pins(&self) -> Pins {
-        self.config().pins().clone()
-    }
+    /// The registries and tokens that serve the packages: the `.npmrc` beside the config.
+    fn registries(&self) -> &Registries;
 
-    /// The pins the search keeps, when which ones depends on packuments (the
-    /// tree of a name follows the pins through them): the packument it
-    /// needs first, or the pins. The search calls it again with each packument
+    /// The preferences the search keeps, when which ones depends on packuments (the
+    /// tree of a name follows the preferences through them): the packument it
+    /// needs first, or the preferences. The search calls it again with each packument
     /// it brings.
     fn kept_within(
         &self,
         _known: &Packuments,
-    ) -> ControlFlow<Result<Pins, resolve::Error>, PackageName> {
-        ControlFlow::Break(Ok(self.kept_pins()))
+    ) -> ControlFlow<Result<Preferences, resolve::Error>, PackageName> {
+        ControlFlow::Break(Ok(self.kept_preferences()))
     }
 }
 
 impl Resolvable for Config {
-    fn config(&self) -> &Config {
-        self
+    fn requirements(&self) -> resolve::Requirements {
+        self.requirements().to_vec()
+    }
+
+    fn kept_preferences(&self) -> Preferences {
+        self.pins().clone()
+    }
+
+    fn registries(&self) -> &Registries {
+        Self::registries(self)
     }
 }
 
 /// A config and what the command carries past the search: no struct needed.
 impl<T> Resolvable for (Config, T) {
-    fn config(&self) -> &Config {
-        &self.0
+    fn requirements(&self) -> resolve::Requirements {
+        self.0.requirements().to_vec()
     }
-}
 
-/// The `.npmrc` that routes a config's packages is the one beside it.
-#[diagnostic::do_not_recommend]
-impl<S: Resolvable> Beside for S {
-    fn dir(&self) -> PathBuf {
-        self.config().dir().to_path_buf()
+    fn kept_preferences(&self) -> Preferences {
+        self.0.pins().clone()
+    }
+
+    fn registries(&self) -> &Registries {
+        self.0.registries()
     }
 }
 
@@ -141,6 +147,11 @@ impl<S: Resolvable> Beside for S {
 enum Stop {
     Requests(Request),
     Failed(error::Error),
+    /// The config file is not there; the registries beside it are, for `or_default`.
+    Unconfigured {
+        path: PathBuf,
+        registries: Registries,
+    },
 }
 
 impl<E: Into<error::Error>> From<E> for Stop {
@@ -180,13 +191,17 @@ struct Shell<'w> {
 }
 
 impl Shell<'_> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the plan's events grow in place; rebuilding the list per event is quadratic"
+    )]
     fn emit(&mut self, event: Event) {
         let shown = (event.level() <= self.verbosity).then_some(event);
-        self.events = [core::mem::take(&mut self.events), shown.into_iter().collect()].concat();
+        self.events.extend(shown);
     }
 
     /// The answer `memo` holds for `key`, or the stop that asks for it.
-    fn fetch<K: Ord + Clone, V: Clone>(
+    fn lookup<K: Ord + Clone, V: Clone>(
         &self,
         memo: impl FnOnce(&Responses) -> &BTreeMap<K, V>,
         key: K,
@@ -197,67 +212,72 @@ impl Shell<'_> {
 
     fn read(&mut self, path: &Path) -> Result<File, Stop> {
         self.emit(Event::Reading(path.to_owned()));
-        Ok(self.fetch(|a| &a.read, path.to_owned(), Request::Read)??)
-    }
-
-    fn lock(&self, manifest: &Path) -> Result<File, Stop> {
-        Ok(self.fetch(|a| &a.lock, manifest.to_owned(), Request::Lock)??)
+        Ok(self.lookup(|a| &a.read, path.to_owned(), Request::Read)??)
     }
 
     fn list(&mut self, dir: &Dir) -> Result<(PathBuf, Vec<PathBuf>), Stop> {
         self.emit(Event::Listing(dir.clone()));
-        Ok(self.fetch(|a| &a.list, dir.clone(), Request::List)??)
+        Ok(self.lookup(|a| &a.list, dir.clone(), Request::List)??)
     }
 
     fn npmrc(&self, dir: &Path) -> Result<Text, Stop> {
-        Ok(self.fetch(|a| &a.npmrc, dir.to_owned(), Request::Npmrc)??)
+        Ok(self.lookup(|a| &a.npmrc, dir.to_owned(), Request::Npmrc)??)
+    }
+
+    /// The registries and tokens of the `.npmrc` in `dir`.
+    fn registries(&mut self, dir: &Path) -> Result<Registries, Stop> {
+        self.emit(Event::Npmrc(dir.to_path_buf()));
+        Ok(Registries::read(&self.npmrc(dir)?)?)
     }
 
     fn packument(
         &self,
         package: &PackageName,
-        by: &Route,
+        by: &Registry,
     ) -> Result<Result<String, RegistryError>, Stop> {
         let key = (package.clone(), by.clone());
-        self.fetch(|a| &a.packument, key, |(name, route)| Request::Packument { name, route })
+        self.lookup(|a| &a.packument, key, |(name, registry)| Request::Packument { name, registry })
     }
 
     fn advisories(
         &self,
-        package: &PackageName,
-        release: &Version,
-        by: &Route,
+        release: &PackageId,
+        by: &Registry,
     ) -> Result<Result<String, RegistryError>, Stop> {
-        let key = (package.clone(), release.clone(), by.clone());
-        let request = |(name, version, route)| Request::Advisories { name, version, route };
-        self.fetch(|a| &a.advisories, key, request)
+        let key = (release.clone(), by.clone());
+        let request = |(id, registry)| Request::Advisories { id, registry };
+        self.lookup(|a| &a.advisories, key, request)
     }
 
-    fn install(&self, wanted: &Package, how: Tarball) -> Result<Unpacked, Stop> {
-        let request = |(package, tarball)| Request::Install { package: Box::new(package), tarball };
-        Ok(self.fetch(|a| &a.install, (wanted.clone(), how), request)??)
+    fn fetch(&self, wanted: &Package, how: Tarball) -> Result<Unpacked, Stop> {
+        let request = |(package, tarball)| Request::Fetch { package: Box::new(package), tarball };
+        Ok(self.lookup(|a| &a.fetch, (wanted.clone(), how), request)??)
     }
 
-    fn cached(&self, release: &Release) -> Result<InCache, Stop> {
-        self.fetch(|a| &a.cached, release.clone(), Request::Cached)
+    fn cached(&self, key: &Integrity) -> Result<InCache, Stop> {
+        self.lookup(|a| &a.cached, key.clone(), Request::Cached)
     }
 
     fn describe(
         &self,
         request: &elements::Request,
     ) -> Result<Result<Module, elements::Error>, Stop> {
-        self.fetch(|a| &a.describe, request.clone(), Request::Describe)
+        self.lookup(|a| &a.describe, request.clone(), Request::Describe)
     }
 
-    fn lint(&self, check: &Check) -> Result<Result<Vec<Finding>, elements::Error>, Stop> {
-        self.fetch(|a| &a.lint, check.clone(), Request::Lint)
+    fn lint(&self, check: &Check) -> Result<Result<Vec<MarkupError>, elements::Error>, Stop> {
+        self.lookup(|a| &a.lint, check.clone(), Request::Lint)
+    }
+
+    fn generate(&self, asked: &Asked) -> Result<Answer, Stop> {
+        self.lookup(|a| &a.generate, asked.clone(), |asked| Request::Generate(Box::new(asked)))
     }
 
     fn choose(&mut self, title: &'static str, labels: Vec<&'static str>) -> Result<Choice, Stop> {
         let number = self.asked;
         self.asked += 1;
         let request = |asked| Request::Choose { title, labels, asked };
-        Ok(self.fetch(|a| &a.choose, number, request)??)
+        Ok(self.lookup(|a| &a.choose, number, request)??)
     }
 
     fn line(&mut self, title: &str, default: Option<&str>) -> Result<String, Stop> {
@@ -268,7 +288,7 @@ impl Shell<'_> {
             default: default.map(str::to_owned),
             asked,
         };
-        Ok(self.fetch(|a| &a.line, number, request)??)
+        Ok(self.lookup(|a| &a.line, number, request)??)
     }
 }
 
@@ -283,7 +303,7 @@ pub type Project<'w> = Plan<'w, (), stage::Start>;
 /// ```
 /// use sofi_core::{Plan, Project, config::Config, plan::{answer::Resolved, stage}};
 /// fn in_order(project: Project<'_>, config: Config) -> Plan<'_, Resolved<Config>, stage::Resolved> {
-///     project.ready(config).routes().resolve()
+///     project.ready(config).resolve()
 /// }
 /// ```
 ///
@@ -320,7 +340,7 @@ impl<'w> Plan<'w, (), stage::Start> {
     }
 }
 
-impl<'w, R: Resolvable, S: Stage> Plan<'w, Routed<R>, S> {
+impl<'w, R: Resolvable, S: Stage> Plan<'w, R, S> {
     /// Effect: asks the registries for packuments until the search is over.
     /// A search that fails is the plan's failure.
     pub fn resolve(self) -> Plan<'w, Resolved<R>, stage::Resolved>
@@ -341,7 +361,7 @@ impl<'w, R: Resolvable, S: Stage> Plan<'w, Routed<R>, S> {
     }
 }
 
-impl<'w, T, S: Stage> Plan<'w, Resolved<T>, S> {
+impl<'w, T: Resolvable, S: Stage> Plan<'w, Resolved<T>, S> {
     /// Effect: asks the registry of each resolved package what it warns of
     /// the version picked.
     pub fn audit(self) -> Plan<'w, Audited<Resolved<T>>, stage::Audited>
@@ -369,21 +389,14 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         self.step(|_, _| Ok(value))
     }
 
-    /// Effect: the config file at `path`, or that it is missing. The next
-    /// step fails on a missing file, unless it is [`Plan::or_default`].
+    /// Effect: the config file at `path`, or that it is missing, and the
+    /// `.npmrc` beside it. The next step fails on a missing file, unless it
+    /// is [`Plan::or_default`].
     pub fn config(self, path: &Path) -> Plan<'w, Config, stage::Configured>
     where
         S: Unstarted,
     {
         self.step(|shell, _| configured(shell, path))
-    }
-
-    /// Effect: the packages of the nearest `package-lock.json` above `manifest`.
-    pub fn lock(self, manifest: &Path) -> Plan<'w, Locked, stage::Loaded>
-    where
-        S: Unstarted,
-    {
-        self.step(|shell, _| locked(shell, manifest))
     }
 
     /// Pure: goes on from the value by a plan of its own, as `Option::and_then`:
@@ -431,11 +444,11 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         self.step(list_all)
     }
 
-    /// Effect: asks what the cache holds of the releases the value names.
+    /// Effect: asks what the cache holds of the cache keys the value names.
     pub fn cached(self) -> Plan<'w, Cached<T>, stage::Cached<S>>
     where
         S: Settled,
-        T: Releases,
+        T: CacheKeys,
     {
         self.step(|shell, value| cached_all(shell, value))
     }
@@ -450,15 +463,6 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         S: Settled,
     {
         self.step(|shell, value| answered(shell, prompt(&value)).map(|answer| (value, answer)))
-    }
-
-    /// Effect: reads the `.npmrc` beside the value: registries and tokens.
-    pub fn routes(self) -> Plan<'w, Routed<T>, stage::Routed>
-    where
-        S: Unrouted,
-        T: Beside,
-    {
-        self.step(routed)
     }
 
     /// Effect: downloads and unpacks the packages the value names.
@@ -477,6 +481,16 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         T: Manifests,
     {
         self.step(describe_all)
+    }
+
+    /// Effect: asks the generator what the jobs the value names would write.
+    /// It goes where `describe` goes: once, and last.
+    pub fn generate(self) -> Plan<'w, Generated<T>, stage::Described>
+    where
+        S: Undescribed,
+        T: Generations,
+    {
+        self.step(generate_all)
     }
 
     /// The plan of the command `C` the value is: one command inside
@@ -537,6 +551,10 @@ fn round(held: Result<Report, Stop>, events: Vec<Event>, format: Format, write: 
         Err(Stop::Requests(request)) => Round::Requests { request, events },
         Ok(outcome) => Round::Done { result: Ok(written(outcome, write, format)), format, events },
         Err(Stop::Failed(error)) => Round::Done { result: Err(Box::new(error)), format, events },
+        Err(Stop::Unconfigured { path, .. }) => {
+            let error = error::Error::from(file::Error::Missing { path });
+            Round::Done { result: Err(Box::new(error)), format, events }
+        }
     }
 }
 
@@ -552,59 +570,54 @@ fn written(report: Report, write: Write, format: Format) -> Report {
 /// other stop stays.
 fn empty_when_missing(stop: Stop) -> Result<Config, Stop> {
     match stop {
-        Stop::Failed(error::Error::File(file::Error::Missing { path })) => {
-            Ok(Config::empty(path.parent().map(Path::to_path_buf).unwrap_or_default()))
+        Stop::Unconfigured { path, registries } => {
+            Ok(Config::empty(path.parent().map(Path::to_path_buf).unwrap_or_default(), registries))
         }
         Stop::Requests(_) | Stop::Failed(_) => Err(stop),
     }
 }
 
-/// The config file at `path`.
+/// The config file at `path`, and the `.npmrc` beside it.
 fn configured(shell: &mut Shell<'_>, path: &Path) -> Result<Config, Stop> {
-    let (path, text) = shell.read(path)?.found()?;
-    Config::read(&path, &text).map_err(|problems| error::Error::Config { problems }.into())
-}
-
-/// The packages of the lock above `manifest`.
-fn locked(shell: &mut Shell<'_>, manifest: &Path) -> Result<Locked, Stop> {
-    shell.emit(Event::Reading(manifest.to_owned()));
-    Ok(Locked::lock(manifest, shell.lock(manifest)?)?)
-}
-
-/// The `.npmrc` beside `value`.
-fn routed<T: Beside>(shell: &mut Shell<'_>, value: T) -> Result<Routed<T>, Stop> {
-    shell.emit(Event::Routing(value.dir()));
-    let routing = Routing::read(&shell.npmrc(&value.dir())?)?;
-    Ok(Routed { value, routing })
+    let file = shell.read(path)?;
+    let registries = shell.registries(path.parent().unwrap_or(Path::new("")))?;
+    match file.found() {
+        Ok((found, text)) => Config::read(&found, &text, registries)
+            .map_err(|problems| error::Error::Config { problems }.into()),
+        Err(file::Error::Missing { path: missing }) => {
+            Err(Stop::Unconfigured { path: missing, registries })
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// The search of `value`; a search that fails fails the plan.
-fn resolved<R: Resolvable>(
-    shell: &mut Shell<'_>,
-    Routed { value, routing }: Routed<R>,
-) -> Result<Resolved<R>, Stop> {
-    let resolution = searched(shell, &value, &routing, Packuments::default())??;
-    Ok(Resolved { value, routing, resolution })
+fn resolved<R: Resolvable>(shell: &mut Shell<'_>, value: R) -> Result<Resolved<R>, Stop> {
+    let resolution = searched(shell, &value, Packuments::default())??;
+    Ok(Resolved { value, resolution })
 }
 
 /// The search of `value`; a search that fails comes back with the value.
 fn try_resolved<R: Resolvable>(
     shell: &mut Shell<'_>,
-    Routed { value, routing }: Routed<R>,
+    value: R,
 ) -> Result<Result<Resolved<R>, (R, Unsearched)>, Stop> {
-    Ok(match searched(shell, &value, &routing, Packuments::default())? {
-        Ok(resolution) => Ok(Resolved { value, routing, resolution }),
+    Ok(match searched(shell, &value, Packuments::default())? {
+        Ok(resolution) => Ok(Resolved { value, resolution }),
         Err(error) => Err((value, error)),
     })
 }
 
 /// What the registries warn of each package of the search.
-fn audit_all<T>(shell: &mut Shell<'_>, value: Resolved<T>) -> Result<Audited<Resolved<T>>, Stop> {
-    let advisories = value
-        .resolution
-        .pins()
+fn audit_all<T: Resolvable>(
+    shell: &mut Shell<'_>,
+    value: Resolved<T>,
+) -> Result<Audited<Resolved<T>>, Stop> {
+    let advisories = Pins::from(&value.resolution)
         .into_iter()
-        .map(|(name, pin)| audited(shell, &value.routing, name, pin.version))
+        .map(|(name, pin)| {
+            audited(shell, value.value.registries(), PackageId { name, version: pin.version })
+        })
         .collect::<Result<Vec<_>, Stop>>()?
         .concat();
     Ok(Audited { value, advisories })
@@ -613,7 +626,9 @@ fn audit_all<T>(shell: &mut Shell<'_>, value: Resolved<T>) -> Result<Audited<Res
 /// The files `value` names.
 fn read_all<T: Paths>(shell: &mut Shell<'_>, value: T) -> Result<Read<T>, Stop> {
     let files = value.paths().iter().map(|path| shell.read(path)).collect::<Result<_, _>>()?;
-    Ok(Read { value, files })
+    let registries =
+        value.npmrc().map(|dir| shell.registries(&dir)).transpose()?.unwrap_or_default();
+    Ok(Read { value, files, registries })
 }
 
 /// The directories `value` names.
@@ -621,15 +636,17 @@ fn list_all<T: Dirs>(shell: &mut Shell<'_>, value: T) -> Result<Listed<T>, Stop>
     let dirs = value
         .dirs()
         .into_iter()
-        .map(|dir| shell.list(&dir).map(|(root, files)| (dir, root, files)))
-        .collect::<Result<_, _>>()?;
+        .map(|dir| {
+            let (root, files) = shell.list(&dir)?;
+            Ok((dir, root, files))
+        })
+        .collect::<Result<_, Stop>>()?;
     Ok(Listed { value, dirs })
 }
 
-/// What the cache holds of the releases `value` names.
-fn cached_all<T: Releases>(shell: &Shell<'_>, value: T) -> Result<Cached<T>, Stop> {
-    let found =
-        value.releases().iter().map(|release| shell.cached(release)).collect::<Result<_, _>>()?;
+/// What the cache holds of the cache keys `value` names.
+fn cached_all<T: CacheKeys>(shell: &Shell<'_>, value: T) -> Result<Cached<T>, Stop> {
+    let found = value.cache_keys().iter().map(|key| shell.cached(key)).collect::<Result<_, _>>()?;
     Ok(Cached { value, found })
 }
 
@@ -638,7 +655,7 @@ fn fetch_all<T: Packages>(shell: &mut Shell<'_>, value: T) -> Result<Fetched<T>,
     let unpacked = value
         .packages()
         .iter()
-        .map(|package| installed(shell, package, value.tarball()))
+        .map(|package| fetched(shell, package, value.tarball()))
         .collect::<Result<_, _>>()?;
     Ok(Fetched { value, unpacked })
 }
@@ -653,21 +670,26 @@ fn describe_all<T: Manifests>(shell: &mut Shell<'_>, value: T) -> Result<Describ
     Ok(Described { value, modules })
 }
 
+/// What the generator plans for the jobs `value` names.
+fn generate_all<T: Generations>(shell: &mut Shell<'_>, value: T) -> Result<Generated<T>, Stop> {
+    let answer = shell.generate(&value.asked())?;
+    Ok(Generated { value, answer })
+}
+
 /// The mistakes of the sources of `check`; a manifest that cannot be
 /// described fails the plan.
 fn linted(shell: &mut Shell<'_>, check: &Check) -> Result<Linted, Stop> {
     shell.emit(Event::Describing(elements::Manifest::File(check.manifest.clone())));
-    Ok(Linted { findings: shell.lint(check)?? })
+    Ok(Linted { errors: shell.lint(check)?? })
 }
 
 /// `package` in the cache, and what became of it.
-fn installed(
-    shell: &mut Shell<'_>,
+fn fetched(
+    shell: &Shell<'_>,
     package: &Package,
     tarball: Tarball,
 ) -> Result<(PackageName, Unpacked), Stop> {
-    shell.emit(Event::Installing { name: package.name.clone(), version: package.version.clone() });
-    Ok((package.name.clone(), shell.install(package, tarball)?))
+    Ok((package.id.name.clone(), shell.fetch(package, tarball)?))
 }
 
 /// The module of the manifest `request` names, or why it has none.
@@ -679,22 +701,17 @@ fn described(
     shell.describe(request)
 }
 
-/// The advisories of `name` at `version`, asked of the registry that serves it.
+/// The advisories of the release `id`, asked of the registry that serves it.
 fn audited(
     shell: &mut Shell<'_>,
-    routing: &Routing,
-    name: PackageName,
-    version: Version,
+    registries: &Registries,
+    id: PackageId,
 ) -> Result<Vec<Advisory>, Stop> {
-    let route = routing.of(&name);
-    shell.emit(Event::Auditing {
-        name: name.clone(),
-        version: version.clone(),
-        registry: route.registry.clone(),
-    });
-    Ok(match shell.advisories(&name, &version, &route)? {
-        Ok(text) => Advisory::parse(&name, &version, &text),
-        Err(source) => Err(advisory::Error::Lookup { name, version, source }),
+    let registry = registries.of(&id.name);
+    shell.emit(Event::Auditing { id: id.clone(), registry: registry.url.clone() });
+    Ok(match shell.advisories(&id, &registry)? {
+        Ok(text) => Advisory::parse(&id, &text),
+        Err(source) => Err(advisory::Error::Lookup { id, source }),
     }?)
 }
 
@@ -704,7 +721,6 @@ fn audited(
 fn searched(
     shell: &mut Shell<'_>,
     value: &impl Resolvable,
-    routing: &Routing,
     packuments: Packuments,
 ) -> Result<Result<Resolution, Unsearched>, Stop> {
     let step = match value.kept_within(&packuments) {
@@ -714,8 +730,8 @@ fn searched(
     };
     match step {
         ControlFlow::Break(found) => Ok(found.map_err(Unsearched::from)),
-        ControlFlow::Continue(name) => match looked_up(shell, routing, &name)? {
-            Ok(packument) => searched(shell, value, routing, packuments.with(name, packument)),
+        ControlFlow::Continue(name) => match looked_up(shell, value.registries(), &name)? {
+            Ok(packument) => searched(shell, value, packuments.with(name, packument)),
             Err(error) => Ok(Err(error.into())),
         },
     }
@@ -725,26 +741,25 @@ fn searched(
 /// registry did not hand it over.
 fn looked_up(
     shell: &mut Shell<'_>,
-    routing: &Routing,
+    registries: &Registries,
     name: &PackageName,
 ) -> Result<Result<Packument, RegistryError>, Stop> {
-    let route = routing.of(name);
-    shell.emit(Event::LookingUp { name: name.clone(), registry: route.registry.clone() });
-    match shell.packument(name, &route)? {
+    let registry = registries.of(name);
+    shell.emit(Event::LookingUp { name: name.clone(), registry: registry.url.clone() });
+    match shell.packument(name, &registry)? {
         Ok(text) => text.parse().map(Ok).map_err(|source| {
-            registry::Error::Packument { name: name.clone(), registry: route.registry, source }
-                .into()
+            registry::Error::Packument { name: name.clone(), registry: registry.url, source }.into()
         }),
-        Err(error) => Ok(Err(hinted(error, routing))),
+        Err(error) => Ok(Err(hinted(error, registries))),
     }
 }
 
 /// `error`, with the hint at a private scope when it is the miss of a scoped
 /// package whose scope no line routes.
-fn hinted(error: RegistryError, routing: &Routing) -> RegistryError {
+fn hinted(error: RegistryError, registries: &Registries) -> RegistryError {
     match error {
         RegistryError::NotFound { name, registry } => {
-            match name.scope().filter(|_| !routing.is_routed(&name)) {
+            match name.scope().filter(|_| !registries.is_routed(&name)) {
                 Some(_) => RegistryError::NotFoundUnrouted { name, registry },
                 None => RegistryError::NotFound { name, registry },
             }

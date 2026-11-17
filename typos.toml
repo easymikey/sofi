@@ -1,9 +1,0 @@
-[files]
-# Third-party manifests and code generated from them keep upstream spelling.
-extend-exclude = ["crates/sofi/tests/fixtures/*-*.json", "crates/sofi/tests/fixtures/lion/", "crates/sofi/tests/fixtures/webawesome/", "crates/sofi/tests/generated/{scripts_dialog,deprecated}.rs", "crates/sofi/tests/snapshots/{bare,css,escaping,events,json,names,properties,real,scripts}__*.snap"]
-
-[default.extend-words]
-# Deliberate typos the lint tests expect sofi to catch.
-buton = "buton"
-varient = "varient"
-sise = "sise"

@@ -7,7 +7,7 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::support::{KIT, MiniRegistry};
+use crate::support::{KIT, MiniRegistry, cached_dir};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -117,8 +117,8 @@ mod tests {
         assert_eq!(at("/pins/@acme~1icons/version").unwrap().as_deref(), Some("1.2.0"));
         assert_eq!(at("/pins/lit/version").unwrap().as_deref(), Some("3.3.1"));
         assert!(at("/pins/lit/integrity").unwrap().is_some_and(|hash| hash.starts_with("sha512-")));
-        assert!(project.path().join("cache/npm/@acme/ui-kit@1.1.0").is_dir());
-        assert!(project.path().join("cache/npm/lit@3.3.1").is_dir());
+        assert!(cached_dir(project.path(), KIT).unwrap().is_dir());
+        assert!(cached_dir(project.path(), "lit").unwrap().is_dir());
         assert!(stdout(&added).contains("+ lit 3.3.1"), "{}", stdout(&added));
         assert!(generated.status.success(), "{}", stderr(&generated));
         assert!(project.path().join("src/ui_kit.rs").is_file());
@@ -213,6 +213,24 @@ mod tests {
     }
 
     #[test]
+    fn adding_what_the_cache_holds_asks_each_packument_once() {
+        // given the kit added, so the cache holds it and its tree
+        let registry = MiniRegistry::start(None).unwrap();
+        let project = project(&format!("registry={}\n", registry.url), "").unwrap();
+        let first = sofi(project.path(), "add", &[KIT]).unwrap();
+        assert!(first.status.success(), "{}", stderr(&first));
+        drop(registry.authorizations());
+
+        // when it is added again
+        let again = sofi(project.path(), "add", &[KIT]).unwrap();
+
+        // then the registry is asked only the packument of each of the three
+        // packages by the resolver: the digest is known, the cache has the package
+        assert!(again.status.success(), "{}", stderr(&again));
+        assert_eq!(registry.authorizations().len(), 3);
+    }
+
+    #[test]
     fn adding_a_library_directory_pins_its_dependencies_without_a_lock_file() {
         // given a project next to a library directory that depends on lit and has
         // no package-lock.json
@@ -256,7 +274,7 @@ mod tests {
         );
         assert_eq!(at("/pins/lit/version").unwrap().as_deref(), Some("3.3.1"));
         assert!(at("/pins/lit/integrity").unwrap().is_some_and(|hash| hash.starts_with("sha512-")));
-        assert!(app.join("cache/npm/lit@3.3.1").is_dir());
+        assert!(cached_dir(&app, "lit").unwrap().is_dir());
         assert!(
             stdout(&added).contains("+ @sofi-fixtures/ui-kit (path ../ui-kit)"),
             "{}",
@@ -300,7 +318,7 @@ mod tests {
         let text = stderr(&added);
         assert_eq!(added.status.code(), Some(2), "{text}");
         assert!(
-            text.contains("^2.0.0 asked by @acme/legacy 1.0.0")
+            text.contains("^2.0.0 asked by @acme/legacy@1.0.0")
                 && text.contains("^3.1.0 asked by the library at ../ui-kit"),
             "{text}"
         );
@@ -441,7 +459,7 @@ mod tests {
         let text = stderr(&added);
         assert_eq!(added.status.code(), Some(2), "{text}");
         assert!(text.contains("invalid value 'npm.acme.dev' for '--registry <URL>'"), "{text}");
-        assert!(text.contains("npm.acme.dev is not an https URL"), "{text}");
+        assert!(text.contains("npm.acme.dev is not a URL"), "{text}");
         assert_eq!(std::fs::read_to_string(project.path().join(".npmrc")).unwrap(), "");
         assert!(!project.path().join("sofi.toml").exists());
     }

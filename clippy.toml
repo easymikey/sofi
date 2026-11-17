@@ -1,19 +1,11 @@
-# Levels live in the workspace `Cargo.toml`; this file only lists the banned items.
-# clippy reads the nearest `clippy.toml` only: keep the shared lists identical across crates.
-# keep ".." first, then add project words
 doc-valid-idents = [".."]
-# tests may panic: unwrap shows the error and line
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
-# excessive_nesting is off without a threshold
 excessive-nesting-threshold = 2
-# sofi: tighter than the clippy default of 7
 too-many-arguments-threshold = 4
-# lint public signatures too
 avoid-breaking-exported-api = false
-
 disallowed-methods = [
     { path = "std::option::Option::map_or", reason = "prefer `map(..).unwrap_or(..)` for legibility" },
     { path = "std::option::Option::map_or_else", reason = "prefer `map(..).unwrap_or_else(..)` for legibility" },
@@ -42,11 +34,25 @@ disallowed-methods = [
     { path = "std::collections::VecDeque::push_front", reason = "build collections with collect/map/fold, not by mutation" },
     { path = "std::collections::BTreeSet::insert", reason = "build collections with collect/map/fold, not by mutation" },
     { path = "std::string::String::push_str", reason = "build collections with collect/map/fold, not by mutation" },
+    { path = "std::env::set_current_dir", reason = "the generator never changes the process state" },
+    { path = "std::process::exit", reason = "the generator returns errors" },
+    { path = "std::process::abort", reason = "the generator returns errors" },
+    { path = "std::thread::sleep", reason = "the generator never waits" },
+    { path = "std::path::Path::exists", reason = "IO: ask the files or packages module (the shell in sofi-cli)" },
+    { path = "std::path::Path::try_exists", reason = "IO: ask the files or packages module (the shell in sofi-cli)" },
+    { path = "std::path::Path::is_file", reason = "IO: ask the files or packages module (the shell in sofi-cli)" },
+    { path = "std::path::Path::is_dir", reason = "IO: ask the files or packages module (the shell in sofi-cli)" },
+    { path = "std::path::Path::read_dir", reason = "IO: ask the files or packages module (the shell in sofi-cli)" },
+    { path = "std::path::Path::canonicalize", reason = "IO: ask the files or packages module (the shell in sofi-cli)" },
 ]
-
 disallowed-types = [
     { path = "std::cell::RefCell", reason = "interior mutability hides state changes; pass values" },
     { path = "std::cell::Cell", reason = "interior mutability hides state changes; pass values" },
     { path = "std::collections::HashMap", reason = "use BTreeMap: iteration order is stable, so output and snapshots are too" },
     { path = "std::collections::HashSet", reason = "use BTreeSet: iteration order is stable, so output and snapshots are too" },
+]
+disallowed-macros = [
+    { path = "core::assert", reason = "sources return errors; asserts belong to tests" },
+    { path = "std::assert_eq", reason = "sources return errors; asserts belong to tests" },
+    { path = "std::assert_ne", reason = "sources return errors; asserts belong to tests" },
 ]

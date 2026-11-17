@@ -141,6 +141,8 @@ mod tests {
         )
         .unwrap();
 
+        let lit_path = lit.parse::<sofi_core::package::Integrity>().unwrap().cache_path();
+
         // when sofi fetch runs
         let fetched = sofi(project.path(), "fetch", &[]).unwrap();
 
@@ -149,11 +151,11 @@ mod tests {
         assert_eq!(fetched.status.code(), Some(2), "{text}");
         assert!(
             text.contains(
-                "  × cannot download @acme/ui-kit 1.1.0\n  ╰─▶   × the tarball does not match its pinned integrity\n"
+                "  × cannot download @acme/ui-kit@1.1.0\n  ╰─▶   × the tarball does not match its pinned integrity\n"
             ),
             "{text}"
         );
-        assert!(!project.path().join("cache/npm/@acme/ui-kit@1.1.0").exists());
+        assert!(!project.path().join("cache/npm").join(lit_path).exists());
     }
 
     #[test]
@@ -195,7 +197,7 @@ mod tests {
         // given a pin of 2.0.0 for a dependency on ^1.1.0
         let project = project(
             None,
-            &format!("{KIT:?} = {{ version = \"2.0.0\", integrity = \"sha512-x\" }}\n"),
+            &format!("{KIT:?} = {{ version = \"2.0.0\", integrity = \"sha512-eA==\" }}\n"),
         )
         .unwrap();
 
@@ -213,7 +215,7 @@ mod tests {
         // given a pin whose package was never fetched
         let project = project(
             None,
-            &format!("{KIT:?} = {{ version = \"1.1.0\", integrity = \"sha512-x\" }}\n"),
+            &format!("{KIT:?} = {{ version = \"1.1.0\", integrity = \"sha512-eA==\" }}\n"),
         )
         .unwrap();
 

@@ -39,9 +39,9 @@ pub(crate) struct Entry {
     /// Rename rules written `FROM=TO`, the first match wins.
     pub rename: Vec<RenameRule>,
     /// The (name, exact version, integrity) of every pinned package, which
-    /// stand in for the library's package-lock.json; none for a manifest given
+    /// stand in for the library's npm lockfile; none for a manifest given
     /// as a flag.
-    pub pins: Option<Vec<sofi::Pin>>,
+    pub pins: Option<sofi::Pins>,
 }
 
 /// Which module directory layout a [`Target::Dir`] has.
@@ -149,7 +149,7 @@ pub(crate) struct Job {
     rename: Vec<RenameRule>,
     types: Option<PathBuf>,
     cache: Option<sofi::Cache>,
-    pins: Option<Vec<sofi::Pin>>,
+    pins: Option<sofi::Pins>,
     target: Target,
 }
 

@@ -1,8 +1,7 @@
-//! `sofi fetch`: the packages of `[pins]`, or those a library's
-//! package-lock.json names for a manifest given as a flag, into the cache that
-//! `sofi gen` reads types from; `add`, `update` and `init` fetch through it.
+//! `sofi fetch`: the packages of `[pins]`, or those the nearest package.json to a
+//! manifest given as a flag asks for, into the cache that `sofi gen` reads
+//! types from; `add`, `update` and `init` fetch through it.
 
-use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -10,20 +9,22 @@ use crate::{
     config, error,
     fetch::{Fresh, Package, Packages},
     file::{self, File, Paths},
-    lock::{Locked, Origin},
-    package::{PackageName, Pin},
+    lock::Locked,
+    npmrc::Registries,
+    package::{PackageName, Pins},
     plan::{
-        Plan, Project,
-        answer::{Fetched, Read, Routed},
-        stage::Loaded,
+        Plan, Project, Resolvable,
+        answer::{Fetched, Read, Resolved},
+        stage::{self, Loaded},
     },
     report::Report,
+    resolve::{Preferences, Requirements},
 };
 
 /// Downloads the pinned packages into the cache.
 #[derive(Debug, Clone, clap::Args)]
 pub struct Fetch {
-    /// The library's custom-elements.json; its package-lock.json is the nearest one above it [default: the `[pins]` of the config file]
+    /// The library's custom-elements.json; the nearest package.json above it is resolved like a registry library's [default: the `[pins]` of the config file]
     #[arg(long)]
     pub manifest: Option<PathBuf>,
     /// The config file read when there is no `--manifest`
@@ -36,27 +37,131 @@ pub struct Fetch {
 
 impl Command for Fetch {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        pinned(project, self)
-            .routes() //            effect: .npmrc beside the lock or the config file
-            .map(Wanted::of) //     pure:   the routes -> the packages to put into the cache
-            .fetch() //             effect: tarballs into the cache
-            .map(Wanted::told) //   pure:   Fetched<Wanted> -> the lines
-            .report() //            pure:   the lines -> Report
+        match &self.manifest {
+            Some(manifest) => manifested(project, manifest)
+                .map(Wanted::resolved) // pure:   the pins -> the packages to put into the cache
+                .fetch() //               effect: tarballs into the cache
+                .map(Wanted::told) //     pure:   Fetched<Wanted> -> the lines
+                .report(), //             pure:   the lines -> Report
+            None => pinned(project, self)
+                .read() //                effect: .npmrc beside the config file
+                .map(Wanted::of) //       pure:   the registries -> the packages to put into the cache
+                .fetch() //               effect: tarballs into the cache
+                .map(Wanted::told) //     pure:   Fetched<Wanted> -> the lines
+                .report(), //             pure:   the lines -> Report
+        }
     }
 }
 
-/// The packages of the lock above `manifest`, else those the `[pins]` of the
-/// config file name, each path library of it checked.
-fn pinned(project: Project<'_>, fetch: Fetch) -> Plan<'_, Locked, Loaded> {
-    match &fetch.manifest {
-        Some(manifest) => project.lock(manifest),
-        None => project
-            .ready(fetch) //               pure:   the flags
-            .read() //                    effect: the config file
-            .try_map(Fetch::libraries) // pure: its path libraries and pins
-            .read() //                    effect: the package.json of every path library
-            .try_map(Libraries::checked), // pure: each is named as its entry
+/// The packages the `[pins]` of the config file name, each path library of it checked.
+pub(super) fn pinned(project: Project<'_>, fetch: Fetch) -> Plan<'_, Locked, Loaded> {
+    project
+        .ready(fetch) //               pure:   the flags
+        .read() //                    effect: the config file
+        .try_map(Fetch::libraries) // pure: its path libraries and pins
+        .read() //                    effect: the package.json of every path library
+        .try_map(Libraries::checked) // pure: each is named as its entry
+}
+
+/// The folder of a manifest: the nearest package.json is in it or above it.
+#[derive(Debug)]
+#[must_use = "a value does nothing until the plan goes on from it"]
+struct Folder {
+    dir: PathBuf,
+}
+
+impl Paths for Folder {
+    fn paths(&self) -> Vec<PathBuf> {
+        self.dir.ancestors().map(|dir| dir.join("package.json")).collect()
     }
+}
+
+impl Folder {
+    /// The nearest package.json read: its folder is the library, and its
+    /// dependencies are what the search starts from.
+    fn rooted(read: Read<Self>) -> Result<Rooted, error::Error> {
+        let (Self { dir }, files) = read.into_parts();
+        let (library, file) = dir
+            .ancestors()
+            .map(Path::to_path_buf)
+            .zip(files)
+            .find(|(_, file)| matches!(file, File::Found { .. }))
+            .ok_or_else(|| file::Error::Missing { path: dir.join("package.json") })?;
+        let roots = add::library_roots(&library.display().to_string(), file)?;
+        Ok(Rooted { dir: library, roots })
+    }
+}
+
+/// The library folder and what its package.json asks for, before its `.npmrc` is read.
+#[derive(Debug)]
+#[must_use = "a value does nothing until the plan goes on from it"]
+struct Rooted {
+    dir: PathBuf,
+    roots: Requirements,
+}
+
+/// The `.npmrc` that routes the library's packages is the one in its folder.
+impl Paths for Rooted {
+    fn paths(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    fn npmrc(&self) -> Option<PathBuf> {
+        Some(self.dir.clone())
+    }
+}
+
+/// The library folder of a manifest, what its package.json asks for, and
+/// the registries of the `.npmrc` in the folder.
+#[derive(Debug)]
+#[must_use = "a value does nothing until the plan goes on from it"]
+pub(super) struct Library {
+    dir: PathBuf,
+    roots: Requirements,
+    registries: Registries,
+}
+
+impl Library {
+    fn registered(read: Read<Rooted>) -> Self {
+        let (Rooted { dir, roots }, _, registries) = read.into_registered();
+        Self { dir, roots, registries }
+    }
+}
+
+impl Resolvable for Library {
+    fn requirements(&self) -> Requirements {
+        self.roots.clone()
+    }
+
+    fn kept_preferences(&self) -> Preferences {
+        Preferences::new()
+    }
+
+    fn registries(&self) -> &Registries {
+        &self.registries
+    }
+}
+
+/// The package.json nearest `manifest`, its dependencies resolved through the
+/// registry as `sofi add` resolves a path library's: no lock of the library is read.
+pub(super) fn manifested<'w>(
+    project: Project<'w>,
+    manifest: &Path,
+) -> Plan<'w, Resolved<Library>, stage::Resolved> {
+    let dir = manifest.parent().map(Path::to_path_buf).unwrap_or_default();
+    project
+        .ready(Folder { dir }) //            pure:   the folder
+        .read() //                           effect: its package.json
+        .try_map(Folder::rooted) //          pure:   the dependencies it asks for
+        .read() //                           effect: .npmrc in the folder
+        .map(Library::registered) //         pure:   the registries join the library
+        .resolve() //                        effect: packuments of the tree
+}
+
+/// The pins the search made for the library, as what `vendor` starts from.
+pub(super) fn locked(resolved: Resolved<Library>) -> Locked {
+    let (Library { dir, .. }, resolution) = resolved.into_parts();
+    Locked::pinned(dir.clone(), vec![dir], Pins::from(&resolution))
 }
 
 /// What is wrong with one path library of the config file.
@@ -117,9 +222,9 @@ impl Fetch {
         let (reading, files) = read.into_parts();
         let missing = || file::Error::Missing { path: reading.config.clone() };
         let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
-        let (entries, pins) = config::fetch_entries(&path, &text)
+        let config::FetchEntries { libraries, pins } = config::fetch_entries(&path, &text)
             .map_err(|problems| error::Error::Config { problems })?;
-        Ok(Libraries { config: path, entries, pins })
+        Ok(Libraries { config: path, entries: libraries, pins })
     }
 }
 
@@ -127,8 +232,8 @@ impl Fetch {
 #[derive(Debug)]
 struct Libraries {
     config: PathBuf,
-    entries: Vec<(String, PathBuf)>,
-    pins: BTreeMap<PackageName, Pin>,
+    entries: Vec<(PackageName, PathBuf)>,
+    pins: Pins,
 }
 
 impl Paths for Libraries {
@@ -140,7 +245,7 @@ impl Paths for Libraries {
 impl Entry {
     /// The entry `name` of `config`, if the package.json `file` of its library is wrong.
     fn of(config: &Path, name: &str, file: File) -> Option<Self> {
-        let problem = named(name, file).err()?;
+        let problem = Problem::check(name, file).err()?;
         Some(Self { config: config.to_path_buf(), name: name.to_owned(), problem })
     }
 }
@@ -152,67 +257,71 @@ impl Libraries {
         let problems: Vec<Entry> = entries
             .iter()
             .zip(files)
-            .filter_map(|((name, _), file)| Entry::of(&config, name, file))
+            .filter_map(|((name, _), file)| Entry::of(&config, name.as_str(), file))
             .collect();
         let dir = config.parent().map(Path::to_path_buf).unwrap_or_default();
-        problems.is_empty().then(|| Locked::pinned(dir, pins)).ok_or(Error::Libraries { problems })
+        let libraries = entries.into_iter().map(|(_, library)| library).collect();
+        problems
+            .is_empty()
+            .then(|| Locked::pinned(dir, libraries, pins))
+            .ok_or(Error::Libraries { problems })
     }
 }
 
-/// Whether the package.json `file` of a library names it `name`, the key of
-/// its entry; it must have `customElements` too.
-fn named(name: &str, file: File) -> Result<(), Problem> {
-    let (path, text) = file.found()?;
-    let package = add::json(&path, &text)?;
-    let found = add::library_name(&path, &package)?;
-    (found == name).then_some(()).ok_or(Problem::NameMismatch {
-        name: name.to_owned(),
-        path,
-        found,
-    })
+impl Problem {
+    /// Whether the package.json `file` of the library under the entry `name`
+    /// names itself `name` and has `customElements`.
+    fn check(name: &str, file: File) -> Result<(), Self> {
+        let (path, text) = file.found()?;
+        let package = add::package_json(&path, &text)?;
+        let found = add::typed_name(&path, &package)?.to_string();
+        (found == name).then_some(()).ok_or(Self::NameMismatch {
+            name: name.to_owned(),
+            path,
+            found,
+        })
+    }
 }
 
-/// The packages to put into the cache, and where they came from.
+/// The packages to put into the cache, and the package.json they were asked by, if any.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct Wanted {
-    origin: Origin,
+    library: Option<PathBuf>,
     packages: Vec<Package>,
 }
 
 impl Wanted {
-    /// The routes read: each package with the registry that serves it.
-    fn of(routed: Routed<Locked>) -> Self {
-        let (locked, routing) = routed.into_parts();
-        let packages = locked
-            .entries()
-            .iter()
-            .map(|(name, version, check)| Package {
-                name: name.clone(),
-                version: version.clone(),
-                route: routing.of(name),
-                check: check.clone(),
-            })
-            .collect();
-        Self { origin: locked.origin().clone(), packages }
+    /// The `.npmrc` read: each package with the registry that serves it.
+    fn of(read: Read<Locked>) -> Self {
+        let (locked, _, registries) = read.into_registered();
+        let packages = add::packages(locked.pins(), &registries);
+        Self { library: None, packages }
+    }
+
+    /// The search of a library folder done: each pin with the registry that serves it.
+    fn resolved(resolved: Resolved<Library>) -> Self {
+        let (Library { dir, registries, .. }, resolution) = resolved.into_parts();
+        let packages = add::packages(&Pins::from(&resolution), &registries);
+        Self { library: Some(dir.join("package.json")), packages }
     }
 
     /// The packages are in the cache: a line for each one downloaded, then the
     /// summary: `[pins]: 1 fetched, 2 already cached`, none for no pins; for a
-    /// lock, its path.
+    /// library folder, the path of its package.json.
     fn told(fetched: Fetched<Self>) -> Report {
         let fresh: Vec<Fresh> = fetched.unpacked().iter().map(|(_, it)| it.fresh).collect();
-        let Self { origin, packages } = fetched.into_value();
+        let Self { library, packages } = fetched.into_value();
         let (downloaded, cached): (Vec<_>, Vec<_>) =
             packages.iter().zip(fresh).partition(|(_, fresh)| *fresh == Fresh::Downloaded);
         let summary = format!("{} fetched, {} already cached", downloaded.len(), cached.len());
-        let line = match origin {
-            Origin::Pins => (!packages.is_empty()).then(|| format!("[pins]: {summary}")),
-            Origin::Lock(lock) => Some(format!("{}: {summary}", lock.display())),
+        let line = match library {
+            None => (!packages.is_empty()).then(|| format!("[pins]: {summary}")),
+            Some(path) => Some(format!("{}: {summary}", path.display())),
         };
         let fetched_lines = downloaded
             .iter()
-            .map(|(package, _)| format!("fetched {} {}", package.name, package.version));
+            .map(|(package, _)| format!("fetched {} {}", package.id.name, package.id.version));
         Report { lines: fetched_lines.chain(line).collect(), ..Report::default() }
     }
 }
@@ -226,6 +335,7 @@ impl Packages for Wanted {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::package::Pin;
 
     type TestResult = Result<(), Box<dyn core::error::Error>>;
 
@@ -236,15 +346,14 @@ mod tests {
     #[test]
     fn a_library_named_as_its_entry_passes() -> TestResult {
         let file = package_json(r#"{"name": "kit", "customElements": "c.json"}"#);
-        Ok(named("kit", file)?)
+        Ok(Problem::check("kit", file)?)
     }
 
     #[test]
     fn a_library_named_otherwise_names_both() {
         let file = package_json(r#"{"name": "other", "customElements": "c.json"}"#);
-        let error = named("kit", file).err();
         assert_eq!(
-            error.map(|error| error.to_string()),
+            Problem::check("kit", file).err().map(|error| error.to_string()),
             Some("kit/package.json names other, not kit".to_owned())
         );
     }
@@ -252,18 +361,21 @@ mod tests {
     #[test]
     fn a_library_without_package_json_does_not_exist() {
         let missing = File::Missing { path: "kit/package.json".into() };
-        assert!(matches!(named("kit", missing), Err(Problem::File(file::Error::Missing { .. }))));
+        assert!(matches!(
+            Problem::check("kit", missing).err(),
+            Some(Problem::File(file::Error::Missing { .. }))
+        ));
     }
 
     #[test]
     fn every_pin_is_a_package_to_fetch() -> TestResult {
         let pin = Pin {
             version: crate::package::Version::parse("1.0.0")?,
-            integrity: "sha512-x".try_into()?,
+            integrity: "sha512-eA==".parse()?,
         };
-        let locked = Locked::pinned("app".into(), [("kit".try_into()?, pin)].into_iter().collect());
-        assert_eq!(locked.entries().len(), 1);
-        assert_eq!(locked.origin(), &Origin::Pins);
+        let locked =
+            Locked::pinned("app".into(), Vec::new(), [("kit".parse()?, pin)].into_iter().collect());
+        assert_eq!(locked.pins().iter().count(), 1);
         Ok(())
     }
 }

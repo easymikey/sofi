@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Changed
+- Breaking: `Elements::pins` takes `sofi::Pins` (re-exported from sofi-types, with `Pin`) instead of an iterator of the string-typed `sofi::Pin`.
+- Breaking: the cache is content-addressed: a package lives at `<cache>/npm/<algorithm>/<hex>`, named by its tarball integrity, and is placed only after the tarball matched it, so `.sofi-integrity` is gone and nothing is compared when reading. `Cache::package` takes an `Integrity` and `PackageDir::store` no longer takes one; `PackageDir::verified` is removed. Old `npm/<name>@<version>` directories are ignored and fetched again.
+- Breaking: sofi no longer reads a library's `package-lock.json`: `sofi fetch --manifest` and `sofi vendor --manifest` resolve the `dependencies` and `peerDependencies` of the nearest `package.json` through the registry, as for a registry library, so the versions can differ from the library author's lock.
+- Breaking: the build-script API (`Elements::generate`, `Codegen`) reads the `[pins]` of `sofi.toml` in `$CARGO_MANIFEST_DIR` (else the current directory) when it is not given pins with `Elements::pins`; it no longer reads a `package-lock.json`, and a `sofi.toml` that does not parse is the new `Error::Pins`.
+- The package types (`PackageName`, `Range`, `Integrity`, `Pins` and the rest) live in the internal crate `sofi-types`, re-exported as `sofi_core::package`; `PinDiff::allowed` is now `Tarball::allow`.
+- Breaking: a package version is one `PackageId` (`name@version`) instead of a name and a version side by side; error and progress messages now say `lit@3.3.1` where they said `lit 3.3.1`.
+- Breaking: `sofi::Finding` and `FindingKind` are renamed `MarkupError` and `MarkupErrorKind`, and the error's `tag` is a `TagName`.
 - Libraries declare Rust 1.88 and executable packages declare Rust 1.100 as their minimum; development uses stable and `just msrv` checks members separately.
 - Project setup and CI run the pinned `prek` through `cargo bin`; a global `prek` installation is no longer required.
 - Breaking: the generator and the maud, leptos and dioxus backends ship inside `sofi`; the crates `sofi-codegen`, `sofi-maud`, `sofi-leptos` and `sofi-dioxus` are gone, and the backends are the features `maud`, `leptos` and `dioxus` of `sofi`.
@@ -140,6 +147,7 @@
 - `sofi gen` reports every problem together and writes nothing when any failed; `sofi.toml` problems name the entry (`sofi.toml [[gen]] #2: ..`) and say `output` and `layout`.
 
 ### Fixed
+- A package name is checked by npm's rules (at most 214 characters, URL-safe characters, no leading `.` or `_`), so `Bad Name` is refused while old names such as `JSONStream` still parse.
 - `sofi add`, `update` and `remove` refuse a `[pins]` entry whose version or integrity does not parse (for example a legacy `sha1-` integrity) instead of dropping it from the rewritten file; a library `package.json` that is not valid JSON is an error naming the file, not "no dependencies" that prunes pins; re-adding a library whose new version has no `customElements` while its entry has `output` is an error with a `help:` line, not a script entry that `sofi gen` then rejects.
 - A package with no JavaScript (`@types/*`, `types`-only) gets no import map entry and is not copied by `sofi vendor`, which prints `skipped N type-only packages` once; the pin stays.
 ||||||| parent of 3d131a4 (fix: chain each parent's mixins in lineage)

@@ -1,10 +1,7 @@
 //! The error of a generation job and of the dependency commands that share it.
 use std::path::PathBuf;
 
-use sofi_core::{
-    config as config_file, file,
-    package::{Range, Version},
-};
+use sofi_core::{config as config_file, file};
 
 /// Something wrong with a generation job, or with the project it is checked against.
 #[derive(Debug, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
@@ -93,65 +90,9 @@ pub(crate) enum Error {
         /// The config file.
         config: PathBuf,
     },
-    /// A registry dependency, or a dependency of a path library, has no entry
-    /// in `[pins]`.
-    #[error("{name} has no pin in [pins]")]
-    #[diagnostic(help("run sofi update"))]
-    NotPinned {
-        /// The package.
-        name: String,
-    },
-    /// The pinned version is not in the dependency's range.
-    #[error("the pin {version} does not satisfy {range}")]
-    #[diagnostic(help("run sofi update"))]
-    PinOutsideRange {
-        /// The pinned version.
-        version: Version,
-        /// The range of the dependency.
-        range: Range,
-    },
-    /// A registry dependency needs the cache, which has no place to be.
-    #[error("there is no cache directory")]
-    #[diagnostic(help("set XDG_CACHE_HOME or HOME"))]
-    NoCache,
-    /// The pinned package is not in the cache.
-    #[error("{name} {version} is not in the cache")]
-    #[diagnostic(help("run sofi fetch"))]
-    NotCached {
-        /// The package.
-        name: String,
-        /// The pinned version.
-        version: Version,
-    },
     /// The library's package.json cannot be read.
     #[error(transparent)]
     File(#[from] file::Error),
-    /// The library's package.json is not JSON.
-    #[error("{} is not JSON at line {line} column {column}", path.display())]
-    NotJson {
-        /// The package.json.
-        path: PathBuf,
-        /// The line where the JSON breaks.
-        line: usize,
-        /// The column where the JSON breaks.
-        column: usize,
-    },
-    /// The package.json has no `name`.
-    #[error("{} has no name field", path.display())]
-    NoName {
-        /// The package.json.
-        path: PathBuf,
-    },
-    /// The dependency key is not the package.json `name`.
-    #[error("{} names {found}, not {name}", path.display())]
-    NameMismatch {
-        /// The dependency key.
-        name: String,
-        /// The package.json.
-        path: PathBuf,
-        /// Its `name`, empty when it has none.
-        found: String,
-    },
     /// The package.json has no `customElements` field inside the package.
     #[error("{} has no customElements field inside the package", path.display())]
     NoCustomElements {

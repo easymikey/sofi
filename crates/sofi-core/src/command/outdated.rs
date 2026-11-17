@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use crate::{
     command::Command,
     config::Config,
+    npmrc::Registries,
     package::{PackageName, ParseError, Range, Version},
     plan::{Plan, Project, Resolvable, answer::Resolved},
     report::{Format, IntoReport, Report},
-    resolve::{Pins, Requester, Requirement, Resolution, Roots},
+    resolve::{Preferences, Requester, Requirement, Requirements, Resolution},
 };
 
 /// Tells where each pin stands against the newest version offered.
@@ -30,7 +31,6 @@ impl Command for Outdated {
         project
             .config(&path) //                                      effect: sofi.toml
             .try_map(|config| Watched::of(config, &path)) //       pure:   the config has entries
-            .routes() //                                           effect: .npmrc
             .resolve() //                                          effect: packuments of the newest trees
             .map(Standings::of) //                                 pure:   Resolved<Watched> -> Standings
             .report() //                                           pure:   Standings -> Report
@@ -68,27 +68,27 @@ struct Watched {
 
 impl Watched {
     fn of(config: Config, path: &Path) -> Result<Self, Error> {
-        let any = Range::try_from("*")?;
-        (!config.roots().is_empty())
+        let any = "*".parse::<Range>()?;
+        (!config.requirements().is_empty())
             .then(|| Self { config, any })
             .ok_or_else(|| Error::NoEntries { path: path.to_owned() })
     }
 }
 
 impl Resolvable for Watched {
-    fn config(&self) -> &Config {
-        &self.config
-    }
-
     /// The entries asked for any version, whatever range the file gives them.
-    fn requirements(&self) -> Roots {
-        let any = Requirement { range: self.any.clone(), by: Requester::Root };
-        self.config.roots().iter().map(|(name, _)| (name.clone(), any.clone())).collect()
+    fn requirements(&self) -> Requirements {
+        let any = Requirement { range: self.any.clone(), by: Requester::Project };
+        self.config.requirements().iter().map(|(name, _)| (name.clone(), any.clone())).collect()
     }
 
     /// No pin is kept: the newest version is wanted, not the pinned one.
-    fn kept_pins(&self) -> Pins {
-        Pins::new()
+    fn kept_preferences(&self) -> Preferences {
+        Preferences::new()
+    }
+
+    fn registries(&self) -> &Registries {
+        self.config.registries()
     }
 }
 
@@ -102,9 +102,9 @@ enum Standing {
 
 impl Standing {
     /// The standing of entry `name`, if the search found a version for it.
-    fn of(name: &PackageName, pins: &Pins, resolution: &Resolution) -> Option<Self> {
+    fn of(name: &PackageName, preferences: &Preferences, resolution: &Resolution) -> Option<Self> {
         let newest = resolution.get(name)?.version.clone();
-        Some(match pins.get(name) {
+        Some(match preferences.get(name) {
             Some(pinned) if *pinned >= newest => Self::Current { pinned: pinned.clone() },
             Some(pinned) => Self::Behind { pinned: pinned.clone(), newest },
             None => Self::Unpinned { newest },
@@ -146,12 +146,12 @@ struct Standings {
 impl Standings {
     /// The pins are those of the config file, not those the search picked.
     fn of(resolved: Resolved<Watched>) -> Self {
-        let (Watched { config, .. }, _, resolution) = resolved.into_parts();
-        let pins = config.pins();
+        let (Watched { config, .. }, resolution) = resolved.into_parts();
+        let kept = config.pins();
         let entries = config
-            .roots()
+            .requirements()
             .iter()
-            .filter_map(|(name, _)| Some((name.clone(), Standing::of(name, pins, &resolution)?)))
+            .filter_map(|(name, _)| Some((name.clone(), Standing::of(name, kept, &resolution)?)))
             .collect();
         Self { entries }
     }
@@ -174,11 +174,11 @@ impl IntoReport for Standings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::report::Verdict;
+    use crate::report::ExitStatus;
     use crate::{
         app::{failed, reported, requested, run},
         event::Verbosity,
-        exchange::{Auth, Request, Responses, Route},
+        exchange::{Registry, Request, Responses},
         file::File,
         package::RegistryUrl,
         secret::Text,
@@ -192,14 +192,14 @@ lit = { version = \"^3\", output = \"lit.rs\" }
 new = { version = \"^1\", output = \"new.rs\" }
 
 [pins]
-kit = { version = \"1.0.0\", integrity = \"sha512-k\" }
-lit = { version = \"3.3.1\", integrity = \"sha512-l\" }
+kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
+lit = { version = \"3.3.1\", integrity = \"sha512-bA==\" }
 ";
 
     /// The packument of a package with `versions`, each a release with no dependency.
     fn packument(versions: &[&str]) -> String {
         let release = serde_json::json!({
-            "dist": { "tarball": "https://r/x.tgz", "integrity": "sha512-x" }
+            "dist": { "tarball": "https://r/x.tgz", "integrity": "sha512-eA==" }
         });
         let releases: serde_json::Map<String, serde_json::Value> =
             versions.iter().map(|version| ((*version).to_owned(), release.clone())).collect();
@@ -211,8 +211,8 @@ lit = { version = \"3.3.1\", integrity = \"sha512-l\" }
     fn responses(config: &str) -> Result<Responses, Box<dyn core::error::Error>> {
         let found =
             File::Found { path: "sofi.toml".into(), bytes: config.as_bytes().to_vec(), mode: None };
-        let route = Route { registry: RegistryUrl::npmjs(), auth: Auth::Anonymous };
-        let key = |name| PackageName::try_from(name).map(|name| (name, route.clone()));
+        let registry = Registry { url: RegistryUrl::npmjs(), token: None };
+        let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
         let packument =
             [("kit", &["1.0.0", "2.0.0"][..]), ("lit", &["3.3.1"]), ("new", &["4.0.0"])]
                 .into_iter()
@@ -263,7 +263,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-l\" }
             ]
         );
         assert!(report.files.is_empty());
-        assert_eq!(report.verdict, Verdict::Clean);
+        assert_eq!(report.verdict, ExitStatus::Success);
         Ok(())
     }
 

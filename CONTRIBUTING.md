@@ -23,7 +23,7 @@ Each command lives once, as a `just` recipe (`just --list`). The git hooks (`pre
 | commit | whitespace, TOML and YAML checks, `just fmt-check`, `just spell` |
 | commit message | `committed` (Conventional Commits) |
 | push | `just lint`, `just test`, `just doc`, `just style`, `just unused-deps`, and `just deps` when a `Cargo.toml` or `Cargo.lock` changed |
-| CI extra | `just check-leptos` and `just check-dioxus`, which build the framework test targets, and `just e2e-registry`, which runs sofi against a private Verdaccio in Docker (under Colima, `colima start` first) |
+| CI extra | `just check-backend leptos` and `just check-backend dioxus`, which build the framework test targets, and `just e2e-registry`, which runs sofi against a private Verdaccio in Docker (under Colima, `colima start` first) |
 | weekly (CI) | `just audit`, `just msrv` |
 | release (by hand) | `just release-check` |
 
@@ -38,7 +38,7 @@ The type does not decide the version: the maintainer picks the release level by 
 ## Code
 
 - Production code does not panic; tests may `unwrap`.
-- Nesting stays at depth 2 and functions take at most 4 parameters (`excessive-nesting-threshold`, `too-many-arguments-threshold` in each crate's `clippy.toml`): move deeper blocks into named functions and group parameters that belong together into a struct.
+- Nesting stays at depth 2 and functions take at most 4 parameters (`excessive-nesting-threshold`, `too-many-arguments-threshold` in the root `clippy.toml`): move deeper blocks into named functions and group parameters that belong together into a struct.
 - Suppress a lint with `#[expect(lint, reason = "..")]`, never with a bare `#[allow]`.
 - Every public item has rustdoc: a one-line summary, `# Errors` on functions that return `Result`, `# Examples` that use `?`.
 
