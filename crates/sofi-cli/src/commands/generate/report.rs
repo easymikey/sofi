@@ -1,8 +1,9 @@
-//! What a `sofi gen` run tells its user, as lines: effects and errors in,
+//! What a `sofi gen` run tells its user, as lines: what is due and errors in,
 //! text or JSON lines out. Pure: `main.rs` prints them.
 use std::path::{Path, PathBuf};
 
-use sofi::{Diagnostic, Effect};
+use sofi::Diagnostic;
+use sofi_core::exchange::CodegenChanges;
 
 use crate::render::{Format, render};
 
@@ -120,26 +121,23 @@ enum Line<'a> {
     },
 }
 
-/// The lines telling of `effects`: warnings (unless quiet); with `Check` the
+/// The lines telling of `changes`: warnings (unless quiet); with `Check` the
 /// first 40 lines of the unified diff of each change; with `Write` the files
 /// that were kept (unless quiet); the feature table on stdout when asked.
-pub(crate) fn effects(effects: &[Effect], view: View) -> Report {
+pub(crate) fn effects(changes: &CodegenChanges, view: View) -> Report {
+    let table = changes.features_table().filter(|_| view.features == FeatureOutput::Print);
     Report {
-        stdout: effects.iter().filter_map(|effect| features(effect, view)).collect(),
-        stderr: effects.iter().flat_map(|effect| lines(effect, view)).collect(),
-    }
-}
-
-fn features(effect: &Effect, view: View) -> Option<String> {
-    match effect {
-        Effect::Features { table, .. } => {
-            (view.features == FeatureOutput::Print).then(|| table.to_string())
-        }
-        Effect::Input { .. }
-        | Effect::Write { .. }
-        | Effect::Remove { .. }
-        | Effect::Keep { .. }
-        | Effect::Warn { .. } => None,
+        stdout: table.into_iter().collect(),
+        stderr: changes
+            .warnings
+            .iter()
+            .flat_map(|(manifest, diagnostic)| warned(manifest, diagnostic, view))
+            .chain(changes.write.iter().flat_map(|(path, (old, new))| {
+                written(path, old.as_deref().unwrap_or_default(), new, view)
+            }))
+            .chain(changes.remove.iter().flat_map(|(path, old)| removed(path, old, view)))
+            .chain(changes.kept.iter().flat_map(|path| kept(path, view)))
+            .collect(),
     }
 }
 
@@ -155,28 +153,44 @@ enum Warning {
     Kept { path: PathBuf },
 }
 
-pub(crate) fn lines(effect: &Effect, view: View) -> Vec<String> {
-    match (effect, view.mode, view.warnings) {
-        (Effect::Warn { manifest, diagnostic }, _, Warnings::Show) => text_or_json(
+/// The line of a note of the generator on `manifest`.
+pub(crate) fn warned(manifest: &Path, diagnostic: &Diagnostic, view: View) -> Vec<String> {
+    match view.warnings {
+        Warnings::Show => text_or_json(
             &Line::Warn { manifest, diagnostic },
             view.format,
-            &Warning::Manifest { manifest: manifest.clone(), diagnostic: diagnostic.clone() },
+            &Warning::Manifest { manifest: manifest.to_path_buf(), diagnostic: diagnostic.clone() },
         ),
-        (Effect::Keep { path }, Mode::Write, Warnings::Show) => {
-            text_or_json(&Line::Keep { path }, view.format, &Warning::Kept { path: path.clone() })
-        }
-        (Effect::Write { path, old, new }, Mode::Check, _) => {
-            changed(view.format, path, old.as_deref().unwrap_or_default(), new)
-        }
-        (Effect::Remove { path, old }, Mode::Check, _) => match view.format {
-            Format::Json => json(&Line::Remove { path }),
-            Format::Text => changed(Format::Text, path, old, ""),
-        },
-        (Effect::Warn { .. }, _, Warnings::Hide)
-        | (Effect::Keep { .. }, Mode::Write, Warnings::Hide)
-        | (Effect::Keep { .. }, Mode::Check, _)
-        | (Effect::Write { .. } | Effect::Remove { .. }, Mode::Write, _)
-        | (Effect::Input { .. } | Effect::Features { .. }, _, _) => Vec::new(),
+        Warnings::Hide => Vec::new(),
+    }
+}
+
+/// The line of a file that was kept, after a write only.
+pub(crate) fn kept(path: &Path, view: View) -> Vec<String> {
+    match (view.mode, view.warnings) {
+        (Mode::Write, Warnings::Show) => text_or_json(
+            &Line::Keep { path },
+            view.format,
+            &Warning::Kept { path: path.to_path_buf() },
+        ),
+        (Mode::Write, Warnings::Hide) | (Mode::Check, _) => Vec::new(),
+    }
+}
+
+/// The diff of a file due, under `Check` only.
+fn written(path: &Path, old: &str, new: &str, view: View) -> Vec<String> {
+    match view.mode {
+        Mode::Check => changed(view.format, path, old, new),
+        Mode::Write => Vec::new(),
+    }
+}
+
+/// The diff of a stale file, under `Check` only.
+fn removed(path: &Path, old: &str, view: View) -> Vec<String> {
+    match (view.mode, view.format) {
+        (Mode::Check, Format::Json) => json(&Line::Remove { path }),
+        (Mode::Check, Format::Text) => changed(Format::Text, path, old, ""),
+        (Mode::Write, Format::Json | Format::Text) => Vec::new(),
     }
 }
 
@@ -224,21 +238,35 @@ pub(crate) fn rendered(
 mod tests {
     use std::path::PathBuf;
 
-    use sofi::{Effect, Error, PlacementProblem};
+    use rstest::rstest;
+    use sofi::{Error, PlacementProblem};
 
-    use super::{FeatureOutput, Format, Mode, Report, View, Warnings, effects, rendered};
+    use sofi_core::exchange::CodegenChanges;
+
+    use super::{FeatureOutput, Format, Mode, View, Warnings, effects, rendered};
     use crate::render::CoreError;
 
     const fn view(mode: Mode, format: Format) -> View {
         View { mode, format, warnings: Warnings::Show, features: FeatureOutput::Skip }
     }
 
-    fn write() -> Effect {
-        Effect::Write {
-            path: PathBuf::from("out/a.rs"),
-            old: Some("old\n".to_owned()),
-            new: "new\n".to_owned(),
+    fn write() -> CodegenChanges {
+        CodegenChanges {
+            write: [(PathBuf::from("out/a.rs"), (Some("old\n".to_owned()), "new\n".to_owned()))]
+                .into(),
+            ..CodegenChanges::default()
         }
+    }
+
+    fn remove() -> CodegenChanges {
+        CodegenChanges {
+            remove: [(PathBuf::from("out/b.rs"), "old\n".to_owned())].into(),
+            ..CodegenChanges::default()
+        }
+    }
+
+    fn keep() -> CodegenChanges {
+        CodegenChanges { kept: [PathBuf::from("out/keep.rs")].into(), ..CodegenChanges::default() }
     }
 
     #[test]
@@ -262,59 +290,57 @@ mod tests {
 
     #[test]
     fn drift_is_a_unified_diff_in_check_mode_only() {
-        let check = effects(&[write()], view(Mode::Check, Format::Text));
+        let changes = write();
+        let check = effects(&changes, view(Mode::Check, Format::Text));
         assert!(check.stderr.iter().any(|line| line == "-old"), "{check:?}");
         assert!(check.stderr.iter().any(|line| line == "+new"), "{check:?}");
-        assert_eq!(
-            effects(&[write()], view(Mode::Write, Format::Text)).stderr,
-            Vec::<String>::new()
-        );
+        assert_eq!(effects(&changes, view(Mode::Write, Format::Text)).stderr, Vec::<String>::new());
     }
 
-    #[test]
-    fn json_write_line_is_path_and_diff() {
-        let report = effects(&[write()], view(Mode::Check, Format::Json));
-        assert_eq!(
-            report.stderr,
-            [
-                r#"{"kind":"write","path":"out/a.rs","diff":"--- out/a.rs\n+++ generated\n@@ -1 +1 @@\n-old\n+new\n"}"#
-            ]
-        );
-    }
-
-    #[test]
-    fn json_remove_line_is_the_path() {
-        let remove = Effect::Remove { path: PathBuf::from("out/b.rs"), old: "old\n".to_owned() };
-        assert_eq!(
-            effects(&[remove], view(Mode::Check, Format::Json)).stderr,
-            [r#"{"kind":"remove","path":"out/b.rs"}"#]
-        );
-    }
-
-    #[test]
-    fn json_keep_line_is_the_path() {
-        let keep = Effect::Keep { path: PathBuf::from("out/keep.rs") };
-        assert_eq!(
-            effects(&[keep], view(Mode::Write, Format::Json)).stderr,
-            [r#"{"kind":"keep","path":"out/keep.rs"}"#]
-        );
-    }
-
-    #[test]
-    fn a_kept_file_is_a_warning() {
-        let keep = Effect::Keep { path: PathBuf::from("out/keep.rs") };
-        assert_eq!(
-            effects(&[keep], view(Mode::Write, Format::Text)).stderr,
-            ["  ⚠ out/keep.rs is not generated by sofi so it is kept"]
-        );
+    #[rstest]
+    #[case::json_write(
+        write(),
+        Mode::Check,
+        Format::Json,
+        &[r#"{"kind":"write","path":"out/a.rs","diff":"--- out/a.rs\n+++ generated\n@@ -1 +1 @@\n-old\n+new\n"}"#]
+    )]
+    #[case::json_remove(
+        remove(),
+        Mode::Check,
+        Format::Json,
+        &[r#"{"kind":"remove","path":"out/b.rs"}"#]
+    )]
+    #[case::json_keep(
+        keep(),
+        Mode::Write,
+        Format::Json,
+        &[r#"{"kind":"keep","path":"out/keep.rs"}"#]
+    )]
+    #[case::a_kept_file_is_a_warning(
+        keep(),
+        Mode::Write,
+        Format::Text,
+        &["  ⚠ out/keep.rs is not generated by sofi so it is kept"]
+    )]
+    #[case::a_kept_file_is_not_drift(
+        keep(),
+        Mode::Check,
+        Format::Text,
+        &[]
+    )]
+    fn stderr_lines(
+        #[case] changes: CodegenChanges,
+        #[case] mode: Mode,
+        #[case] format: Format,
+        #[case] lines: &[&str],
+    ) {
+        assert_eq!(effects(&changes, view(mode, format)).stderr, lines);
     }
 
     #[test]
     fn quiet_hides_kept_files_but_not_errors() {
-        let keep = Effect::Keep { path: PathBuf::from("out/keep.rs") };
         let quiet = View { warnings: Warnings::Hide, ..view(Mode::Write, Format::Text) };
-        assert_eq!(effects(std::slice::from_ref(&keep), quiet).stderr, Vec::<String>::new());
-        assert_eq!(effects(&[keep], view(Mode::Write, Format::Text)).stderr.len(), 1);
+        assert_eq!(effects(&keep(), quiet).stderr, Vec::<String>::new());
         assert_eq!(
             rendered([CoreError::from(Error::OutDir)], Format::Json).stderr,
             [
@@ -323,9 +349,18 @@ mod tests {
         );
     }
 
-    #[test]
-    fn inputs_are_not_reported() {
-        let input = Effect::Input { file: sofi::Input::Project { path: PathBuf::from("a.json") } };
-        assert_eq!(effects(&[input], view(Mode::Write, Format::Json)), Report::default());
+    #[rstest]
+    #[case::printed(FeatureOutput::Print, &["[features]\n\"sl-button\" = [\"sl-icon\"]"])]
+    #[case::skipped(FeatureOutput::Skip, &[])]
+    fn the_feature_table_goes_to_stdout_when_asked(
+        #[case] features: FeatureOutput,
+        #[case] lines: &[&str],
+    ) {
+        let changes = CodegenChanges {
+            features: [("sl-button".to_owned(), vec!["sl-icon".to_owned()])].into(),
+            ..CodegenChanges::default()
+        };
+        let view = View { features, ..view(Mode::Write, Format::Text) };
+        assert_eq!(effects(&changes, view).stdout, lines);
     }
 }

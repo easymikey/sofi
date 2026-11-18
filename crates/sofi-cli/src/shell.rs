@@ -13,10 +13,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest as _, Sha512};
 use sofi::{Cache, PackageDir};
 use sofi_core::{
-    elements::{
-        self, Change, Check, Kept, Magnitude, Manifest, MarkupError, Module, Request, Selection,
-        Tag,
-    },
+    elements::{self, Check, FileMarkupError, Kept, Manifest, Module, Request, Selection},
     exchange::{InCache, Registry},
     fetch::{self as wanted, RegistryError},
     file::{Cause, Error as FileError, File},
@@ -26,7 +23,11 @@ use sofi_core::{
 };
 
 use crate::dependencies::package_field;
-use sofi_core::package::{Integrity, PackageId, PackageName, TarballUrl};
+use sofi_core::{
+    integrity::Integrity,
+    package_name::{PackageId, PackageName},
+    registry_url::TarballUrl,
+};
 
 /// The largest tarball taken from the registry, so one response cannot fill memory.
 const MAX_TARBALL: u64 = 256 * 1024 * 1024;
@@ -49,17 +50,7 @@ pub(crate) fn described(
     let old = generated(cache, &request.since, &request.select)?;
     let new = generated(cache, &request.manifest, &request.select)?;
     let kept = old.as_ref().or(new.as_ref()).map(|_| Kept::Elements).unwrap_or(Kept::Nothing);
-    let changes = sofi::diff(old.as_ref(), new.as_ref())
-        .into_iter()
-        .map(|change| Change {
-            magnitude: match change.magnitude {
-                sofi::Magnitude::Major => Magnitude::Major,
-                sofi::Magnitude::Minor => Magnitude::Minor,
-            },
-            tag: Tag(change.tag),
-            message: change.message,
-        })
-        .collect();
+    let changes = sofi::diff(old.as_ref(), new.as_ref());
     Ok(Module { manifest: request.manifest.clone(), changes, kept })
 }
 
@@ -141,10 +132,10 @@ fn chained(error: &sofi::Error) -> String {
 
 /// The mistakes in the sources of `check`, under the tags the generator
 /// emits for its manifest.
-pub(crate) fn linted(check: &Check) -> Result<Vec<MarkupError>, elements::Error> {
+pub(crate) fn linted(check: &Check) -> Result<Vec<FileMarkupError>, elements::Error> {
     let elements =
         check.rename.iter().fold(sofi::html::Elements::new(&check.manifest), |elements, rule| {
-            elements.rename(&rule.from, &rule.to)
+            elements.rename(rule.from(), rule.to())
         });
     let generated = check
         .types
@@ -157,16 +148,10 @@ pub(crate) fn linted(check: &Check) -> Result<Vec<MarkupError>, elements::Error>
         .sources
         .iter()
         .flat_map(|source| {
-            let syntax = match source.syntax {
-                elements::Syntax::Html => sofi::Syntax::Html,
-                elements::Syntax::Maud => sofi::Syntax::Maud,
-            };
-            linter.check(&source.text, syntax).into_iter().map(|error| MarkupError {
-                file: source.path.clone(),
-                line: error.line,
-                message: error.to_string(),
-                tag: Tag(error.tag.into()),
-            })
+            linter
+                .check(&source.text, source.syntax)
+                .into_iter()
+                .map(|error| FileMarkupError { file: source.path.clone(), error })
         })
         .collect())
 }
@@ -530,6 +515,8 @@ fn extract(mut entry: tar::Entry<'_, impl Read>, into: &Path) -> io::Result<()> 
 #[cfg(test)]
 #[expect(clippy::disallowed_methods, reason = "the tests check what the shell wrote on disk")]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
     /// A package tarball whose `integrity` is the sha512 of its bytes.
@@ -554,15 +541,15 @@ mod tests {
     fn each_tag_a_rename_breaks_is_its_own_reason() {
         let check = Check {
             manifest: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../sofi/tests/fixtures/diff-old.json"),
+                .join("../../tests/fixtures/diff-old.json"),
             types: None,
-            rename: vec!["x-*=X-*".parse().unwrap()],
+            rename: vec!["x-*=*".parse().unwrap()],
             sources: Vec::new(),
         };
         let said = linted(&check).err().ok_or("the rename was accepted").unwrap().to_string();
         assert!(
             said.ends_with(
-                r#": renaming <x-button> with "x-*" = "X-*" gives "X-button", which is not a custom element name; renaming <x-old> with "x-*" = "X-*" gives "X-old", which is not a custom element name"#
+                r#": renaming <x-button> with "x-*" = "*" gives "button", which is not a custom element name; renaming <x-old> with "x-*" = "*" gives "old", which is not a custom element name"#
             ),
             "{said}"
         );
@@ -589,15 +576,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_tarball_matches_only_its_own_sha512_digest() {
-        let integrity = TINY_INTEGRITY.parse::<Integrity>().unwrap();
-        assert!(matches_integrity(TINY, &integrity));
-        assert!(matches_integrity(
-            TINY,
-            &format!("sha1-eA== {TINY_INTEGRITY}").parse::<Integrity>().unwrap()
-        ));
-        assert!(!matches_integrity(b"tampered", &integrity));
+    #[rstest]
+    #[case::its_own_digest(TINY, TINY_INTEGRITY.to_owned(), true)]
+    #[case::among_other_algorithms(TINY, format!("sha1-eA== {TINY_INTEGRITY}"), true)]
+    #[case::other_bytes(&b"tampered"[..], TINY_INTEGRITY.to_owned(), false)]
+    fn a_tarball_matches_only_its_own_sha512_digest(
+        #[case] bytes: &[u8],
+        #[case] integrity: String,
+        #[case] matches: bool,
+    ) {
+        assert_eq!(matches_integrity(bytes, &integrity.parse::<Integrity>().unwrap()), matches);
     }
 
     #[test]

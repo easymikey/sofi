@@ -1,14 +1,15 @@
 //! `sofi pins`: the versions `[pins]` holds, read from the config alone.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::{
     command::{Command, add},
     config::SofiTomlMut,
     error,
     file::{self, Paths},
-    package::{PackageName, Version},
+    package_name::PackageName,
     plan::{Plan, Project, answer::Read},
+    range::Version,
     report::{Format, IntoReport, Report},
     resolve::Preferences,
 };
@@ -41,6 +42,10 @@ impl Command for Pins {
 impl Paths for Pins {
     fn paths(&self) -> Vec<PathBuf> {
         vec![self.config.clone()]
+    }
+
+    fn config(&self) -> Option<&Path> {
+        Some(&self.config)
     }
 }
 
@@ -84,11 +89,12 @@ mod tests {
     use super::*;
     use crate::report::ExitStatus;
     use crate::{
-        app::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run},
         event::Verbosity,
         exchange::{Request, Responses},
         file::File,
     };
+    use rstest::rstest;
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 
@@ -125,30 +131,28 @@ kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
         assert_eq!(requested(round), Some((Request::Read("sofi.toml".into()), 1)));
     }
 
-    #[test]
-    fn a_pin_is_a_line_by_name_in_either_format_and_nothing_is_written() -> Fallible {
-        let text = reported(run(pins(Format::Text), &found(CONFIG), Verbosity::Normal));
-        let json = reported(run(pins(Format::Json), &found(CONFIG), Verbosity::Normal));
-        let (text, json) = (text.ok_or("not done")?, json.ok_or("not done")?);
-
-        assert_eq!(text.lines, ["kit 1.0.0", "lit 3.0.0"]);
+    #[rstest]
+    #[case::text(Format::Text, CONFIG, &["kit 1.0.0", "lit 3.0.0"])]
+    #[case::json(
+        Format::Json,
+        CONFIG,
+        &[
+            r#"{"kind":"pin","name":"kit","version":"1.0.0"}"#,
+            r#"{"kind":"pin","name":"lit","version":"3.0.0"}"#,
+        ]
+    )]
+    #[case::none(Format::Text, "[dependencies]\n", &[])]
+    fn a_pin_is_a_line_by_name_in_either_format_and_nothing_is_written(
+        #[case] format: Format,
+        #[case] config: &str,
+        #[case] lines: &[&str],
+    ) -> Fallible {
+        let report = reported(run(pins(format), &found(config), Verbosity::Normal));
+        let report = report.ok_or("not done")?;
         assert_eq!(
-            json.lines,
-            [
-                r#"{"kind":"pin","name":"kit","version":"1.0.0"}"#,
-                r#"{"kind":"pin","name":"lit","version":"3.0.0"}"#,
-            ]
+            (report.lines, report.files.is_empty(), report.status),
+            (lines.iter().map(ToString::to_string).collect(), true, ExitStatus::Success)
         );
-        assert!(text.files.is_empty() && json.files.is_empty());
-        assert_eq!(text.verdict, ExitStatus::Success);
-        Ok(())
-    }
-
-    #[test]
-    fn a_config_without_pins_lists_nothing() -> Fallible {
-        let report =
-            reported(run(pins(Format::Text), &found("[dependencies]\n"), Verbosity::Normal));
-        assert_eq!(report.ok_or("not done")?.lines, [""; 0]);
         Ok(())
     }
 
@@ -166,8 +170,10 @@ kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
         Ok(())
     }
 
-    #[test]
-    fn the_format_of_the_command_is_the_flag() {
-        assert_eq!(Command::format(&pins(Format::Json)), Format::Json);
+    #[rstest]
+    #[case::text(Format::Text)]
+    #[case::json(Format::Json)]
+    fn the_format_of_the_command_is_the_flag(#[case] format: Format) {
+        assert_eq!(Command::format(&pins(format)), format);
     }
 }

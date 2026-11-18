@@ -9,11 +9,13 @@ use crate::{
     config::{Config, SofiTomlMut},
     error,
     file::{self, Paths},
-    package::{PackageName, Pin, Pins, Version},
+    package_name::PackageName,
+    pin::{Pin, Pins},
     plan::{
         Plan, Project,
         answer::{Read, Resolved},
     },
+    range::Version,
     report::{Format, IntoReport, Report, Write},
 };
 
@@ -54,6 +56,10 @@ impl Command for Prune {
 impl Paths for Prune {
     fn paths(&self) -> Vec<PathBuf> {
         vec![self.config.clone()]
+    }
+
+    fn config(&self) -> Option<&Path> {
+        Some(&self.config)
     }
 
     fn npmrc(&self) -> Option<PathBuf> {
@@ -141,15 +147,15 @@ impl IntoReport for Trimmed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::report::ExitStatus;
     use crate::{
-        app::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         file::File,
-        package::RegistryUrl,
+        registry_url::RegistryUrl,
         secret::Text,
     };
+    use rstest::rstest;
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 
@@ -181,6 +187,18 @@ kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
         })
     }
 
+    use core::str::from_utf8;
+
+    fn shown(report: &Report) -> String {
+        let files = report
+            .files
+            .iter()
+            .map(|(p, (b, m))| format!("{p:?} {m:?}\n{}", from_utf8(b).unwrap_or_default()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("{}\n---\n{files}\n---\n{:?}", report.lines.join("\n"), report.status)
+    }
+
     fn report(command: Prune, config: &str) -> Result<Report, Box<dyn core::error::Error>> {
         let round = run(command, &responses(config)?, Verbosity::Normal);
         Ok(reported(round).ok_or("not done")?)
@@ -192,33 +210,30 @@ kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
         assert_eq!(requested(round), Some((Request::Read("sofi.toml".into()), 0)));
     }
 
-    #[test]
-    fn a_pin_the_search_did_not_pick_goes_and_the_rest_stay_as_written() -> Fallible {
-        let report = report(prune(Format::Text, false), CONFIG)?;
+    #[rstest]
+    #[case::a_pin_the_search_did_not_pick_goes(
+        Format::Text,
+        false,
+        "a_pin_the_search_did_not_pick_goes"
+    )]
+    #[case::json_is_an_object_per_dropped_pin(
+        Format::Json,
+        false,
+        "json_is_an_object_per_dropped_pin"
+    )]
+    #[case::a_dry_run_says_what_would_be_written(
+        Format::Text,
+        true,
+        "a_dry_run_says_what_would_be_written"
+    )]
+    fn pruning_reports_the_dropped_pins(
+        #[case] format: Format,
+        #[case] dry_run: bool,
+        #[case] name: &str,
+    ) -> Fallible {
+        let report = report(prune(format, dry_run), CONFIG)?;
 
-        assert_eq!(report.lines, ["- icons 2.0.0"]);
-        let (bytes, mode) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
-        let text = core::str::from_utf8(bytes)?;
-        assert!(text.contains("kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }"));
-        assert!(!text.contains("icons"));
-        assert_eq!(*mode, None);
-        assert_eq!(report.verdict, ExitStatus::Success);
-        Ok(())
-    }
-
-    #[test]
-    fn json_is_an_object_per_dropped_pin() -> Fallible {
-        let report = report(prune(Format::Json, false), CONFIG)?;
-        assert_eq!(report.lines, [r#"{"kind":"pruned","name":"icons","version":"2.0.0"}"#]);
-        Ok(())
-    }
-
-    #[test]
-    fn a_dry_run_says_what_would_be_written_before_the_pins() -> Fallible {
-        let report = report(prune(Format::Text, true), CONFIG)?;
-
-        assert_eq!(report.lines, ["would write sofi.toml", "- icons 2.0.0"]);
-        assert!(report.files.is_empty());
+        insta::assert_snapshot!(name, shown(&report));
         Ok(())
     }
 

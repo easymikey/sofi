@@ -45,25 +45,18 @@ pub struct Read<S>(PhantomData<S>);
 /// Directories were listed at `S`, and no pure step has used them yet.
 #[derive(Debug)]
 pub struct Listed<S>(PhantomData<S>);
-/// A question was asked at `S`, and no pure step has used the answer yet.
-#[derive(Debug)]
-pub struct Asked<S>(PhantomData<S>);
 /// The cache was looked up at `S`, and no pure step has used the answer yet.
 #[derive(Debug)]
 pub struct Cached<S>(PhantomData<S>);
 
 impl<S: Stage> sealed::Sealed for Read<S> {}
 impl<S: Stage> sealed::Sealed for Listed<S> {}
-impl<S: Stage> sealed::Sealed for Asked<S> {}
 impl<S: Stage> sealed::Sealed for Cached<S> {}
 
 impl<S: Stage> Stage for Read<S> {
     type Settled = S::Settled;
 }
 impl<S: Stage> Stage for Listed<S> {
-    type Settled = S::Settled;
-}
-impl<S: Stage> Stage for Asked<S> {
     type Settled = S::Settled;
 }
 impl<S: Stage> Stage for Cached<S> {
@@ -170,12 +163,12 @@ stages! {
 )]
 pub trait Unstarted: Stage + marks::Unstarted {}
 
-/// The stages `read`, `list`, `ask`, `then` and `report` may follow: the
+/// The stages `read`, `list`, `then` and `report` may follow: the
 /// plan holds a value, and the answer of the last effect is used.
 #[diagnostic::on_unimplemented(
-    message = "no `read`, `list`, `ask`, `then` or `report` at `{Self}`",
+    message = "no `read`, `list`, `then` or `report` at `{Self}`",
     label = "this plan is at `{Self}`",
-    note = "after `read`, `list` or `ask` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over"
+    note = "after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over"
 )]
 pub trait Settled: Stage + marks::Settled {}
 

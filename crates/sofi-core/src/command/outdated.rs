@@ -8,8 +8,9 @@ use crate::{
     command::Command,
     config::Config,
     npmrc::Registries,
-    package::{PackageName, ParseError, Range, Version},
+    package_name::PackageName,
     plan::{Plan, Project, Resolvable, answer::Resolved},
+    range::{ParseError, Range, Version},
     report::{Format, IntoReport, Report},
     resolve::{Preferences, Requester, Requirement, Requirements, Resolution},
 };
@@ -176,13 +177,14 @@ mod tests {
     use super::*;
     use crate::report::ExitStatus;
     use crate::{
-        app::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         file::File,
-        package::RegistryUrl,
+        registry_url::RegistryUrl,
         secret::Text,
     };
+    use rstest::rstest;
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 
@@ -230,40 +232,42 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bA==\" }
         Outdated { config: "sofi.toml".into(), format }
     }
 
-    fn lines(format: Format) -> Result<Vec<String>, Box<dyn core::error::Error>> {
-        let round = run(outdated(format), &responses(CONFIG)?, Verbosity::Normal);
-        Ok(reported(round).ok_or("not done")?.lines)
-    }
-
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(outdated(Format::Text), &Responses::default(), Verbosity::Normal);
         assert_eq!(requested(round), Some((Request::Read("sofi.toml".into()), 0)));
     }
 
-    #[test]
-    fn each_registry_entry_is_told_with_its_pin_and_the_newest_version() -> Fallible {
-        assert_eq!(
-            lines(Format::Text)?,
-            ["kit 1.0.0 -> 2.0.0", "lit 3.3.1 up to date", "new not pinned, newest 4.0.0"]
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn json_is_an_object_per_entry_and_nothing_is_written() -> Fallible {
-        let round = run(outdated(Format::Json), &responses(CONFIG)?, Verbosity::Normal);
+    #[rstest]
+    #[case::text(
+        Format::Text,
+        CONFIG,
+        &["kit 1.0.0 -> 2.0.0", "lit 3.3.1 up to date", "new not pinned, newest 4.0.0"]
+    )]
+    #[case::json(
+        Format::Json,
+        CONFIG,
+        &[
+            r#"{"kind":"outdated","name":"kit","pinned":"1.0.0","newest":"2.0.0"}"#,
+            r#"{"kind":"current","name":"lit","pinned":"3.3.1","newest":"3.3.1"}"#,
+            r#"{"kind":"unpinned","name":"new","pinned":null,"newest":"4.0.0"}"#,
+        ]
+    )]
+    fn each_registry_entry_is_told_with_its_pin_and_the_newest_version(
+        #[case] format: Format,
+        #[case] config: &str,
+        #[case] expected: &[&str],
+    ) -> Fallible {
+        let round = run(outdated(format), &responses(config)?, Verbosity::Normal);
         let report = reported(round).ok_or("not done")?;
         assert_eq!(
-            report.lines,
-            [
-                r#"{"kind":"outdated","name":"kit","pinned":"1.0.0","newest":"2.0.0"}"#,
-                r#"{"kind":"current","name":"lit","pinned":"3.3.1","newest":"3.3.1"}"#,
-                r#"{"kind":"unpinned","name":"new","pinned":null,"newest":"4.0.0"}"#,
-            ]
+            (report.lines, report.files.is_empty(), report.status),
+            (
+                expected.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>(),
+                true,
+                ExitStatus::Success
+            )
         );
-        assert!(report.files.is_empty());
-        assert_eq!(report.verdict, ExitStatus::Success);
         Ok(())
     }
 

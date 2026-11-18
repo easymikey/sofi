@@ -1,0 +1,153 @@
+//! Ranges, and the error of every text that is not a name, range, digest or URL.
+
+use core::{fmt, str::FromStr};
+
+use crate::registry_url::Anonymous;
+
+// Already parsed and `Ord`; a wrapper would only forward.
+pub use nodejs_semver::Version;
+
+/// Why a text is not a name, range, digest or URL of this module.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+pub enum ParseError {
+    /// The text is not a package name.
+    #[error("{text} is not a package name")]
+    PackageName {
+        /// The refused text.
+        text: String,
+    },
+    /// The text is not an npm range.
+    #[error("{text} is not an npm range")]
+    Range {
+        /// The refused text.
+        text: String,
+    },
+    /// The text has no sha256, sha384 or sha512 digest.
+    #[error("{text} has no sha256, sha384 or sha512 digest")]
+    Integrity {
+        /// The refused text.
+        text: String,
+    },
+    /// The text is not a URL.
+    #[error("{url} is not a URL")]
+    Url {
+        /// The refused text, without the credential.
+        url: Anonymous,
+        /// What is wrong with it.
+        #[source]
+        reason: url::ParseError,
+    },
+    /// The URL is neither https nor local http.
+    #[error("{url} is not an https URL")]
+    #[diagnostic(help("start the URL with https, as in https://npm.acme.dev"))]
+    NotHttps {
+        /// The refused URL.
+        url: Anonymous,
+    },
+    /// The URL is http to a remote host.
+    #[error("{url} would send the token unencrypted")]
+    #[diagnostic(help("use https, or http only for localhost, 127.0.0.1 or [::1]"))]
+    Insecure {
+        /// The refused URL.
+        url: Anonymous,
+    },
+    /// The URL carries a user name or password.
+    #[error("the URL {url} carries a user name or password")]
+    #[diagnostic(help("remove the user name and password, and put a token in .npmrc"))]
+    Credentials {
+        /// The refused URL, without the credential.
+        url: Anonymous,
+    },
+}
+
+/// An npm range as written (`^2`) and parsed; Display gives the text, as
+/// error messages need.
+#[derive(Debug, Clone)]
+pub struct Range {
+    value: nodejs_semver::Range,
+    repr: Box<str>,
+}
+
+impl FromStr for Range {
+    type Err = ParseError;
+
+    fn from_str(text: &str) -> Result<Self, ParseError> {
+        nodejs_semver::Range::parse(text)
+            .map(|value| Self { value, repr: text.into() })
+            .map_err(|_| ParseError::Range { text: text.to_owned() })
+    }
+}
+
+impl Range {
+    /// Whether `version` satisfies the range.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::range::{Range, ParseError, Version};
+    /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
+    /// let range = "^2".parse::<Range>()?;
+    /// assert!(range.allows(&"2.1.0".parse::<Version>()?));
+    /// assert!(!range.allows(&"3.0.0".parse::<Version>()?));
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn allows(&self, version: &Version) -> bool {
+        version.satisfies(&self.value)
+    }
+
+    /// The range as written.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::range::{Range, ParseError};
+    /// # fn main() -> Result<(), ParseError> {
+    /// assert_eq!("^2".parse::<Range>()?.as_str(), "^2");
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.repr
+    }
+}
+
+// By text: two spellings of one range stay two asks in a conflict message.
+impl PartialEq for Range {
+    fn eq(&self, other: &Self) -> bool {
+        self.repr == other.repr
+    }
+}
+
+impl Eq for Range {}
+
+impl fmt::Display for Range {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.repr)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    fn a_range_is_what_npm_reads(#[values("^2", ">=1 <3 || 4.x", "*")] text: &str) {
+        assert_eq!(text.parse::<Range>().unwrap().to_string(), text);
+    }
+
+    #[rstest]
+    fn what_npm_does_not_read_is_no_range(
+        #[values("banana", "workspace:*", "file:../kit", "git+https://x.dev/kit.git", "latest")]
+        text: &str,
+    ) {
+        assert_eq!(
+            text.parse::<Range>().unwrap_err().to_string(),
+            format!("{text} is not an npm range")
+        );
+    }
+}

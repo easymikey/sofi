@@ -1,0 +1,18 @@
+---
+source: tests/real.rs
+expression: report
+---
+<sl-animation> direction, fill, keyframes, currentTime typed Unknown
+<sl-color-picker> input, dropdown typed Unknown
+<sl-copy-button> tooltip typed Unknown
+<sl-details> detailsObserver typed Unknown
+<sl-dialog> modal typed Unknown
+<sl-drawer> modal typed Unknown
+<sl-dropdown> popup typed Unknown
+<sl-input> valueAsDate, valueAsNumber typed Unknown
+<sl-popup> anchor, flipBoundary, shiftBoundary, autoSizeBoundary typed Unknown
+<sl-progress-ring> indicator typed Unknown
+<sl-rating> getSymbol typed Unknown
+<sl-select> getTag, popup, currentOption, selectedOptions, value typed Unknown
+<sl-split-panel> snap typed Unknown
+<sl-tooltip> popup typed Unknown

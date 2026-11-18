@@ -1,13 +1,20 @@
 # Errors
 
-An error ends the command with exit status 2. Every command prints `error: <message>` on stderr, then a `  cause: <cause>` line for each underlying error, the deepest last, then `  help: <line>` when there is a next step, such as a line of `.npmrc` that would fix it. A further line of a message is aligned under its first. A file sofi cannot read or write prints its reason as the cause:
+An error ends the command with exit status 2. It prints as a [miette](https://docs.rs/miette) report on stderr: `× <message>`, one `╰─▶ <cause>` per cause, and `help: <line>` when a next step fixes it; a warning prints with `⚠` instead of `×`. Colour and the drawing characters follow the terminal: colour only when stderr is a terminal and `NO_COLOR` is unset. Long lines are never wrapped.
 
-```text
-error: cannot read sofi.toml
-  cause: permission denied
-```
+## JSON output
 
-With `--format json`, `gen`, `diff` and `lint` print `{"kind":"error","message","causes","help"}` instead, `causes` a list of the cause texts and `help` a text or null.
+With `--format json` every line on the output is one JSON object with a `kind`; an error is miette's JSON object instead.
+
+| Command | Line |
+| --- | --- |
+| `gen` | `{"kind":"write","path","diff"}`, `{"kind":"remove","path"}`, `{"kind":"keep","path"}` |
+| `gen` | `{"kind":"warn","manifest","diagnostic":{..}}` |
+| any | on an error, `{"message","severity","causes":[..],"labels":[],"related":[..]}` and `"help"` when there is one, as miette's JSON report prints it |
+| `diff` | `{"kind":"change","magnitude":"major"\|"minor","tag","change"}` |
+| `lint` | `{"kind":"finding","file","line","tag","message"}` |
+
+With `gen --check --format json`, each effect is one line. `outdated`, `audit`, `pins`, `prune` and `why` print the objects named in `sofi <command> --help`.
 
 ## Registry and `.npmrc`
 
@@ -65,7 +72,8 @@ error: cannot generate from custom-elements.json
 ```
 
 - `Glob`: `tag glob "SL-BUTTON" cannot match a tag, did you mean "sl-button"?`, with the cause `the glob has 'S', which a custom element name cannot have`. Write the glob in lower case; the suggestion appears when the lower-case glob matches a tag.
-- `RenamedTag`: `renaming <sl-button> with "sl-*" = "Acme-*" gives "Acme-button", which is not a custom element name`. Fix the `to` pattern of the named rule so the result is lower case, starts with a letter and has a `-`.
+- `RenamedTag`: `renaming <sl-button> with "sl-*" = "*" gives "button", which is not a custom element name`. Fix the `to` pattern of the named rule so the result starts with a letter and has a `-`.
+- The `--only`, `--except` and `--rename` flags and the `only`, `except` and `rename` keys of `sofi.toml` are checked when they are read: a bad glob or rule stops the command before any manifest is opened, and `--rename` takes lower-case globs on both sides. Only the first bad flag is reported. The build-script API still reports these as `Glob` and `Rename` when it generates.
 - `Placement`: `cannot place ""`, with the cause `the path is empty`. Give a non-empty path relative to the output root, without `..`, that overlaps no other placement.
 - `NoElements`: `nothing to generate, "custom-elements.json" declares no custom element`. Check the manifest path and that the manifest lists custom elements.
 - `NothingSelected`: `nothing to generate, no element of "custom-elements.json" is left after only and except`. Loosen `only` or `except`, or check the manifest has the elements.

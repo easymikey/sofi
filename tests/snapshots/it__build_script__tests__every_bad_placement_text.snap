@@ -1,0 +1,9 @@
+---
+source: tests/build_script.rs
+expression: text
+---
+4 errors:
+  cannot place "/abs.rs"
+  cannot place "../up.rs"
+  cannot place ""
+  cannot place "lib/x.rs"

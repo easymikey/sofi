@@ -1,23 +1,10 @@
-//! `sofi remove` on the built binary against a local registry: what it deletes
-//! from `sofi.toml`, what it keeps, and what it says.
-
 use std::{
     io,
     path::Path,
     process::{Command, Output},
 };
 
-use crate::support::{ICONS, KIT, MiniRegistry};
-
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
-}
+use crate::support::{ICONS, KIT, MiniRegistry, TestResult, stderr, stdout};
 
 /// `sofi remove <args>` in `dir` with an empty home.
 fn remove(dir: &Path, args: &[&str]) -> io::Result<Output> {

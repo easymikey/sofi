@@ -1,0 +1,12 @@
+---
+source: crates/sofi-core/src/config.rs
+expression: operation(doc)?.text()
+---
+# the libraries
+[dependencies]
+local = { path = "../l", output = "src/l.rs" }
+lit = { version = "^3", output = "src/lit.rs" }
+
+[pins]
+kit = { version = "1.0.0", integrity = "sha512-aw==" }
+lit = { version = "3.4.0", integrity = "sha512-AQID" }

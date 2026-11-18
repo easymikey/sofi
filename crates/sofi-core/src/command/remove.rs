@@ -10,7 +10,8 @@ use crate::{
     error,
     file::{self, Paths},
     npmrc::Registries,
-    package::{PackageName, Pin, PinDiff, Pins},
+    package_name::PackageName,
+    pin::{Pin, PinDiff, Pins},
     plan::{
         Plan, Project, Resolvable, Unsearched,
         answer::{Read, Resolved},
@@ -65,6 +66,10 @@ pub enum Error {
 impl Paths for Remove {
     fn paths(&self) -> Vec<PathBuf> {
         vec![self.config.clone()]
+    }
+
+    fn config(&self) -> Option<&Path> {
+        Some(&self.config)
     }
 
     fn npmrc(&self) -> Option<PathBuf> {
@@ -198,13 +203,15 @@ fn pruned(search: Result<Resolved<Removal>, (Removal, Unsearched)>) -> Report {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
     use crate::{
-        app::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         file::File,
-        package::RegistryUrl,
+        registry_url::RegistryUrl,
         secret::Text,
     };
 
@@ -212,6 +219,14 @@ mod tests {
 
     const CONFIG: &str = "[dependencies]
 kit = { version = \"^1\", output = \"kit.rs\" }
+lit = { version = \"^3\", output = \"lit.rs\" }
+
+[pins]
+kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
+lit = { version = \"3.0.0\", integrity = \"sha512-b2xk\" }
+";
+    const BROKEN: &str = "[dependencies]
+kit = { path = \"p\", version = \"^1\", output = \"kit.rs\" }
 lit = { version = \"^3\", output = \"lit.rs\" }
 
 [pins]
@@ -245,6 +260,18 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xk\" }
         })
     }
 
+    use core::str::from_utf8;
+
+    fn shown(report: &Report) -> String {
+        let files = report
+            .files
+            .iter()
+            .map(|(p, (b, m))| format!("{p:?} {m:?}\n{}", from_utf8(b).unwrap_or_default()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("{}\n---\n{files}\n---\n{:?}", report.lines.join("\n"), report.status)
+    }
+
     fn done(command: Remove, responses: &Responses) -> Option<Report> {
         reported(run(command, responses, Verbosity::Normal))
     }
@@ -255,85 +282,72 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xk\" }
         assert_eq!(requested(round), Some((Request::Read("sofi.toml".into()), 1)));
     }
 
-    #[test]
-    fn the_pins_only_the_removed_entry_needed_go_and_the_others_keep_their_integrity() -> Fallible {
-        let report = done(remove("kit"), &responses(CONFIG, Some(LIT))?).ok_or("not done")?;
+    #[rstest]
+    #[case::the_pins_only_the_removed_entry_needed_go(
+        "kit",
+        CONFIG,
+        Some(LIT),
+        "the_pins_only_the_removed_entry_needed_go"
+    )]
+    #[case::a_search_that_fails_still_removes_the_entry(
+        "kit",
+        CONFIG,
+        Some(LIT_2),
+        "a_search_that_fails_still_removes_the_entry"
+    )]
+    #[case::another_broken_entry_stays_and_so_do_the_pins(
+        "lit",
+        BROKEN,
+        None,
+        "another_broken_entry_stays_and_so_do_the_pins"
+    )]
+    fn a_removed_entry_leaves_the_file_as_written(
+        #[case] entry: &str,
+        #[case] config: &str,
+        #[case] lit: Option<&str>,
+        #[case] name: &str,
+    ) -> Fallible {
+        let report = done(remove(entry), &responses(config, lit)?).ok_or("not done")?;
 
-        assert_eq!(
-            report.lines,
-            ["- kit 1.0.0", "kit.rs is no longer generated; delete it if unused"]
-        );
-        let (bytes, mode) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
-        let text = String::from_utf8(bytes.clone())?;
-        assert!(text.contains("lit = { version = \"3.0.0\", integrity = \"sha512-b2xk\" }"));
-        assert!(!text.contains("kit"));
-        assert_eq!(*mode, None);
+        insta::assert_snapshot!(name, shown(&report));
         Ok(())
     }
 
-    #[test]
-    fn a_search_that_fails_still_removes_the_entry_and_keeps_the_pins() -> Fallible {
-        let report = done(remove("kit"), &responses(CONFIG, Some(LIT_2))?).ok_or("not done")?;
-
-        assert_eq!(report.lines.len(), 3);
-        assert!(report.lines.first().ok_or("no warning")?.starts_with("warning: cannot prune"));
-        assert_eq!(report.lines.get(1).map(String::as_str), Some("help: run sofi update"));
-        let (bytes, _) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
-        let text = String::from_utf8(bytes.clone())?;
-        assert!(text.contains("kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }"));
-        assert!(!text.contains("kit.rs"));
-        Ok(())
-    }
-
-    #[test]
-    fn another_broken_entry_stays_and_so_do_the_pins() -> Fallible {
-        let broken = CONFIG.replace(
-            "kit = { version = \"^1\", output = \"kit.rs\" }",
-            "kit = { path = \"p\", version = \"^1\", output = \"kit.rs\" }",
-        );
-
-        let report = done(remove("lit"), &responses(&broken, None)?).ok_or("not done")?;
-
-        assert_eq!(
-            report.lines.get(1).map(String::as_str),
-            Some("help: fix the entry, then run sofi update")
-        );
-        let (bytes, _) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
-        assert!(String::from_utf8(bytes.clone())?.contains("integrity = \"sha512-aw==\""));
-        Ok(())
-    }
-
-    #[test]
-    fn an_entry_that_is_not_there_names_those_that_are() -> Fallible {
-        let round = run(remove("nope"), &responses(CONFIG, None)?, Verbosity::Normal);
+    #[rstest]
+    #[case::an_entry_that_is_not_there_names_those_that_are(
+        "nope",
+        CONFIG,
+        &["cannot remove the library", "nope is not in [dependencies]"],
+        (
+            Error::NotAnEntry {
+            name: "nope".to_owned(),
+            known: vec!["kit".to_owned(), "lit".to_owned()],
+            },
+            "the entries are kit, lit"
+        )
+    )]
+    #[case::a_config_without_entries_says_to_add_one(
+        "kit",
+        "",
+        &["cannot remove the library", "kit is not in [dependencies]"],
+        (Error::NoEntries { name: "kit".to_owned() }, "run sofi add <package> to add a library")
+    )]
+    fn a_missing_entry_fails_with_the_way_out(
+        #[case] entry: &str,
+        #[case] config: &str,
+        #[case] chain: &[&str],
+        #[case] cause: (Error, &str),
+    ) -> Fallible {
+        let round = run(remove(entry), &responses(config, None)?, Verbosity::Normal);
 
         let error = failed(round).ok_or("did not fail")?;
 
         let head: &dyn core::error::Error = &error;
-        let chain = core::iter::successors(Some(head), |e| e.source());
-        assert_eq!(
-            chain.map(ToString::to_string).collect::<Vec<_>>(),
-            ["cannot remove the library", "nope is not in [dependencies]"]
-        );
-        let known = Error::NotAnEntry {
-            name: "nope".to_owned(),
-            known: vec!["kit".to_owned(), "lit".to_owned()],
-        };
-        let help = miette::Diagnostic::help(&known).map(|help| help.to_string());
-        assert_eq!(help, Some("the entries are kit, lit".to_owned()));
-        Ok(())
-    }
-
-    #[test]
-    fn a_config_without_entries_says_to_add_one() -> Fallible {
-        let round = run(remove("kit"), &responses("", None)?, Verbosity::Normal);
-
-        let error = failed(round).ok_or("did not fail")?;
-
-        assert_eq!(error.to_string(), "cannot remove the library");
-        let none = Error::NoEntries { name: "kit".to_owned() };
-        let help = miette::Diagnostic::help(&none).map(|help| help.to_string());
-        assert_eq!(help, Some("run sofi add <package> to add a library".to_owned()));
+        let links = core::iter::successors(Some(head), |e| e.source());
+        assert_eq!(links.map(ToString::to_string).collect::<Vec<_>>(), chain);
+        let (cause, expected) = cause;
+        let shown = miette::Diagnostic::help(&cause).map(|text| text.to_string());
+        assert_eq!(shown, Some(expected.to_owned()));
         Ok(())
     }
 }

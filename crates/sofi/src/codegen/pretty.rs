@@ -255,6 +255,7 @@ pub fn markup_expr(tokens: &TokenStream) -> String {
 #[cfg(test)]
 mod tests {
     use proc_macro2::Span;
+    use rstest::rstest;
 
     use super::*;
 
@@ -275,93 +276,108 @@ mod tests {
             .unwrap_or_else(|error| error.to_string())
     }
 
-    #[test]
-    fn a_name_that_prefixes_another_never_takes_its_body() {
-        let (short, long) = (name("Sl"), name("SlButton"));
-        let bodies = Bodies::default().with(&short, "view", "short".to_owned()).with(
-            &long,
+    const ONCE: &str =
+        "markup placeholder __sofi_body_One_view must occur once in the code, with one body";
+    const IN_TEXT: &str =
+        "a doc, a string or a body contains the markup placeholder __sofi_body_One_view";
+
+    #[rstest]
+    #[case::a_name_that_prefixes_another(
+        Bodies::default().with(&name("Sl"), "view", "short".to_owned()).with(
+            &name("SlButton"),
             "view",
-            "long".to_owned(),
-        );
-        let code = format!("{}\n{}\n", view(&long), view(&short));
-        assert_eq!(
-            spliced(&bodies, &quote! {}, &code),
-            "view! {\n    long\n}\nview! {\n    short\n}\n"
-        );
-    }
-
-    #[test]
-    fn a_placeholder_inside_a_longer_identifier_is_not_one() {
-        let sl = name("Sl");
-        let bodies = Bodies::default().with(&sl, "view", "body".to_owned());
-        let code = format!("view! {{ x{} }}", Bodies::placeholder(&sl, "view"));
-        assert_eq!(
-            spliced(&bodies, &quote! {}, &code),
-            "markup placeholder __sofi_body_Sl_view must occur once in the code, with one body"
-        );
-    }
-
-    #[test]
-    fn a_placeholder_twice_or_without_a_body_is_an_error() {
-        let one = name("One");
-        let bodies = Bodies::default().with(&one, "view", "a".to_owned());
-        let twice = format!("{}\n{}", view(&one), view(&one));
-        assert_eq!(
-            spliced(&bodies, &quote! {}, &twice),
-            "markup placeholder __sofi_body_One_view must occur once in the code, with one body"
-        );
-        let orphan = format!("{}\n{}", view(&one), view(&name("Two")));
-        assert_eq!(
-            spliced(&bodies, &quote! {}, &orphan),
-            "markup placeholder __sofi_body_Two_view must occur once in the code, with one body"
-        );
-    }
-
-    #[test]
-    fn a_raw_identifier_finds_its_body() {
-        let raw = Ident::new_raw("type", Span::call_site());
-        let bodies = Bodies::default().with(&raw, "view", "<x-type>".to_owned());
-        assert_eq!(spliced(&bodies, &quote! {}, &view(&raw)), "view! {\n    <x-type>\n}");
-    }
-
-    #[test]
-    fn two_bodies_under_one_key_are_an_error_but_roles_are_separate() {
-        let one = name("One");
-        let twice =
-            Bodies::default().with(&one, "view", "a".to_owned()).with(&one, "view", "b".to_owned());
-        assert_eq!(
-            spliced(&twice, &quote! {}, &view(&one)),
-            "two markup bodies for __sofi_body_One_view"
-        );
-        let roles =
-            Bodies::default().with(&one, "view", "a".to_owned()).with(&one, "rsx", "b".to_owned());
-        let rsx = format!("rsx! {{ {} }}", Bodies::placeholder(&one, "rsx"));
-        assert_eq!(
-            spliced(&roles, &quote! {}, &format!("{}\n{rsx}", view(&one))),
-            "view! {\n    a\n}\nrsx! {\n    b\n}"
-        );
-    }
-
-    #[test]
-    fn placeholder_text_in_a_doc_or_a_string_is_an_error() {
-        let one = name("One");
-        let bodies = Bodies::default().with(&one, "view", "a".to_owned());
-        let text = Bodies::placeholder(&one, "view").to_string();
-        let doc = quote! { #[doc = #text] struct One; };
-        let nested = quote! { fn f() { let _ = (#text); } };
-        let expected = format!("a doc, a string or a body contains the markup placeholder {text}");
-        assert_eq!(spliced(&bodies, &doc, &view(&one)), expected);
-        assert_eq!(spliced(&bodies, &nested, &view(&one)), expected);
-        let other =
-            Bodies::default().with(&one, "view", "a".to_owned()).with(&name("Two"), "view", text);
-        assert_eq!(spliced(&other, &quote! {}, &view(&one)), expected);
-    }
-
-    #[test]
-    fn an_empty_body_leaves_no_blank_line() {
-        let one = name("One");
-        let bodies = Bodies::default().with(&one, "view", String::new());
-        let code = format!("fn f() {{\n    {}\n}}\n", view(&one));
-        assert_eq!(spliced(&bodies, &quote! {}, &code), "fn f() {\n    view! {\n    }\n}\n");
+            "long".to_owned()
+        ),
+        quote! {},
+        format!("{}\n{}\n", view(&name("SlButton")), view(&name("Sl"))),
+        "view! {\n    long\n}\nview! {\n    short\n}\n"
+    )]
+    #[case::inside_a_longer_identifier(
+        Bodies::default().with(&name("Sl"), "view", "body".to_owned()),
+        quote! {},
+        format!("view! {{ x{} }}", Bodies::placeholder(&name("Sl"), "view")),
+        "markup placeholder __sofi_body_Sl_view must occur once in the code, with one body"
+    )]
+    #[case::twice(
+        Bodies::default().with(&name("One"), "view", "a".to_owned()),
+        quote! {},
+        format!("{}\n{}", view(&name("One")), view(&name("One"))),
+        ONCE
+    )]
+    #[case::without_a_body(
+        Bodies::default().with(&name("One"), "view", "a".to_owned()),
+        quote! {},
+        format!("{}\n{}", view(&name("One")), view(&name("Two"))),
+        "markup placeholder __sofi_body_Two_view must occur once in the code, with one body"
+    )]
+    #[case::a_raw_identifier(
+        Bodies::default().with(
+            &Ident::new_raw("type", Span::call_site()),
+            "view",
+            "<x-type>".to_owned()
+        ),
+        quote! {},
+        view(&Ident::new_raw("type", Span::call_site())),
+        "view! {\n    <x-type>\n}"
+    )]
+    #[case::two_bodies_under_one_key(
+        Bodies::default().with(&name("One"), "view", "a".to_owned()).with(
+            &name("One"),
+            "view",
+            "b".to_owned()
+        ),
+        quote! {},
+        view(&name("One")),
+        "two markup bodies for __sofi_body_One_view"
+    )]
+    #[case::roles_are_separate(
+        Bodies::default().with(&name("One"), "view", "a".to_owned()).with(
+            &name("One"),
+            "rsx",
+            "b".to_owned()
+        ),
+        quote! {},
+        format!(
+            "{}\nrsx! {{ {} }}",
+            view(&name("One")),
+            Bodies::placeholder(&name("One"), "rsx")
+        ),
+        "view! {\n    a\n}\nrsx! {\n    b\n}"
+    )]
+    #[case::placeholder_in_a_doc(
+        Bodies::default().with(&name("One"), "view", "a".to_owned()),
+        quote! { #[doc = "__sofi_body_One_view"] struct One; },
+        view(&name("One")),
+        IN_TEXT
+    )]
+    #[case::placeholder_in_a_string(
+        Bodies::default().with(&name("One"), "view", "a".to_owned()),
+        quote! { fn f() { let _ = ("__sofi_body_One_view"); } },
+        view(&name("One")),
+        IN_TEXT
+    )]
+    #[case::placeholder_in_a_body(
+        Bodies::default().with(&name("One"), "view", "a".to_owned()).with(
+            &name("Two"),
+            "view",
+            "__sofi_body_One_view".to_owned()
+        ),
+        quote! {},
+        view(&name("One")),
+        IN_TEXT
+    )]
+    #[case::an_empty_body_leaves_no_blank_line(
+        Bodies::default().with(&name("One"), "view", String::new()),
+        quote! {},
+        format!("fn f() {{\n    {}\n}}\n", view(&name("One"))),
+        "fn f() {\n    view! {\n    }\n}\n"
+    )]
+    fn splicing_bodies(
+        #[case] bodies: Bodies,
+        #[case] extra: TokenStream,
+        #[case] code: String,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(spliced(&bodies, &extra, &code), expected);
     }
 }

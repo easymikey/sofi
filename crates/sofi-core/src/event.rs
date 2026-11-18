@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use crate::{
     elements,
     file::Dir,
-    package::{PackageId, PackageName, RegistryUrl},
+    package_name::{PackageId, PackageName},
+    registry_url::RegistryUrl,
 };
 
 /// How much of what happens is told. A setting of the entry: `-q`, `-v`.
@@ -81,14 +82,6 @@ pub enum Event {
         /// The registry asked.
         registry: RegistryUrl,
     },
-    /// An answer of the person was refused.
-    #[error("`{answer}` will not do: {reason}")]
-    Rejected {
-        /// What was typed.
-        answer: String,
-        /// Why it will not do.
-        reason: String,
-    },
     /// A file is written.
     #[error("wrote {}", .0.display())]
     Wrote(PathBuf),
@@ -105,9 +98,8 @@ impl Event {
     /// ```
     #[must_use]
     pub const fn level(&self) -> Verbosity {
-        use Verbosity::{Normal, Quiet, Verbose};
+        use Verbosity::{Normal, Verbose};
         match self {
-            Self::Rejected { .. } => Quiet,
             Self::LookingUp { .. } | Self::Auditing { .. } | Self::Wrote(_) => Normal,
             Self::Reading(_) | Self::Npmrc(_) | Self::Listing(_) | Self::Describing(_) => Verbose,
         }

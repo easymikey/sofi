@@ -7,12 +7,11 @@ use std::{collections::BTreeSet, fmt};
 use proc_macro2::{Ident, TokenStream};
 
 pub use crate::{
-    Diagnostic,
+    Diagnostic, Unsupported,
     codegen::{
         Bodies, Names, PropertyStorage, docs as doc_attributes, field_base, field_ident,
         indent_lines, markup_children, markup_expr, property_type, slot_base,
     },
-    error::Unsupported,
     model::{Access, Attribute, AttributeKind, Element, JsonShape, Slot, UnionMember, Written},
 };
 

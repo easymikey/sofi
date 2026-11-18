@@ -7,37 +7,39 @@ use std::path::Path;
 use sofi::Cache;
 use sofi_core::{
     config::together,
-    exchange::{Answer, Asked, Editor, Effect, Kind, Library},
+    exchange::{CodegenChanges, CodegenRequest, CodegenResponse, Editor, Library},
     report::Format,
 };
 
 use super::{
-    editor_files,
+    changes, editor_files,
     job::{Entry, Job},
-    module, overlaps,
-    report::{self, FeatureOutput, Mode, View, Warnings},
+    overlaps, report,
 };
 use crate::{
     error::{Error as JobError, Nested},
     render::CoreError,
 };
 
-/// What the generator makes of the jobs of `asked`, reading dependency types from `cache`.
-pub(crate) fn run(asked: &Asked, cache: Option<&Cache>) -> Answer {
-    let format = asked.format;
-    let refused =
-        |problems: Vec<JobError>| Answer::Refused(report::rendered(problems, format).stderr);
-    match named(asked, cache) {
-        Err(problems) => refused(problems),
-        Ok(named) => match overlaps(&asked.config, &named) {
-            overlapping if overlapping.is_empty() => ran(&named, &asked.editor, format),
-            overlapping => refused(overlapping),
+/// What the generator makes of the jobs of `request`, reading dependency types from `cache`;
+/// the lines of every problem when the jobs cannot be run.
+pub(crate) fn run(
+    request: &CodegenRequest,
+    cache: Option<&Cache>,
+) -> Result<CodegenResponse, Vec<String>> {
+    let format = request.format;
+    let refused = |problems: Vec<JobError>| report::rendered(problems, format).stderr;
+    match named(request, cache) {
+        Err(problems) => Err(refused(problems)),
+        Ok(named) => match overlaps(&request.config, &named) {
+            overlapping if overlapping.is_empty() => Ok(ran(&named, &request.editor, format)),
+            overlapping => Err(refused(overlapping)),
         },
     }
 }
 
 /// Every job planned, then the editor files when all of them were.
-fn ran(named: &[(String, Job)], editor: &Editor, format: Format) -> Answer {
+fn ran(named: &[(String, Job)], editor: &Editor, format: Format) -> CodegenResponse {
     let jobs: Vec<Job> = named.iter().map(|(_, job)| job.clone()).collect();
     let planned: Vec<_> = jobs.iter().map(|job| planned(job, format)).collect();
     let editor = if planned.iter().any(Result::is_err) {
@@ -46,15 +48,18 @@ fn ran(named: &[(String, Job)], editor: &Editor, format: Format) -> Answer {
         editor_files(editor.vscode.as_ref(), editor.css.as_ref(), &jobs)
             .map_err(|errors| drawn(errors, format))
     };
-    Answer::Ran { jobs: planned, editor }
+    CodegenResponse { jobs: planned, editor }
 }
 
 /// The generator job of each core job, or every problem with them.
-fn named(asked: &Asked, cache: Option<&Cache>) -> Result<Vec<(String, Job)>, Vec<JobError>> {
-    together(asked.jobs.iter().map(|job| {
+fn named(
+    request: &CodegenRequest,
+    cache: Option<&Cache>,
+) -> Result<Vec<(String, Job)>, Vec<JobError>> {
+    together(request.jobs.iter().map(|job| {
         generator_job(job)
             .map(|generated| (job.name.clone(), generated.cache(cache.cloned())))
-            .map_err(|problems| of_job_entry(&asked.config, &job.name, problems))
+            .map_err(|problems| of_job_entry(&request.config, &job.name, problems))
     }))
 }
 
@@ -66,13 +71,7 @@ fn generator_job(job: &Library) -> Result<Job, Vec<JobError>> {
         .map_err(|problem| vec![problem])?;
     Job::try_from(Entry {
         manifests: vec![manifest],
-        output: job.output.clone(),
-        types: job.types.clone(),
-        backend: job.backend,
-        layout: job.layout,
-        only: job.only.clone(),
-        except: job.except.clone(),
-        rename: job.rename.clone(),
+        settings: job.settings.clone(),
         pins: Some(job.pins.clone()),
     })
 }
@@ -90,42 +89,20 @@ pub(crate) fn of_job_entry(config: &Path, name: &str, problems: Vec<JobError>) -
         .collect()
 }
 
-/// What `job` would write and say, or the lines of what stops it.
-fn planned(job: &Job, format: Format) -> Result<Vec<Effect>, Vec<String>> {
-    job.plan(module)
-        .check(job.target().root())
-        .map(|effects| effects.iter().filter_map(|effect| effect_of(effect, format)).collect())
-        .map_err(|errors| drawn(errors, format))
+/// What `job` would change, or the lines of what stops it.
+fn planned(job: &Job, format: Format) -> Result<CodegenChanges, Vec<String>> {
+    changes::of(job).map_err(|errors| drawn(errors, format))
 }
 
 /// The lines of the errors of the generator.
-fn drawn(errors: sofi::Errors, format: Format) -> Vec<String> {
+fn drawn(errors: impl IntoIterator<Item = sofi::Error>, format: Format) -> Vec<String> {
     report::rendered(errors.into_iter().map(CoreError::from), format).stderr
-}
-
-/// `effect` as data; a warning is drawn here, as the flags' path draws it.
-fn effect_of(effect: &sofi::Effect, format: Format) -> Option<Effect> {
-    let view =
-        View { mode: Mode::Write, format, warnings: Warnings::Show, features: FeatureOutput::Skip };
-    let note = |kind| Some(Effect::Note { kind, lines: report::lines(effect, view) });
-    match effect {
-        sofi::Effect::Write { path, old, new } => {
-            Some(Effect::Write { path: path.clone(), old: old.clone(), new: new.clone() })
-        }
-        sofi::Effect::Remove { path, old } => {
-            Some(Effect::Remove { path: path.clone(), old: old.clone() })
-        }
-        sofi::Effect::Warn { .. } => note(Kind::Warned),
-        sofi::Effect::Keep { .. } => note(Kind::Kept),
-        sofi::Effect::Features { table, .. } => Some(Effect::Features(table.to_string())),
-        sofi::Effect::Input { .. } => None,
-    }
 }
 
 #[cfg(test)]
 mod tests {
 
-    use sofi_core::config::{Backend, Layout};
+    use sofi_core::codegen::{Backend, CodegenSettings, Layout};
 
     use super::*;
 
@@ -135,29 +112,31 @@ mod tests {
             name: name.into(),
             dir: lib.into(),
             custom_elements: custom_elements.into(),
-            output: "out.rs".into(),
-            types: None,
-            backend: Backend::Html,
-            layout: Layout::File,
-            only: Vec::new(),
-            except: Vec::new(),
-            rename: Vec::new(),
-            pins: sofi_core::package::Pins::default(),
+            settings: CodegenSettings {
+                output: "out.rs".into(),
+                types: None,
+                backend: Backend::Html,
+                layout: Layout::File,
+                only: Vec::new(),
+                except: Vec::new(),
+                rename: Vec::new(),
+            },
+            pins: sofi_core::pin::Pins::default(),
         }
     }
 
-    fn asked(jobs: Vec<Library>) -> Asked {
+    fn request(jobs: Vec<Library>) -> CodegenRequest {
         let (config, editor, format) = ("sofi.toml".into(), Editor::default(), Format::Text);
-        Asked { config, jobs, editor, format }
+        CodegenRequest { config, jobs, editor, format }
     }
 
     #[test]
     fn a_manifest_field_that_leaves_the_package_is_a_problem_of_the_entry() {
-        let answer = run(&asked(vec![job("a", "lib/a", "../b/cem.json")]), None);
+        let response = run(&request(vec![job("a", "lib/a", "../b/cem.json")]), None);
 
         assert_eq!(
-            answer,
-            Answer::Refused(vec![
+            response,
+            Err(vec![
                 "  × cannot use the entry a of sofi.toml".into(),
                 "  ╰─▶   × lib/a/package.json has no customElements field inside the package"
                     .into(),
@@ -169,11 +148,11 @@ mod tests {
     #[test]
     fn entries_that_write_the_same_file_are_refused_together() {
         let jobs = vec![job("a", "lib/a", "cem.json"), job("b", "lib/b", "cem.json")];
-        let answer = run(&asked(jobs), None);
+        let response = run(&request(jobs), None);
 
         assert_eq!(
-            answer,
-            Answer::Refused(vec![
+            response,
+            Err(vec![
                 "  × the entries a and b both write out.rs".into(),
                 "  help: give each entry its own output".into(),
             ])

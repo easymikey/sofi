@@ -1,32 +1,30 @@
-//! `sofi init`: questions about what to add and how to use it, then `sofi add`.
+//! `sofi init`: the flags and defaults of what to add and how to use it, then `sofi add`.
 
 use std::path::{Component, Path, PathBuf};
 
 use crate::{
-    ask::{Menu, Prompt},
+    codegen::Backend,
     command::{
         Command,
-        add::{self, Add, After, Spec, parse_spec},
+        add::{self, Add, After, Code, Spec, parse_spec},
     },
-    config::{Backend, Config, default_output},
+    config::default_output,
     error,
-    fetch::RegistryError,
     file::{self, File, Paths},
-    npmrc::Registries,
-    package::{PackageName, Range, RegistryUrl},
+    package_name::PackageName,
     plan::{
-        Plan, Project, Resolvable, Unsearched,
-        answer::{Read, Resolved},
-        stage::{self, Settled, Stage},
+        Plan, Project,
+        answer::Read,
+        stage::{Settled, Stage},
     },
+    registry_url::RegistryUrl,
     report::Report,
-    resolve::{self, Preferences, Requester, Requirement, Requirements},
 };
 
-/// Asks what to add and how to use it, then adds it.
+/// Adds what the arguments name with the flags' choices, or their defaults.
 #[derive(Debug, Clone, clap::Args)]
 pub struct Init {
-    /// `name`, `name@range` or a library folder; asked when missing
+    /// `name`, `name@range` or a library folder; required
     #[arg(value_parser = parse_spec)]
     pub spec: Option<Spec>,
     /// What the generated code plugs into [default: html]
@@ -36,6 +34,7 @@ pub struct Init {
     #[arg(
         long,
         value_name = "PATH",
+        value_hint = clap::ValueHint::AnyPath,
         conflicts_with = "build_rs",
         help = "A `.rs` file, or a directory [default: src/<package name>.rs]"
     )]
@@ -67,6 +66,10 @@ pub enum Error {
         /// The package.
         name: PackageName,
     },
+    /// Nothing says what to add, and init asks nothing.
+    #[error("sofi init needs a package or a library folder to add")]
+    #[diagnostic(help("pass it as the argument: sofi init <SPEC>"))]
+    NoSpec,
 }
 
 /// How the project uses the generated code.
@@ -76,24 +79,6 @@ enum Use {
     BuildRs,
     /// The generated file is committed.
     Commit,
-}
-
-impl Use {
-    /// "How does the project use it?"; the committed file is the default.
-    fn menu() -> Prompt<Self> {
-        Prompt::Choose(Menu::new(
-            "How does the project use it?",
-            (Self::Commit, "Commit the generated file"),
-            [(Self::BuildRs, "build.rs regenerates it")],
-        ))
-    }
-}
-
-/// Where the library comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Origin {
-    Registry,
-    Folder,
 }
 
 /// What `sofi init` says last: the command that follows.
@@ -114,224 +99,29 @@ impl Init {
     fn dir(&self) -> &Path {
         self.config.parent().unwrap_or_else(|| Path::new(""))
     }
-
-    fn origin(&self) -> Prompt<Origin> {
-        let menu = Menu::new(
-            "What do you want to add?",
-            (Origin::Registry, "A package from a registry"),
-            [(Origin::Folder, "A library in a folder")],
-        );
-        Prompt::Choose(menu).unless(self.spec.as_ref().map(|spec| match spec {
-            Spec::Registry(..) => Origin::Registry,
-            Spec::Path(_) => Origin::Folder,
-        }))
-    }
 }
 
 impl Command for Init {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project
-            .ready(self) //                                   pure:   the flags
-            .ask(Init::origin) //                             effect: "What do you want to add?"
-            .map(|(init, origin)| Asking { init, origin }) // pure
-            .ask(Asking::spec) //                             effect: "Package name" or "Path to the library"
-            .map(|(asking, spec)| Named { init: asking.init, spec }) // pure
-            .and_then(whence) //                              branch: every way ends at the report
+        added(
+            project
+                .ready(self) //                                pure:   the flags
+                .try_map(Chosen::of), //                       pure:   the spec, or the refusal
+        )
     }
 }
 
-/// A package that was typed is asked of its registry; what the flags named is added as it is.
-fn whence(named: Named, plan: Plan<'_, (), stage::Loaded>) -> Plan<'_, Report> {
-    let Named { init, spec } = named;
-    match (spec, init.spec.is_none()) {
-        (Spec::Registry(name, range), true) => probed(plan.map(|()| Wanted { init, name, range })),
-        (spec @ (Spec::Registry(..) | Spec::Path(_)), _) => {
-            added(plan.map(|()| Chosen::given(init, spec)))
-        }
-    }
-}
-
-/// Where the library comes from, and the flags.
-#[derive(Debug)]
-struct Asking {
-    init: Init,
-    origin: Origin,
-}
-
-impl Asking {
-    fn spec(&self) -> Prompt<Spec> {
-        let asked = match self.origin {
-            Origin::Registry => Prompt::Text {
-                title: "Package name".to_owned(),
-                default: None,
-                parse: package_spec,
-            },
-            Origin::Folder => Prompt::Text {
-                title: "Path to the library".to_owned(),
-                default: None,
-                parse: folder_spec,
-            },
-        };
-        asked.unless(self.init.spec.clone())
-    }
-}
-
-fn package_spec(text: &str) -> Result<Spec, String> {
-    parse_spec(text).map_err(|error| error.to_string())
-}
-
-fn folder_spec(text: &str) -> Result<Spec, String> {
-    (!text.is_empty())
-        .then(|| Spec::Path(text.to_owned()))
-        .ok_or_else(|| "give the folder of the library".to_owned())
-}
-
-/// What to add is named.
-#[derive(Debug)]
-struct Named {
-    init: Init,
-    spec: Spec,
-}
-
-/// A package of a registry that was typed, and is not yet known to the registry.
-#[derive(Debug)]
-struct Wanted {
-    init: Init,
-    name: PackageName,
-    range: Option<Range>,
-}
-
-/// The search that asks the registry whether it knows the package.
-#[derive(Debug)]
-struct Probe {
-    init: Init,
-    name: PackageName,
-    range: Option<Range>,
-    config: Config,
-    roots: Requirements,
-}
-
-/// The `.npmrc` of the project folder is what the probe reads.
-impl Paths for Wanted {
-    fn paths(&self) -> Vec<PathBuf> {
-        Vec::new()
-    }
-
-    fn npmrc(&self) -> Option<PathBuf> {
-        Some(self.init.dir().to_path_buf())
-    }
-}
-
-impl Probe {
-    /// The `.npmrc` read: `--registry` sends the scope of the package to its
-    /// registry, as `sofi add` does.
-    fn of(read: Read<Wanted>) -> Result<Self, resolve::Error> {
-        let (Wanted { init, name, range }, _, registries) = read.into_registered();
-        let wanted = range.clone().map(Ok).unwrap_or_else(|| add::any_range(&name))?;
-        let roots = vec![(name.clone(), Requirement { range: wanted, by: Requester::Project })];
-        let config = Config::empty(init.dir().to_path_buf(), registries);
-        let config = match (init.registry.clone(), name.scope()) {
-            (Some(registry), Some(scope)) => config.scoped(scope, registry),
-            (None, _) | (Some(_), None) => config,
-        };
-        Ok(Self { init, name, range, config, roots })
-    }
-}
-
-impl Resolvable for Probe {
-    fn kept_preferences(&self) -> Preferences {
-        self.config.pins().clone()
-    }
-
-    fn requirements(&self) -> Requirements {
-        self.roots.clone()
-    }
-
-    fn registries(&self) -> &Registries {
-        self.config.registries()
-    }
-}
-
-/// What the registry said of the package; a scope no `.npmrc` line routes
-/// that it does not know is asked for its own registry.
-#[derive(Debug)]
-struct Probed {
-    probe: Probe,
-    unrouted: Option<String>,
-}
-
-impl Probed {
-    fn of(found: Result<Resolved<Probe>, (Probe, Unsearched)>) -> Self {
-        match found {
-            Ok(resolved) => Self { probe: resolved.into_parts().0, unrouted: None },
-            Err((probe, why)) => Self { unrouted: unrouted(&why), probe },
-        }
-    }
-
-    fn registry(&self) -> Prompt<Option<RegistryUrl>> {
-        match (&self.probe.init.registry, &self.unrouted) {
-            (Some(registry), _) => Prompt::Given(Some(registry.clone())),
-            (None, None) => Prompt::Given(None),
-            (None, Some(scope)) => Prompt::Text {
-                title: format!("Registry URL for {scope}"),
-                default: None,
-                parse: registry_url,
-            },
-        }
-    }
-
-    fn chosen(self, registry: Option<RegistryUrl>) -> Chosen {
-        let Probe { init, name, range, .. } = self.probe;
-        Chosen { init, spec: Spec::Registry(name, range), registry }
-    }
-}
-
-/// The scope that a miss of the registry says no `.npmrc` line routes.
-fn unrouted(why: &Unsearched) -> Option<String> {
-    match why {
-        Unsearched::Registry(RegistryError::NotFoundUnrouted { name, .. }) => {
-            name.scope().map(str::to_owned)
-        }
-        Unsearched::Search(_)
-        | Unsearched::Registry(
-            RegistryError::NotFound { .. }
-            | RegistryError::NoAnswer { .. }
-            | RegistryError::Unauthorized { .. }
-            | RegistryError::Mismatch,
-        ) => None,
-    }
-}
-
-fn registry_url(text: &str) -> Result<Option<RegistryUrl>, String> {
-    RegistryUrl::try_from(text).map(Some).map_err(|error| error.to_string())
-}
-
-/// The package that probed: its search is over, whatever the registry said,
-/// and `sofi add` says what is wrong with it.
-fn probed(plan: Plan<'_, Wanted, stage::Loaded>) -> Plan<'_, Report> {
-    let chosen = plan
-        .read() //                                  effect: .npmrc
-        .try_map(Probe::of) //                      pure:   the search from the package, --registry joining the routes
-        .try_resolve() //                           effect: packuments, the miss survived
-        .map(Probed::of) //                         pure:   what the registry said
-        .ask(Probed::registry) //                   effect: "Registry URL for @scope", again until it parses
-        .map(|(probed, registry)| probed.chosen(registry)); // pure: Probed -> Chosen
-    added(chosen)
-}
-
-/// What to add is settled: the library and the registry of its scope.
+/// What to add is settled.
 #[derive(Debug)]
 struct Chosen {
     init: Init,
     spec: Spec,
-    registry: Option<RegistryUrl>,
 }
 
 impl Chosen {
-    /// `spec` as the flags gave it: only the registry flag says where its scope is.
-    fn given(init: Init, spec: Spec) -> Self {
-        let registry = init.registry.clone();
-        Self { init, spec, registry }
+    fn of(init: Init) -> Result<Self, Error> {
+        let spec = init.spec.clone().ok_or(Error::NoSpec)?;
+        Ok(Self { init, spec })
     }
 }
 
@@ -345,18 +135,17 @@ impl Paths for Chosen {
     }
 }
 
-/// The plan from the library to the report: the questions of how to use it,
-/// then `sofi add` with the lines for that use.
+/// The plan from the library to the report: how it is used and where the
+/// code goes from the flags or their defaults, then `sofi add` with the lines
+/// for that use.
 fn added<S>(plan: Plan<'_, Chosen, S>) -> Plan<'_, Report>
 where
     S: Settled + Stage<Settled = S>,
 {
     plan.read() //                                     effect: the folder's package.json
         .try_map(Known::of) //                         pure:   its name
-        .ask(Known::backend) //                        effect: "Generate for"
-        .map(|(known, backend)| Backed { known, backend }) // pure
-        .ask(Backed::usage) //                         effect: "How does the project use it?"
-        .and_then(|(backed, usage), plan| match usage {
+        .map(Backed::of) //                            pure:   the backend of the flag, or html
+        .and_then(|backed, plan| match backed.usage() {
             Use::Commit => committed(plan.map(|()| backed)),
             Use::BuildRs => built(plan.map(|()| backed)),
         })
@@ -381,15 +170,6 @@ impl Known {
             Spec::Path(dir) => library(dir, files.into_iter().next())?,
         };
         Ok(Self { chosen, name, manifest })
-    }
-
-    fn backend(&self) -> Prompt<Backend> {
-        let menu = Menu::new(
-            "Generate for",
-            (Backend::Html, "html"),
-            [(Backend::Maud, "maud"), (Backend::Leptos, "leptos"), (Backend::Dioxus, "dioxus")],
-        );
-        Prompt::Choose(menu).unless(self.chosen.init.backend)
     }
 }
 
@@ -422,32 +202,24 @@ struct Backed {
 }
 
 impl Backed {
-    fn usage(&self) -> Prompt<Use> {
-        let chosen = &self.known.chosen;
-        match chosen.spec {
-            Spec::Registry(..) => Prompt::Given(Use::Commit),
-            Spec::Path(_) => Use::menu().unless(chosen.init.usage()),
-        }
+    fn of(known: Known) -> Self {
+        let backend = known.chosen.init.backend.unwrap_or_default();
+        Self { known, backend }
     }
 
-    fn output(&self) -> Prompt<String> {
-        let default = default_output(&self.known.name);
-        Prompt::Text {
-            title: "Where to put the code".to_owned(),
-            default: Some(default),
-            parse: |text| Ok(text.to_owned()),
-        }
-        .unless(self.known.chosen.init.output.clone())
+    /// The committed file is the default use.
+    fn usage(&self) -> Use {
+        self.known.chosen.init.usage().unwrap_or(Use::Commit)
     }
 
     /// `sofi add`, with what `after` says and writes when it is done.
     fn add(self, output: Option<String>, after: After) -> Add {
-        let Chosen { init, spec, registry } = self.known.chosen;
+        let Chosen { init, spec } = self.known.chosen;
         Add {
             spec,
             backend: Some(self.backend),
             output,
-            registry,
+            registry: init.registry,
             config: init.config,
             accept_tarball_change: false,
             cache: init.cache,
@@ -456,13 +228,21 @@ impl Backed {
     }
 
     /// `sofi add` for a committed file: the lines say what runs next.
-    fn committed(self, output: String) -> Add {
+    fn committed(self) -> Add {
+        let output = self
+            .known
+            .chosen
+            .init
+            .output
+            .clone()
+            .unwrap_or_else(|| default_output(&self.known.name));
         let library = vec![
             format!("Run `sofi gen` to write {output}."),
             head(self.backend),
             VENDOR.to_owned(),
         ];
-        let after = After { library, script: vec![VENDOR.to_owned()], file: None };
+        let after =
+            After { library, script: vec![VENDOR.to_owned()], file: None, code: Code::Committed };
         self.add(Some(output), after)
     }
 
@@ -494,7 +274,7 @@ impl Backed {
             .into_iter()
             .chain([cargo, include.to_owned(), head(backed.backend), VENDOR.to_owned()])
             .collect();
-        Ok(backed.add(None, After { library, script: Vec::new(), file }))
+        Ok(backed.add(None, After { library, script: Vec::new(), file, code: Code::Built }))
     }
 
     fn build_rs_missing(&self) -> file::Error {
@@ -550,8 +330,7 @@ fn committed<S>(plan: Plan<'_, Backed, S>) -> Plan<'_, Report>
 where
     S: Settled + Stage<Settled = S>,
 {
-    plan.ask(Backed::output) //                            effect: "Where to put the code"
-        .map(|(backed, output)| backed.committed(output)) // pure:   Backed -> Add
+    plan.map(Backed::committed) //                         pure:   Backed -> Add
         .then::<Add>() //                                  the plan of `sofi add`, to its report
 }
 
@@ -567,14 +346,16 @@ where
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
     use crate::{
-        app::{failed, reported, requested, run},
-        ask::Choice,
+        cli::{failed, reported, run},
         event::Verbosity,
-        exchange::{Registry, Request, Responses},
+        exchange::{Registry, Responses},
         fetch::{Fresh, Kind, Package, Tarball, Unpacked},
-        package::{PackageId, ParseError, Version},
+        package_name::PackageId,
+        range::{ParseError, Version},
         secret::Text,
     };
 
@@ -616,75 +397,65 @@ mod tests {
         })
     }
 
-    #[test]
-    fn with_every_flag_given_nothing_is_asked() -> Fallible {
-        let flags = Init { commit: true, backend: Some(Backend::Maud), ..init(Some("lit@^3"))? };
-        let flags = Init { output: Some("src/ui.rs".into()), ..flags };
+    #[rstest]
+    #[case::with_every_flag_given_the_package_is_added(
+        true,
+        Some(Backend::Maud),
+        Some("src/ui.rs"),
+        [
+            "Run `sofi gen` to write src/ui.rs.",
+            "Put `importmap_markup()` in the page head, before the module scripts.",
+            VENDOR
+        ]
+    )]
+    #[case::without_a_flag_the_defaults_are_html_and_a_committed_file(
+        false,
+        None,
+        None,
+        [
+            "Run `sofi gen` to write src/lit.rs.",
+            "Put `importmap()` in the page head, before the module scripts.",
+            VENDOR
+        ]
+    )]
+    fn an_init_with_a_package_adds_it(
+        #[case] commit: bool,
+        #[case] backend: Option<Backend>,
+        #[case] output: Option<&str>,
+        #[case] tail: [&str; 3],
+    ) -> Fallible {
+        let flags =
+            Init { commit, backend, output: output.map(Into::into), ..init(Some("lit@^3"))? };
 
         let round = run(flags, &responses()?, Verbosity::Normal);
 
         let report = reported(round).ok_or("asked or failed")?;
-        assert_eq!(
-            report.lines.iter().skip(3).map(String::as_str).collect::<Vec<_>>(),
-            [
-                "Run `sofi gen` to write src/ui.rs.",
-                "Put `importmap_markup()` in the page head, before the module scripts.",
-                VENDOR
-            ]
-        );
+        assert_eq!(report.lines.iter().skip(3).map(String::as_str).collect::<Vec<_>>(), tail);
         Ok(())
     }
 
-    #[test]
-    fn a_package_asked_for_a_build_script_is_refused_before_a_question() -> Fallible {
-        let flags = Init { build_rs: true, ..init(Some("lit@^3"))? };
+    #[rstest]
+    #[case::a_package_asked_for_a_build_script_is_refused(
+        Some("lit@^3"),
+        true,
+        "build.rs can only generate from a library folder"
+    )]
+    #[case::without_a_spec_it_fails_naming_the_argument_to_pass(
+        None,
+        false,
+        "sofi init needs a package or a library folder to add"
+    )]
+    fn a_bad_init_fails_with_a_reason(
+        #[case] spec: Option<&str>,
+        #[case] build_rs: bool,
+        #[case] message: &str,
+    ) -> Fallible {
+        let flags = Init { build_rs, ..init(spec)? };
 
         let round = run(flags, &responses()?, Verbosity::Normal);
 
         let error = failed(round).ok_or("did not fail")?;
-        assert_eq!(error.to_string(), "build.rs can only generate from a library folder");
-        Ok(())
-    }
-
-    #[test]
-    fn without_a_spec_the_origin_is_asked_and_a_name_that_does_not_parse_is_asked_again() -> Fallible
-    {
-        let first = run(init(None)?, &Responses::default(), Verbosity::Normal);
-        let menu = requested(first).map(|(request, _)| request);
-        assert!(matches!(menu, Some(Request::Choose { asked: 0, .. })), "{menu:?}");
-
-        let answers = Responses {
-            choose: [(0, Ok(Choice::At(0)))].into_iter().collect(),
-            line: [(1, Ok(String::new()))].into_iter().collect(),
-            ..Responses::default()
-        };
-        let second = run(init(None)?, &answers, Verbosity::Normal);
-
-        let line = requested(second).map(|(request, _)| request);
-        let again = Request::Line { title: "Package name".to_owned(), default: None, asked: 2 };
-        assert_eq!(line, Some(again));
-        Ok(())
-    }
-
-    #[test]
-    fn a_scope_no_line_routes_that_the_registry_misses_is_asked_for_its_registry() -> Fallible {
-        let registry = Registry { url: RegistryUrl::npmjs(), token: None };
-        let name = "@acme/ui".parse::<PackageName>()?;
-        let miss = RegistryError::NotFound { name: name.clone(), registry: RegistryUrl::npmjs() };
-        let answers = Responses {
-            choose: [(0, Ok(Choice::At(0)))].into_iter().collect(),
-            line: [(1, Ok("@acme/ui".to_owned()))].into_iter().collect(),
-            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
-            packument: [((name, registry), Err(miss))].into_iter().collect(),
-            ..Responses::default()
-        };
-
-        let round = run(init(None)?, &answers, Verbosity::Normal);
-
-        let line = requested(round).map(|(request, _)| request);
-        let url =
-            Request::Line { title: "Registry URL for @acme".to_owned(), default: None, asked: 2 };
-        assert_eq!(line, Some(url));
+        assert_eq!(error.to_string(), message);
         Ok(())
     }
 }

@@ -7,7 +7,7 @@ use sofi::{Backend, Codegen, Elements};
 
 use crate::error::Error;
 
-pub(crate) use sofi_core::config::{self, Layout, RenameRule};
+pub(crate) use sofi_core::codegen::{self, CodegenSettings, Layout};
 
 /// How a directory of `layout` splits its modules; `None` for one file.
 const fn split_of(layout: Layout) -> Option<Split> {
@@ -24,20 +24,8 @@ const fn split_of(layout: Layout) -> Option<Split> {
 pub(crate) struct Entry {
     /// Paths to custom-elements.json files.
     pub manifests: Vec<PathBuf>,
-    /// A `.rs` file, or a directory.
-    pub output: PathBuf,
-    /// Directory of the `.d.ts` files the manifests' module paths map onto.
-    pub types: Option<PathBuf>,
-    /// What the generated code plugs into.
-    pub backend: config::Backend,
-    /// How the module is laid out.
-    pub layout: Layout,
-    /// Globs of the tags to keep.
-    pub only: Vec<String>,
-    /// Globs of the tags to drop.
-    pub except: Vec<String>,
-    /// Rename rules written `FROM=TO`, the first match wins.
-    pub rename: Vec<RenameRule>,
+    /// What to generate and where.
+    pub settings: CodegenSettings,
     /// The (name, exact version, integrity) of every pinned package, which
     /// stand in for the library's npm lockfile; none for a manifest given
     /// as a flag.
@@ -143,11 +131,7 @@ impl Target {
 #[derive(Debug, Clone)]
 pub(crate) struct Job {
     manifests: Vec<PathBuf>,
-    backend: config::Backend,
-    only: Vec<String>,
-    except: Vec<String>,
-    rename: Vec<RenameRule>,
-    types: Option<PathBuf>,
+    settings: CodegenSettings,
     cache: Option<sofi::Cache>,
     pins: Option<sofi::Pins>,
     target: Target,
@@ -159,7 +143,8 @@ impl TryFrom<Entry> for Job {
     /// The job of `entry`, or every problem with it together.
     fn try_from(entry: Entry) -> Result<Self, Vec<Error>> {
         let (target, target_problems) =
-            match Target::new(&entry.output, entry.layout, entry.manifests.len()) {
+            match Target::new(&entry.settings.output, entry.settings.layout, entry.manifests.len())
+            {
                 Ok(target) => (Some(target), Vec::new()),
                 Err(problems) => (None, problems),
             };
@@ -182,11 +167,7 @@ impl TryFrom<Entry> for Job {
             .filter(|_| problems.is_empty())
             .map(|target| Self {
                 manifests: entry.manifests,
-                backend: entry.backend,
-                only: entry.only,
-                except: entry.except,
-                rename: entry.rename,
-                types: entry.types,
+                settings: entry.settings,
                 cache: None,
                 pins: entry.pins,
                 target,
@@ -228,15 +209,17 @@ impl Job {
     /// Where every manifest of the job lands, as a plan; `module` names the
     /// file of a manifest in a directory of files.
     pub(crate) fn plan(&self, module: impl Fn(&Path) -> String) -> Codegen {
-        self.manifests
-            .iter()
-            .map(|manifest| match self.backend {
-                config::Backend::Html => self.place::<sofi::Html>(manifest, &module),
-                config::Backend::Maud => self.place::<sofi::maud::Maud>(manifest, &module),
-                config::Backend::Dioxus => self.place::<sofi::dioxus::Dioxus>(manifest, &module),
-                config::Backend::Leptos => self.place::<sofi::leptos::Leptos>(manifest, &module),
-            })
-            .collect()
+        self.manifests.iter().map(|manifest| self.plan_of(manifest, &module)).collect()
+    }
+
+    /// Where `manifest` lands, as a plan.
+    pub(crate) fn plan_of(&self, manifest: &Path, module: &impl Fn(&Path) -> String) -> Codegen {
+        match self.settings.backend {
+            codegen::Backend::Html => self.place::<sofi::Html>(manifest, module),
+            codegen::Backend::Maud => self.place::<sofi::maud::Maud>(manifest, module),
+            codegen::Backend::Dioxus => self.place::<sofi::dioxus::Dioxus>(manifest, module),
+            codegen::Backend::Leptos => self.place::<sofi::leptos::Leptos>(manifest, module),
+        }
     }
 
     /// The elements of `manifest` for editors: the settings of the job on
@@ -248,12 +231,18 @@ impl Job {
     /// `elements` with the selection, rename rules and `.d.ts` directory of
     /// the job.
     fn described<B: Backend + Default>(&self, elements: Elements<B>) -> Elements<B> {
-        let elements =
-            self.types.iter().fold(elements.only(&self.only).except(&self.except), Elements::types);
+        let settings = &self.settings;
+        let elements = settings
+            .types
+            .iter()
+            .fold(elements.only(&settings.only).except(&settings.except), Elements::types);
         let elements = self.cache.iter().cloned().fold(elements, Elements::cache);
         let elements =
             self.pins.iter().fold(elements, |elements, pins| elements.pins(pins.clone()));
-        self.rename.iter().fold(elements, |elements, rule| elements.rename(&rule.from, &rule.to))
+        settings
+            .rename
+            .iter()
+            .fold(elements, |elements, rule| elements.rename(rule.from(), rule.to()))
     }
 
     fn place<B: Backend + Default + 'static>(
@@ -273,25 +262,27 @@ mod tests {
     use clap::ValueEnum as _;
     use sofi::Backend;
 
-    use super::{Entry, Error as JobError, Job, Layout, Split, Target, config};
+    use super::{CodegenSettings, Entry, Error as JobError, Job, Layout, Split, Target, codegen};
 
     /// A failure value that is not an `Error`, as text.
     fn debug(failure: impl Debug) -> String {
         format!("{failure:?}")
     }
 
-    const BUTTON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sofi/tests/fixtures/button.json");
+    const BUTTON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/button.json");
 
     fn entry(manifests: &[&str], output: &str, layout: Layout) -> Entry {
         Entry {
             manifests: manifests.iter().map(Into::into).collect(),
-            output: output.into(),
-            types: None,
-            backend: config::Backend::Html,
-            layout,
-            only: Vec::new(),
-            except: Vec::new(),
-            rename: Vec::new(),
+            settings: CodegenSettings {
+                output: output.into(),
+                types: None,
+                backend: codegen::Backend::Html,
+                layout,
+                only: Vec::new(),
+                except: Vec::new(),
+                rename: Vec::new(),
+            },
             pins: None,
         }
     }
@@ -299,12 +290,12 @@ mod tests {
     #[test]
     fn port_names_are_the_backend_values() {
         let ports = [
-            (config::Backend::Html, <sofi::Html as Backend>::NAME),
-            (config::Backend::Maud, <sofi::maud::Maud as Backend>::NAME),
-            (config::Backend::Dioxus, <sofi::dioxus::Dioxus as Backend>::NAME),
-            (config::Backend::Leptos, <sofi::leptos::Leptos as Backend>::NAME),
+            (codegen::Backend::Html, <sofi::Html as Backend>::NAME),
+            (codegen::Backend::Maud, <sofi::maud::Maud as Backend>::NAME),
+            (codegen::Backend::Dioxus, <sofi::dioxus::Dioxus as Backend>::NAME),
+            (codegen::Backend::Leptos, <sofi::leptos::Leptos as Backend>::NAME),
         ];
-        assert_eq!(ports.len(), config::Backend::value_variants().len());
+        assert_eq!(ports.len(), codegen::Backend::value_variants().len());
         let cli: Vec<String> = ports
             .iter()
             .filter_map(|(choice, _)| choice.to_possible_value())
@@ -318,26 +309,19 @@ mod tests {
 
     /// The module the one-file plan of `backend` writes for the button, or
     /// what stops it.
-    fn planned_module(backend: config::Backend) -> Result<String, String> {
-        let job =
-            Job::try_from(Entry { backend, ..entry(&[BUTTON], "out/button.rs", Layout::File) })
-                .map_err(debug)?;
-        let checked = job.plan(|_| "button".to_owned()).check(job.target().root());
-        Ok(checked.map(|effects| new_text(&effects)).unwrap_or_else(|errors| errors.to_string()))
-    }
-
-    /// The first new file text among `effects`, or nothing.
-    fn new_text(effects: &[sofi::Effect]) -> String {
-        effects
-            .iter()
-            .filter_map(|effect| serde_json::to_value(effect).ok())
-            .find_map(|effect| Some(effect.pointer("/new")?.as_str()?.to_owned()))
-            .unwrap_or_default()
+    fn planned_module(backend: codegen::Backend) -> Result<String, String> {
+        let base = entry(&[BUTTON], "out/button.rs", Layout::File);
+        let settings = CodegenSettings { backend, ..base.settings };
+        let job = Job::try_from(Entry { settings, ..base }).map_err(debug)?;
+        let output = job.plan(|_| "button".to_owned()).output();
+        Ok(output
+            .map(|output| output.files.into_values().next().unwrap_or_default())
+            .unwrap_or_else(|errors| errors.to_string()))
     }
 
     #[test]
     fn each_choice_plans_its_own_port() {
-        let modules: BTreeSet<String> = config::Backend::value_variants()
+        let modules: BTreeSet<String> = codegen::Backend::value_variants()
             .iter()
             .copied()
             .map(planned_module)
@@ -371,7 +355,7 @@ mod tests {
     #[test]
     fn a_rule_without_an_equals_sign_is_refused_with_its_text() {
         assert_eq!(
-            "sl-x".parse::<super::RenameRule>().map_err(|error| error.to_string()),
+            "sl-x".parse::<codegen::RenameRule>().map_err(|error| error.to_string()),
             Err("sl-x is not FROM=TO".to_owned())
         );
     }

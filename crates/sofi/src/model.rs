@@ -1,6 +1,8 @@
 //! Backend-neutral model of the elements in a manifest.
 
-use crate::manifest::{Deprecated, tag::TagName};
+use sofi_types::element::TagName;
+
+use crate::manifest::Deprecated;
 mod attribute_type;
 mod from_manifest;
 mod specifier;

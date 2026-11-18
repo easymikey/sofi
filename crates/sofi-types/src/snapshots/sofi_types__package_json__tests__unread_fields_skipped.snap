@@ -1,0 +1,26 @@
+---
+source: crates/sofi-types/src/package_json.rs
+expression: "text.parse::<PackageJson>().unwrap()"
+---
+PackageJson {
+    name: Some(
+        PackageName(
+            "kit",
+        ),
+    ),
+    version: None,
+    custom_elements: None,
+    files: [],
+    types: None,
+    exports: None,
+    module: None,
+    main: Some(
+        IgnoredAny,
+    ),
+    dependencies: Dependencies(
+        {},
+    ),
+    peer_dependencies: Dependencies(
+        {},
+    ),
+}

@@ -9,7 +9,7 @@ use crate::{
     error,
     file::{self, Paths},
     npmrc::Registries,
-    package::PackageName,
+    package_name::PackageName,
     plan::{
         Plan, Project, Resolvable,
         answer::{Read, Resolved},
@@ -77,6 +77,10 @@ pub enum Error {
 impl Paths for Why {
     fn paths(&self) -> Vec<PathBuf> {
         vec![self.config.clone()]
+    }
+
+    fn config(&self) -> Option<&Path> {
+        Some(&self.config)
     }
 
     fn npmrc(&self) -> Option<PathBuf> {
@@ -236,13 +240,14 @@ impl IntoReport for Pulled {
 mod tests {
     use super::*;
     use crate::{
-        app::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         file::File,
-        package::RegistryUrl,
+        registry_url::RegistryUrl,
         secret::Text,
     };
+    use rstest::rstest;
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 
@@ -275,7 +280,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         let packument = [("kit", KIT), ("icons", ICONS), ("lit", LIT)]
             .into_iter()
             .map(|(name, text)| Ok((key(name)?, Ok(text.to_owned()))))
-            .collect::<Result<_, crate::package::ParseError>>()?;
+            .collect::<Result<_, crate::range::ParseError>>()?;
         // A library folder is read by the path the config gives, beside the config file.
         Ok(Responses {
             read: [found("sofi.toml", config), found("ui/package.json", UI)].into_iter().collect(),
@@ -300,68 +305,69 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         assert_eq!(requested(round), Some((Request::Read("sofi.toml".into()), 0)));
     }
 
-    #[test]
-    fn an_entry_pulls_itself_in_directly_and_a_folder_entry_too() -> Fallible {
-        assert_eq!(lines("lit", Format::Text, CONFIG)?, ["lit"]);
-        assert_eq!(lines("ui", Format::Text, CONFIG)?, ["ui"]);
+    #[rstest]
+    #[case::entry("lit", Format::Text, &["lit"])]
+    #[case::folder_entry("ui", Format::Text, &["ui"])]
+    #[case::dependency_from_each_entry("icons", Format::Text, &["kit > icons", "ui > icons"])]
+    #[case::cycle_ends("kit", Format::Text, &["kit", "ui > icons > kit"])]
+    #[case::json_chain_per_line(
+        "icons",
+        Format::Json,
+        &[
+            r#"{"package":"icons","chain":["kit","icons"]}"#,
+            r#"{"package":"icons","chain":["ui","icons"]}"#
+        ]
+    )]
+    fn a_package_is_traced_by_the_chain_from_each_entry(
+        #[case] package: &str,
+        #[case] format: Format,
+        #[case] expected: &[&str],
+    ) -> Fallible {
+        assert_eq!(lines(package, format, CONFIG)?, expected);
         Ok(())
     }
 
-    #[test]
-    fn a_dependency_is_pulled_in_by_the_chain_from_each_entry_and_a_cycle_ends() -> Fallible {
-        assert_eq!(lines("icons", Format::Text, CONFIG)?, ["kit > icons", "ui > icons"]);
-        assert_eq!(lines("kit", Format::Text, CONFIG)?, ["kit", "ui > icons > kit"]);
-        Ok(())
-    }
-
-    #[test]
-    fn json_is_one_object_per_chain() -> Fallible {
-        assert_eq!(
-            lines("icons", Format::Json, CONFIG)?,
-            [
-                r#"{"package":"icons","chain":["kit","icons"]}"#,
-                r#"{"package":"icons","chain":["ui","icons"]}"#
-            ]
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn a_package_nothing_needs_names_the_entries() -> Fallible {
-        let round = run(why("nope", Format::Text), &responses(CONFIG)?, Verbosity::Normal);
+    #[rstest]
+    #[case::unneeded(
+        "nope",
+        CONFIG,
+        &["cannot say why the package is there", "nothing in [dependencies] of sofi.toml needs nope"]
+    )]
+    #[case::no_entries(
+        "lit",
+        "[dependencies]\n",
+        &["cannot say why the package is there", "nothing in [dependencies] of sofi.toml needs lit"]
+    )]
+    fn a_package_nothing_needs_is_refused(
+        #[case] package: &str,
+        #[case] config: &str,
+        #[case] expected: &[&str],
+    ) -> Fallible {
+        let round = run(why(package, Format::Text), &responses(config)?, Verbosity::Normal);
 
         let error = failed(round).ok_or("did not fail")?;
 
         let head: &dyn core::error::Error = &error;
         let chain = core::iter::successors(Some(head), |e| e.source());
-        assert_eq!(
-            chain.map(ToString::to_string).collect::<Vec<_>>(),
-            [
-                "cannot say why the package is there",
-                "nothing in [dependencies] of sofi.toml needs nope"
-            ]
-        );
-        let unneeded = Error::Unneeded {
-            package: "nope".to_owned(),
-            path: "sofi.toml".into(),
-            entries: vec!["kit".to_owned(), "lit".to_owned(), "ui".to_owned()],
-        };
-        let help = miette::Diagnostic::help(&unneeded).map(|help| help.to_string());
-        assert_eq!(help, Some("the entries are kit, lit, ui".to_owned()));
+        assert_eq!(chain.map(ToString::to_string).collect::<Vec<_>>(), expected);
         Ok(())
     }
 
-    #[test]
-    fn a_config_without_entries_says_to_add_one() -> Fallible {
-        let round =
-            run(why("lit", Format::Text), &responses("[dependencies]\n")?, Verbosity::Normal);
-
-        let error = failed(round).ok_or("did not fail")?;
-
-        assert_eq!(error.to_string(), "cannot say why the package is there");
-        let none = Error::NoEntries { package: "lit".to_owned(), path: "sofi.toml".into() };
-        let help = miette::Diagnostic::help(&none).map(|help| help.to_string());
-        assert_eq!(help, Some("run sofi add <package> to add a library".to_owned()));
-        Ok(())
+    #[rstest]
+    #[case::unneeded(
+        Error::Unneeded {
+            package: "nope".to_owned(),
+            path: "sofi.toml".into(),
+            entries: vec!["kit".to_owned(), "lit".to_owned(), "ui".to_owned()],
+        },
+        "the entries are kit, lit, ui"
+    )]
+    #[case::no_entries(
+        Error::NoEntries { package: "lit".to_owned(), path: "sofi.toml".into() },
+        "run sofi add <package> to add a library"
+    )]
+    fn a_refusal_has_a_help(#[case] error: Error, #[case] help: &str) {
+        let help_text = miette::Diagnostic::help(&error).map(|text| text.to_string());
+        assert_eq!(help_text.as_deref(), Some(help));
     }
 }

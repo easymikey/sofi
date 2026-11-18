@@ -1,12 +1,13 @@
 //! What `sofi gen` asks of the generator and what it gets back. The generator
 //! lives in another crate, so the plan asks the shell for the jobs it planned,
-//! and what comes back is data: what each job would write, and the lines of what
-//! went wrong, as the shell draws them.
+//! and what comes back is data: what each job would change, and the lines of
+//! what went wrong, as the shell draws them.
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 pub use super::libraries::Library;
-use crate::report::Format;
+use crate::{codegen::Diagnostic, report::Format};
 
 /// The editor data files a run writes, each from the elements of every job.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -17,10 +18,10 @@ pub struct Editor {
     pub css: Option<PathBuf>,
 }
 
-/// The jobs of a config file, to be generated; the shell answers with an
-/// [`Answer`].
+/// The jobs of a config file, to be generated; the shell answers with a
+/// [`CodegenResponse`], or with the lines of what stops it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Asked {
+pub struct CodegenRequest {
     /// The config file the jobs come from.
     pub config: PathBuf,
     /// One per library, in the order of the config file.
@@ -31,57 +32,62 @@ pub struct Asked {
     pub format: Format,
 }
 
-/// What a note is about, which says when it is shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// The generator skipped something of a manifest.
-    Warned,
-    /// A file in the output directory that sofi did not write.
-    Kept,
+/// What one job changes on disk, and what the generator said of it.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::exchange::CodegenChanges;
+/// assert_eq!(CodegenChanges::default().features_table(), None);
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodegenChanges {
+    /// The files that are new or differ: what each holds now, if it exists,
+    /// and what it should hold.
+    pub write: BTreeMap<PathBuf, (Option<String>, String)>,
+    /// The files sofi wrote and no longer generates, with what each holds.
+    pub remove: BTreeMap<PathBuf, String>,
+    /// The files of a module directory that sofi did not write.
+    pub kept: BTreeSet<PathBuf>,
+    /// What the generator skipped, with the manifest it is about.
+    pub warnings: Vec<(PathBuf, Diagnostic)>,
+    /// The cargo `[features]` table of a `features` layout; empty for the others.
+    pub features: BTreeMap<String, Vec<String>>,
 }
 
-/// One thing the generator found to do or to say for a job.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Effect {
-    /// A file is to hold `new`; `old` is what it holds now, if it exists.
-    Write {
-        /// The file.
-        path: PathBuf,
-        /// What it holds now.
-        old: Option<String>,
-        /// What it should hold.
-        new: String,
-    },
-    /// A file that sofi wrote and no longer generates.
-    Remove {
-        /// The file.
-        path: PathBuf,
-        /// What it holds now.
-        old: String,
-    },
-    /// A warning, drawn by the shell.
-    Note {
-        /// What it is about.
-        kind: Kind,
-        /// Its lines.
-        lines: Vec<String>,
-    },
-    /// The `[features]` table of a `features` layout.
-    Features(String),
+impl CodegenChanges {
+    /// The `[features]` table of Cargo.toml, or `None` when the layout has none.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_core::exchange::CodegenChanges;
+    /// let changes = CodegenChanges {
+    ///     features: [("sl-button".to_owned(), vec!["sl-icon".to_owned()])].into(),
+    ///     ..CodegenChanges::default()
+    /// };
+    /// assert_eq!(
+    ///     changes.features_table().as_deref(),
+    ///     Some("[features]\n\"sl-button\" = [\"sl-icon\"]")
+    /// );
+    /// ```
+    #[must_use]
+    pub fn features_table(&self) -> Option<String> {
+        let rows =
+            self.features.iter().map(|(feature, needs)| format!("\n{feature:?} = {needs:?}"));
+        (!self.features.is_empty())
+            .then(|| core::iter::once("[features]".to_owned()).chain(rows).collect())
+    }
 }
 
-/// What the generator did with the jobs of an [`Asked`].
+/// What the generator planned for the jobs of a [`CodegenRequest`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Answer {
-    /// The jobs cannot be run: the lines of every problem.
-    Refused(Vec<String>),
-    /// Each job planned: its effects, or the lines of what is wrong with it.
-    Ran {
-        /// One per job, in order.
-        jobs: Vec<Result<Vec<Effect>, Vec<String>>>,
-        /// The editor files with their text, or the lines of what is wrong.
-        editor: Result<Vec<(PathBuf, String)>, Vec<String>>,
-    },
+pub struct CodegenResponse {
+    /// Each job planned: what it changes, or the lines of what is wrong with it.
+    /// One per job, in order.
+    pub jobs: Vec<Result<CodegenChanges, Vec<String>>>,
+    /// The editor files with their text, or the lines of what is wrong.
+    pub editor: Result<Vec<(PathBuf, String)>, Vec<String>>,
 }
 
 /// A value that can be followed by `.generate()`: it names the jobs to run.
@@ -92,5 +98,5 @@ pub enum Answer {
 )]
 pub trait Generations {
     /// The jobs to run.
-    fn asked(&self) -> Asked;
+    fn request(&self) -> CodegenRequest;
 }

@@ -4,12 +4,19 @@
 //! everything after it is pure.
 
 use core::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+pub use sofi_types::{
+    diff::{Change, Magnitude},
+    element::{InvalidTagName, TagName},
+    lint::{MarkupError, Syntax},
+};
 
 use crate::{
-    config::RenameRule,
+    codegen::{RenameRule, TagGlob},
     file,
-    package::{Integrity, PackageId},
+    integrity::Integrity,
+    package_name::PackageId,
 };
 
 /// Why a manifest could not be described.
@@ -78,9 +85,9 @@ pub struct Selection {
     /// The directory the module paths are relative to, searched for `.d.ts`.
     pub types: Option<PathBuf>,
     /// Only the elements whose tag matches one of these globs; none keeps all.
-    pub only: Vec<String>,
+    pub only: Vec<TagGlob>,
     /// Not the elements whose tag matches one of these globs.
-    pub except: Vec<String>,
+    pub except: Vec<TagGlob>,
 }
 
 /// What to describe: the changes of the elements from `since` to `manifest`.
@@ -104,24 +111,6 @@ pub enum Kept {
     Nothing,
 }
 
-/// The tag of a custom element.
-///
-/// # Examples
-///
-/// ```
-/// # use sofi_core::elements::Tag;
-/// assert_eq!(Tag("my-button".to_owned()).to_string(), "my-button");
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
-#[serde(transparent)]
-pub struct Tag(pub String);
-
-impl fmt::Display for Tag {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
 /// What a manifest changed: the answer to a [`Request`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Module {
@@ -142,74 +131,6 @@ pub struct Module {
 pub trait Manifests {
     /// What to describe.
     fn requests(&self) -> Vec<Request>;
-}
-
-/// How much a change breaks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Magnitude {
-    /// New API only.
-    Minor,
-    /// Code using the old module may stop compiling or behave differently.
-    Major,
-}
-
-/// One difference between two manifests as the generated Rust sees it.
-///
-/// # Examples
-///
-/// ```
-/// # use sofi_core::elements::{Change, Magnitude, Tag};
-/// let change = Change {
-///     magnitude: Magnitude::Major,
-///     tag: Tag("x-a".to_owned()),
-///     message: "attribute `size` removed".to_owned(),
-/// };
-/// assert_eq!(change.to_string(), "major <x-a> attribute `size` removed");
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Change {
-    /// How much it breaks.
-    pub magnitude: Magnitude,
-    /// The element.
-    pub tag: Tag,
-    /// What changed, as a sentence fragment such as ``attribute `size`
-    /// removed``.
-    pub message: String,
-}
-
-impl fmt::Display for Change {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let magnitude = match self.magnitude {
-            Magnitude::Major => "major",
-            Magnitude::Minor => "minor",
-        };
-        write!(f, "{magnitude} <{}> {}", self.tag, self.message)
-    }
-}
-
-/// The markup language of a file to check.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Syntax {
-    /// Plain HTML.
-    Html,
-    /// Rust with maud `html! { … }` blocks.
-    Maud,
-}
-
-impl Syntax {
-    /// The markup `path` holds: maud in a `.rs` file, else HTML.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use sofi_core::elements::Syntax;
-    /// assert_eq!(Syntax::of("view.rs".as_ref()), Syntax::Maud);
-    /// assert_eq!(Syntax::of("page.html".as_ref()), Syntax::Html);
-    /// ```
-    #[must_use]
-    pub fn of(path: &Path) -> Self {
-        path.extension().filter(|ext| *ext == "rs").map(|_| Self::Maud).unwrap_or(Self::Html)
-    }
 }
 
 /// A file to check, read.
@@ -237,15 +158,11 @@ pub struct Check {
     pub sources: Vec<Source>,
 }
 
-/// One mistake in markup.
+/// One mistake in the markup of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MarkupError {
+pub struct FileMarkupError {
     /// The file.
     pub file: PathBuf,
-    /// 1-based line of the element's start.
-    pub line: usize,
-    /// The element's tag.
-    pub tag: Tag,
-    /// What is wrong, in the generator's own sentence.
-    pub message: String,
+    /// What is wrong, and on which line.
+    pub error: MarkupError,
 }

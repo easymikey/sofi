@@ -9,8 +9,8 @@ use std::{
 };
 
 #[cfg(test)]
-use sofi_types::package::PackageName;
-use sofi_types::package::{Integrity, Pins};
+use sofi_types::package_name::PackageName;
+use sofi_types::{cargo_toml::CargoToml, integrity::Integrity, pin::Pins};
 
 use crate::Error;
 
@@ -26,12 +26,12 @@ mod exports_cases;
 /// # Examples
 ///
 /// ```
-/// use sofi_types::package::Integrity;
+/// use sofi_types::integrity::Integrity;
 ///
 /// let cache = sofi::Cache::new("/c");
 /// let lit = cache.package(&"sha512-AQID".parse::<Integrity>()?);
 /// assert!(lit.path().ends_with("npm/sha512/010203"));
-/// # Ok::<(), sofi_types::package::ParseError>(())
+/// # Ok::<(), sofi_types::range::ParseError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cache {
@@ -44,7 +44,7 @@ impl Cache {
     /// # Examples
     ///
     /// ```
-    /// let cache = sofi::Cache::new("tests/fixtures/cache");
+    /// let cache = sofi::Cache::new("../../tests/fixtures/cache");
     /// # let _ = cache;
     /// ```
     pub fn new(root: impl Into<PathBuf>) -> Self {
@@ -72,12 +72,12 @@ impl Cache {
     /// # Examples
     ///
     /// ```
-    /// use sofi_types::package::Integrity;
+    /// use sofi_types::integrity::Integrity;
     ///
     /// let cache = sofi::Cache::new("/c");
     /// let dir = cache.package(&"sha512-AQID".parse::<Integrity>()?);
     /// assert_eq!(dir.path(), std::path::Path::new("/c/npm/sha512/010203"));
-    /// # Ok::<(), sofi_types::package::ParseError>(())
+    /// # Ok::<(), sofi_types::range::ParseError>(())
     /// ```
     #[must_use]
     pub fn package(&self, integrity: &Integrity) -> PackageDir {
@@ -108,11 +108,11 @@ fn user_root(var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
 /// # Examples
 ///
 /// ```
-/// use sofi_types::package::Integrity;
+/// use sofi_types::integrity::Integrity;
 ///
 /// let lit = sofi::Cache::new("/nowhere").package(&"sha512-AQID".parse::<Integrity>()?);
 /// assert!(!lit.exists());
-/// # Ok::<(), sofi_types::package::ParseError>(())
+/// # Ok::<(), sofi_types::range::ParseError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageDir(PathBuf);
@@ -123,11 +123,11 @@ impl PackageDir {
     /// # Examples
     ///
     /// ```
-    /// use sofi_types::package::Integrity;
+    /// use sofi_types::integrity::Integrity;
     ///
     /// let lit = sofi::Cache::new("/c").package(&"sha512-AQID".parse::<Integrity>()?);
     /// assert_eq!(lit.path(), std::path::Path::new("/c/npm/sha512/010203"));
-    /// # Ok::<(), sofi_types::package::ParseError>(())
+    /// # Ok::<(), sofi_types::range::ParseError>(())
     /// ```
     #[must_use]
     pub fn path(&self) -> &Path {
@@ -140,11 +140,11 @@ impl PackageDir {
     /// # Examples
     ///
     /// ```
-    /// use sofi_types::package::Integrity;
+    /// use sofi_types::integrity::Integrity;
     ///
     /// let lit = sofi::Cache::new("/nowhere").package(&"sha512-AQID".parse::<Integrity>()?);
     /// assert!(!lit.exists());
-    /// # Ok::<(), sofi_types::package::ParseError>(())
+    /// # Ok::<(), sofi_types::range::ParseError>(())
     /// ```
     #[must_use]
     pub fn exists(&self) -> bool {
@@ -165,7 +165,7 @@ impl PackageDir {
     /// # Examples
     ///
     /// ```
-    /// use sofi_types::package::Integrity;
+    /// use sofi_types::integrity::Integrity;
     ///
     /// let tmp = tempfile::tempdir()?;
     /// let tiny = sofi::Cache::new(tmp.path()).package(&"sha512-AQID".parse::<Integrity>()?);
@@ -186,7 +186,7 @@ impl PackageDir {
     }
 }
 
-/// The `[pins]` of a `sofi.toml` alone: the rest of the file is the command
+/// The `[pins]` of a config file alone: the rest of the file is the command
 /// line's business.
 #[derive(serde::Deserialize)]
 struct PinsOnly {
@@ -194,20 +194,40 @@ struct PinsOnly {
     pins: Pins,
 }
 
-/// The `[pins]` of the `sofi.toml` in `dir`, with the path read; none when
-/// there is no such file, as cargo reads a Cargo.lock that may not exist.
+/// The text of the file `path`; none when there is no such file.
+fn text_of(path: &Path) -> Result<Option<String>, Error> {
+    match std::fs::read_to_string(path) {
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(Error::Read { path: path.to_path_buf(), source }),
+        Ok(text) => Ok(Some(text)),
+    }
+}
+
+/// The `[pins]` of the config in `dir`, with the path read: the
+/// `[package.metadata.sofi]` table of its `Cargo.toml`, else its `sofi.toml`;
+/// none when there is neither, as cargo reads a Cargo.lock that may not exist.
 ///
 /// # Errors
 ///
-/// The file cannot be read, or is not TOML with valid pins.
+/// A file cannot be read, or is not TOML with valid pins, or the config is
+/// in both.
 pub(crate) fn sofi_toml_pins(dir: &Path) -> Result<Option<(PathBuf, Pins)>, Error> {
-    let path = dir.join("sofi.toml");
-    match std::fs::read_to_string(&path) {
-        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(Error::Read { path, source }),
-        Ok(text) => toml::from_str(&text)
-            .map(|PinsOnly { pins }| Some((path.clone(), pins)))
-            .map_err(|source| Error::Pins { path, source: Box::new(source) }),
+    let (sofi_toml, cargo_toml) = (dir.join("sofi.toml"), dir.join("Cargo.toml"));
+    let pins_error = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| Error::Pins { path, source: Box::new(source) }
+    };
+    let in_cargo_toml = text_of(&cargo_toml)?
+        .map(|text| toml::from_str::<CargoToml<PinsOnly>>(&text).map_err(pins_error(&cargo_toml)))
+        .transpose()?
+        .and_then(CargoToml::into_table);
+    match (in_cargo_toml, text_of(&sofi_toml)?) {
+        (Some(_), Some(_)) => Err(Error::BothConfigs { sofi_toml, cargo_toml }),
+        (Some(PinsOnly { pins }), None) => Ok(Some((cargo_toml, pins))),
+        (None, Some(text)) => toml::from_str(&text)
+            .map(|PinsOnly { pins }| Some((sofi_toml.clone(), pins)))
+            .map_err(pins_error(&sofi_toml)),
+        (None, None) => Ok(None),
     }
 }
 
@@ -229,6 +249,21 @@ mod tests {
         assert_eq!(root(&all[1..]), Some("/h/.cache/sofi".into()));
         assert_eq!(root(&all[2..]), Some("/l/sofi".into()));
         assert_eq!(root(&[]), None);
+    }
+
+    #[test]
+    fn the_pins_come_from_the_cargo_toml_metadata_unless_a_sofi_toml_is_there_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let table = "[package.metadata.sofi.pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-AQID\" }\n";
+        std::fs::write(tmp.path().join("Cargo.toml"), table).unwrap();
+        let read = sofi_toml_pins(tmp.path()).unwrap();
+        assert_eq!(
+            read.map(|(path, pins)| (path, pins.iter().count())),
+            Some((tmp.path().join("Cargo.toml"), 1))
+        );
+
+        std::fs::write(tmp.path().join("sofi.toml"), "").unwrap();
+        assert!(matches!(sofi_toml_pins(tmp.path()), Err(Error::BothConfigs { .. })));
     }
 
     fn writes_then_fails(dir: &Path) -> io::Result<()> {

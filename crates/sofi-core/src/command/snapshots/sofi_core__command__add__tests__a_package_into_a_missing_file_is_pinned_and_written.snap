@@ -1,0 +1,17 @@
+---
+source: crates/sofi-core/src/command/add.rs
+expression: shown(&report)
+---
+fetched lit 3.0.0
+[pins]: 1 fetched, 0 already cached
++ lit 3.0.0
+---
+"sofi.toml" None
+[dependencies]
+lit = { version = "^3", output = "src/lit.rs" }
+
+[pins]
+lit = { version = "3.0.0", integrity = "sha512-eA==" }
+
+---
+Success

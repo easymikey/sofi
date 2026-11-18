@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `of` found for struct `sofi_core::plan::answer::Resolved<T>` in the current scope
+ --> tests/compile_fail/forged_constructor.rs:4:15
+  |
+4 |     Resolved::of(roots, found)
+  |               ^^ associated function or constant not found in `sofi_core::plan::answer::Resolved<_>`

@@ -1,15 +1,10 @@
-//! `sofi audit` on the built binary against a local registry: an advisory is a
-//! line and exit status 1, none is silence, in both formats.
-
 use std::{
     io,
     path::Path,
     process::{Command, Output},
 };
 
-use crate::support::MiniRegistry;
-
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+use crate::support::{MiniRegistry, TestResult};
 
 /// The kit with the icons and lit it pulls in, all pinned.
 const KIT: &str = "[dependencies]
@@ -53,41 +48,40 @@ fn lines(bytes: &[u8]) -> TestResult<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
-    #[test]
-    fn an_advisory_of_a_pinned_package_is_a_line_and_exit_status_1() {
-        // given the kit, whose lit the registry warns of
+    #[rstest]
+    #[case::an_advisory_of_a_pinned_package_is_a_line_and_exit_status_1(
+        KIT,
+        1,
+        &["lit 3.3.1: GHSA-lit1 prototype pollution"],
+        &[r#"{"kind":"advisory","name":"lit","version":"3.3.1","id":"GHSA-lit1","title":"prototype pollution"}"#]
+    )]
+    #[case::packages_without_advisories_are_clean_and_silent(ICONS, 0, &[], &[])]
+    fn audit_tells_the_advisories_in_text_and_json_and_writes_nothing(
+        #[case] config: &str,
+        #[case] code: i32,
+        #[case] text_lines: &[&str],
+        #[case] json_lines: &[&str],
+    ) {
         let registry = MiniRegistry::start(None).unwrap();
-        let dir = project(&registry, KIT).unwrap();
+        let dir = project(&registry, config).unwrap();
 
-        // when audit runs, in text and in JSON
         let text = audit(dir.path(), &[]).unwrap();
         let json = audit(dir.path(), &["--format", "json"]).unwrap();
 
-        // then the advisory is told once, the run is drift, and nothing is written
-        assert_eq!(text.status.code(), Some(1), "{:?}", std::str::from_utf8(&text.stderr));
-        assert_eq!(lines(&text.stdout).unwrap(), ["lit 3.3.1: GHSA-lit1 prototype pollution"]);
         assert_eq!(
-            lines(&json.stdout).unwrap(),
-            [
-                r#"{"kind":"advisory","name":"lit","version":"3.3.1","id":"GHSA-lit1","title":"prototype pollution"}"#
-            ]
+            (text.status.code(), lines(&text.stdout).unwrap(), lines(&json.stdout).unwrap()),
+            (
+                Some(code),
+                text_lines.iter().map(|line| (*line).to_owned()).collect(),
+                json_lines.iter().map(|line| (*line).to_owned()).collect()
+            ),
+            "{:?}",
+            std::str::from_utf8(&text.stderr)
         );
-        assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), KIT);
-    }
-
-    #[test]
-    fn packages_without_advisories_are_clean_and_silent() {
-        // given the icons alone
-        let registry = MiniRegistry::start(None).unwrap();
-        let dir = project(&registry, ICONS).unwrap();
-
-        // when audit runs
-        let output = audit(dir.path(), &[]).unwrap();
-
-        // then it succeeds and says nothing
-        assert_eq!(output.status.code(), Some(0), "{:?}", std::str::from_utf8(&output.stderr));
-        assert_eq!(lines(&output.stdout).unwrap(), [""; 0]);
+        assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), config);
     }
 }

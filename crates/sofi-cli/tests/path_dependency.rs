@@ -1,20 +1,13 @@
-//! A library on disk named in `[dependencies]` generates what its manifest
-//! given as a flag generates.
-#![expect(clippy::disallowed_methods, reason = "tests check what the binary wrote on disk")]
-
-mod support;
-
-use sofi_core::package::Integrity;
+use crate::support::{TestResult, stderr};
+use sofi_core::integrity::Integrity;
 use std::{
     io,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
 
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
 fn ui_kit() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ui-kit")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ui-kit")
 }
 
 /// `sofi gen` in `dir` with an empty cache, so the run reads nothing outside
@@ -32,7 +25,7 @@ fn gen_in(dir: &Path, args: &[&str]) -> io::Result<Output> {
 /// A cache in `dir` holding lit 3.3.1, which the ui-kit fixture depends on,
 /// and the directory it is in.
 fn cache_lit(dir: &Path) -> TestResult<PathBuf> {
-    let integrity = support::tarball_integrity("lit/lit-3.3.1.tgz")?.parse::<Integrity>()?;
+    let integrity = crate::support::tarball_integrity("lit/lit-3.3.1.tgz")?.parse::<Integrity>()?;
     let package = dir.join("cache/npm").join(integrity.cache_path());
     std::fs::create_dir_all(&package)?;
     std::fs::write(package.join("package.json"), r#"{ "name": "lit" }"#)?;
@@ -40,12 +33,8 @@ fn cache_lit(dir: &Path) -> TestResult<PathBuf> {
 }
 
 fn lit_pin() -> io::Result<String> {
-    let integrity = support::tarball_integrity("lit/lit-3.3.1.tgz")?;
+    let integrity = crate::support::tarball_integrity("lit/lit-3.3.1.tgz")?;
     Ok(format!("\n[pins]\nlit = {{ version = \"3.3.1\", integrity = \"{integrity}\" }}\n"))
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
 }
 
 /// A project in a temporary directory whose `sofi.toml` is `config`.
@@ -77,6 +66,8 @@ fn project_with_library(package_json: &str) -> TestResult<tempfile::TempDir> {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
     /// The lines of the file `sofi gen` wrote in `dir`, without what the comparison ignores.
@@ -123,61 +114,48 @@ mod tests {
         assert_eq!(body(by_config.path()), body(by_flag.path()));
     }
 
-    #[test]
-    fn a_library_dependency_without_a_pin_says_how_to_pin_it() {
-        // given a path library that depends on lit and a config without pins
-        let library = ui_kit();
-        let project = project(&format!(
-            "[dependencies]\n\"@sofi-fixtures/ui-kit\" = {{ path = {library:?}, output = \"src/ui.rs\" }}\n"
-        )).unwrap();
-
-        // when sofi gen runs
-        let output = gen_in(project.path(), &[]).unwrap();
-
-        // then the problem names lit and the command that pins it
-        let text = stderr(&output);
-        assert_eq!(output.status.code(), Some(2), "{text}");
-        assert!(text.contains("× lit has no pin in [pins]"), "{text}");
-        assert!(text.contains("  help: run sofi update"), "{text}");
-        assert!(!project.path().join("src/ui.rs").exists());
-    }
-
-    #[test]
-    fn a_dependency_key_must_be_the_package_name() {
-        // given a key that is not the name in the library's package.json
-        let library = ui_kit();
-        let project = project(&format!(
-            "[dependencies]\n\"@acme/ui\" = {{ path = {library:?}, output = \"src/ui.rs\" }}\n"
-        ))
-        .unwrap();
-
-        // when sofi gen runs
-        let output = gen_in(project.path(), &[]).unwrap();
-
-        // then the problem names the key and the package.json name
-        let text = stderr(&output);
-        assert_eq!(output.status.code(), Some(2), "{text}");
-        assert!(text.contains("@acme/ui") && text.contains("@sofi-fixtures/ui-kit"), "{text}");
-        assert!(!project.path().join("src/ui.rs").exists());
-    }
-
-    #[test]
-    fn a_library_without_custom_elements_is_a_problem() {
-        // given a library whose package.json has no customElements field
-        let project =
-            project("[dependencies]\n\"@acme/ui\" = { path = \"ui\", output = \"src/ui.rs\" }\n")
-                .unwrap();
-        std::fs::create_dir(project.path().join("ui")).unwrap();
-        std::fs::write(project.path().join("ui/package.json"), r#"{ "name": "@acme/ui" }"#)
+    #[rstest]
+    #[case::library_dependency_without_a_pin(
+        "[dependencies]\n\"@sofi-fixtures/ui-kit\" = {{ path = {lib:?}, output = \"src/ui.rs\" }}\n",
+        None,
+        &["× lit has no pin in [pins]", "  help: run sofi update"],
+    )]
+    #[case::key_that_is_not_the_package_name(
+        "[dependencies]\n\"@acme/ui\" = {{ path = {lib:?}, output = \"src/ui.rs\" }}\n",
+        None,
+        &["@acme/ui", "@sofi-fixtures/ui-kit"],
+    )]
+    #[case::library_without_custom_elements(
+        "[dependencies]\n\"@acme/ui\" = {{ path = \"ui\", output = \"src/ui.rs\" }}\n",
+        Some(r#"{ "name": "@acme/ui" }"#),
+        &["customElements", "package.json"],
+    )]
+    fn a_path_dependency_that_cannot_generate_is_a_problem(
+        #[case] config: &str,
+        #[case] package_json: Option<&str>,
+        #[case] expected: &[&str],
+    ) {
+        let config = config
+            .replace("{{", "{")
+            .replace("}}", "}")
+            .replace("{lib:?}", &format!("{:?}", ui_kit()));
+        let project = project(&config).unwrap();
+        package_json
+            .map(|text| {
+                std::fs::create_dir(project.path().join("ui"))?;
+                std::fs::write(project.path().join("ui/package.json"), text)
+            })
+            .transpose()
             .unwrap();
 
-        // when sofi gen runs
         let output = gen_in(project.path(), &[]).unwrap();
 
-        // then the problem names the package.json
         let text = stderr(&output);
+        let missing =
+            expected.iter().copied().filter(|needle| !text.contains(needle)).collect::<Vec<_>>();
         assert_eq!(output.status.code(), Some(2), "{text}");
-        assert!(text.contains("customElements") && text.contains("package.json"), "{text}");
+        assert_eq!(missing, Vec::<&str>::new(), "{text}");
+        assert!(!project.path().join("src/ui.rs").exists());
     }
 
     #[test]

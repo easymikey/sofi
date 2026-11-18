@@ -1,0 +1,11 @@
+error: use of deprecated method `sofi_compile_tests::for_html::deprecated::XNew::tone`: Use variant.
+ --> tests/compile_fail/generated/deprecated_setter_warns.rs:6:25
+  |
+6 |     let _ = XNew::new().tone(XNewTone::A);
+  |                         ^^^^
+  |
+note: the lint level is defined here
+ --> tests/compile_fail/generated/deprecated_setter_warns.rs:2:9
+  |
+2 | #![deny(deprecated)]
+  |         ^^^^^^^^^^

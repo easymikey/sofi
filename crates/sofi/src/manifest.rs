@@ -4,7 +4,6 @@ use serde::Deserialize;
 
 pub(crate) mod cem;
 pub(crate) mod declarations;
-pub(crate) mod tag;
 
 /// `deprecated` on a manifest entry: a flag or a note.
 #[derive(Debug, Clone, Deserialize)]

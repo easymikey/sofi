@@ -1,0 +1,5 @@
+error: cannot find macro `__sofi_globals` in this scope
+ --> tests/compile_fail/generated/internal_helper_is_private.rs:6:5
+  |
+6 |     __sofi_globals!(Nothing; text: ; flag: ; pairs: );
+  |     ^^^^^^^^^^^^^^

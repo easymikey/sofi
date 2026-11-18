@@ -1,0 +1,13 @@
+mod add;
+mod audit;
+mod init;
+mod manifest;
+mod outdated;
+mod pins;
+mod prune;
+mod registry;
+mod registry_dependency;
+mod remove;
+mod script;
+mod update;
+mod why;

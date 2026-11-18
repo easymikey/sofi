@@ -1,0 +1,8 @@
+---
+source: crates/sofi-core/src/config.rs
+expression: text
+---
+[dependencies]
+htmx = { version = "^1" }
+"htmx.org" = "^2.0.0"
+alpinejs = "^3.0.0"

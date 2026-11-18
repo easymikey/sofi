@@ -1,0 +1,6 @@
+---
+source: crates/sofi-core/src/config.rs
+expression: text
+---
+[dependencies]
+lit = { version = "^3"}

@@ -34,7 +34,7 @@ hits=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |
       if (rule != "") print file ":" num ": " rule
     }')
 # Tests (STYLE 24): no control flow; checked-in generated files excluded.
-tests=$(rg -n --no-heading --glob 'crates/*/tests/**/*.rs' --glob '!crates/*/tests/**/generated/**' --glob '!crates/*/tests/fixtures/**' -e '.' crates |
+tests=$(rg -n --no-heading --glob 'crates/*/tests/**/*.rs' --glob 'tests/*.rs' --glob 'tests/*/common/*.rs' --glob '!crates/*/tests/**/generated/**' --glob '!crates/*/tests/fixtures/**' -e '.' crates tests |
   awk '
     {
       split($0, p, ":")
@@ -61,7 +61,7 @@ inline=$(rg -n --no-heading --glob 'crates/*/src/**/*.rs' -e '.' crates |
       if (text ~ /(^|[^A-Za-z0-9_-])(if|else|match|for|while|loop)([^A-Za-z0-9_-]|$)/) print file ":" num ": control flow in an inline test"
     }')
 # Size: no hand-written source file above 1600 lines.
-long=$(find crates/*/src crates/*/tests -name '*.rs' -not -path '*/generated/*' -exec wc -l {} + |
+long=$(find crates/*/src crates/*/tests tests -name '*.rs' -not -path 'tests/compile/*' -not -path '*/generated/*' -exec wc -l {} + |
   awk '$2 != "total" && $1 > 1600 { print $2 ": " $1 " lines, over 1600" }')
 hits=$(printf '%s\n%s\n%s\n%s\n' "$hits" "$tests" "$inline" "$long" | sed '/^$/d')
 if [ -n "$hits" ]; then

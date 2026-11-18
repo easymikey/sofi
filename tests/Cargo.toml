@@ -1,0 +1,36 @@
+[package]
+name = "sofi-tests"
+version = "0.0.0"
+edition.workspace = true
+rust-version = "1.100"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Integration tests of sofi: generated code, snapshots and the build-script API"
+publish = false
+autotests = false
+
+[[test]]
+name = "it"
+path = "main.rs"
+
+[features]
+maud = ["sofi/maud"]
+leptos = ["sofi/leptos"]
+dioxus = ["sofi/dioxus"]
+
+[dev-dependencies]
+cargo_metadata = "0.23"
+insta.workspace = true
+maud = "=0.27.0"
+quote.workspace = true
+rstest.workspace = true
+serde_json.workspace = true
+sofi.workspace = true
+sofi-compile-tests = { path = "compile", features = ["maud"] }
+sofi-types.workspace = true
+syn = { workspace = true, features = ["visit"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -8,7 +8,7 @@ A Rust server that renders web components writes their tags, attributes and slot
 
 ## Features
 
-- `sofi init` asks for a library, a backend and an output, then adds it to `sofi.toml`.
+- `sofi init` takes a library, a backend and an output from its arguments and flags, then adds it to `sofi.toml`.
 - `sofi add`, `sofi remove` and `sofi update` manage libraries from public and private registries, or from a folder.
 - `sofi gen` writes the code for the backends `html`, `maud`, `leptos` and `dioxus`, as one file or a module per element.
 - A build script regenerates the code on every manifest change.
@@ -16,7 +16,8 @@ A Rust server that renders web components writes their tags, attributes and slot
 - `sofi why` shows which entries of `[dependencies]` pull a package in.
 - `sofi outdated` shows which pins are behind the newest version.
 - `sofi audit` shows the advisories a registry has for the pinned packages.
-- `sofi pins` lists the pinned versions of `sofi.toml`.
+- `sofi.toml` can also live in `[package.metadata.sofi]` of `Cargo.toml`: every command reads it there, and `sofi add`, `remove`, `update` and `prune` edit it there.
+- `sofi pins` lists the pinned versions of the config.
 - `sofi prune` drops the pins no entry needs any more.
 - `sofi diff` shows what an update breaks, and `sofi lint` checks HTML and maud markup against the manifest.
 
@@ -26,11 +27,13 @@ A Rust server that renders web components writes their tags, attributes and slot
 cargo install sofi-cli
 ```
 
+Shell completions: `sofi completions <bash|zsh|fish|elvish|powershell>` prints the script, `sofi man [command]` the man page.
+
 The binary is called `sofi`; the `sofi` crate is the library. A build script uses the `sofi` crate as a library (see [Regenerate from build.rs](docs/how-to/regenerate-from-build-rs.md)). sofi needs Rust 1.88 or newer.
 
 ## Quick start
 
-In a Rust project, start with `sofi init`. It asks for the library (a package from a registry, or a folder), the backend, the output file, and whether `build.rs` regenerates the code or you commit the generated file. Flags answer the questions:
+In a Rust project, start with `sofi init <library>`, a package from a registry or a folder. It asks nothing: the flags choose the backend, the output file, and whether `build.rs` regenerates the code or you commit the generated file, and each has a default:
 
 ```sh
 sofi init @acme/ui-kit --backend maud

@@ -1,8 +1,4 @@
-//! `sofi gen` end to end on the built binary.
-#![expect(clippy::disallowed_methods, reason = "tests check what the binary wrote on disk")]
-
-mod support;
-
+use crate::support::{TestResult, stderr, stdout};
 use std::{
     ffi::OsStr,
     io,
@@ -10,10 +6,8 @@ use std::{
     process::{Command, Output},
 };
 
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../sofi/tests/fixtures").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures").join(name)
 }
 
 /// Copies the directory tree `from` to `to`.
@@ -47,14 +41,6 @@ fn sofi(args: &[&OsStr]) -> io::Result<Output> {
     bin().arg("gen").args(args).arg("--cache").arg(fixture("cache")).output()
 }
 
-fn stderr(output: &Output) -> String {
-    String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
-}
-
 /// Whether the string at JSON `pointer` in `object` is `expected`.
 fn has(object: &serde_json::Value, pointer: &str, expected: &str) -> bool {
     object.pointer(pointer).and_then(serde_json::Value::as_str) == Some(expected)
@@ -84,7 +70,7 @@ fn gen_config(dir: &Path, entries: &str, args: &[&OsStr]) -> io::Result<Output> 
 
 /// The exit code and the `message` of the one JSON object `sofi` prints on
 /// stderr for `args`.
-fn json_error(args: &[&OsStr]) -> TestResult<(Option<i32>, String)> {
+fn json_error(args: &[&str]) -> TestResult<(Option<i32>, String)> {
     let output = bin().args(args).output()?;
     let object: serde_json::Value = serde_json::from_str(stderr(&output).trim())?;
     let kind = object.pointer("/severity").and_then(serde_json::Value::as_str);
@@ -269,19 +255,6 @@ mod tests {
     }
 
     #[test]
-    fn tags_filter_elements() {
-        let tmp = tempfile::tempdir().unwrap();
-        let out = tmp.path();
-        let only = generated_with(out, "--only", "sl-button,sl-icon-*");
-        assert!(only.contains("sl-button"));
-        assert!(only.contains("sl-icon-button"));
-        assert!(!only.contains("sl-dialog"));
-        let without = generated_with(out, "--except", "sl-button");
-        assert!(without.contains("sl-dialog"));
-        assert!(!without.contains("pub struct SlButton "));
-    }
-
-    #[test]
     fn package_json_types_finds_dts_root() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
@@ -323,7 +296,7 @@ mod tests {
             app.join("sofi.toml"),
             format!(
                 "[dependencies]\n[pins]\nlit = {{ version = \"3.3.1\", integrity = \"{}\" }}\n",
-                support::tarball_integrity("lit/lit-3.3.1.tgz").unwrap()
+                crate::support::tarball_integrity("lit/lit-3.3.1.tgz").unwrap()
             ),
         )
         .unwrap();
@@ -349,7 +322,7 @@ mod tests {
             tmp.path().join("sofi.toml"),
             format!(
                 "[dependencies]\n[pins]\nlit = {{ version = \"3.3.1\", integrity = \"{}\" }}\n",
-                support::tarball_integrity("lit/lit-3.3.1.tgz").unwrap()
+                crate::support::tarball_integrity("lit/lit-3.3.1.tgz").unwrap()
             ),
         )
         .unwrap();
@@ -401,45 +374,6 @@ mod tests {
         assert_eq!(output.status.code(), Some(2), "{said}");
         assert!(said.contains("cannot use the entry kit of sofi.toml"), "{said}");
         assert!(said.contains("names other, not kit"), "{said}");
-    }
-
-    #[test]
-    fn backend_maud_adds_render_impls() {
-        let tmp = tempfile::tempdir().unwrap();
-        let out = tmp.path();
-        assert!(generated_by(out, "maud").contains("impl maud::Render for SlButton"));
-        assert!(!generated_by(out, "html").contains("maud"));
-        let dioxus = generated_by(out, "dioxus");
-        assert!(dioxus.contains("pub mod components"));
-        assert!(dioxus.contains("pub fn SlButton("));
-        assert!(!generated_by(out, "html").contains("pub mod components"));
-        let bad = sofi(&[
-            fixture("button.json").as_os_str(),
-            "-o".as_ref(),
-            out.join("x.rs").as_os_str(),
-            "--backend".as_ref(),
-            "react".as_ref(),
-        ])
-        .unwrap();
-        assert!(!bad.status.success());
-    }
-
-    #[test]
-    fn backend_leptos_adds_components() {
-        let tmp = tempfile::tempdir().unwrap();
-        let file = tmp.path().join("leptos.rs");
-        let output = sofi(&[
-            fixture("button.json").as_os_str(),
-            "-o".as_ref(),
-            file.as_os_str(),
-            "--backend".as_ref(),
-            "leptos".as_ref(),
-        ])
-        .unwrap();
-        assert!(output.status.success(), "{}", stderr(&output));
-        let code = std::fs::read_to_string(file).unwrap();
-        assert!(code.contains("pub mod components"));
-        assert!(code.contains("pub fn SlButton("));
     }
 
     #[test]
@@ -524,41 +458,6 @@ mod tests {
                 && has(object, "/diagnostic/tag", "x-0b2")
                 && has(object, "/diagnostic/what", "tag")),
             "{dioxus:?}"
-        );
-    }
-
-    #[test]
-    fn backend_core_is_rejected() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        let flag = sofi(&[
-            fixture("button.json").as_os_str(),
-            "-o".as_ref(),
-            dir.join("x.rs").as_os_str(),
-            "--backend".as_ref(),
-            "core".as_ref(),
-        ])
-        .unwrap();
-        assert!(!flag.status.success());
-        let flag_text = stderr(&flag);
-        assert!(
-            flag_text.contains("invalid value 'core'") && flag_text.contains("html"),
-            "{flag_text}"
-        );
-        let config = dir.join("sofi.toml");
-        std::fs::write(
-            &config,
-            "[dependencies]\nx = { path = \"x\", output = \"x.rs\", backend = \"core\" }\n",
-        )
-        .unwrap();
-        let toml = sofi(&["--config".as_ref(), config.as_os_str()]).unwrap();
-        assert!(!toml.status.success());
-        let toml_text = stderr(&toml);
-        assert!(
-            toml_text.contains("sofi.toml")
-                && toml_text.contains("unknown variant `core`")
-                && toml_text.contains("`html`"),
-            "{toml_text}"
         );
     }
 
@@ -654,24 +553,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_config_key_names_key_and_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let config = tmp.path().join("sofi.toml");
-        std::fs::write(
-            &config,
-            "[dependencies]\nx = { path = \"x\", output = \"x\", colour = 1 }\n",
-        )
-        .unwrap();
-        let output = sofi(&["--config".as_ref(), config.as_os_str()]).unwrap();
-        assert!(!output.status.success());
-        let text = stderr(&output);
-        let first = format!("  × cannot read {}", config.display());
-        assert_eq!(text.lines().next(), Some(first.as_str()), "{text}");
-        assert_eq!(text.lines().filter(|line| line.starts_with("  × ")).count(), 1, "{text}");
-        assert!(text.contains("colour"), "{text}");
-    }
-
-    #[test]
     fn editor_custom_data_for_vscode() {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
@@ -752,20 +633,6 @@ mod tests {
     }
 
     #[test]
-    fn diff_names_a_glob_that_cannot_match_and_why() {
-        let output = bin()
-            .arg("diff")
-            .args([fixture("diff-old.json"), fixture("diff-new.json")])
-            .args(["--only", "X-Button"])
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(2));
-        let said = stderr(&output);
-        assert!(said.contains("tag glob \"X-Button\" cannot match a tag"), "{said}");
-        assert!(said.contains("the glob has 'X'"), "{said}");
-    }
-
-    #[test]
     fn diff_names_the_manifest_it_cannot_read_and_why() {
         let output = bin()
             .arg("diff")
@@ -841,21 +708,6 @@ mod tests {
     }
 
     #[test]
-    fn lint_rejects_a_rename_without_to() {
-        let output = bin()
-            .arg("lint")
-            .arg("--manifest")
-            .arg(fixture("button.json"))
-            .args(["--rename", "foo"])
-            .arg(fixture("lint/page.html"))
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(2));
-        let message = stderr(&output);
-        assert!(message.contains("foo") && message.contains("FROM=TO"), "{message}");
-    }
-
-    #[test]
     fn split_keeps_files_sofi_did_not_generate() {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
@@ -924,27 +776,6 @@ mod tests {
         let heads = text.lines().filter(|line| *line == "  × cannot generate from the flags given");
         let causes = text.lines().filter(|line| line.starts_with("  ╰─▶ "));
         assert_eq!((heads.count(), causes.count(), text.lines().count()), (2, 2, 6), "{text}");
-    }
-
-    #[test]
-    fn bad_glob_and_bad_rename_pattern_arrive_together() {
-        let tmp = tempfile::tempdir().unwrap();
-        let out = tmp.path();
-        let output = sofi(&[
-            fixture("button.json").as_os_str(),
-            "-o".as_ref(),
-            out.join("x.rs").as_os_str(),
-            "--only".as_ref(),
-            "X Y".as_ref(),
-            "--rename".as_ref(),
-            "sl-*=a-*-*".as_ref(),
-        ])
-        .unwrap();
-        assert_eq!(output.status.code(), Some(2));
-        let text = stderr(&output);
-        assert_eq!(text.lines().filter(|line| line.starts_with("  × ")).count(), 2, "{text}");
-        assert_eq!(text.lines().count(), 6, "{text}");
-        assert!(!out.join("x.rs").exists());
     }
 
     #[test]
@@ -1021,59 +852,6 @@ mod tests {
     }
 
     #[test]
-    fn json_errors_are_one_object_each() {
-        let tmp = tempfile::tempdir().unwrap();
-        let out = tmp.path();
-        let output = sofi(&[
-            out.join("missing.json").as_os_str(),
-            "-o".as_ref(),
-            out.as_os_str(),
-            "--format".as_ref(),
-            "json".as_ref(),
-        ])
-        .unwrap();
-        assert_eq!(output.status.code(), Some(2), "a missing manifest is an error");
-        let object: serde_json::Value = serde_json::from_str(stderr(&output).trim()).unwrap();
-        assert_eq!(object.pointer("/severity").and_then(serde_json::Value::as_str), Some("error"));
-        assert!(
-            object
-                .pointer("/message")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|message| message.contains("missing.json"))
-        );
-    }
-
-    #[test]
-    fn diff_errors_are_json_with_format_json() {
-        let missing = fixture("missing.json");
-        let (code, message) = json_error(&[
-            "diff".as_ref(),
-            fixture("diff-old.json").as_os_str(),
-            missing.as_os_str(),
-            "--format".as_ref(),
-            "json".as_ref(),
-        ])
-        .unwrap();
-        assert_eq!(code, Some(2));
-        assert!(message.contains("missing.json"), "{message}");
-    }
-
-    #[test]
-    fn lint_errors_are_json_with_format_json() {
-        let (code, message) = json_error(&[
-            "lint".as_ref(),
-            "--manifest".as_ref(),
-            fixture("button.json").as_os_str(),
-            "--format".as_ref(),
-            "json".as_ref(),
-            fixture("lint/missing.html").as_os_str(),
-        ])
-        .unwrap();
-        assert_eq!(code, Some(2));
-        assert!(message.contains("missing.html"), "{message}");
-    }
-
-    #[test]
     fn config_problems_name_their_entry() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
@@ -1109,59 +887,9 @@ mod tests {
     }
 
     #[test]
-    fn print_features_needs_the_features_layout() {
-        let tmp = tempfile::tempdir().unwrap();
-        let output = sofi(&[
-            fixture("button.json").as_os_str(),
-            "-o".as_ref(),
-            tmp.path().join("x.rs").as_os_str(),
-            "--print-features".as_ref(),
-        ])
-        .unwrap();
-        assert_eq!(output.status.code(), Some(2));
-        assert!(stderr(&output).contains("print-features"), "{}", stderr(&output));
-    }
-
-    #[test]
-    fn watch_is_an_unknown_argument() {
-        // given a gen command
-        // when it gets the removed --watch flag
-        let output = sofi(&["--watch".as_ref()]).unwrap();
-        // then clap rejects it with exit code 2
-        assert_eq!(output.status.code(), Some(2));
-        assert!(stderr(&output).contains("--watch"), "{}", stderr(&output));
-    }
-
-    #[test]
-    fn a_config_without_dependencies_says_how_to_add_one() {
-        let tmp = tempfile::tempdir().unwrap();
-        let config = tmp.path().join("sofi.toml");
-        std::fs::write(&config, "[pins]\n").unwrap();
-        let output = sofi(&["--config".as_ref(), config.as_os_str()]).unwrap();
-        assert_eq!(output.status.code(), Some(2));
-        assert_eq!(
-            stderr(&output),
-            format!(
-                "  × {} has no [dependencies] table\n  help: run sofi add <package> to add a library\n",
-                config.display()
-            )
-        );
-    }
-
-    #[test]
-    fn an_entry_without_a_source_says_what_to_set() {
-        let tmp = tempfile::tempdir().unwrap();
-        let config = tmp.path().join("sofi.toml");
-        std::fs::write(&config, "[dependencies]\n\"@acme/ui\" = { output = \"ui.rs\" }\n").unwrap();
-        let output = sofi(&["--config".as_ref(), config.as_os_str()]).unwrap();
-        assert_eq!(output.status.code(), Some(2));
-        assert!(stderr(&output).contains("has neither path nor version"), "{}", stderr(&output));
-    }
-
-    #[test]
-    fn help_screens_group_the_commands_and_show_examples() {
+    fn help_screens_list_the_commands_and_show_examples() {
         let top = help(&["--help"]);
-        let headings = ["GET A LIBRARY", "GENERATE", "SHIP", "CHECK", "LEARN MORE"];
+        let headings = ["Commands:", "Options:", "Examples:", "Documentation:"];
         assert!(headings.iter().all(|heading| top.contains(heading)), "{top}");
         let generate = help(&["gen", "--help"]);
         assert!(generate.contains("$ sofi gen custom-elements.json"), "{generate}");
@@ -1170,7 +898,91 @@ mod tests {
     }
 
     #[rstest::rstest]
+    #[case::diff_glob(
+        &["diff", "a.json", "b.json", "--only", "X-Button"],
+        "error: invalid value 'X-Button' for '--only <GLOBS>': the glob has 'X', which a custom element name cannot have\n\nFor more information, try '--help'.\n"
+    )]
+    #[case::gen_glob(
+        &["gen", "missing.json", "--except", "x-*,X Y"],
+        "error: invalid value 'X Y' for '--except <GLOBS>': the glob has 'X', which a custom element name cannot have\n\nFor more information, try '--help'.\n"
+    )]
+    #[case::rename_pattern(
+        &["gen", "button.json", "-o", "x.rs", "--rename", "sl-*=a-*-*"],
+        "error: invalid value 'sl-*=a-*-*' for '--rename <FROM=TO>': a pattern has more than one `*`\n\nFor more information, try '--help'.\n"
+    )]
+    #[case::lint_rename_without_to(
+        &["lint", "--manifest", "button.json", "--rename", "foo", "page.html"],
+        "error: invalid value 'foo' for '--rename <FROM=TO>': foo is not FROM=TO\n\nFor more information, try '--help'.\n"
+    )]
+    #[case::removed_watch_flag(
+        &["gen", "--watch"],
+        "error: unexpected argument '--watch' found\n\n  tip: a similar argument exists: '--cache'\n\nUsage: sofi gen [OPTIONS] [MANIFESTS]...\n\nFor more information, try '--help'.\n"
+    )]
+    #[case::backend_core(
+        &["gen", "button.json", "-o", "x.rs", "--backend", "core"],
+        "error: invalid value 'core' for '--backend <BACKEND>'\n  [possible values: html, maud, dioxus, leptos]\n\nFor more information, try '--help'.\n"
+    )]
+    #[case::backend_react(
+        &["gen", "button.json", "-o", "x.rs", "--backend", "react"],
+        "error: invalid value 'react' for '--backend <BACKEND>'\n  [possible values: html, maud, dioxus, leptos]\n\nFor more information, try '--help'.\n"
+    )]
+    #[case::print_features_without_the_layout(
+        &["gen", "missing.json", "-o", "x.rs", "--print-features"],
+        "  × cannot generate from the flags given\n  ╰─▶   × print-features needs the features layout, not file\n\n"
+    )]
+    fn a_bad_command_line_is_rejected_before_any_file_is_read(
+        #[case] args: &[&str],
+        #[case] expected: &str,
+    ) {
+        let output = bin().args(args).output().unwrap();
+        assert_eq!((output.status.code(), stderr(&output)), (Some(2), expected.to_owned()));
+    }
+
+    #[rstest::rstest]
+    #[case::no_dependencies(
+        "[pins]\n",
+        "  × {config} has no [dependencies] table\n  help: run sofi add <package> to add a library\n"
+    )]
+    #[case::no_source(
+        "[dependencies]\n\"@acme/ui\" = { output = \"ui.rs\" }\n",
+        "  × {config}: the entry @acme/ui cannot be used\n  ╰─▶   × it has neither path nor version\n        help: set path to a library folder or version to an npm range\n\n"
+    )]
+    #[case::unknown_key(
+        "[dependencies]\nx = { path = \"x\", output = \"x\", colour = 1 }\n",
+        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 33\n        |\n      2 | x = { path = \"x\", output = \"x\", colour = 1 }\n        |                                 ^^^^^^\n      unknown field `colour`, expected one of `path`, `version`, `output`, `types`, `backend`, `layout`, `only`, `except`, `rename`\n\n"
+    )]
+    #[case::backend_core(
+        "[dependencies]\nx = { path = \"x\", output = \"x.rs\", backend = \"core\" }\n",
+        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 46\n        |\n      2 | x = { path = \"x\", output = \"x.rs\", backend = \"core\" }\n        |                                              ^^^^^^\n      unknown variant `core`, expected one of `html`, `maud`, `dioxus`, `leptos`\n\n"
+    )]
+    fn a_bad_config_says_what_is_wrong(#[case] text: &str, #[case] expected: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("sofi.toml");
+        std::fs::write(&config, text).unwrap();
+        let output = sofi(&["--config".as_ref(), config.as_os_str()]).unwrap();
+        assert_eq!(
+            (output.status.code(), stderr(&output)),
+            (Some(2), expected.replace("{config}", &config.display().to_string()))
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::generate(&["gen", "missing.json", "-o", "out", "--format", "json"], "cannot read missing.json")]
+    #[case::diff(
+        &["diff", "missing.json", "new.json", "--format", "json"],
+        "cannot generate from missing.json: cannot read missing.json: No such file or directory (os error 2)"
+    )]
+    #[case::lint(
+        &["lint", "--manifest", "button.json", "--format", "json", "missing.html"],
+        "cannot read missing.html"
+    )]
+    fn json_errors_are_one_object_each(#[case] args: &[&str], #[case] message: &str) {
+        assert_eq!(json_error(args).unwrap(), (Some(2), message.to_owned()));
+    }
+
+    #[rstest::rstest]
     #[case::fetch(&["fetch", "--cache", "unused"])]
+    #[case::remove(&["remove", "@acme/ui"])]
     fn a_config_that_is_a_folder_prints_why_it_cannot_be_read(#[case] args: &[&str]) {
         let tmp = tempfile::tempdir().unwrap();
         let output = bin()
@@ -1180,26 +992,51 @@ mod tests {
             .current_dir(tmp.path())
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(2));
-        let said = stderr(&output);
-        assert!(said.contains(&format!("cannot read {}", tmp.path().display())), "{said}");
-        assert!(said.contains("is a directory"), "{said}");
+        assert_eq!(
+            (output.status.code(), stdout(&output), stderr(&output)),
+            (
+                Some(2),
+                String::new(),
+                format!(
+                    "  × cannot use the files of the project\n  ├─▶   × cannot read {}\n\n  ╰─▶ is a directory\n",
+                    tmp.path().display()
+                )
+            )
+        );
     }
 
-    #[test]
-    fn removing_with_a_config_that_is_a_folder_says_why_and_writes_nothing() {
+    #[rstest::rstest]
+    #[case::only_name("--only", "sl-button", "sl-button", "sl-dialog")]
+    #[case::only_glob("--only", "sl-button,sl-icon-*", "sl-icon-button", "sl-dialog")]
+    #[case::except("--except", "sl-button", "sl-dialog", "pub struct SlButton ")]
+    fn tags_filter_elements(
+        #[case] flag: &str,
+        #[case] value: &str,
+        #[case] kept: &str,
+        #[case] dropped: &str,
+    ) {
         let tmp = tempfile::tempdir().unwrap();
-        let output = bin()
-            .args(["remove", "@acme/ui", "--config"])
-            .arg(tmp.path())
-            .current_dir(tmp.path())
-            .output()
-            .unwrap();
-        let said = stderr(&output);
-        assert_eq!(output.status.code(), Some(2), "{said}");
-        assert!(said.contains(&format!("cannot read {}", tmp.path().display())), "{said}");
-        assert!(said.contains("is a directory"), "{said}");
-        assert_eq!(stdout(&output), "");
+        let code = generated_with(tmp.path(), flag, value);
+        assert_eq!((code.contains(kept), code.contains(dropped)), (true, false));
+    }
+
+    #[rstest::rstest]
+    #[case::maud_renders("maud", "impl maud::Render for SlButton")]
+    #[case::dioxus_module("dioxus", "pub mod components")]
+    #[case::dioxus_component("dioxus", "pub fn SlButton(")]
+    #[case::leptos_module("leptos", "pub mod components")]
+    #[case::leptos_component("leptos", "pub fn SlButton(")]
+    fn a_backend_adds_its_code(#[case] backend: &str, #[case] added: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(generated_by(tmp.path(), backend).contains(added));
+    }
+
+    #[rstest::rstest]
+    #[case::maud("maud")]
+    #[case::components("pub mod components")]
+    fn the_html_backend_adds_nothing_else(#[case] absent: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(!generated_by(tmp.path(), "html").contains(absent));
     }
 
     #[rstest::rstest]

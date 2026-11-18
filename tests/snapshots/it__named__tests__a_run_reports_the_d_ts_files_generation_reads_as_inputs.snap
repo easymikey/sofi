@@ -1,0 +1,24 @@
+---
+source: tests/named.rs
+expression: output.inputs
+---
+{
+    Project {
+        path: "fixtures/named/components/a.d.ts",
+    },
+    Project {
+        path: "fixtures/named/components/b.d.ts",
+    },
+    Project {
+        path: "fixtures/named/components/enums.d.ts",
+    },
+    Project {
+        path: "fixtures/named/components/reexport.d.ts",
+    },
+    Project {
+        path: "fixtures/named/components/shades.d.ts",
+    },
+    Project {
+        path: "fixtures/named.json",
+    },
+}

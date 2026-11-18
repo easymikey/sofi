@@ -1,0 +1,32 @@
+error[E0277]: `report` needs a report: `sofi_core::config::Config` has none
+ --> tests/compile_fail/unreportable.rs:4:25
+  |
+4 |     let _plan = removal.report();
+  |                         ^^^^^^ this says nothing of what to write or print
+  |
+  = help: the trait `IntoReport` is not implemented for `sofi_core::config::Config`
+  = note: `.report()` goes once, last, on a value with `impl IntoReport`
+help: the following other types implement trait `IntoReport`
+ --> src/report.rs
+  |
+  | impl IntoReport for Report {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::report::Report`
+  |
+ ::: src/command/audit.rs
+  |
+  | impl IntoReport for Audited<Resolved<Config>> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::plan::answer::Audited<sofi_core::plan::answer::Resolved<sofi_core::config::Config>>`
+  |
+ ::: src/command/lint.rs
+  |
+  | impl IntoReport for Linted {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^ `Linted`
+note: required by a bound in `Plan::<'w, T, S>::report`
+ --> src/plan.rs
+  |
+  | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+  |     pub fn report(self) -> Plan<'w, Report>
+...
+  |         T: IntoReport,
+  |            ^^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::report`

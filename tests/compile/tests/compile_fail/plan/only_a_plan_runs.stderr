@@ -1,0 +1,5 @@
+error[E0599]: no method named `run` found for struct `Elements<B>` in the current scope
+ --> tests/compile_fail/plan/only_a_plan_runs.rs:3:41
+  |
+3 |     sofi::html::Elements::new("x.json").run();
+  |                                         ^^^ method not found in `Elements<sofi::Html>`

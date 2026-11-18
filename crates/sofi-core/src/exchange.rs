@@ -5,12 +5,16 @@
 use alloc::collections::BTreeMap;
 use std::path::PathBuf;
 
-pub use crate::command::generate::work::{Answer, Asked, Editor, Effect, Kind, Library};
+pub use crate::command::generate::work::{
+    CodegenChanges, CodegenRequest, CodegenResponse, Editor, Library,
+};
 use crate::{
-    ask, elements,
+    elements,
     fetch::{self, Package, RegistryError, Tarball, Unpacked},
     file::{self, Dir, File},
-    package::{Integrity, PackageId, PackageName, RegistryUrl},
+    integrity::Integrity,
+    package_name::{PackageId, PackageName},
+    registry_url::RegistryUrl,
     secret::{Bearer, Text},
 };
 
@@ -49,7 +53,7 @@ pub trait CacheKeys {
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{exchange::Registry, package::RegistryUrl};
+/// # use sofi_core::{exchange::Registry, registry_url::RegistryUrl};
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
 /// let registry = Registry { url: RegistryUrl::npmjs(), token: None };
 /// assert!(registry < Registry { url: RegistryUrl::try_from("https://z.dev")?, token: None });
@@ -70,6 +74,9 @@ pub struct Registry {
 pub enum Request {
     /// A file.
     Read(PathBuf),
+    /// Files: all those a plan names that the shell has not read yet; each
+    /// answers like a [`Request::Read`].
+    Reads(Vec<PathBuf>),
     /// Where the dir is, and the files under it, relative to it.
     List(Dir),
     /// The `.npmrc` of this directory over the user's.
@@ -102,25 +109,7 @@ pub enum Request {
     /// The mistakes of markup files, against the elements of a manifest.
     Lint(elements::Check),
     /// The code of the jobs of a config file, planned by the generator.
-    Generate(Box<Asked>),
-    /// What the person picked from the labels.
-    Choose {
-        /// The question.
-        title: &'static str,
-        /// The choices.
-        labels: Vec<&'static str>,
-        /// Numbers the question, so asking again is a new need.
-        asked: usize,
-    },
-    /// A line the person typed.
-    Line {
-        /// The question.
-        title: String,
-        /// What an empty line, and a run without a terminal, answers.
-        default: Option<String>,
-        /// Numbers the question, so asking again is a new need.
-        asked: usize,
-    },
+    Generate(Box<CodegenRequest>),
 }
 
 /// Everything the shell has brought so far, one map per kind of [`Request`].
@@ -150,11 +139,7 @@ pub struct Responses {
     /// The manifests described.
     pub describe: BTreeMap<elements::Request, Result<elements::Module, elements::Error>>,
     /// The mistakes found, by what was checked.
-    pub lint: BTreeMap<elements::Check, Result<Vec<elements::MarkupError>, elements::Error>>,
+    pub lint: BTreeMap<elements::Check, Result<Vec<elements::FileMarkupError>, elements::Error>>,
     /// What the generator planned, by the jobs asked.
-    pub generate: BTreeMap<Asked, Answer>,
-    /// The menu picks, by question number.
-    pub choose: BTreeMap<usize, Result<ask::Choice, ask::Error>>,
-    /// The typed lines, by question number.
-    pub line: BTreeMap<usize, Result<String, ask::Error>>,
+    pub generate: BTreeMap<CodegenRequest, Result<CodegenResponse, Vec<String>>>,
 }

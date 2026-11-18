@@ -1,0 +1,22 @@
+{
+  "name": "@sofi-fixtures/ui-kit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "customElements": "dist/custom-elements.json",
+  "types": "dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./*.js": {
+      "types": "./dist/src/*.d.ts",
+      "import": "./dist/src/*.js"
+    },
+    "./custom-elements.json": "./dist/custom-elements.json"
+  },
+  "dependencies": {
+    "lit": "3.3.1"
+  }
+}

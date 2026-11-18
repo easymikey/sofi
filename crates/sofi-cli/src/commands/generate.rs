@@ -1,6 +1,7 @@
 //! `sofi gen`: write or check the Rust modules of each job, and the editor
 //! custom data.
 
+pub(crate) mod changes;
 pub(crate) mod job;
 pub(crate) mod report;
 pub(crate) mod served;
@@ -10,14 +11,14 @@ use std::path::{Path, PathBuf};
 use crate::error::{Error as JobError, Nested};
 use job::{Entry, Job, Layout};
 use report::{Mode, Report, View};
-use sofi::{Cache, CustomDataData, Effect, Error, Errors};
-use sofi_core::config;
+use sofi::{Cache, CustomDataData, Error, Errors};
+use sofi_core::codegen;
 
 use sofi_core::report::ExitStatus;
 
 use crate::{dependencies::package_field, render::CoreError};
 
-pub(crate) use sofi_core::app::Generate;
+pub(crate) use sofi_core::cli::Generate;
 
 /// What a run of `sofi gen` produced.
 pub(crate) struct Run {
@@ -138,13 +139,15 @@ fn flag_job(args: &Generate, output: &Path) -> Result<Vec<Job>, Vec<JobError>> {
     }
     Job::try_from(Entry {
         manifests: args.manifests.clone(),
-        output: output.to_path_buf(),
-        types: args.types.clone(),
-        backend: args.backend.unwrap_or(config::Backend::Html),
-        layout,
-        only: args.only.clone(),
-        except: args.except.clone(),
-        rename: args.rename.clone(),
+        settings: codegen::CodegenSettings {
+            output: output.to_path_buf(),
+            types: args.types.clone(),
+            backend: args.backend.unwrap_or(codegen::Backend::Html),
+            layout,
+            only: args.only.clone(),
+            except: args.except.clone(),
+            rename: args.rename.clone(),
+        },
         pins: None,
     })
     .map(|job| vec![job])
@@ -158,45 +161,29 @@ fn flag_job(args: &Generate, output: &Path) -> Result<Vec<Job>, Vec<JobError>> {
 
 /// Writes or checks the plan of `job`.
 fn run_job(job: &Job, view: View) -> Run {
-    let plan = job.plan(module);
-    let root = job.target().root();
-    let result = plan.check(root).and_then(|effects| {
+    let result = changes::of(job).and_then(|changes| {
         match view.mode {
-            Mode::Write => apply(&effects),
+            Mode::Write => changes::apply(&changes).map_err(|error| vec![error]),
             Mode::Check => Ok(()),
         }
-        .map(|()| effects)
+        .map(|()| changes)
     });
     match result {
-        Ok(effects) => Run {
-            status: if view.mode == Mode::Check && effects.iter().any(Effect::changes_disk) {
+        Ok(changes) => Run {
+            status: if view.mode == Mode::Check
+                && (!changes.write.is_empty() || !changes.remove.is_empty())
+            {
                 ExitStatus::Failure
             } else {
                 ExitStatus::Success
             },
-            report: report::effects(&effects, view),
+            report: report::effects(&changes, view),
         },
         Err(errors) => Run {
             report: report::rendered(errors.into_iter().map(CoreError::from), view.format),
             status: ExitStatus::Error,
         },
     }
-}
-
-/// Writes the files `effects` say are due and removes the stale ones.
-fn apply(effects: &[Effect]) -> Result<(), Errors> {
-    effects
-        .iter()
-        .try_for_each(|effect| match effect {
-            Effect::Write { path, new, .. } => write_file(path, new),
-            Effect::Remove { path, .. } => std::fs::remove_file(path)
-                .map_err(|source| Error::Write { path: path.clone(), source }),
-            Effect::Input { .. }
-            | Effect::Keep { .. }
-            | Effect::Warn { .. }
-            | Effect::Features { .. } => Ok(()),
-        })
-        .map_err(Errors::from)
 }
 
 /// Creates the directory of `path` and writes `text` to it.

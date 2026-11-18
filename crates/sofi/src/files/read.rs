@@ -5,7 +5,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi_types::package::{PackageName, Pin, Pins};
+use sofi_types::{
+    package_name::{PackageId, PackageName},
+    pin::{Pin, Pins},
+};
 
 use crate::{
     Diagnostic, Error, ImportBase, Input,
@@ -16,7 +19,7 @@ use crate::{
         exports::{self, Library, Packages, Scope, dir_or_here},
         sofi_toml_pins,
     },
-    plan::import_map::Imports,
+    plan::import_map::{Imports, Installed},
 };
 
 /// What [`Elements::generate`](crate::Elements::generate) reads.
@@ -46,7 +49,7 @@ pub(crate) struct PackageJson {
     /// path was given.
     pub(crate) path: PathBuf,
     /// The document, or what the JSON parser says about it.
-    pub(crate) value: Result<serde_json::Value, String>,
+    pub(crate) value: Result<serde_json::Value, serde_json::Error>,
     /// The import map of the library's dependencies.
     pub(crate) imports: Imports,
 }
@@ -71,10 +74,8 @@ pub(crate) fn read(
     };
     let dir = absolute(&shown)?;
     // One package.json and one set of pins serve both the import map and the types.
-    let owning: Option<(PathBuf, Result<serde_json::Value, String>)> =
-        owning_package_json(manifest).map(|(path, raw)| {
-            (path, serde_json::from_str(&raw).map_err(|problem| problem.to_string()))
-        });
+    let owning: Option<(PathBuf, Result<serde_json::Value, serde_json::Error>)> =
+        owning_package_json(manifest).map(|(path, raw)| (path, serde_json::from_str(&raw)));
     // The types sit relative to a package.json next to the manifest only.
     let adjacent = owning
         .as_ref()
@@ -106,11 +107,12 @@ pub(crate) fn read(
             Parsed { manifest: cem, declarations, missing }
         })
         .map_err(|source| Error::Json { path: manifest.to_path_buf(), source });
-    let package_json = owning.map(|(path, value)| PackageJson {
-        path: places.shown(&path),
-        value,
-        imports: pins_imports(pins, base, cache.as_ref()),
-    });
+    let package_json = owning
+        .map(|(path, value)| {
+            let imports = pins_imports(pins, base, cache.as_ref())?;
+            Ok::<_, Error>(PackageJson { path: places.shown(&path), value, imports })
+        })
+        .transpose()?;
     let read_files = parsed
         .iter()
         .flat_map(|parsed| parsed.declarations.read_files())
@@ -176,7 +178,7 @@ impl Places {
 /// it is there.
 fn held(cache: &Cache, name: &PackageName, pin: &Pin) -> Option<(PathBuf, Input)> {
     let dir = std::fs::canonicalize(cache.package(&pin.integrity).path()).ok()?;
-    Some((dir, Input::Cached { name: name.to_string(), version: pin.version.to_string() }))
+    Some((dir, Input::Cached { id: PackageId::from((name, pin)) }))
 }
 
 /// The path from `dir` to `file`, both canonical: `..` up to the first
@@ -213,9 +215,15 @@ fn declaring_package_json(manifest: &Path) -> Option<(PathBuf, String)> {
 
 /// The import map entries of the packages `pins` names, with the package.json
 /// files of the `cache` that hold the integrity the pins name.
-fn pins_imports(pins: Option<&Pins>, base: &ImportBase, cache: Option<&Cache>) -> Imports {
-    pins.map(|pins| Imports::of_pins(pins, |_, pin| cached(cache?, pin), base.clone()))
-        .unwrap_or_else(|| Imports { base: base.clone(), ..Imports::default() })
+fn pins_imports(
+    pins: Option<&Pins>,
+    base: &ImportBase,
+    cache: Option<&Cache>,
+) -> Result<Imports, Error> {
+    let read =
+        |_: &PackageName, pin: &Pin| cache.map(|cache| cached(cache, pin)).unwrap_or(Ok(None));
+    pins.map(|pins| Imports::of_pins(pins, read, base.clone()))
+        .unwrap_or_else(|| Ok(Imports { base: base.clone(), ..Imports::default() }))
 }
 
 /// The JSON document at `path`, when it reads and parses.
@@ -223,12 +231,18 @@ pub(crate) fn read_json(path: &Path) -> Option<serde_json::Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-/// The path and the document of the package.json of `pin` in the `cache`,
-/// when the cache holds the package under the integrity the pin names.
-fn cached(cache: &Cache, pin: &Pin) -> Option<(PathBuf, serde_json::Value)> {
-    let path = cache.package(&pin.integrity).path().join("package.json");
-    let value = read_json(&path)?;
-    Some((path, value))
+/// The package.json of `pin` in the `cache` and the files beside it, when the
+/// cache holds the package under the integrity the pin names; its directory
+/// that cannot be listed is an error.
+fn cached(cache: &Cache, pin: &Pin) -> Result<Option<Installed>, Error> {
+    let dir = cache.package(&pin.integrity);
+    let package_json = dir.path().join("package.json");
+    read_json(&package_json)
+        .map(|json| {
+            let files = exports::files_in(dir.path())?;
+            Ok(Installed { package_json, json, files })
+        })
+        .transpose()
 }
 
 /// The directory of the `.d.ts` entry point that package.json names, else
@@ -257,7 +271,7 @@ pub(crate) fn out_dir() -> Result<PathBuf, Error> {
 mod tests {
     use super::*;
     use crate::test_support::integrity;
-    use sofi_types::package::Integrity;
+    use sofi_types::integrity::Integrity;
 
     /// A library in a temporary directory whose sofi.toml pins lit 3.3.1 by the
     /// integrity of its tarball `lit 3.3.1`, and a cache that holds a package
@@ -279,7 +293,7 @@ mod tests {
     fn imports(dir: &Path) -> Imports {
         let cache = Cache::new(dir.join("cache"));
         let pins = sofi_toml_pins(dir).unwrap().map(|(_, pins)| pins);
-        pins_imports(pins.as_ref(), &ImportBase::default(), Some(&cache))
+        pins_imports(pins.as_ref(), &ImportBase::default(), Some(&cache)).unwrap()
     }
 
     #[test]
@@ -302,7 +316,9 @@ mod tests {
         let pins = sofi_toml_pins(tmp.path()).unwrap().map(|(_, pins)| pins);
         let places = Places::new(tmp.path(), Some(&cache), pins.as_ref());
         let file = cache.package(&integrity(b"lit 3.3.1")).path().join("package.json");
-        let lit = Input::Cached { name: "lit".to_owned(), version: "3.3.1".to_owned() };
+        let lit = Input::Cached {
+            id: PackageId { name: "lit".parse().unwrap(), version: "3.3.1".parse().unwrap() },
+        };
         assert_eq!(places.input(&file), lit);
         assert!(matches!(places.input(&tmp.path().join("sofi.toml")), Input::Project { .. }));
     }

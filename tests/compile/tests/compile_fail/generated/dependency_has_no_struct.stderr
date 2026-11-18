@@ -1,0 +1,7 @@
+error[E0432]: unresolved import `sofi_compile_tests::for_html::scripts_dialog::SlIcon`
+ --> tests/compile_fail/generated/dependency_has_no_struct.rs:2:5
+  |
+2 | use sofi_compile_tests::for_html::scripts_dialog::SlIcon;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^------
+  |                                                   |
+  |                                                   no `SlIcon` in `for_html::scripts_dialog`

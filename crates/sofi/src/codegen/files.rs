@@ -180,7 +180,7 @@ pub(crate) fn split_with(
         .enumerate()
         .map(|(index, ((name, element), (part, exported, needed)))| {
             let module = format_ident!("{}", name.to_snake_case());
-            let tag = &element.tag;
+            let tag = element.tag.as_str();
             let cfg = gate_by.map(|_| quote::quote!(#[cfg(feature = #tag)]));
             let declaration = link.module(&module);
             let decl = parse_quote!(#cfg #declaration);
@@ -373,10 +373,17 @@ fn gate_entry(
     let element =
         names.iter().find_map(|name| roots.get(name)).and_then(|&index| elements.get(index));
     match (entry, element) {
-        (syn::Expr::Tuple(tuple), Some(Element { tag, .. })) => syn::Expr::Tuple(syn::ExprTuple {
-            attrs: tuple.attrs.into_iter().chain([parse_quote!(#[cfg(feature = #tag)])]).collect(),
-            ..tuple
-        }),
+        (syn::Expr::Tuple(tuple), Some(element)) => {
+            let tag = element.tag.as_str();
+            syn::Expr::Tuple(syn::ExprTuple {
+                attrs: tuple
+                    .attrs
+                    .into_iter()
+                    .chain([parse_quote!(#[cfg(feature = #tag)])])
+                    .collect(),
+                ..tuple
+            })
+        }
         (entry, _) => entry,
     }
 }

@@ -1,0 +1,15 @@
+---
+source: crates/sofi-core/src/command/prune.rs
+expression: shown(&report)
+---
+- icons 2.0.0
+---
+"sofi.toml" None
+[dependencies]
+kit = { version = "^1", output = "kit.rs" }
+
+[pins]
+kit = { version = "1.0.0", integrity = "sha512-aw==" }
+
+---
+Success

@@ -1,15 +1,10 @@
-//! `sofi prune` on the built binary against a local registry: the pins no
-//! entry needs go, the rest of the file stays, and `--dry-run` writes nothing.
-
 use std::{
     io,
     path::Path,
     process::{Command, Output},
 };
 
-use crate::support::MiniRegistry;
-
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+use crate::support::{MiniRegistry, TestResult};
 
 /// The icons alone, with a pin of lit that nothing needs.
 const STALE: &str = "[dependencies]
@@ -48,52 +43,61 @@ fn prune(dir: &Path, args: &[&str]) -> io::Result<Output> {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
-    #[test]
-    fn a_pin_nothing_needs_is_dropped_and_the_rest_of_the_file_stays() {
-        // given the icons with a stale pin of lit
+    #[rstest]
+    #[case::drops_the_pin_and_keeps_the_rest(&[], "- lit 3.3.1\n", TIDY)]
+    #[case::dry_run_writes_nothing(
+        &["--dry-run", "--format", "json"],
+        "{\"kind\":\"would-write\",\"path\":\"sofi.toml\"}\n{\"kind\":\"pruned\",\"name\":\"lit\",\"version\":\"3.3.1\"}\n",
+        STALE
+    )]
+    fn a_pin_nothing_needs_is_told_and_the_file_is_left_as_asked(
+        #[case] args: &[&str],
+        #[case] expected: &str,
+        #[case] file: &str,
+    ) {
         let registry = MiniRegistry::start(None).unwrap();
         let dir = project(&registry, STALE).unwrap();
 
-        // when prune runs
-        let output = prune(dir.path(), &[]).unwrap();
+        let output = prune(dir.path(), args).unwrap();
 
-        // then the pin is told and gone, and the icons keep their pin as written
         assert_eq!(output.status.code(), Some(0), "{:?}", std::str::from_utf8(&output.stderr));
-        assert_eq!(std::str::from_utf8(&output.stdout).unwrap(), "- lit 3.3.1\n");
-        assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), TIDY);
+        assert_eq!(std::str::from_utf8(&output.stdout).unwrap(), expected);
+        assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), file);
     }
 
     #[test]
-    fn a_dry_run_tells_the_pin_and_writes_nothing() {
-        // given the same project
+    fn a_config_in_a_cargo_toml_is_pruned_in_place() {
         let registry = MiniRegistry::start(None).unwrap();
-        let dir = project(&registry, STALE).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".npmrc"), format!("registry={}\n", registry.url)).unwrap();
+        let (head, tail) = ("[package]\nname = \"app\"\n\n", "\n[profile.release]\nlto = true\n");
+        let cargo = |config: &str| format!("{head}{config}{tail}");
+        std::fs::write(
+            dir.path().join("Cargo.toml"),
+            cargo(&STALE.replace('[', "[package.metadata.sofi.")),
+        )
+        .unwrap();
 
-        // when prune runs with --dry-run in JSON
-        let output = prune(dir.path(), &["--dry-run", "--format", "json"]).unwrap();
+        let output = prune(dir.path(), &[]).unwrap();
 
-        // then the file is as it was
         assert_eq!(output.status.code(), Some(0), "{:?}", std::str::from_utf8(&output.stderr));
-        assert!(
-            std::str::from_utf8(&output.stdout)
-                .unwrap()
-                .contains(r#"{"kind":"pruned","name":"lit","version":"3.3.1"}"#)
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("Cargo.toml")).unwrap(),
+            cargo(&TIDY.replace('[', "[package.metadata.sofi."))
         );
-        assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), STALE);
     }
 
     #[test]
     fn pins_that_are_all_needed_are_an_error() {
-        // given the icons with their own pin only
         let registry = MiniRegistry::start(None).unwrap();
         let dir = project(&registry, TIDY).unwrap();
 
-        // when prune runs
         let output = prune(dir.path(), &[]).unwrap();
 
-        // then it fails with the way to free one
         let text = std::str::from_utf8(&output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(2), "{text}");
         assert!(text.contains("every pin of sofi.toml is needed by an entry"), "{text}");

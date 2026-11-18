@@ -1,12 +1,60 @@
 //! Generates the code of every case into `OUT_DIR`, one directory per backend;
 //! `src/lib.rs` includes it, so the compiler checks what sofi emits against the
-//! real maud, leptos and dioxus.
+//! real maud, leptos and dioxus. It also writes the four `rust` blocks of the
+//! readme into `OUT_DIR/readme`, which `src/lib.rs` includes the same way.
+
+use std::{
+    env, fs,
+    io::{self, Write},
+    path::PathBuf,
+};
 
 use sofi::{Backend, Cache, Codegen, Elements, Errors, Html};
+use thiserror::Error;
+
+/// The readme, from this package's directory.
+const README: &str = "../../readme.md";
+
+/// The backend each `rust` block of the readme shows, in the order of the readme.
+const README_BLOCKS: [&str; 4] = ["html", "maud", "leptos", "dioxus"];
+
+/// What stops the build script.
+#[derive(Debug, Error)]
+enum BuildError {
+    #[error(transparent)]
+    Codegen(#[from] Errors),
+    #[error("`OUT_DIR` is not set; cargo sets it for build scripts")]
+    NoOutDir,
+    #[error("the readme has {found} `rust` blocks, one per backend ({expected}) is expected")]
+    ReadmeBlocks { found: usize, expected: usize },
+    #[error("{path}: {source}")]
+    Io { path: PathBuf, source: io::Error },
+}
+
+/// Writes each `rust` block of the readme to `OUT_DIR/readme/<backend>.rs`.
+fn extract_readme() -> Result<(), BuildError> {
+    let io_error = |path: &str| {
+        let path = PathBuf::from(path);
+        move |source| BuildError::Io { path, source }
+    };
+    writeln!(io::stdout(), "cargo::rerun-if-changed={README}").map_err(io_error("stdout"))?;
+    let readme = fs::read_to_string(README).map_err(io_error(README))?;
+    let blocks: Vec<&str> =
+        readme.split("```rust\n").skip(1).filter_map(|rest| rest.split("```").next()).collect();
+    let blocks = <[&str; README_BLOCKS.len()]>::try_from(blocks.as_slice()).map_err(|_| {
+        BuildError::ReadmeBlocks { found: blocks.len(), expected: README_BLOCKS.len() }
+    })?;
+    let dir = PathBuf::from(env::var_os("OUT_DIR").ok_or(BuildError::NoOutDir)?).join("readme");
+    fs::create_dir_all(&dir).map_err(|source| BuildError::Io { path: dir.clone(), source })?;
+    README_BLOCKS.iter().zip(blocks).try_for_each(|(name, block)| {
+        let path = dir.join(format!("{name}.rs"));
+        fs::write(&path, block).map_err(|source| BuildError::Io { path, source })
+    })
+}
 
 /// Where the manifests, type directories and the package cache are, from this
 /// package's directory.
-const TESTS: &str = "../../crates/sofi/tests";
+const TESTS: &str = "..";
 
 /// One manifest generated into one file or one module directory.
 struct Case {
@@ -116,10 +164,10 @@ const MAUD: &[Case] = &[
 const LEPTOS: &[Case] = &[
     Case::new("button", "fixtures/button.json"),
     Case::new("button_acme", "fixtures/button.json").rename("sl-*", "acme-*"),
-    Case::new("clash", "leptos/fixtures/clash.json"),
+    Case::new("clash", "fixtures/clash.json"),
     Case::new("details", "fixtures/details.json"),
-    Case::new("plain", "leptos/fixtures/plain.json"),
-    Case::new("raw", "leptos/fixtures/raw.json"),
+    Case::new("plain", "fixtures/plain.json"),
+    Case::new("raw", "fixtures/raw.json"),
     Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
     Case::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
 ];
@@ -128,17 +176,18 @@ const LEPTOS: &[Case] = &[
 const DIOXUS: &[Case] = &[
     Case::new("button", "fixtures/button.json"),
     Case::new("button_acme", "fixtures/button.json").rename("sl-*", "acme-*"),
-    Case::new("clash", "dioxus/fixtures/clash.json"),
+    Case::new("clash", "fixtures/clash.json"),
     Case::new("details", "fixtures/details.json"),
-    Case::new("plain", "dioxus/fixtures/plain.json"),
-    Case::new("property", "dioxus/fixtures/property.json"),
-    Case::new("raw", "dioxus/fixtures/raw.json"),
+    Case::new("plain", "fixtures/plain.json"),
+    Case::new("property", "fixtures/property.json"),
+    Case::new("raw", "fixtures/raw.json"),
     Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
     Case::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
-    Case::new("slot_and_property", "dioxus/fixtures/slot-and-property.json"),
+    Case::new("slot_and_property", "fixtures/slot-and-property.json"),
 ];
 
-fn main() -> Result<(), Errors> {
+fn main() -> Result<(), BuildError> {
+    extract_readme()?;
     [
         plan::<Html>("for_html", HTML),
         #[cfg(feature = "maud")]
@@ -150,5 +199,6 @@ fn main() -> Result<(), Errors> {
     ]
     .into_iter()
     .collect::<Codegen>()
-    .run()
+    .run()?;
+    Ok(())
 }

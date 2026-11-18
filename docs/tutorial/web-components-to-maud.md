@@ -6,7 +6,7 @@ covers: `sofi init`, `sofi gen`, `sofi vendor`, the generated `importmap_markup(
 
 ## Before you start
 
-You need Rust 1.88 or newer and `sofi` (`cargo install sofi`). The library here is `ui-kit`, a small Lit library in a folder next to the project: `fixtures/ui-kit` of the sofi repository. Any library that ships a `custom-elements.json` works the same way.
+You need Rust 1.88 or newer and `sofi` (`cargo install sofi`). The library here is `ui-kit`, a small Lit library in a folder next to the project: `tests/fixtures/ui-kit` of the sofi repository. Any library that ships a `custom-elements.json` works the same way.
 
 ## Steps
 
@@ -94,4 +94,4 @@ You need Rust 1.88 or newer and `sofi` (`cargo install sofi`). The library here 
 
 ## Result
 
-The page renders `ui-button` on the server, and the browser upgrades it with the Lit module from `/vendor`. A misspelled variant or attribute is now a compile error. `examples/browser-demo` in the sofi repository serves such a page with every `ui-kit` element. Next: [regenerate from build.rs](../how-to/regenerate-from-build-rs.md) instead of committing the file, or [update a library](../how-to/update-a-library.md).
+The page renders `ui-button` on the server, and the browser upgrades it with the Lit module from `/vendor`. A misspelled variant or attribute is now a compile error. `examples/lit` in the sofi repository serves such a page with two Lit elements, and `examples/lit-htmx` adds htmx. Next: [regenerate from build.rs](../how-to/regenerate-from-build-rs.md) instead of committing the file, or [update a library](../how-to/update-a-library.md).

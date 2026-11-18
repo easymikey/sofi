@@ -3,89 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{Generated, manifest::tag::TagName, model};
+use sofi_types::lint::{MarkupError, Syntax};
 
-/// One mistake in markup.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MarkupError {
-    /// 1-based line of the element's start.
-    pub line: usize,
-    /// The element's tag.
-    pub tag: TagName,
-    /// What is wrong.
-    pub kind: MarkupErrorKind,
-}
-
-/// What a [`MarkupError`] reports.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MarkupErrorKind {
-    /// A tag with the library's prefix that the manifest does not define.
-    UnknownElement {
-        /// The closest known tag.
-        suggestion: Option<String>,
-    },
-    /// An attribute the element does not have and that is not global.
-    UnknownAttribute {
-        /// The attribute as written.
-        name: String,
-        /// The closest attribute of the element.
-        suggestion: Option<String>,
-    },
-    /// A literal value outside the attribute's union.
-    BadValue {
-        /// The attribute.
-        name: String,
-        /// The value as written.
-        value: String,
-        /// The values the union allows.
-        allowed: Vec<String>,
-    },
-    /// A child's `slot="…"` naming a slot the parent does not have.
-    UnknownSlot {
-        /// The slot as written.
-        slot: String,
-        /// The closest slot of the parent.
-        suggestion: Option<String>,
-    },
-}
-
-impl std::fmt::Display for MarkupError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write_error(self, f)
-    }
-}
-
-fn write_error(error: &MarkupError, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    let mean = |suggestion: &Option<String>| {
-        suggestion.as_ref().map(|s| format!(" (did you mean \"{s}\"?)")).unwrap_or_default()
-    };
-    match &error.kind {
-        MarkupErrorKind::UnknownElement { suggestion } => {
-            let suggestion =
-                suggestion.as_ref().map(|s| format!(" (did you mean <{s}>?)")).unwrap_or_default();
-            write!(f, "unknown element <{}>{suggestion}", error.tag)
-        }
-        MarkupErrorKind::UnknownAttribute { name, suggestion } => {
-            write!(f, "<{}> unknown attribute \"{name}\"{}", error.tag, mean(suggestion))
-        }
-        MarkupErrorKind::BadValue { name, value, allowed } => {
-            let allowed: Vec<String> = allowed.iter().map(|v| format!("\"{v}\"")).collect();
-            write!(f, "<{}> {name}: value \"{value}\" not in {}", error.tag, allowed.join(" | "))
-        }
-        MarkupErrorKind::UnknownSlot { slot, suggestion } => {
-            write!(f, "<{}> unknown slot \"{slot}\"{}", error.tag, mean(suggestion))
-        }
-    }
-}
-
-/// The markup language of a linted source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Syntax {
-    /// Plain HTML.
-    Html,
-    /// Rust with maud `html! { … }` blocks.
-    Maud,
-}
+use crate::{Generated, model};
 
 /// Checks HTML and maud markup against the elements of one [`Generated`]
 /// module, under the tags it emits.
@@ -178,22 +98,24 @@ fn unknown_slot(linter: &Linter, tag: &Tag) -> Option<MarkupError> {
     let parent = tag.parent.as_ref()?;
     let known = linter.elements.get(parent)?;
     let slot = tag.attributes.iter().find(|(name, _)| name == "slot")?.1.as_ref()?;
-    let kind = || MarkupErrorKind::UnknownSlot {
+    let parent = parent.parse().ok()?;
+    (!known.slots.contains(slot)).then(|| MarkupError::UnknownSlot {
+        line: tag.line,
+        tag: parent,
         slot: slot.clone(),
         suggestion: closest(slot, known.slots.iter()).map(str::to_owned),
-    };
-    let parent = parent.parse().ok()?;
-    (!known.slots.contains(slot)).then(|| MarkupError { line: tag.line, tag: parent, kind: kind() })
+    })
 }
 
 /// `tag` when it has the library's prefix but no element.
 fn unknown_element(linter: &Linter, tag: &Tag) -> Option<MarkupError> {
-    let kind = || MarkupErrorKind::UnknownElement {
-        suggestion: closest(&tag.name, linter.elements.keys()).map(str::to_owned),
-    };
     let library = linter.prefixes.iter().any(|prefix| tag.name.starts_with(prefix.as_str()));
     let name = tag.name.parse().ok()?;
-    library.then(|| MarkupError { line: tag.line, tag: name, kind: kind() })
+    library.then(|| MarkupError::UnknownElement {
+        line: tag.line,
+        tag: name,
+        suggestion: closest(&tag.name, linter.elements.keys()).map(str::to_owned),
+    })
 }
 
 /// The mistake in attribute `name` of `tag`: unknown, or a value outside its
@@ -204,21 +126,25 @@ fn attribute_error(
     name: &str,
     value: Option<&String>,
 ) -> Option<MarkupError> {
-    let kind = match known.attributes.get(name) {
-        None if !global(name) => Some(MarkupErrorKind::UnknownAttribute {
+    let line = tag.line;
+    match known.attributes.get(name) {
+        None if !global(name) => Some(MarkupError::UnknownAttribute {
+            line,
+            tag: tag.name.parse().ok()?,
             name: name.to_owned(),
             suggestion: closest(name, known.attributes.keys()).map(str::to_owned),
         }),
-        Some(Some(allowed)) => {
-            value.filter(|value| !allowed.contains(*value)).map(|value| MarkupErrorKind::BadValue {
+        Some(Some(allowed)) => value.filter(|value| !allowed.contains(*value)).and_then(|value| {
+            Some(MarkupError::BadValue {
+                line,
+                tag: tag.name.parse().ok()?,
                 name: name.to_owned(),
                 value: value.clone(),
                 allowed: allowed.clone(),
             })
-        }
+        }),
         None | Some(None) => None,
-    };
-    Some(MarkupError { line: tag.line, tag: tag.name.parse().ok()?, kind: kind? })
+    }
 }
 
 /// The literals a closed union allows; `None` for any other type.

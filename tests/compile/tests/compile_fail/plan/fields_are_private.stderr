@@ -1,0 +1,11 @@
+error[E0451]: field `placements` of struct `Codegen` is private
+ --> tests/compile_fail/plan/fields_are_private.rs:3:33
+  |
+3 |     let _plan = sofi::Codegen { placements: Vec::new() };
+  |                                 ^^^^^^^^^^ private field
+
+error: type `sofi::plan::placement::Placement` is private
+ --> tests/compile_fail/plan/fields_are_private.rs:3:45
+  |
+3 |     let _plan = sofi::Codegen { placements: Vec::new() };
+  |                                             ^^^^^^^^^^ private type

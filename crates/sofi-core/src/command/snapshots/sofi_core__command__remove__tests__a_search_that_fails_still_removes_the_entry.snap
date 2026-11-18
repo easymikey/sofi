@@ -1,0 +1,18 @@
+---
+source: crates/sofi-core/src/command/remove.rs
+expression: shown(&report)
+---
+warning: cannot prune the pins: no version of lit satisfies ^3 asked by the project
+help: run sofi update
+kit.rs is no longer generated; delete it if unused
+---
+"sofi.toml" None
+[dependencies]
+lit = { version = "^3", output = "lit.rs" }
+
+[pins]
+kit = { version = "1.0.0", integrity = "sha512-aw==" }
+lit = { version = "3.0.0", integrity = "sha512-b2xk" }
+
+---
+Success

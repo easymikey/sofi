@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "my-counter.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "MyCounter",
+          "description": "A counter with two buttons.",
+          "tagName": "my-counter",
+          "customElement": true,
+          "superclass": { "name": "LitElement", "package": "lit" },
+          "slots": [{ "name": "", "description": "The label before the count." }],
+          "cssParts": [{ "name": "button", "description": "Each of the two buttons." }],
+          "cssProperties": [{ "name": "--my-counter-color", "description": "The color of the count." }],
+          "members": [
+            { "kind": "field", "name": "count", "type": { "text": "number" }, "default": "0", "description": "The current count.", "attribute": "count", "reflects": true },
+            { "kind": "field", "name": "step", "type": { "text": "number" }, "default": "1", "description": "What each click adds or removes.", "attribute": "step" }
+          ],
+          "attributes": [
+            { "name": "count", "type": { "text": "number" }, "default": "0", "description": "The current count.", "fieldName": "count" },
+            { "name": "step", "type": { "text": "number" }, "default": "1", "description": "What each click adds or removes.", "fieldName": "step" }
+          ],
+          "events": [
+            { "name": "counter-change", "type": { "text": "CustomEvent<{ count: number }>" }, "description": "Fired after each click." }
+          ]
+        }
+      ],
+      "exports": [
+        { "kind": "js", "name": "MyCounter", "declaration": { "name": "MyCounter", "module": "my-counter.js" } },
+        { "kind": "custom-element-definition", "name": "my-counter", "declaration": { "name": "MyCounter", "module": "my-counter.js" } }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "my-card.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "MyCard",
+          "description": "A card with a heading, a body and an optional footer.",
+          "tagName": "my-card",
+          "customElement": true,
+          "superclass": { "name": "LitElement", "package": "lit" },
+          "slots": [
+            { "name": "", "description": "The body." },
+            { "name": "footer", "description": "Content below the body." }
+          ],
+          "cssParts": [{ "name": "base", "description": "The card box." }],
+          "cssProperties": [{ "name": "--my-card-padding", "default": "1rem", "description": "The inner spacing." }],
+          "members": [
+            { "kind": "field", "name": "heading", "type": { "text": "string" }, "default": "''", "description": "The title of the card.", "attribute": "heading" },
+            { "kind": "field", "name": "closable", "type": { "text": "boolean" }, "default": "false", "description": "Whether the card shows a close button.", "attribute": "closable", "reflects": true }
+          ],
+          "attributes": [
+            { "name": "heading", "type": { "text": "string" }, "default": "''", "description": "The title of the card.", "fieldName": "heading" },
+            { "name": "closable", "type": { "text": "boolean" }, "default": "false", "description": "Whether the card shows a close button.", "fieldName": "closable" }
+          ],
+          "events": [
+            { "name": "card-close", "type": { "text": "CustomEvent" }, "description": "Fired when the close button is clicked." }
+          ]
+        }
+      ],
+      "exports": [
+        { "kind": "js", "name": "MyCard", "declaration": { "name": "MyCard", "module": "my-card.js" } },
+        { "kind": "custom-element-definition", "name": "my-card", "declaration": { "name": "MyCard", "module": "my-card.js" } }
+      ]
+    }
+  ]
+}

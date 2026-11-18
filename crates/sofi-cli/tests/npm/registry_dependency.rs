@@ -1,23 +1,13 @@
-//! A library from a registry, named in `[dependencies]` and held by `[pins]`,
-//! generates what the same library on disk generates once `sofi fetch` has
-//! filled the cache.
-
 use std::{
     io,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
 
-use crate::support::{KIT, MiniRegistry};
-
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+use crate::support::{KIT, MiniRegistry, TestResult, stderr};
 
 fn ui_kit() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ui-kit")
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ui-kit")
 }
 
 /// `sofi <command>` in `dir` with the cache `dir/cache` and an empty home.
@@ -80,6 +70,8 @@ fn project(registry: Option<&MiniRegistry>, pins: &str) -> TestResult<tempfile::
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
     /// The lines of the file `sofi gen` wrote in `dir`, without what the comparison ignores.
@@ -141,7 +133,7 @@ mod tests {
         )
         .unwrap();
 
-        let lit_path = lit.parse::<sofi_core::package::Integrity>().unwrap().cache_path();
+        let lit_path = lit.parse::<sofi_core::integrity::Integrity>().unwrap().cache_path();
 
         // when sofi fetch runs
         let fetched = sofi(project.path(), "fetch", &[]).unwrap();
@@ -178,54 +170,36 @@ mod tests {
         assert!(project.path().join("src/ui.rs").is_file());
     }
 
-    #[test]
-    fn a_registry_dependency_without_a_pin_says_how_to_pin_it() {
-        // given a dependency with a version and no pins
-        let project = project(None, "").unwrap();
+    #[rstest]
+    #[case::without_a_pin_says_how_to_pin_it(
+        None,
+        String::new(),
+        vec![KIT.to_owned(), "  help: run sofi update".to_owned()]
+    )]
+    #[case::outside_the_range(
+        None,
+        format!("{KIT:?} = {{ version = \"2.0.0\", integrity = \"sha512-eA==\" }}\n"),
+        vec!["2.0.0".to_owned(), "^1.1.0".to_owned()]
+    )]
+    #[case::missing_from_the_cache_says_to_fetch(
+        None,
+        format!("{KIT:?} = {{ version = \"1.1.0\", integrity = \"sha512-eA==\" }}\n"),
+        vec!["sofi fetch".to_owned()]
+    )]
+    fn gen_with_a_bad_pin_names_the_problem_and_writes_nothing(
+        #[case] registry: Option<&MiniRegistry>,
+        #[case] pins: String,
+        #[case] expected: Vec<String>,
+    ) {
+        let project = project(registry, &pins).unwrap();
 
-        // when sofi gen runs
         let output = sofi(project.path(), "gen", &[]).unwrap();
 
-        // then the problem names the dependency and the command that pins it
         let text = stderr(&output);
+        let missing =
+            expected.iter().filter(|part| !text.contains(part.as_str())).collect::<Vec<_>>();
         assert_eq!(output.status.code(), Some(2), "{text}");
-        assert!(text.contains(KIT) && text.contains("  help: run sofi update"), "{text}");
-    }
-
-    #[test]
-    fn a_pin_outside_the_range_is_a_problem() {
-        // given a pin of 2.0.0 for a dependency on ^1.1.0
-        let project = project(
-            None,
-            &format!("{KIT:?} = {{ version = \"2.0.0\", integrity = \"sha512-eA==\" }}\n"),
-        )
-        .unwrap();
-
-        // when sofi gen runs
-        let output = sofi(project.path(), "gen", &[]).unwrap();
-
-        // then the problem names the pin and the range
-        let text = stderr(&output);
-        assert_eq!(output.status.code(), Some(2), "{text}");
-        assert!(text.contains("2.0.0") && text.contains("^1.1.0"), "{text}");
-    }
-
-    #[test]
-    fn a_pin_missing_from_the_cache_says_to_fetch() {
-        // given a pin whose package was never fetched
-        let project = project(
-            None,
-            &format!("{KIT:?} = {{ version = \"1.1.0\", integrity = \"sha512-eA==\" }}\n"),
-        )
-        .unwrap();
-
-        // when sofi gen runs
-        let output = sofi(project.path(), "gen", &[]).unwrap();
-
-        // then the problem says to run sofi fetch, and nothing is written
-        let text = stderr(&output);
-        assert_eq!(output.status.code(), Some(2), "{text}");
-        assert!(text.contains("sofi fetch"), "{text}");
+        assert_eq!(missing, Vec::<&String>::new(), "{text}");
         assert!(!project.path().join("src/ui.rs").exists());
     }
 }

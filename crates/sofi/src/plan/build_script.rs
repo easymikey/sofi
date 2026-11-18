@@ -1,7 +1,15 @@
 //! The cargo side: `OUT_DIR`, and what a build script tells cargo.
-use std::{collections::BTreeSet, io::Write, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Write,
+    path::PathBuf,
+};
 
-use crate::{Codegen, Effect, Error, Errors, Input, codegen::Link};
+use crate::{
+    Codegen, Error, Errors, Input,
+    codegen::Link,
+    plan::placement::{Placed, Resolved},
+};
 
 /// [`Codegen::run`] with the `OUT_DIR` result and the output given.
 /// Without an `OUT_DIR` nothing is printed: cargo would watch files of a
@@ -14,27 +22,20 @@ pub(super) fn run_in(
     let staged = plan.stage(|dir| Link::Include(dir));
     let manifests = staged.manifests.clone();
     let has_out = out.is_ok();
-    let effects = staged.resolve(out);
-    let rerun = rerun_lines(&manifests, effects.as_deref().unwrap_or_default());
+    let resolved = staged.resolve(out);
+    let inputs = resolved.as_ref().map(|resolved| &resolved.output.inputs).ok();
+    let rerun = rerun_lines(&manifests, inputs);
     has_out.then(|| print_all(stdout, &rerun)).transpose()?;
-    let effects = effects?;
-    crate::files::write::apply(&effects)?;
-    print_all(stdout, &warning_lines(&effects)).map_err(Errors::from)
+    let resolved = resolved?;
+    resolved.apply()?;
+    print_all(stdout, &warning_lines(&notes(&resolved))).map_err(Errors::from)
 }
 
 /// `cargo::rerun-if-changed=` for the manifests, also of a placement that
-/// failed, and every [`Effect::Input`] of the project, each file once. A
-/// cached package does not change under its version, which the lock names.
-fn rerun_lines(manifests: &[PathBuf], effects: &[Effect]) -> String {
-    let read = effects.iter().filter_map(|effect| match effect {
-        Effect::Input { file: Input::Project { path } } => Some(path),
-        Effect::Input { file: Input::Cached { .. } }
-        | Effect::Write { .. }
-        | Effect::Remove { .. }
-        | Effect::Keep { .. }
-        | Effect::Warn { .. }
-        | Effect::Features { .. } => None,
-    });
+/// failed, and every file of the project among `inputs`, each once. A cached
+/// package does not change under its version, which the lock names.
+fn rerun_lines(manifests: &[PathBuf], inputs: Option<&BTreeSet<Input>>) -> String {
+    let read = inputs.into_iter().flatten().filter_map(project);
     manifests
         .iter()
         .chain(read)
@@ -45,25 +46,48 @@ fn rerun_lines(manifests: &[PathBuf], effects: &[Effect]) -> String {
         .concat()
 }
 
-/// `cargo::warning=` for every [`Effect::Warn`], and for every
-/// [`Effect::Features`] the table to add to Cargo.toml, a line each.
-fn warning_lines(effects: &[Effect]) -> String {
-    effects
-        .iter()
-        .filter_map(|effect| match effect {
-            Effect::Warn { manifest, diagnostic } => {
-                Some(format!("{}: {diagnostic}", manifest.display()))
-            }
-            Effect::Features { dir, table } => {
-                Some(format!("add to Cargo.toml for the features of {}:\n{table}", dir.display()))
-            }
-            Effect::Input { .. }
-            | Effect::Write { .. }
-            | Effect::Remove { .. }
-            | Effect::Keep { .. } => None,
-        })
-        .map(|text| warnings(&text))
-        .collect()
+/// The path of a file of the project; none for a cached package.
+fn project(input: &Input) -> Option<&PathBuf> {
+    let Input::Project { path } = input else {
+        return None;
+    };
+    Some(path)
+}
+
+/// What a build script says of `resolved`, a line each: the diagnostic of
+/// every placement with its manifest, then for a feature layout the table to
+/// add to Cargo.toml.
+fn notes(resolved: &Resolved) -> Vec<String> {
+    resolved.placed.iter().flat_map(|placed| placement_notes(resolved, placed)).collect()
+}
+
+/// The notes of one placement.
+fn placement_notes(resolved: &Resolved, placed: &Placed) -> Vec<String> {
+    let warnings = placed
+        .diagnostics()
+        .map(|diagnostic| format!("{}: {diagnostic}", placed.manifest().display()));
+    let features = placed.table().map(|table| {
+        let dir = resolved.dir_of(placed);
+        format!(
+            "add to Cargo.toml for the features of {}:\n{}",
+            dir.display(),
+            features_text(table)
+        )
+    });
+    warnings.chain(features).collect()
+}
+
+/// The `[features]` table of Cargo.toml for `features`.
+fn features_text(features: &BTreeMap<String, Vec<String>>) -> String {
+    features.iter().fold("[features]".to_owned(), |text, (feature, needs)| {
+        let needs = needs.iter().map(|need| format!("{need:?}")).collect::<Vec<_>>().join(", ");
+        format!("{text}\n{feature:?} = [{needs}]")
+    })
+}
+
+/// `cargo::warning=` for every one of `notes`.
+fn warning_lines(notes: &[String]) -> String {
+    notes.iter().map(|text| warnings(text)).collect()
 }
 
 /// `text` as `cargo::warning=` lines, split at every `\n` and `\r`, so text
@@ -99,7 +123,6 @@ impl Write for Closed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::placement::FeatureTable;
 
     #[test]
     fn a_failed_print_is_a_stdout_error() {
@@ -108,14 +131,8 @@ mod tests {
 
     #[test]
     fn manifest_text_cannot_inject_cargo_instructions() {
-        let effects = [Effect::Warn {
-            manifest: PathBuf::from("custom-elements.json"),
-            diagnostic: crate::Diagnostic::InvalidPackageJson {
-                path: PathBuf::from("package.json"),
-                problem: "x\ncargo::rustc-link-arg=-evil\rcargo::rustc-env=A=B".to_owned(),
-            },
-        }];
-        let lines = warning_lines(&effects);
+        let note = "custom-elements.json: x\ncargo::rustc-link-arg=-evil\rcargo::rustc-env=A=B";
+        let lines = warning_lines(&[note.to_owned()]);
         assert!(
             lines.lines().all(|line| line.starts_with("cargo::warning=") && !line.contains('\r')),
             "{lines:?}"
@@ -124,18 +141,17 @@ mod tests {
 
     #[test]
     fn rerun_lines_name_each_manifest_and_input_once() {
-        let input =
-            |path: &str| Effect::Input { file: Input::Project { path: PathBuf::from(path) } };
-        let lit = Input::Cached { name: "lit".to_owned(), version: "3.3.1".to_owned() };
-        let lines = rerun_lines(
-            &[PathBuf::from("a.json"), PathBuf::from("bad.json")],
-            &[
-                input("a.json"),
-                input("a/package.json"),
-                input("a/x.d.ts"),
-                Effect::Input { file: lit },
-            ],
-        );
+        let input = |path: &str| Input::Project { path: PathBuf::from(path) };
+        let lit = Input::Cached {
+            id: sofi_types::package_name::PackageId {
+                name: "lit".parse().unwrap(),
+                version: "3.3.1".parse().unwrap(),
+            },
+        };
+        let inputs =
+            BTreeSet::from([input("a.json"), input("a/package.json"), input("a/x.d.ts"), lit]);
+        let lines =
+            rerun_lines(&[PathBuf::from("a.json"), PathBuf::from("bad.json")], Some(&inputs));
         assert_eq!(
             lines,
             "cargo::rerun-if-changed=a/package.json\n\
@@ -160,18 +176,10 @@ mod tests {
 
     #[test]
     fn features_print_the_table_to_add() {
-        let effects = [Effect::Features {
-            dir: PathBuf::from("elements"),
-            table: FeatureTable(vec![("sl-button".to_owned(), vec!["sl-icon".to_owned()])]),
-        }];
+        let features = BTreeMap::from([("sl-button".to_owned(), vec!["sl-icon".to_owned()])]);
         assert_eq!(
-            warning_lines(&effects),
-            [
-                "cargo::warning=add to Cargo.toml for the features of elements:\n",
-                "cargo::warning=[features]\n",
-                "cargo::warning=\"sl-button\" = [\"sl-icon\"]\n",
-            ]
-            .concat()
+            warning_lines(&[features_text(&features)]),
+            "cargo::warning=[features]\ncargo::warning=\"sl-button\" = [\"sl-icon\"]\n"
         );
     }
 }

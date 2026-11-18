@@ -1,6 +1,6 @@
 //! Where generated modules go: a [`Codegen`] says which [`Elements`] land at
 //! which path under an output root it does not know, and `run`, `write_to`
-//! and `check` interpret it. Everything here is pure except the calls into
+//! and `output` interpret it. Everything here is pure except the calls into
 //! `files::write` (writes), `files::read` and `packages` (reads) and
 //! `build_script` (`run`).
 use std::{
@@ -12,8 +12,9 @@ use std::{
 };
 
 use proc_macro2::Ident;
-use serde::Serialize;
+use sofi_types::codegen::{CodegenOutput, Input};
 
+use super::reconcile::reconcile;
 use crate::{
     Backend, Diagnostic, Elements, Error, Errors, Generated, PlacementProblem,
     codegen::{self, GENERATED_HEADER, Gating, Link},
@@ -24,7 +25,8 @@ use crate::{
 
 /// Where the modules of several [`Elements`] go, relative to an output root
 /// that the interpreters choose: [`run`](Self::run) takes `OUT_DIR`,
-/// [`write_to`](Self::write_to) and [`check`](Self::check) take a directory.
+/// [`write_to`](Self::write_to) takes a directory and [`output`](Self::output)
+/// none.
 ///
 /// A plan is a value: building it reads nothing, and plans combine with
 /// [`FromIterator`] and `From<[Codegen; N]>`, so combining is associative and
@@ -41,18 +43,6 @@ use crate::{
 ///     ])
 ///     .run()
 /// }
-/// ```
-///
-/// A plan is made of placements; its fields are private:
-///
-/// ```compile_fail
-/// let plan = sofi::Codegen { placements: Vec::new() };
-/// ```
-///
-/// Only a plan writes or prints; an `Elements` description cannot:
-///
-/// ```compile_fail
-/// sofi::html::Elements::new("x.json").run();
 /// ```
 #[derive(Debug, Clone, Default)]
 #[must_use]
@@ -117,7 +107,7 @@ impl Codegen {
 
     /// As [`modules`](Self::modules), each element module behind the cargo
     /// feature named after its tag; the `[features]` table of a crate that
-    /// includes it comes back as an [`Effect::Features`].
+    /// includes it is [`CodegenOutput::features`].
     pub fn features<B: Backend + Default + 'static>(
         dir: impl Into<PathBuf>,
         elements: Elements<B>,
@@ -152,31 +142,45 @@ impl Codegen {
         )
     }
 
+    /// The files, `[features]` table, warnings and inputs of every placement
+    /// merged, reading no target and writing nothing; a path is relative to
+    /// the output root.
+    ///
+    /// # Errors
+    ///
+    /// Every bad placement and every failed generation together.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::path::Path;
+    /// use sofi::{Codegen, html::Elements};
+    ///
+    /// # fn main() -> Result<(), sofi::Errors> {
+    /// let plan = Codegen::file("shoelace.rs", Elements::new("a/custom-elements.json"));
+    /// assert!(plan.output()?.files.contains_key(Path::new("shoelace.rs")));
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn output(&self) -> Result<CodegenOutput, Errors> {
+        let (earlier, placed) = self.stage(|_| Link::Mod).placed();
+        earlier.map(|()| merged(placed.iter().map(Placed::output)))
+    }
+
     /// Writes into `root` the files that differ from what is there, removes
-    /// the stale files of module directories and returns what it did. Nothing
-    /// is written when any placement or generation fails. Files that do not
-    /// change are not touched, so their modification times stay.
+    /// the stale files of module directories and returns the output it wrote.
+    /// Nothing is written when any placement or generation fails. Files that
+    /// do not change are not touched, so their modification times stay.
     ///
     /// # Errors
     ///
     /// Every bad placement and every failed generation together, a file or
     /// directory of `root` that cannot be read, a file that cannot be written
     /// or removed.
-    pub fn write_to(&self, root: impl AsRef<Path>) -> Result<Vec<Effect>, Errors> {
-        let effects = self.check(root)?;
-        write::apply(&effects)?;
-        Ok(effects)
-    }
-
-    /// What [`write_to`](Self::write_to) would do, with nothing written: on
-    /// an unchanged `root` the same effects, and after `write_to` no
-    /// [`Effect::Write`] and no [`Effect::Remove`].
-    ///
-    /// # Errors
-    ///
-    /// As [`write_to`](Self::write_to), but for writing.
-    pub fn check(&self, root: impl AsRef<Path>) -> Result<Vec<Effect>, Errors> {
-        self.stage(|_| Link::Mod).resolve(Ok(root.as_ref()))
+    pub fn write_to(&self, root: impl AsRef<Path>) -> Result<CodegenOutput, Errors> {
+        let resolved = self.stage(|_| Link::Mod).resolve(Ok(root.as_ref()))?;
+        resolved.apply()?;
+        Ok(resolved.output)
     }
 
     /// Checks the placements and generates every one, whatever else failed;
@@ -207,114 +211,6 @@ impl<const N: usize> From<[Codegen; N]> for Codegen {
     }
 }
 
-/// A file a run read, named without the paths of the machine it ran on.
-///
-/// # Examples
-///
-/// ```
-/// let lit = sofi::Input::Cached { name: "lit".to_owned(), version: "3.3.1".to_owned() };
-/// # let _ = lit;
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(tag = "from", rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum Input {
-    /// A file of the project: the manifest as given, any other file relative
-    /// to the manifest's directory as the manifest's path was given.
-    Project {
-        /// The file.
-        path: PathBuf,
-    },
-    /// A file of a package in the [`Cache`](crate::Cache), which does not
-    /// change under one name and version.
-    Cached {
-        /// The package name.
-        name: String,
-        /// The exact version.
-        version: String,
-    },
-}
-
-/// A record of one effect done or due.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Effect {
-    /// A file the run read: a manifest, its package.json, a `.d.ts` file,
-    /// the lock or a cached package.json, each once. A watcher reruns when a
-    /// file of the project changes. Reported by every successful run; a run
-    /// that fails reports only its errors.
-    Input {
-        /// The file.
-        file: Input,
-    },
-    /// A file that is created or changed; by `check`, that would be.
-    Write {
-        /// The file, under the output root.
-        path: PathBuf,
-        /// What it held; `None` when it did not exist.
-        old: Option<String>,
-        /// What it holds now.
-        new: String,
-    },
-    /// A stale file of a module directory: generated by sofi earlier, no
-    /// longer part of the module.
-    Remove {
-        /// The file.
-        path: PathBuf,
-        /// What it held.
-        old: String,
-    },
-    /// A `.rs` file in a module directory that sofi did not generate, left
-    /// alone.
-    Keep {
-        /// The file.
-        path: PathBuf,
-    },
-    /// Something the person running sofi should hear about.
-    Warn {
-        /// The manifest the diagnostic is about, as given.
-        manifest: PathBuf,
-        /// What happened.
-        diagnostic: Diagnostic,
-    },
-    /// The `[features]` table for the Cargo.toml of a crate that includes a
-    /// [`Codegen::features`] directory.
-    Features {
-        /// The module directory under the output root.
-        dir: PathBuf,
-        /// The table.
-        table: FeatureTable,
-    },
-}
-
-impl Effect {
-    /// Whether the effect changes the target: a [`Write`](Self::Write) or a
-    /// [`Remove`](Self::Remove). After [`Codegen::write_to`], [`Codegen::check`]
-    /// returns no such effect.
-    #[must_use]
-    pub const fn changes_disk(&self) -> bool {
-        matches!(self, Self::Write { .. } | Self::Remove { .. })
-    }
-}
-
-/// The `[features]` table for the Cargo.toml of a crate that includes a
-/// [`Codegen::features`] module: each feature with the features it enables.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FeatureTable(pub(crate) Vec<(String, Vec<String>)>);
-
-impl fmt::Display for FeatureTable {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("[features]")?;
-        self.0.iter().try_for_each(|(feature, needs)| write_feature(f, feature, needs))
-    }
-}
-
-/// The line of `feature` with the features it `needs`.
-fn write_feature(f: &mut fmt::Formatter<'_>, feature: &str, needs: &[String]) -> fmt::Result {
-    let needs = needs.iter().map(|need| format!("{need:?}")).collect::<Vec<_>>().join(", ");
-    write!(f, "\n{feature:?} = [{needs}]")
-}
-
 /// Every placement of a plan after checking and generation.
 pub(crate) struct Staged {
     /// The manifest of every placement, generated or not.
@@ -324,14 +220,19 @@ pub(crate) struct Staged {
 }
 
 impl Staged {
-    /// The effects that bring the target under `root` to what the placements
-    /// say, or every error together: of the placements, of generation, of
-    /// `root` itself, of reading the target, and a file that exists without
-    /// the generated header, which nothing overwrites.
-    pub(crate) fn resolve(
-        self,
-        root: Result<impl AsRef<Path>, Error>,
-    ) -> Result<Vec<Effect>, Errors> {
+    /// What brings the target under `root` to what the placements say, or
+    /// every error together: of the placements, of generation, of `root`
+    /// itself, of reading the target, and a file that exists without the
+    /// generated header, which nothing overwrites.
+    pub(crate) fn resolve(self, root: Result<impl AsRef<Path>, Error>) -> Result<Resolved, Errors> {
+        let (earlier, placed) = self.placed();
+        let target = root.map_err(Errors::from).and_then(|dir| read_target(dir.as_ref(), &placed));
+        both(earlier, target).map(|((), (under, disk))| Resolved::new(under, placed, &disk))
+    }
+
+    /// The placements that generated, and the errors of the others and of
+    /// the checks.
+    fn placed(self) -> (Result<(), Errors>, Vec<Placed>) {
         let (placed, failed): (Vec<_>, Vec<_>) = self.placed.into_iter().partition(Result::is_ok);
         // A bad path is reported above; the target is not read under it.
         let placed: Vec<Placed> = placed
@@ -339,11 +240,69 @@ impl Staged {
             .flatten()
             .filter(|placed| path_problem(&placed.path).is_none())
             .collect();
-        let earlier = both(Errors::check(self.placement), all(failed));
-        let target =
-            root.map_err(Errors::from).and_then(|root| target_effects(root.as_ref(), &placed));
-        both(earlier, target).map(|(_, effects)| effects)
+        let earlier = both(Errors::check(self.placement), all(failed)).map(|_| ());
+        (earlier, placed)
     }
+}
+
+/// `root` and what the target under it holds at the files of `placed`, or the
+/// errors of reading it and of the files that exist without the generated
+/// header.
+fn read_target(root: &Path, placed: &[Placed]) -> Result<(PathBuf, OnDisk), Errors> {
+    let disk = write::read_target(root, placed)?;
+    let foreign = placed.iter().flat_map(|placed| not_generated(root, placed, &disk));
+    Errors::check(foreign.collect()).map(|()| (root.to_path_buf(), disk))
+}
+
+/// `disk` with its paths relative to `root`; a path outside it is dropped.
+fn relative(root: &Path, disk: &OnDisk) -> OnDisk {
+    let under = |(path, text): (&PathBuf, &String)| {
+        Some((path.strip_prefix(root).ok()?.to_path_buf(), text.clone()))
+    };
+    disk.iter().filter_map(under).collect()
+}
+
+/// A plan against its target: what the placements want and what to write and
+/// remove under the root to get there.
+pub(crate) struct Resolved {
+    root: PathBuf,
+    /// The placements, which know their manifests and directories.
+    pub(crate) placed: Vec<Placed>,
+    /// What every placement wants, merged.
+    pub(crate) output: CodegenOutput,
+    write: BTreeMap<PathBuf, String>,
+    remove: BTreeSet<PathBuf>,
+}
+
+impl Resolved {
+    /// `placed` against `disk`, whose paths are under `root`.
+    fn new(root: PathBuf, placed: Vec<Placed>, disk: &OnDisk) -> Self {
+        let relative = relative(&root, disk);
+        let output = merged(placed.iter().map(Placed::output));
+        let (write, remove, _kept) = reconcile(&output, &relative);
+        Self { root, placed, output, write, remove }
+    }
+
+    /// The module directory of a placement, under the root.
+    pub(crate) fn dir_of(&self, placed: &Placed) -> PathBuf {
+        self.root.join(&placed.path)
+    }
+
+    /// Writes the files that differ and removes the stale ones.
+    pub(crate) fn apply(&self) -> Result<(), Error> {
+        write::apply(&self.root, &self.write, &self.remove)
+    }
+}
+
+/// The outputs of several placements as one: a later file or feature of the
+/// same name replaces an earlier one.
+fn merged(outputs: impl Iterator<Item = CodegenOutput>) -> CodegenOutput {
+    outputs.fold(CodegenOutput::default(), |all, one| CodegenOutput {
+        files: all.files.into_iter().chain(one.files).collect(),
+        features: all.features.into_iter().chain(one.features).collect(),
+        warnings: all.warnings.into_iter().chain(one.warnings).collect(),
+        inputs: all.inputs.into_iter().chain(one.inputs).collect(),
+    })
 }
 
 /// One placement after generation: the files it writes, relative to the
@@ -362,7 +321,7 @@ enum Files {
     /// A module directory.
     Modules(Vec<(PathBuf, String)>),
     /// A module directory behind features, with the table that names them.
-    Featured { files: Vec<(PathBuf, String)>, table: FeatureTable },
+    Featured { files: Vec<(PathBuf, String)>, table: BTreeMap<String, Vec<String>> },
 }
 
 impl Placement {
@@ -412,6 +371,16 @@ impl Placed {
         }
     }
 
+    /// The manifest as given.
+    pub(crate) fn manifest(&self) -> &Path {
+        &self.manifest
+    }
+
+    /// What went wrong without stopping generation.
+    pub(crate) fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.generated.diagnostics()
+    }
+
     /// Every file this placement writes with its text, relative to the root.
     fn files(&self) -> impl Iterator<Item = (&Path, &str)> {
         let (one, many) = match &self.files {
@@ -422,7 +391,7 @@ impl Placed {
     }
 
     /// The feature table, for a feature layout only.
-    const fn table(&self) -> Option<&FeatureTable> {
+    pub(crate) const fn table(&self) -> Option<&BTreeMap<String, Vec<String>>> {
         match &self.files {
             Files::Featured { table, .. } => Some(table),
             Files::One(_) | Files::Modules(_) => None,
@@ -445,89 +414,24 @@ impl Placed {
             .chain(self.generated.read_files.iter().cloned())
     }
 
-    fn effects(&self, root: &Path, disk: &OnDisk) -> Vec<Effect> {
-        let warnings = self.generated.diagnostics().map(|diagnostic| Effect::Warn {
-            manifest: self.manifest.clone(),
-            diagnostic: diagnostic.clone(),
-        });
-        let writes = self.files().filter_map(|(path, new)| write_of(root.join(path), new, disk));
-        let features = self
-            .table()
-            .map(|table| Effect::Features { dir: root.join(&self.path), table: table.clone() });
-        warnings.chain(writes).chain(self.leftovers(root, disk)).chain(features).collect()
-    }
-
-    /// The `.rs` files in the module directory that no file of the placement
-    /// replaces: removed when sofi generated them, else kept.
-    fn leftovers(&self, root: &Path, disk: &OnDisk) -> Vec<Effect> {
-        let written: BTreeSet<PathBuf> = self.paths(root).collect();
-        self.dir(root).map(|dir| leftovers_in(&dir, &written, disk)).unwrap_or_default()
+    /// What this placement wants: its files by path under the root, its
+    /// feature table, its diagnostics and the files it read, manifest first.
+    pub(crate) fn output(&self) -> CodegenOutput {
+        CodegenOutput {
+            files: self.files().map(|(path, text)| (path.to_path_buf(), text.to_owned())).collect(),
+            features: self.table().cloned().unwrap_or_default(),
+            warnings: self.diagnostics().cloned().collect(),
+            inputs: once(Input::Project { path: self.manifest.clone() })
+                .chain(self.read())
+                .collect(),
+        }
     }
 }
 
-/// The write of `new` to `path`, unless the file holds it already.
-fn write_of(path: PathBuf, new: &str, disk: &OnDisk) -> Option<Effect> {
-    let old = disk.get(&path);
-    (old.map(String::as_str) != Some(new)).then(|| Effect::Write {
-        old: old.cloned(),
-        new: new.to_owned(),
-        path,
-    })
-}
-
-/// The `.rs` files in `dir` that are not `written`.
-fn leftovers_in(dir: &Path, written: &BTreeSet<PathBuf>, disk: &OnDisk) -> Vec<Effect> {
-    disk.iter()
-        .filter(|(path, _)| {
-            path.parent() == Some(dir)
-                && path.extension().is_some_and(|ext| ext == "rs")
-                && !written.contains(*path)
-        })
-        .map(leftover)
-        .collect()
-}
-
-/// A leftover file removed when sofi generated it, else kept.
-fn leftover((path, old): (&PathBuf, &String)) -> Effect {
-    if old.starts_with(GENERATED_HEADER) {
-        Effect::Remove { path: path.clone(), old: old.clone() }
-    } else {
-        Effect::Keep { path: path.clone() }
-    }
-}
-
-/// What the target held before any effect: the text of every file a
+/// What the target held before a write: the text of every file a
 /// placement writes and of every `.rs` file in a module directory, by path
 /// under the output root. A file that is not here did not exist.
 pub(crate) type OnDisk = BTreeMap<PathBuf, String>;
-
-/// The effects that bring the target `disk` to the state `placed` describes:
-/// first the files read, each once, then placement by placement warnings,
-/// writes of the files that differ, stale and kept files of module
-/// directories, the feature table.
-pub(crate) fn effects(root: &Path, placed: &[Placed], disk: &OnDisk) -> Vec<Effect> {
-    let inputs: BTreeSet<Input> = placed
-        .iter()
-        .flat_map(|placed| {
-            once(Input::Project { path: placed.manifest.clone() }).chain(placed.read())
-        })
-        .collect();
-    inputs
-        .into_iter()
-        .map(|file| Effect::Input { file })
-        .chain(placed.iter().flat_map(|placed| placed.effects(root, disk)))
-        .collect()
-}
-
-/// [`effects`] against the target as it is now.
-///
-/// A file a placement writes that exists without the generated header is an
-/// error, so nothing overwrites a hand-written file.
-fn target_effects(root: &Path, placed: &[Placed]) -> Result<Vec<Effect>, Errors> {
-    let disk = write::read_target(root, placed)?;
-    let foreign = placed.iter().flat_map(|placed| not_generated(root, placed, &disk)).collect();
-    Errors::check(foreign).map(|()| effects(root, placed, &disk))
-}
 
 /// Every bad path of the placements, and every placement that overlaps an
 /// earlier one.
@@ -701,9 +605,11 @@ impl Generated {
 
     /// The cargo features that guard each element module of a
     /// [`Codegen::features`] directory.
-    fn feature_table(&self) -> Result<FeatureTable, Errors> {
+    fn feature_table(&self) -> Result<BTreeMap<String, Vec<String>>, Errors> {
         let parts = &self.parts;
-        Ok(FeatureTable(codegen::features(&parts.printed, &parts.elements, &parts.structs)?))
+        Ok(codegen::features(&parts.printed, &parts.elements, &parts.structs)?
+            .into_iter()
+            .collect())
     }
 }
 

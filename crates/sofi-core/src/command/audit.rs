@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use crate::{
     command::Command,
     config::Config,
-    package::Version,
     plan::{
         Plan, Project,
         answer::{Audited, Resolved},
     },
+    range::Version,
     registry::advisory::Advisory,
     report::{ExitStatus, Format, IntoReport, Report},
 };
@@ -68,8 +68,8 @@ impl IntoReport for Audited<Resolved<Config>> {
             .collect(),
         };
         let lines: Vec<String> = self.advisories().iter().map(line).collect();
-        let verdict = lines.first().map(|_| ExitStatus::Failure).unwrap_or(ExitStatus::Success);
-        Report { lines, verdict, ..Report::default() }
+        let status = lines.first().map(|_| ExitStatus::Failure).unwrap_or(ExitStatus::Success);
+        Report { lines, status, ..Report::default() }
     }
 }
 
@@ -77,11 +77,12 @@ impl IntoReport for Audited<Resolved<Config>> {
 mod tests {
     use super::*;
     use crate::{
-        app::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         file::File,
-        package::{PackageId, PackageName, RegistryUrl},
+        package_name::{PackageId, PackageName},
+        registry_url::RegistryUrl,
         secret::Text,
     };
 
@@ -138,7 +139,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
         let json = report("GHSA-1 prototype pollution\n", Format::Json)?;
 
         assert_eq!(text.lines, ["kit 1.0.0: GHSA-1 prototype pollution"]);
-        assert_eq!(text.verdict, ExitStatus::Failure);
+        assert_eq!(text.status, ExitStatus::Failure);
         assert_eq!(
             json.lines,
             [
@@ -154,7 +155,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
         let report = report("", Format::Text)?;
 
         assert_eq!(report.lines, [""; 0]);
-        assert_eq!(report.verdict, ExitStatus::Success);
+        assert_eq!(report.status, ExitStatus::Success);
         Ok(())
     }
 

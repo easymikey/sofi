@@ -4,7 +4,10 @@
 use crate::{
     exchange::Registry,
     file::Cause,
-    package::{Integrity, PackageId, PackageName, PinDiff, RegistryUrl},
+    integrity::Integrity,
+    package_name::{PackageId, PackageName},
+    pin::PinDiff,
+    registry_url::RegistryUrl,
 };
 
 /// Why a registry did not hand something over.
@@ -115,7 +118,7 @@ impl Tarball {
     /// # Examples
     ///
     /// ```
-    /// # use sofi_core::{fetch::Tarball, package::{Integrity, Pin, Pins, PackageName, Version}};
+    /// # use sofi_core::{fetch::Tarball, integrity::Integrity, pin::{Pin, Pins}, package_name::PackageName, range::Version};
     /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
     /// let pin = |integrity: &str| -> Result<Pin, Box<dyn core::error::Error>> {
     ///     Ok(Pin { version: Version::parse("1.2.0")?, integrity: integrity.parse::<Integrity>()? })

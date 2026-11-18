@@ -1,17 +1,6 @@
-//! Resolving a library's dependency tree from an npm registry, on the built
-//! binary against a static registry.
-
 use std::process::Output;
 
-use crate::support::{MiniRegistry, add, cached_dir};
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
-}
+use crate::support::{MiniRegistry, add, cached_dir, stderr, stdout};
 
 /// The `name@version` of each pin `sofi add` says is new.
 fn pinned(output: &Output) -> Vec<String> {
@@ -25,6 +14,8 @@ fn pinned(output: &Output) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
     #[test]
@@ -90,19 +81,30 @@ mod tests {
         assert_eq!(pinned(&right), ["lit@3.3.1"]);
     }
 
-    #[test]
-    fn an_unknown_package_is_reported_by_name() {
-        // given a registry without a package called nope
+    #[rstest]
+    #[case::unknown_package("registry={url}\n", "nope@^1", "package nope was not found on {host}")]
+    #[case::plain_http_registry(
+        "registry=http://npm.acme.dev\n",
+        "lit",
+        "help: use https, or http only for localhost, 127.0.0.1 or [::1]"
+    )]
+    #[case::unknown_scoped_package(
+        "registry={url}\n",
+        "@nope/pkg",
+        "help: if @nope is private, add the line @nope:registry=<URL> to .npmrc"
+    )]
+    fn a_registry_that_cannot_serve_says_what_to_do(
+        #[case] npmrc: &str,
+        #[case] spec: &str,
+        #[case] expected: &str,
+    ) {
         let registry = MiniRegistry::start(None).unwrap();
+        let npmrc = npmrc.replace("{url}", &registry.url);
 
-        // when it is asked for
-        let output = registry.add(&["nope@^1"], None).unwrap();
+        let output = add(&npmrc, "", &[], &[spec]).unwrap();
 
-        // then the error names the package and the registry
         assert_eq!(output.status.code(), Some(2));
-        assert!(
-            stderr(&output).contains(&format!("package nope was not found on {}", registry.host()))
-        );
+        assert!(stderr(&output).contains(&expected.replace("{host}", registry.host())));
     }
 
     #[test]
@@ -153,24 +155,6 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_http_registry_in_npmrc_says_to_use_https() {
-        // given an .npmrc whose registry is another machine over plain http
-        let npmrc = "registry=http://npm.acme.dev\n";
-
-        // when anything is resolved
-        let output = add(npmrc, "", &[], &["lit"]).unwrap();
-
-        // then the help of the error two levels down is printed
-        assert_eq!(output.status.code(), Some(2));
-        assert!(
-            stderr(&output)
-                .contains("help: use https, or http only for localhost, 127.0.0.1 or [::1]"),
-            "{}",
-            stderr(&output)
-        );
-    }
-
-    #[test]
     fn a_token_variable_that_is_not_set_is_named() {
         // given a token line that reads ACME_TOKEN, which the environment lacks
         let public = MiniRegistry::start(None).unwrap();
@@ -204,24 +188,6 @@ mod tests {
 
         // then the project's registry is asked with the home's token
         assert_eq!(pinned(&output), ["lit@3.3.1"]);
-    }
-
-    #[test]
-    fn an_unknown_scoped_package_on_the_default_registry_hints_at_a_scope_line() {
-        // given a default registry that does not know @nope/pkg and has no line
-        // for the @nope scope
-        let public = MiniRegistry::start(None).unwrap();
-        let npmrc = format!("registry={}\n", public.url);
-
-        // when it is asked for
-        let output = add(&npmrc, "", &[], &["@nope/pkg"]).unwrap();
-
-        // then the help gives the line to add
-        assert_eq!(output.status.code(), Some(2));
-        assert!(
-            stderr(&output)
-                .contains("help: if @nope is private, add the line @nope:registry=<URL> to .npmrc")
-        );
     }
 
     #[test]

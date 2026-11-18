@@ -7,7 +7,13 @@ use alloc::{
 };
 use core::str::FromStr;
 
-use crate::package::{Dependencies, Integrity, PackageName, RegistryUrl, TarballUrl, Version};
+use crate::{
+    integrity::Integrity,
+    package_json::Dependencies,
+    package_name::PackageName,
+    range::Version,
+    registry_url::{RegistryUrl, TarballUrl},
+};
 
 pub mod advisory;
 
@@ -49,7 +55,7 @@ pub struct Packument {
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{package::{Integrity, TarballUrl}, registry::Release};
+/// # use sofi_core::{integrity::Integrity, registry_url::TarballUrl, registry::Release};
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
 /// let release = Release {
 ///     dependencies: Default::default(),
@@ -168,7 +174,7 @@ impl FromStr for Packument {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::package::ParseError;
+    use crate::range::ParseError;
 
     #[test]
     fn a_release_without_a_digest_is_left_out_and_latest_must_be_kept()

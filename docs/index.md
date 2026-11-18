@@ -18,7 +18,7 @@ New pages start from the `_template.md` of their section.
 
 ## Reference
 
-- [CLI](reference/cli.md): every subcommand, its flags and the JSON lines.
+- [CLI](reference/cli.md): every subcommand with its flags and examples, generated from the clap definitions.
 - [sofi.toml](reference/sofi-toml.md): the keys of a `[dependencies]` entry.
 - [Type mapping](reference/type-mapping.md): TypeScript types to Rust.
 - [Errors](reference/errors.md): the errors sofi reports.

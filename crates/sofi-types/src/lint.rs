@@ -1,0 +1,236 @@
+//! The markup a linter reads and the mistakes it finds in it.
+
+use std::path::Path;
+
+use crate::element::TagName;
+
+/// The markup language of a linted source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Syntax {
+    /// Plain HTML.
+    Html,
+    /// Rust with maud `html! { … }` blocks.
+    Maud,
+}
+
+impl Syntax {
+    /// The markup `path` holds: maud in a `.rs` file, else HTML.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::lint::Syntax;
+    /// assert_eq!(Syntax::of("view.rs".as_ref()), Syntax::Maud);
+    /// assert_eq!(Syntax::of("page.html".as_ref()), Syntax::Html);
+    /// ```
+    #[must_use]
+    pub fn of(path: &Path) -> Self {
+        path.extension().filter(|ext| *ext == "rs").map(|_| Self::Maud).unwrap_or(Self::Html)
+    }
+}
+
+/// One mistake in markup: the 1-based `line` of the element's start, its
+/// `tag`, and what is wrong.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_types::{element::InvalidTagName, lint::MarkupError};
+/// # fn main() -> Result<(), InvalidTagName> {
+/// let error = MarkupError::UnknownElement {
+///     line: 3,
+///     tag: "sl-buton".parse()?,
+///     suggestion: Some("sl-button".to_owned()),
+/// };
+/// assert_eq!(error.to_string(), "unknown element <sl-buton> (did you mean <sl-button>?)");
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MarkupError {
+    /// A tag with the library's prefix that the manifest does not define.
+    #[error("unknown element <{tag}>{}", did_you_mean(.suggestion.as_deref(), '<', '>'))]
+    UnknownElement {
+        /// 1-based line of the element's start.
+        line: usize,
+        /// The element with the mistake.
+        tag: TagName,
+        /// The closest known tag.
+        suggestion: Option<String>,
+    },
+    /// An attribute the element does not have and that is not global.
+    #[error(
+        "<{tag}> unknown attribute \"{name}\"{}",
+        did_you_mean(.suggestion.as_deref(), '"', '"')
+    )]
+    UnknownAttribute {
+        /// 1-based line of the element's start.
+        line: usize,
+        /// The element with the mistake.
+        tag: TagName,
+        /// The attribute as written.
+        name: String,
+        /// The closest attribute of the element.
+        suggestion: Option<String>,
+    },
+    /// A literal value outside the attribute's union.
+    #[error("<{tag}> {name}: value \"{value}\" not in {}", quoted(.allowed))]
+    BadValue {
+        /// 1-based line of the element's start.
+        line: usize,
+        /// The element with the mistake.
+        tag: TagName,
+        /// The attribute.
+        name: String,
+        /// The value as written.
+        value: String,
+        /// The values the union allows.
+        allowed: Vec<String>,
+    },
+    /// A child's `slot="…"` naming a slot the parent does not have.
+    #[error("<{tag}> unknown slot \"{slot}\"{}", did_you_mean(.suggestion.as_deref(), '"', '"'))]
+    UnknownSlot {
+        /// 1-based line of the element's start.
+        line: usize,
+        /// The element with the mistake.
+        tag: TagName,
+        /// The slot as written.
+        slot: String,
+        /// The closest slot of the parent.
+        suggestion: Option<String>,
+    },
+}
+
+impl MarkupError {
+    /// The 1-based line of the element's start.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::{element::InvalidTagName, lint::MarkupError};
+    /// # fn main() -> Result<(), InvalidTagName> {
+    /// let error =
+    ///     MarkupError::UnknownElement { line: 3, tag: "x-a".parse()?, suggestion: None };
+    /// assert_eq!(error.line(), 3);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn line(&self) -> usize {
+        match self {
+            Self::UnknownElement { line, .. }
+            | Self::UnknownAttribute { line, .. }
+            | Self::BadValue { line, .. }
+            | Self::UnknownSlot { line, .. } => *line,
+        }
+    }
+
+    /// The element's tag.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::{element::InvalidTagName, lint::MarkupError};
+    /// # fn main() -> Result<(), InvalidTagName> {
+    /// let error =
+    ///     MarkupError::UnknownElement { line: 3, tag: "x-a".parse()?, suggestion: None };
+    /// assert_eq!(error.tag().as_str(), "x-a");
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn tag(&self) -> &TagName {
+        match self {
+            Self::UnknownElement { tag, .. }
+            | Self::UnknownAttribute { tag, .. }
+            | Self::BadValue { tag, .. }
+            | Self::UnknownSlot { tag, .. } => tag,
+        }
+    }
+}
+
+/// ` (did you mean {open}{suggestion}{close}?)`, or nothing without a suggestion.
+fn did_you_mean(suggestion: Option<&str>, open: char, close: char) -> String {
+    suggestion.map(|s| format!(" (did you mean {open}{s}{close}?)")).unwrap_or_default()
+}
+
+/// The values as `"a" | "b"`.
+fn quoted(allowed: &[String]) -> String {
+    allowed.iter().map(|v| format!("\"{v}\"")).collect::<Vec<_>>().join(" | ")
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    fn tag() -> TagName {
+        "sl-button".parse().unwrap()
+    }
+
+    #[rstest]
+    #[case::element(
+        MarkupError::UnknownElement { line: 1, tag: tag(), suggestion: None },
+        "unknown element <sl-button>"
+    )]
+    #[case::element_suggested(
+        MarkupError::UnknownElement { line: 1, tag: tag(), suggestion: Some("sl-buton".into()) },
+        "unknown element <sl-button> (did you mean <sl-buton>?)"
+    )]
+    #[case::attribute_suggested(
+        MarkupError::UnknownAttribute {
+            line: 2,
+            tag: tag(),
+            name: "colour".into(),
+            suggestion: Some("color".into()),
+        },
+        "<sl-button> unknown attribute \"colour\" (did you mean \"color\"?)"
+    )]
+    #[case::attribute(
+        MarkupError::UnknownAttribute { line: 2, tag: tag(), name: "colour".into(), suggestion: None },
+        "<sl-button> unknown attribute \"colour\""
+    )]
+    #[case::value(
+        MarkupError::BadValue {
+            line: 3,
+            tag: tag(),
+            name: "size".into(),
+            value: "huge".into(),
+            allowed: vec!["small".into(), "large".into()],
+        },
+        "<sl-button> size: value \"huge\" not in \"small\" | \"large\""
+    )]
+    #[case::slot_suggested(
+        MarkupError::UnknownSlot {
+            line: 4,
+            tag: tag(),
+            slot: "icn".into(),
+            suggestion: Some("icon".into()),
+        },
+        "<sl-button> unknown slot \"icn\" (did you mean \"icon\"?)"
+    )]
+    #[case::slot(
+        MarkupError::UnknownSlot { line: 4, tag: tag(), slot: "icn".into(), suggestion: None },
+        "<sl-button> unknown slot \"icn\""
+    )]
+    fn a_markup_error_says_what_is_wrong(#[case] error: MarkupError, #[case] said: &str) {
+        assert_eq!(error.to_string(), said);
+    }
+
+    #[test]
+    fn a_markup_error_knows_its_line_and_tag() {
+        let error =
+            MarkupError::UnknownSlot { line: 4, tag: tag(), slot: "a".into(), suggestion: None };
+        assert_eq!((error.line(), error.tag()), (4, &tag()));
+    }
+
+    #[rstest]
+    #[case::maud("view.rs", Syntax::Maud)]
+    #[case::html("page.html", Syntax::Html)]
+    #[case::no_extension("page", Syntax::Html)]
+    #[case::double_extension("a.rs.html", Syntax::Html)]
+    fn the_syntax_follows_the_extension(#[case] path: &str, #[case] syntax: Syntax) {
+        assert_eq!(Syntax::of(path.as_ref()), syntax);
+    }
+}

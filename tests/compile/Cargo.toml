@@ -12,7 +12,7 @@ publish = false
 
 # The generated code, in `OUT_DIR`, names these crates; machete scans only `src/`.
 [package.metadata.cargo-machete]
-ignored = ["maud", "js-sys", "wasm-bindgen"]
+ignored = ["maud", "js-sys", "wasm-bindgen", "leptos", "dioxus", "web-sys"]
 
 # One feature per backend: `maud`, `leptos` and `dioxus` each generate and compile
 # their cases; the dependency-free HTML cases are always compiled.
@@ -32,8 +32,13 @@ maud = { version = "=0.27.0", optional = true }
 wasm-bindgen = { version = "=0.2.130", optional = true }
 web-sys = { version = "=0.3.107", features = ["CustomEvent", "Element", "Event", "EventTarget"], optional = true }
 
+[dev-dependencies]
+sofi.workspace = true
+trybuild.workspace = true
+
 [build-dependencies]
 sofi.workspace = true
+thiserror.workspace = true
 
 # The workspace lint levels, minus what sofi's generated code legitimately trips: it
 # is written for users whose crates use only some elements, with upstream docs,

@@ -26,7 +26,6 @@ Thumbs.db
 # tools
 /.bin/
 __pycache__/
-examples/browser-demo/static/vendor
 
 # agents
 /.claude/

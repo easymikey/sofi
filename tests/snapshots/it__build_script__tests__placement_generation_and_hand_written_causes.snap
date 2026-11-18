@@ -1,0 +1,7 @@
+---
+source: tests/build_script.rs
+expression: "causes(errors).replace(&root.display().to_string(), \"<root>\")"
+---
+the path is absolute, give a path relative to the output root
+tag glob "X Y" cannot match a tag
+<root>/hand.rs exists and was not written by sofi; move it or pick another path

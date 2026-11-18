@@ -11,12 +11,12 @@
 use std::path::PathBuf;
 
 use crate::{
-    elements::{Error, MarkupError, Module},
-    exchange::{Answer, InCache},
+    elements::{Error, FileMarkupError, Module},
+    exchange::{CodegenResponse, InCache},
     fetch::Unpacked,
     file::{Dir, File},
     npmrc::Registries,
-    package::PackageName,
+    package_name::PackageName,
     registry::advisory::Advisory,
     resolve::Resolution,
 };
@@ -161,18 +161,18 @@ pub struct Described<T> {
 }
 
 /// A value and what the generator planned for its jobs: what `.generate()`
-/// answered.
+/// answered: the response, or the lines of what stopped the generator.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[must_use = "the generator's answer does nothing until a pure step reports it"]
+#[must_use = "the generator's response does nothing until a pure step reports it"]
 pub struct Generated<T> {
     pub(super) value: T,
-    pub(super) answer: Answer,
+    pub(super) response: Result<CodegenResponse, Vec<String>>,
 }
 
 impl<T> Generated<T> {
-    /// The value and the answer, each owned.
-    pub fn into_parts(self) -> (T, Answer) {
-        (self.value, self.answer)
+    /// The value and the response, each owned.
+    pub fn into_parts(self) -> (T, Result<CodegenResponse, Vec<String>>) {
+        (self.value, self.response)
     }
 }
 
@@ -180,13 +180,13 @@ impl<T> Generated<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "errors do nothing until a pure step uses them"]
 pub struct Linted {
-    pub(super) errors: Vec<MarkupError>,
+    pub(super) errors: Vec<FileMarkupError>,
 }
 
 impl Linted {
     /// The mistakes, file by file in the order of the sources.
     #[must_use]
-    pub fn errors(&self) -> &[MarkupError] {
+    pub fn errors(&self) -> &[FileMarkupError] {
         &self.errors
     }
 }

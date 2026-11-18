@@ -1,5 +1,0 @@
-{"modules": [{"path": "x.js", "declarations": [
-    {"name": "XA", "customElement": true, "tagName": "x-a"},
-    {"name": "XB", "customElement": true, "tagName": "x-{include_str!(\"/etc/passwd\")}"},
-    {"name": "XC", "customElement": true, "tagName": "x-a!env!(\"home\")"}
-]}]}

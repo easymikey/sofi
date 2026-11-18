@@ -3,8 +3,7 @@
 
 extern crate alloc;
 
-pub mod app;
-pub mod ask;
+pub mod cli;
 pub mod command;
 pub mod config;
 pub mod elements;
@@ -13,7 +12,6 @@ pub mod event;
 pub mod exchange;
 pub mod fetch;
 pub mod file;
-pub mod lock;
 pub mod npmrc;
 pub mod plan;
 pub mod registry;
@@ -21,14 +19,8 @@ pub mod report;
 pub mod resolve;
 pub mod secret;
 
-pub use app::{Cli, Round, Subcommand, execute};
+pub use cli::{Cli, Round, Subcommand, execute};
 pub use command::Command;
 pub use exchange::{Request, Responses};
 pub use plan::{Plan, Project};
-pub use sofi_types::package;
-
-// Carries the doctests of tests/compile_fail.md: what a plan must refuse is
-// pinned by the compiler, not by text.
-#[cfg(doctest)]
-#[doc = include_str!("../tests/compile_fail.md")]
-struct CompileFail;
+pub use sofi_types::{codegen, integrity, package_json, package_name, pin, range, registry_url};

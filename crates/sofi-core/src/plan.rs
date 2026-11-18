@@ -7,7 +7,7 @@
 //! - effect steps take nothing and exist only at the stages that allow them:
 //!   [`Plan::config`], [`Plan::read`],
 //!   [`Plan::list`], [`Plan::resolve`], [`Plan::fetch`],
-//!   [`Plan::audit`], [`Plan::describe`], [`Plan::ask`], [`Plan::then`];
+//!   [`Plan::audit`], [`Plan::describe`], [`Plan::then`];
 //! - [`Plan::or_default`], straight after `config` only, takes a missing
 //!   config file for an empty config; any other step fails on it.
 //!
@@ -24,8 +24,8 @@
 //! | `Resolved` | `audit` | `Audited` |
 //! | `Configured` to `Audited` | `fetch` | `Fetched` |
 //! | `Configured` to `Fetched` | `describe` | `Described` |
-//! | `Configured` to `Described` | `read`, `list`, `ask`, `cached` | `Read<S>`, `Listed<S>`, `Asked<S>`, `Cached<S>` |
-//! | `Read<S>`, `Listed<S>`, `Asked<S>`, `Cached<S>` | none: a pure step first | `S`, or `Loaded` for `Configured` |
+//! | `Configured` to `Described` | `read`, `list`, `cached` | `Read<S>`, `Listed<S>`, `Cached<S>` |
+//! | `Read<S>`, `Listed<S>`, `Cached<S>` | none: a pure step first | `S`, or `Loaded` for `Configured` |
 //! | `Configured` to `Described` | `then::<C>`; pure `report` | `Reported` |
 //! | `Reported` | none | |
 //!
@@ -50,18 +50,19 @@ use core::{marker::PhantomData, ops::ControlFlow};
 use std::path::{Path, PathBuf};
 
 use crate::{
-    app::{self, Round},
-    ask::{Choice, Menu, Prompt},
+    cli::{self, Round},
     command::{Command, generate::work::Generations},
-    config::Config,
-    elements::{self, Check, Manifests, MarkupError, Module},
+    config::{self, Config},
+    elements::{self, Check, FileMarkupError, Manifests, Module},
     error,
     event::{Event, Verbosity},
-    exchange::{Answer, Asked, CacheKeys, InCache, Registry, Request, Responses},
+    exchange::{CacheKeys, CodegenRequest, CodegenResponse, InCache, Registry, Request, Responses},
     fetch::{Package, Packages, RegistryError, Tarball, Unpacked},
     file::{self, Dir, Dirs, File, Paths},
+    integrity::Integrity,
     npmrc::Registries,
-    package::{Integrity, PackageId, PackageName, Pins},
+    package_name::{PackageId, PackageName},
+    pin::Pins,
     registry::{
         self, Packument,
         advisory::{self, Advisory},
@@ -180,14 +181,23 @@ impl From<Unsearched> for error::Error {
     }
 }
 
+/// The tests answer the config file alone: no `Cargo.toml` is beside it.
+#[cfg(test)]
+fn without_cargo_toml(stop: Stop) -> Result<Result<File, file::Error>, Stop> {
+    match stop {
+        Stop::Requests(Request::Read(path)) if path.ends_with("Cargo.toml") => {
+            Ok(Ok(File::Missing { path }))
+        }
+        other @ (Stop::Requests(_) | Stop::Failed(_) | Stop::Unconfigured { .. }) => Err(other),
+    }
+}
+
 /// What the effects of a plan look up, and what they have told so far.
 #[derive(Debug)]
 struct Shell<'w> {
     responses: &'w Responses,
     verbosity: Verbosity,
     events: Vec<Event>,
-    /// Questions put so far: each one is answered once, so it numbers its answer.
-    asked: usize,
 }
 
 impl Shell<'_> {
@@ -212,6 +222,25 @@ impl Shell<'_> {
 
     fn read(&mut self, path: &Path) -> Result<File, Stop> {
         self.emit(Event::Reading(path.to_owned()));
+        let answer = self.lookup(|a| &a.read, path.to_owned(), Request::Read);
+        #[cfg(test)]
+        let answer = answer.or_else(without_cargo_toml);
+        Ok(answer??)
+    }
+
+    /// The files at `paths`; those the shell has not read yet are asked in one request.
+    fn read_each(&mut self, paths: &[PathBuf]) -> Result<Vec<File>, Stop> {
+        paths.iter().cloned().map(Event::Reading).for_each(|event| self.emit(event));
+        let unread: Vec<PathBuf> =
+            paths.iter().filter(|path| !self.responses.read.contains_key(*path)).cloned().collect();
+        match unread.as_slice() {
+            [] => paths.iter().map(|path| self.brought(path)).collect(),
+            [..] => Err(Stop::Requests(Request::Reads(unread))),
+        }
+    }
+
+    /// The file at `path`, as the shell brought it.
+    fn brought(&self, path: &Path) -> Result<File, Stop> {
         Ok(self.lookup(|a| &a.read, path.to_owned(), Request::Read)??)
     }
 
@@ -265,30 +294,19 @@ impl Shell<'_> {
         self.lookup(|a| &a.describe, request.clone(), Request::Describe)
     }
 
-    fn lint(&self, check: &Check) -> Result<Result<Vec<MarkupError>, elements::Error>, Stop> {
+    fn lint(&self, check: &Check) -> Result<Result<Vec<FileMarkupError>, elements::Error>, Stop> {
         self.lookup(|a| &a.lint, check.clone(), Request::Lint)
     }
 
-    fn generate(&self, asked: &Asked) -> Result<Answer, Stop> {
-        self.lookup(|a| &a.generate, asked.clone(), |asked| Request::Generate(Box::new(asked)))
-    }
-
-    fn choose(&mut self, title: &'static str, labels: Vec<&'static str>) -> Result<Choice, Stop> {
-        let number = self.asked;
-        self.asked += 1;
-        let request = |asked| Request::Choose { title, labels, asked };
-        Ok(self.lookup(|a| &a.choose, number, request)??)
-    }
-
-    fn line(&mut self, title: &str, default: Option<&str>) -> Result<String, Stop> {
-        let number = self.asked;
-        self.asked += 1;
-        let request = |asked| Request::Line {
-            title: title.to_owned(),
-            default: default.map(str::to_owned),
-            asked,
-        };
-        Ok(self.lookup(|a| &a.line, number, request)??)
+    fn generate(
+        &self,
+        request: &CodegenRequest,
+    ) -> Result<Result<CodegenResponse, Vec<String>>, Stop> {
+        self.lookup(
+            |a| &a.generate,
+            request.clone(),
+            |request| Request::Generate(Box::new(request)),
+        )
     }
 }
 
@@ -325,9 +343,9 @@ impl<'w> Plan<'w, (), stage::Start> {
     pub(crate) const fn open(
         responses: &'w Responses,
         verbosity: Verbosity,
-        _: &app::Opening,
+        _: &cli::Opening,
     ) -> Self {
-        let shell = Shell { responses, verbosity, events: Vec::new(), asked: 0 };
+        let shell = Shell { responses, verbosity, events: Vec::new() };
         Self { shell, format: Format::Text, held: Ok(()), stage: PhantomData }
     }
 
@@ -453,18 +471,6 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         self.step(|shell, value| cached_all(shell, value))
     }
 
-    /// Effect: asks the value's question, unless a flag answered it. An
-    /// answer that will not do is asked again.
-    pub fn ask<A: Clone>(
-        self,
-        prompt: impl FnOnce(&T) -> Prompt<A>,
-    ) -> Plan<'w, (T, A), stage::Asked<S>>
-    where
-        S: Settled,
-    {
-        self.step(|shell, value| answered(shell, prompt(&value)).map(|answer| (value, answer)))
-    }
-
     /// Effect: downloads and unpacks the packages the value names.
     pub fn fetch(self) -> Plan<'w, Fetched<T>, stage::Fetched>
     where
@@ -577,9 +583,20 @@ fn empty_when_missing(stop: Stop) -> Result<Config, Stop> {
     }
 }
 
+/// The file that holds the config looked for at `config`: it, or the
+/// `Cargo.toml` beside it.
+fn read_config(shell: &mut Shell<'_>, config: &Path) -> Result<File, Stop> {
+    let sofi_toml = shell.read(config)?;
+    let cargo_toml = config.with_file_name("Cargo.toml");
+    if cargo_toml == config {
+        return Ok(sofi_toml);
+    }
+    Ok(config::chosen(sofi_toml, shell.read(&cargo_toml)?)?)
+}
+
 /// The config file at `path`, and the `.npmrc` beside it.
 fn configured(shell: &mut Shell<'_>, path: &Path) -> Result<Config, Stop> {
-    let file = shell.read(path)?;
+    let file = read_config(shell, path)?;
     let registries = shell.registries(path.parent().unwrap_or(Path::new("")))?;
     match file.found() {
         Ok((found, text)) => Config::read(&found, &text, registries)
@@ -625,7 +642,10 @@ fn audit_all<T: Resolvable>(
 
 /// The files `value` names.
 fn read_all<T: Paths>(shell: &mut Shell<'_>, value: T) -> Result<Read<T>, Stop> {
-    let files = value.paths().iter().map(|path| shell.read(path)).collect::<Result<_, _>>()?;
+    let config = value.config().map(|config| read_config(shell, config)).transpose()?;
+    let paths = value.paths();
+    let others = shell.read_each(paths.get(usize::from(config.is_some())..).unwrap_or_default())?;
+    let files = config.into_iter().chain(others).collect();
     let registries =
         value.npmrc().map(|dir| shell.registries(&dir)).transpose()?.unwrap_or_default();
     Ok(Read { value, files, registries })
@@ -672,8 +692,8 @@ fn describe_all<T: Manifests>(shell: &mut Shell<'_>, value: T) -> Result<Describ
 
 /// What the generator plans for the jobs `value` names.
 fn generate_all<T: Generations>(shell: &mut Shell<'_>, value: T) -> Result<Generated<T>, Stop> {
-    let answer = shell.generate(&value.asked())?;
-    Ok(Generated { value, answer })
+    let response = shell.generate(&value.request())?;
+    Ok(Generated { value, response })
 }
 
 /// The mistakes of the sources of `check`; a manifest that cannot be
@@ -769,46 +789,6 @@ fn hinted(error: RegistryError, registries: &Registries) -> RegistryError {
         | RegistryError::NoAnswer { .. }
         | RegistryError::Unauthorized { .. }) => other,
     }
-}
-
-/// The answer to `prompt`.
-fn answered<A: Clone>(shell: &mut Shell<'_>, prompt: Prompt<A>) -> Result<A, Stop> {
-    match prompt {
-        Prompt::Given(answer) => Ok(answer),
-        Prompt::Choose(menu) => picked(shell, &menu),
-        Prompt::Text { title, default, parse } => typed(shell, (&title, default.as_deref()), parse),
-    }
-}
-
-/// A choice of `menu`: asked again for as long as the answer is none of it.
-fn picked<A: Clone>(shell: &mut Shell<'_>, menu: &Menu<A>) -> Result<A, Stop> {
-    let choices = menu.labels().len();
-    let refused = match shell.choose(menu.title, menu.labels())? {
-        Choice::At(position) => menu.pick(position).ok_or_else(|| Event::Rejected {
-            answer: position.saturating_add(1).to_string(),
-            reason: format!("the choices are 1 to {choices}"),
-        }),
-        Choice::Other(answer) => {
-            Err(Event::Rejected { answer, reason: format!("type a number from 1 to {choices}") })
-        }
-    };
-    refused.or_else(|rejected| {
-        shell.emit(rejected);
-        picked(shell, menu)
-    })
-}
-
-/// A typed line that parses: asked again for as long as it does not.
-fn typed<A>(
-    shell: &mut Shell<'_>,
-    (title, default): (&str, Option<&str>),
-    parse: fn(&str) -> Result<A, String>,
-) -> Result<A, Stop> {
-    let answer = shell.line(title, default)?;
-    parse(&answer).or_else(|reason| {
-        shell.emit(Event::Rejected { answer, reason });
-        typed(shell, (title, default), parse)
-    })
 }
 
 #[cfg(test)]

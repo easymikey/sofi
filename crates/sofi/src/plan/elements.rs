@@ -7,16 +7,15 @@ use std::{
     path::PathBuf,
 };
 
+use sofi_types::codegen::{GlobProblem, RenameRule, TagGlob};
 use wildmatch::WildMatch;
 
 use crate::{
-    Backend, Cache, Diagnostic, Error, Errors, Generated, GlobProblem, ImportBase, Pins,
-    RenameProblem, Scripts, TagName,
+    Backend, Cache, Diagnostic, Error, Errors, Generated, ImportBase, Pins, Scripts, TagName,
     backend::Erased,
     codegen,
     error::{all, both},
     files::read,
-    manifest::tag::is_tag_char,
     model,
     packages::exports::Packages,
     plan::placement::Parts,
@@ -255,7 +254,7 @@ impl Selection {
             .chain(&self.except)
             .filter(move |glob| !unmatched.clone().any(|tag| glob.matches(tag)))
             .map(move |glob| Diagnostic::UnusedGlob {
-                glob: glob.text.clone(),
+                glob: glob.glob.to_string(),
                 closest: glob.closest(tags.clone()),
             })
     }
@@ -263,7 +262,7 @@ impl Selection {
 
 /// A tag glob: `*` stands for any run of characters, `?` for one.
 struct Glob {
-    text: String,
+    glob: TagGlob,
     pattern: WildMatch,
 }
 
@@ -271,7 +270,7 @@ impl Glob {
     /// The tag of `tags` within edit distance 2 of the glob text without its
     /// `*`s, the nearest first.
     fn closest<'tag>(&self, tags: impl Iterator<Item = &'tag str>) -> Option<TagName> {
-        let text = self.text.replace('*', "");
+        let text = self.glob.as_str().replace('*', "");
         crate::lint::closest(&text, tags).and_then(|tag| tag.parse().ok())
     }
 
@@ -289,17 +288,13 @@ impl Glob {
     /// lower-case glob when that matches one of `tags`: the suggestion needs
     /// the manifest's tags, so the caller that has them passes them.
     fn parse(text: &str, tags: &[&str]) -> Result<Self, Error> {
-        text.chars()
-            .find(|&c| c != '*' && c != '?' && !is_tag_char(c))
-            .map(GlobProblem::Character)
-            .or_else(|| text.is_empty().then_some(GlobProblem::Empty))
-            .map(|problem| Error::Glob {
+        text.parse::<TagGlob>()
+            .map(|glob| Self { pattern: WildMatch::new(glob.as_str()), glob })
+            .map_err(|problem| Error::Glob {
                 glob: text.to_owned(),
                 problem,
                 suggestion: Self::lowered(text, tags),
             })
-            .map(Err)
-            .unwrap_or_else(|| Ok(Self { text: text.to_owned(), pattern: WildMatch::new(text) }))
     }
 
     /// Whether `text` matches.
@@ -360,17 +355,29 @@ impl Affixes {
     }
 }
 
+/// The error of `text`, which is no tag glob because of `problem`.
+fn bad_glob(text: &str, problem: GlobProblem) -> Error {
+    Error::Glob { glob: text.to_owned(), problem, suggestion: None }
+}
+
+/// The rule that `rule` states: its patterns have the same number of `*`,
+/// none or one.
+fn rule_of(rule: &RenameRule) -> Rule {
+    let (from, to) = (rule.from().as_str(), rule.to().as_str());
+    if from.contains('*') {
+        Rule::Star { from: Affixes::split(from), to: Affixes::split(to) }
+    } else {
+        Rule::Exact { from: from.to_owned(), to: to.to_owned() }
+    }
+}
+
 impl Rule {
+    /// The rule `from` to `to`, as the builder was given them.
     fn parse(from: &str, to: &str) -> Result<Self, Error> {
-        let problem = |problem| Error::Rename { from: from.to_owned(), to: to.to_owned(), problem };
-        let question = from.contains('?') || to.contains('?');
-        match (question, from.matches('*').count(), to.matches('*').count()) {
-            (true, ..) => Err(problem(RenameProblem::QuestionMark)),
-            (false, 0, 0) => Ok(Self::Exact { from: from.to_owned(), to: to.to_owned() }),
-            (false, 1, 1) => Ok(Self::Star { from: Affixes::split(from), to: Affixes::split(to) }),
-            stars if stars.1.max(stars.2) > 1 => Err(problem(RenameProblem::MoreThanOneStar)),
-            _ => Err(problem(RenameProblem::UnequalStars)),
-        }
+        let glob = |text: &str| text.parse::<TagGlob>().map_err(|problem| bad_glob(text, problem));
+        RenameRule::new(glob(from)?, glob(to)?)
+            .map(|rule| rule_of(&rule))
+            .map_err(|problem| Error::Rename { from: from.to_owned(), to: to.to_owned(), problem })
     }
 
     /// The part of `tag` that the `*` of `from` covers, `None` when `tag`
@@ -555,7 +562,10 @@ fn generate_core(inputs: read::Inputs, generation: &Generation<'_>) -> Result<Ge
         Some(read::PackageJson { path, value: Err(problem), .. }) => (
             elements,
             dependencies,
-            Some(Diagnostic::InvalidPackageJson { path: path.clone(), problem: problem.clone() }),
+            Some(Diagnostic::InvalidPackageJson {
+                path: path.clone(),
+                problem: problem.to_string(),
+            }),
         ),
         None => (elements, dependencies, None),
     };
@@ -727,6 +737,8 @@ fn reachable(
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::{Glob, Rename, Rules, Tags, first_by_tag};
     use crate::{Diagnostic, TagName};
 
@@ -741,7 +753,7 @@ mod tests {
 
     #[test]
     fn nothing_selected_by_a_typo_hints_the_closest_tag() {
-        let text = crate::html::Elements::new("tests/fixtures/button.json")
+        let text = crate::html::Elements::new("../../tests/fixtures/button.json")
             .only(["sl-buton"])
             .generate()
             .map(|_| String::new())
@@ -749,29 +761,29 @@ mod tests {
         assert_eq!(
             text,
             Err(
-                r#"nothing to generate, no element of "tests/fixtures/button.json" is left after only and except, did you mean "sl-button"?"#
+                r#"nothing to generate, no element of "../../tests/fixtures/button.json" is left after only and except, did you mean "sl-button"?"#
                     .to_owned()
             )
         );
     }
 
-    #[test]
-    fn glob_rejects_what_no_tag_has() {
-        assert!(Glob::parse("X Y", &[]).is_err());
-        assert!(Glob::parse("x-\"*", &[]).is_err());
-        assert!(Glob::parse("", &[]).is_err());
-        assert!(Glob::parse("*", &[]).err().is_none());
+    #[rstest]
+    #[case::a_space("X Y", true)]
+    #[case::a_quote_and_star("x-\"*", true)]
+    #[case::empty("", true)]
+    #[case::a_star("*", false)]
+    fn glob_rejects_what_no_tag_has(#[case] pattern: &str, #[case] rejected: bool) {
+        assert_eq!(Glob::parse(pattern, &[]).is_err(), rejected);
     }
 
-    #[test]
-    fn tags_only_then_except() {
-        let keeps = |tags: Tags, tag: &str| tags.parse_among(&[]).is_ok_and(|s| s.keeps(tag));
-        let tags = Tags::default().only(["sl-*"]).except(["sl-icon*"]);
-        assert!(keeps(tags.clone(), "sl-button"));
-        assert!(!keeps(tags.clone(), "sl-icon-button"));
-        assert!(!keeps(tags, "md-button"));
-        assert!(keeps(Tags::default().only(Vec::<String>::new()), "sl-button"));
-        assert!(keeps(Tags::default(), "sl-button"));
+    #[rstest]
+    #[case::only_then_except_keeps(Tags::default().only(["sl-*"]).except(["sl-icon*"]), "sl-button", true)]
+    #[case::except_drops(Tags::default().only(["sl-*"]).except(["sl-icon*"]), "sl-icon-button", false)]
+    #[case::only_drops_the_rest(Tags::default().only(["sl-*"]).except(["sl-icon*"]), "md-button", false)]
+    #[case::an_empty_only_keeps_all(Tags::default().only(Vec::<String>::new()), "sl-button", true)]
+    #[case::no_filter_keeps_all(Tags::default(), "sl-button", true)]
+    fn tags_only_then_except(#[case] tags: Tags, #[case] tag: &str, #[case] kept: bool) {
+        assert_eq!(tags.parse_among(&[]).is_ok_and(|s| s.keeps(tag)), kept);
     }
 
     /// `tag` through `rules`: `None` when `tag` is no tag, else the result or
@@ -791,39 +803,49 @@ mod tests {
             .unwrap_or_default()
     }
 
-    #[test]
-    fn rename_keeps_tags_it_does_not_match() {
-        let rules = rules(&[("sl-*", "acme-*-v2")]);
-        assert_eq!(rules.apply("sl-button"), "acme-button-v2");
-        assert_eq!(rules.apply("md-button"), "md-button");
-        assert_eq!(renamed(&rules, "sl-button"), Some(Ok("acme-button-v2".to_owned())));
-        assert_eq!(
-            renamed(&self::rules(&[("sl-*", "*")]), "sl-button"),
-            Some(Err(
-                "renaming <sl-button> with \"sl-*\" = \"*\" gives \"button\", which is not a custom element name".to_owned()
-            ))
-        );
-        assert_eq!(Rules::default().apply("button"), "button");
+    #[rstest]
+    #[case::wildcard(rules(&[("sl-*", "acme-*-v2")]), "sl-button", "acme-button-v2")]
+    #[case::a_tag_it_does_not_match(rules(&[("sl-*", "acme-*-v2")]), "md-button", "md-button")]
+    #[case::no_rules(Rules::default(), "button", "button")]
+    #[case::exact_first(rules(&[("sl-button", "acme-btn"), ("sl-*", "acme-*")]), "sl-button", "acme-btn")]
+    #[case::then_wildcard(rules(&[("sl-button", "acme-btn"), ("sl-*", "acme-*")]), "sl-buttons", "acme-buttons")]
+    #[case::an_empty_star(rules(&[("sl-button", "acme-btn"), ("sl-*", "acme-*")]), "sl-", "acme-")]
+    #[case::a_middle_star_misses_a_short_tag(rules(&[("a-*-b", "*")]), "a-b", "a-b")]
+    fn rename_applies_the_first_match(
+        #[case] rules: Rules,
+        #[case] tag: &str,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(rules.apply(tag), expected);
     }
 
-    #[test]
-    fn rename_exact_and_first_match() {
-        let rules = rules(&[("sl-button", "acme-btn"), ("sl-*", "acme-*")]);
-        assert_eq!(rules.apply("sl-button"), "acme-btn");
-        assert_eq!(rules.apply("sl-buttons"), "acme-buttons");
-        assert_eq!(rules.apply("sl-"), "acme-");
-        assert_eq!(self::rules(&[("a-*-b", "*")]).apply("a-b"), "a-b");
+    #[rstest]
+    #[case::renamed(rules(&[("sl-*", "acme-*-v2")]), Some(Ok("acme-button-v2".to_owned())))]
+    #[case::to_no_element_name(
+        rules(&[("sl-*", "*")]),
+        Some(Err(
+            "renaming <sl-button> with \"sl-*\" = \"*\" gives \"button\", which is not a custom element name".to_owned()
+        ))
+    )]
+    fn rename_result_of_a_tag(
+        #[case] rules: Rules,
+        #[case] expected: Option<Result<String, String>>,
+    ) {
+        assert_eq!(renamed(&rules, "sl-button"), expected);
     }
 
-    #[test]
-    fn rename_rejects_unequal_and_repeated_stars() {
-        let parsed = |from: &str, to: &str| Rename::default().rule(from.into(), to.into()).parse();
-        let parsed = |from: &str, to: &str| parsed(from, to).is_ok();
-        assert!(parsed("a-*", "b-*"));
-        assert!(parsed("a", "b"));
-        assert!(!parsed("a-*", "b"));
-        assert!(!parsed("a", "b-*"));
-        assert!(!parsed("a-*-*", "b-*-*"));
+    #[rstest]
+    #[case::equal_stars("a-*", "b-*", true)]
+    #[case::no_stars("a", "b", true)]
+    #[case::a_star_only_in_from("a-*", "b", false)]
+    #[case::a_star_only_in_to("a", "b-*", false)]
+    #[case::repeated_stars("a-*-*", "b-*-*", false)]
+    fn rename_accepts_equal_single_stars(
+        #[case] from: &str,
+        #[case] to: &str,
+        #[case] accepted: bool,
+    ) {
+        assert_eq!(Rename::default().rule(from.into(), to.into()).parse().is_ok(), accepted);
     }
 
     #[test]

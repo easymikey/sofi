@@ -3,9 +3,7 @@
 
 use miette::Diagnostic;
 
-use crate::{
-    ask, command, config, elements, fetch, file, npmrc, registry, registry::advisory, resolve,
-};
+use crate::{command, config, elements, fetch, file, npmrc, registry, registry::advisory, resolve};
 
 /// Why a run failed: what could not be done, over the module's own error.
 /// One variant per shared module.
@@ -79,13 +77,6 @@ pub enum Error {
         #[diagnostic_source]
         elements::Error,
     ),
-    /// A question.
-    #[error("cannot ask")]
-    Ask(
-        #[from]
-        #[diagnostic_source]
-        ask::Error,
-    ),
     /// The error of a command's own steps, under its own head line.
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -117,7 +108,6 @@ impl Error {
             | Self::Audit(_)
             | Self::Fetch(_)
             | Self::Elements(_)
-            | Self::Ask(_)
             | Self::Command(_)) => vec![Box::new(other)],
         }
     }

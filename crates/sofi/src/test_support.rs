@@ -2,7 +2,7 @@
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha512};
-use sofi_types::package::Integrity;
+use sofi_types::integrity::Integrity;
 
 /// The integrity `sofi` records for a tarball with these `bytes`.
 pub(crate) fn integrity(bytes: &[u8]) -> Integrity {

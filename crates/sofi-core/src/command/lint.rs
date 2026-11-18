@@ -5,9 +5,9 @@
 use std::{io::ErrorKind, path::PathBuf};
 
 use crate::{
+    codegen::RenameRule,
     command::Command,
-    config::RenameRule,
-    elements::{Check, MarkupError, Source, Syntax},
+    elements::{Check, FileMarkupError, Source, Syntax},
     file::{self, Cause, Paths},
     plan::{
         Plan, Project,
@@ -88,6 +88,8 @@ fn unreadable(error: file::Error) -> file::Error {
         }
         other @ (file::Error::Read { .. }
         | file::Error::Write { .. }
+        | file::Error::NotToml { .. }
+        | file::Error::BothConfigs { .. }
         | file::Error::Uncached { .. }) => other,
     }
 }
@@ -105,16 +107,17 @@ struct Line<'a> {
 }
 
 /// `error` as one line of `format`.
-fn shown(error: &MarkupError, format: Format) -> String {
+fn shown(found: &FileMarkupError, format: Format) -> String {
+    let FileMarkupError { file, error } = found;
     match format {
-        Format::Text => format!("{}:{}: {}", error.file.display(), error.line, error.message),
+        Format::Text => format!("{}:{}: {error}", file.display(), error.line()),
         // A line of text always serializes.
         Format::Json => serde_json::to_string(&Line {
             kind: "finding",
-            path: &error.file,
-            at: error.line,
-            tag: &error.tag.0,
-            message: &error.message,
+            path: file,
+            at: error.line(),
+            tag: error.tag().as_str(),
+            message: &error.to_string(),
         })
         .into_iter()
         .collect(),
@@ -125,8 +128,8 @@ fn shown(error: &MarkupError, format: Format) -> String {
 impl IntoReport for Linted {
     fn report(self, format: Format) -> Report {
         let lines: Vec<String> = self.errors().iter().map(|error| shown(error, format)).collect();
-        let verdict = lines.first().map(|_| ExitStatus::Failure).unwrap_or(ExitStatus::Success);
-        Report { lines, verdict, ..Report::default() }
+        let status = lines.first().map(|_| ExitStatus::Failure).unwrap_or(ExitStatus::Success);
+        Report { lines, status, ..Report::default() }
     }
 }
 
@@ -134,13 +137,14 @@ impl IntoReport for Linted {
 mod tests {
     use super::*;
     use crate::{
-        app::{failed, reported, requested, run},
-        elements::Tag,
+        cli::{failed, reported, requested, run},
+        elements::MarkupError,
         event::Verbosity,
         exchange::{Request, Responses},
         file::File,
     };
     use alloc::collections::BTreeMap;
+    use rstest::rstest;
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 
@@ -168,18 +172,20 @@ mod tests {
         }
     }
 
-    fn responses(read: File) -> Responses {
-        let error = MarkupError {
+    fn responses(read: File) -> Result<Responses, Box<dyn core::error::Error>> {
+        let error = FileMarkupError {
             file: "page.html".into(),
-            line: 13,
-            tag: Tag("sl-buton".to_owned()),
-            message: "unknown element <sl-buton> (did you mean <sl-button>?)".to_owned(),
+            error: MarkupError::UnknownElement {
+                line: 13,
+                tag: "sl-buton".parse()?,
+                suggestion: Some("sl-button".to_owned()),
+            },
         };
-        Responses {
+        Ok(Responses {
             read: [("page.html".into(), Ok(read))].into_iter().collect(),
             lint: [(check(), Ok(vec![error]))].into_iter().collect(),
             ..Responses::default()
-        }
+        })
     }
 
     fn page() -> File {
@@ -187,32 +193,37 @@ mod tests {
     }
 
     #[test]
-    fn the_files_are_read_before_the_generator_is_asked() {
+    fn the_files_are_read_before_the_generator_is_asked() -> Fallible {
         let first = run(lint(Format::Text), &Responses::default(), Verbosity::Normal);
-        assert_eq!(requested(first), Some((Request::Read("page.html".into()), 0)));
+        assert_eq!(requested(first), Some((Request::Reads(vec!["page.html".into()]), 0)));
 
-        let unchecked = Responses { lint: BTreeMap::new(), ..responses(page()) };
+        let unchecked = Responses { lint: BTreeMap::new(), ..responses(page())? };
         let round = run(lint(Format::Text), &unchecked, Verbosity::Normal);
         assert_eq!(requested(round), Some((Request::Lint(check()), 0)));
+        Ok(())
     }
 
-    #[test]
-    fn a_error_is_a_line_and_drift_in_either_format() -> Fallible {
-        let text = reported(run(lint(Format::Text), &responses(page()), Verbosity::Normal))
-            .ok_or("not done")?;
-        let json = reported(run(lint(Format::Json), &responses(page()), Verbosity::Normal))
+    #[rstest]
+    #[case::text(
+        Format::Text,
+        &["page.html:13: unknown element <sl-buton> (did you mean <sl-button>?)"]
+    )]
+    #[case::json(
+        Format::Json,
+        &[
+            r#"{"kind":"finding","file":"page.html","line":13,"tag":"sl-buton","message":"unknown element <sl-buton> (did you mean <sl-button>?)"}"#
+        ]
+    )]
+    fn a_error_is_a_line_and_drift_in_either_format(
+        #[case] format: Format,
+        #[case] lines: &[&str],
+    ) -> Fallible {
+        let report = reported(run(lint(format), &responses(page())?, Verbosity::Normal))
             .ok_or("not done")?;
 
         assert_eq!(
-            text.lines,
-            ["page.html:13: unknown element <sl-buton> (did you mean <sl-button>?)"]
-        );
-        assert_eq!(text.verdict, ExitStatus::Failure);
-        assert_eq!(
-            json.lines,
-            [
-                r#"{"kind":"finding","file":"page.html","line":13,"tag":"sl-buton","message":"unknown element <sl-buton> (did you mean <sl-button>?)"}"#
-            ]
+            (report.lines, report.status),
+            (lines.iter().map(ToString::to_string).collect(), ExitStatus::Failure)
         );
         Ok(())
     }
@@ -221,21 +232,21 @@ mod tests {
     fn a_clean_page_is_silent() -> Fallible {
         let answered = Responses {
             lint: [(check(), Ok(Vec::new()))].into_iter().collect(),
-            ..responses(page())
+            ..responses(page())?
         };
 
         let report =
             reported(run(lint(Format::Text), &answered, Verbosity::Normal)).ok_or("not done")?;
 
         assert_eq!(report.lines, [""; 0]);
-        assert_eq!(report.verdict, ExitStatus::Success);
+        assert_eq!(report.status, ExitStatus::Success);
         Ok(())
     }
 
     #[test]
     fn a_missing_file_cannot_be_read() -> Fallible {
         let missing = File::Missing { path: "page.html".into() };
-        let round = run(lint(Format::Text), &responses(missing), Verbosity::Normal);
+        let round = run(lint(Format::Text), &responses(missing)?, Verbosity::Normal);
 
         let error = failed(round).ok_or("did not fail")?;
 

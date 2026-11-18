@@ -602,13 +602,16 @@ fn enum_member(member: &TsEnumMember, next: &mut f64) -> Option<UnionMember> {
 mod tests {
     use super::*;
     use crate::packages::{Cache, exports::Scope};
-    use sofi_types::package::{PackageName, Pin, Pins};
+    use sofi_types::{
+        package_name::PackageName,
+        pin::{Pin, Pins},
+    };
 
     /// The declarations under `root` that `modules` name and everything they
     /// import.
     fn load(root: &str, modules: &[&str]) -> Declarations {
         let root = Path::new(root);
-        let (pins, cache) = (lion_pins(), Cache::new("tests/fixtures/cache"));
+        let (pins, cache) = (lion_pins(), Cache::new("../../tests/fixtures/cache"));
         crate::packages::exports::declarations(
             root,
             root,
@@ -650,7 +653,7 @@ mod tests {
     /// A dependency's own types and its dependencies' types resolve.
     #[test]
     fn follows_dependency_packages_recursively() {
-        let root = "tests/fixtures/lion/dist-types";
+        let root = "../../tests/fixtures/lion/dist-types";
         let package = load(root, &["components/input-tel/src/LionInputTel.js"]);
         let tel = entry(Path::new(root), "components/input-tel/src/LionInputTel.js");
         assert!(lookup(&package, &tel, "RegionCode").is_some());
@@ -669,11 +672,11 @@ mod tests {
     /// Two packages re-exporting each other end the lookup.
     #[test]
     fn package_cycle_terminates() {
-        let cycle = Path::new("tests/fixtures/cache/npm/sha512/02/index.d.ts");
-        let (pins, cache) = (lion_pins(), Cache::new("tests/fixtures/cache"));
+        let cycle = Path::new("../../tests/fixtures/cache/npm/sha512/02/index.d.ts");
+        let (pins, cache) = (lion_pins(), Cache::new("../../tests/fixtures/cache"));
         let package = crate::packages::exports::declarations(
-            Path::new("tests/fixtures/lion/dist-types"),
-            Path::new("tests/fixtures/lion/dist-types"),
+            Path::new("../../tests/fixtures/lion/dist-types"),
+            Path::new("../../tests/fixtures/lion/dist-types"),
             [cycle.to_path_buf()],
             &fixture_scope(&pins, &cache),
         )
@@ -685,8 +688,8 @@ mod tests {
     /// `Defaulted` for `Defaulted<T = …>` takes the default.
     #[test]
     fn generic_defaults_fill_missing_arguments() {
-        let package = load("tests/fixtures/named", &["components/a.js"]);
-        let file = Path::new("tests/fixtures/named/components/a.d.ts");
+        let package = load("../../tests/fixtures/named", &["components/a.js"]);
+        let file = Path::new("../../tests/fixtures/named/components/a.d.ts");
         let found = lookup(&package, file, "Defaulted");
         assert_eq!(
             found.map(|(name, ty)| (name, ty.kind)),
@@ -708,8 +711,8 @@ mod tests {
     /// A parenthesised union and a union default flatten into one union.
     #[test]
     fn nested_unions_flatten() {
-        let package = load("tests/fixtures/named", &["components/a.js"]);
-        let file = Path::new("tests/fixtures/named/components/a.d.ts");
+        let package = load("../../tests/fixtures/named", &["components/a.js"]);
+        let file = Path::new("../../tests/fixtures/named/components/a.d.ts");
         let kinds = ["Nested", "UnionDefault"]
             .map(|name| lookup(&package, file, name).map(|(_, ty)| ty.kind));
         assert_eq!(
@@ -721,8 +724,8 @@ mod tests {
     /// Lookups read nothing: a file nobody loaded declares nothing.
     #[test]
     fn unloaded_files_declare_nothing() {
-        let package = load("tests/fixtures/named", &[]);
-        let file = Path::new("tests/fixtures/named/components/a.d.ts");
+        let package = load("../../tests/fixtures/named", &[]);
+        let file = Path::new("../../tests/fixtures/named/components/a.d.ts");
         assert!(lookup(&package, file, "Defaulted").is_none());
         assert!(!package.declares(file, "Defaulted", None));
         assert_eq!(package.read_files(), Vec::<PathBuf>::new());

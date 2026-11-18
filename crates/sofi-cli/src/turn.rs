@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, io::Write as _, ops::ControlFlow, path::PathBuf
 
 use sofi::Cache;
 use sofi_core::{
-    Cli, Request, Responses, Round, Subcommand, ask,
+    Cli, Request, Responses, Round, Subcommand,
     error::Error,
     event::{Event, Verbosity},
     execute,
@@ -14,7 +14,7 @@ use sofi_core::{
     report::{ExitStatus, Format, Report},
 };
 
-use crate::{commands::generate, prompt, render, shell};
+use crate::{commands::generate, render, shell};
 
 /// Runs `cli` to its end.
 pub(crate) fn run(cli: &Cli) -> ExitStatus {
@@ -37,7 +37,9 @@ fn cache_of(cli: &Cli) -> Option<Cache> {
         | Subcommand::Outdated(_)
         | Subcommand::Pins(_)
         | Subcommand::Audit(_)
-        | Subcommand::Prune(_) => None,
+        | Subcommand::Prune(_)
+        | Subcommand::Completions(_)
+        | Subcommand::Man(_) => None,
     };
     named.map(Cache::new).or_else(Cache::user)
 }
@@ -93,10 +95,6 @@ fn ended(
         Ok(Err(error)) => error.into(),
         Err(error) => *error,
     };
-    // The person cancelled; there is nothing to tell them.
-    if matches!(error, Error::Ask(ask::Error::Cancelled)) {
-        return ExitStatus::Error;
-    }
     // A closed stderr loses the lines, not the failure.
     error
         .separately()
@@ -118,6 +116,10 @@ fn fulfil(request: Request, cli: &Cli, cache: Option<&Cache>, responses: Respons
         Request::Read(path) => {
             let found = shell::found(&path);
             Responses { read: with(responses.read, path, found), ..responses }
+        }
+        Request::Reads(paths) => {
+            let found = paths.into_iter().map(|path| (path.clone(), shell::found(&path)));
+            Responses { read: responses.read.into_iter().chain(found).collect(), ..responses }
         }
         Request::Npmrc(dir) => {
             let text = shell::npmrc_beside(&dir);
@@ -153,17 +155,9 @@ fn fulfil(request: Request, cli: &Cli, cache: Option<&Cache>, responses: Respons
             let found = shell::linted(&check);
             Responses { lint: with(responses.lint, check, found), ..responses }
         }
-        Request::Generate(asked) => {
-            let answer = generate::served::run(&asked, cache);
-            Responses { generate: with(responses.generate, *asked, answer), ..responses }
-        }
-        Request::Choose { title, labels, asked } => {
-            let picked = prompt::choose(title, &labels);
-            Responses { choose: with(responses.choose, asked, picked), ..responses }
-        }
-        Request::Line { title, default, asked } => {
-            let typed = prompt::line(&title, default.as_deref());
-            Responses { line: with(responses.line, asked, typed), ..responses }
+        Request::Generate(request) => {
+            let response = generate::served::run(&request, cache);
+            Responses { generate: with(responses.generate, *request, response), ..responses }
         }
     }
 }
@@ -212,7 +206,7 @@ fn carry_out(report: Report, verbosity: Verbosity) -> Result<ExitStatus, file::E
         .chain(report.warnings.iter().flat_map(|warning| render::warn(warning)))
         .for_each(|line| drop(writeln!(std::io::stdout(), "{line}")));
     report.stderr.iter().for_each(|line| drop(writeln!(std::io::stderr(), "{line}")));
-    Ok(report.verdict)
+    Ok(report.status)
 }
 
 /// `content` as the whole of `path` with `mode`, told when `verbosity` shows it.

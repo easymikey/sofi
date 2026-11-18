@@ -1,7 +1,7 @@
 //! Advisories as the pure side knows them: what a registry warns of one
 //! release, and how asking for it fails.
 
-use crate::{fetch::RegistryError, package::PackageId};
+use crate::{fetch::RegistryError, package_name::PackageId};
 
 /// Why the advisories of a release are not known.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
@@ -48,7 +48,7 @@ impl Advisory {
     /// # Examples
     ///
     /// ```
-    /// # use sofi_core::{registry::advisory::{Advisory, Error}, package::{PackageId, PackageName, Version}};
+    /// # use sofi_core::{registry::advisory::{Advisory, Error}, package_name::{PackageId, PackageName}, range::Version};
     /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
     /// let package = PackageId { name: "lit".parse::<PackageName>()?, version: Version::parse("3.0.0")? };
     /// let advisories = Advisory::parse(&package, "GHSA-1 a bug\n")?;

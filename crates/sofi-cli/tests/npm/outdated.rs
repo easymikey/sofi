@@ -1,15 +1,10 @@
-//! `sofi outdated` on the built binary against a local registry: each entry
-//! against the newest version, in both formats, and nothing written.
-
 use std::{
     io,
     path::Path,
     process::{Command, Output},
 };
 
-use crate::support::MiniRegistry;
-
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+use crate::support::{MiniRegistry, TestResult};
 
 /// The icons pinned behind their newest version, the kit at its newest.
 const CONFIG: &str = "[dependencies]
@@ -87,8 +82,14 @@ mod tests {
         // then it fails with the cause and the help
         let said = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(2), "{said}");
-        assert!(said.contains("cannot say what is outdated"), "{said}");
-        assert!(said.contains("has no registry entries under [dependencies]"), "{said}");
-        assert!(said.contains("help: run sofi add <package> to add a library"), "{said}");
+        let missing = [
+            "cannot say what is outdated",
+            "has no registry entries under [dependencies]",
+            "help: run sofi add <package> to add a library",
+        ]
+        .into_iter()
+        .filter(|needle| !said.contains(needle))
+        .collect::<Vec<_>>();
+        assert_eq!(missing, Vec::<&str>::new(), "{said}");
     }
 }

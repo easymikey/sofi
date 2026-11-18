@@ -1,0 +1,6 @@
+---
+source: crates/sofi-core/src/config.rs
+expression: doc.with_dependency(&edit)?.text()
+---
+[dependencies]
+lit = { version = "^3", output = "src/lit.rs" }

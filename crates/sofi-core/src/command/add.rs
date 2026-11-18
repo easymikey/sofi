@@ -4,20 +4,22 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
+    codegen::Backend,
     command::{Command, Libraries},
-    config::{self, Backend, Config, Edit, Problem, SofiTomlMut, Source, SourceEdit},
+    config::{self, Config, Edit, Problem, SofiTomlMut, Source, SourceEdit},
     error,
     fetch::{Fresh, Kind, Package, Packages, Tarball, Unpacked},
     file::{self, File, Paths},
     npmrc::Registries,
-    package::{
-        NotPackageJson, PackageId, PackageJson, PackageName, ParseError, PinDiff, Pins, Range,
-        RegistryUrl,
-    },
+    package_json::{NotPackageJson, PackageJson},
+    package_name::{PackageId, PackageName},
+    pin::{PinDiff, Pins},
     plan::{
         Plan, Project, Resolvable,
         answer::{Fetched, Read, Resolved},
     },
+    range::{ParseError, Range},
+    registry_url::RegistryUrl,
     report::Report,
     resolve::{self, Preferences, Requester, Requirement, Requirements},
 };
@@ -63,6 +65,7 @@ pub struct Add {
     #[arg(
         long,
         value_name = "PATH",
+        value_hint = clap::ValueHint::AnyPath,
         help = "A `.rs` file, or a directory [default: the entry's, else src/<package name>.rs]"
     )]
     pub output: Option<String>,
@@ -92,13 +95,25 @@ pub(crate) struct After {
     pub(crate) script: Vec<String>,
     /// A file for an added library: its path and whole content.
     pub(crate) file: Option<(PathBuf, Vec<u8>)>,
+    /// Where the code of an added library is generated.
+    pub(crate) code: Code,
+}
+
+/// Where the code of an added library is generated.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) enum Code {
+    /// By `sofi gen`, into the `output` of the entry.
+    #[default]
+    Committed,
+    /// By the build script of the project: the entry has no `output`.
+    Built,
 }
 
 impl After {
     /// The lines and the file for what `kind` says was added.
     fn of(self, kind: &config::Kind) -> (Vec<String>, Option<(PathBuf, Vec<u8>)>) {
         match kind {
-            config::Kind::Library { .. } => (self.library, self.file),
+            config::Kind::Library { .. } | config::Kind::Built => (self.library, self.file),
             config::Kind::Script => (self.script, None),
         }
     }
@@ -211,6 +226,10 @@ impl Paths for Add {
         let dir = self.config.parent().unwrap_or_else(|| Path::new(""));
         let package_json = folder.map(|folder| dir.join(folder).join("package.json"));
         [self.config.clone()].into_iter().chain(package_json).collect()
+    }
+
+    fn config(&self) -> Option<&Path> {
+        Some(&self.config)
     }
 
     fn npmrc(&self) -> Option<PathBuf> {
@@ -602,7 +621,10 @@ impl Added {
         let Pinned { entered, pins, source, lines, .. } = fetched.into_value();
         let Entered { path, doc, config, entry, scope, backend, output, after, .. } = entered;
         let name = entry.key();
-        let requested = config::Kind::Library { backend, output };
+        let requested = match after.code {
+            Code::Committed => config::Kind::Library { backend, output },
+            Code::Built => config::Kind::Built,
+        };
         let kind =
             entry_kind(kind, package.as_ref(), doc.output_of(name.as_str()).is_some(), requested)?;
         let script = matches!(kind, config::Kind::Script).then(|| format!("{name} has no customElements: pinned for vendoring, no Rust generated; run `sofi vendor <dir>` to copy it"));
@@ -736,16 +758,30 @@ fn appended(file: File, line: &str) -> Result<Option<Written>, file::Error> {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
     use crate::{
-        app::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
-        package::Version,
+        range::Version,
         secret::Text,
     };
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
+
+    use core::str::from_utf8;
+
+    fn shown(report: &Report) -> String {
+        let files = report
+            .files
+            .iter()
+            .map(|(p, (b, m))| format!("{p:?} {m:?}\n{}", from_utf8(b).unwrap_or_default()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("{}\n---\n{files}\n---\n{:?}", report.lines.join("\n"), report.status)
+    }
 
     const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eA=="}}}}"#;
 
@@ -791,23 +827,21 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn a_package_into_a_missing_file_is_pinned_and_written() -> Fallible {
-        let round = run(add("lit@^3", None)?, &responses(Kind::Library)?, Verbosity::Normal);
+    #[rstest]
+    #[case::a_package_into_a_missing_file_is_pinned_and_written(
+        Kind::Library,
+        "a_package_into_a_missing_file_is_pinned_and_written"
+    )]
+    #[case::a_script_is_written_as_a_bare_range(
+        Kind::Script,
+        "a_script_is_written_as_a_bare_range"
+    )]
+    fn an_added_package_is_pinned_and_written(#[case] kind: Kind, #[case] name: &str) -> Fallible {
+        let round = run(add("lit@^3", None)?, &responses(kind)?, Verbosity::Normal);
 
         let report = reported(round).ok_or("not done")?;
 
-        assert_eq!(
-            report.lines,
-            ["fetched lit 3.0.0", "[pins]: 1 fetched, 0 already cached", "+ lit 3.0.0"]
-        );
-        let (bytes, _) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
-        let text = String::from_utf8(bytes.clone())?;
-        assert!(text.contains("lit = { version = \"^3\", output = \"src/lit.rs\" }"), "{text}");
-        assert!(
-            text.contains("lit = { version = \"3.0.0\", integrity = \"sha512-eA==\" }"),
-            "{text}"
-        );
+        insta::assert_snapshot!(name, shown(&report));
         Ok(())
     }
 
@@ -824,18 +858,6 @@ mod tests {
             chain.map(ToString::to_string).collect::<Vec<_>>(),
             ["cannot add the library", "lit has no customElements so there is no Rust to generate"]
         );
-        Ok(())
-    }
-
-    #[test]
-    fn a_script_is_written_as_a_bare_range() -> Fallible {
-        let round = run(add("lit@^3", None)?, &responses(Kind::Script)?, Verbosity::Normal);
-
-        let report = reported(round).ok_or("not done")?;
-
-        let (bytes, _) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
-        assert!(String::from_utf8(bytes.clone())?.contains("lit = \"^3\""));
-        assert!(report.lines.iter().any(|line| line.contains("pinned for vendoring")));
         Ok(())
     }
 

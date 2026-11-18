@@ -6,11 +6,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi_types::package::Pins;
+use sofi_types::pin::Pins;
 
 use super::Cache;
 use crate::{
-    Diagnostic,
+    Diagnostic, Error,
     manifest::declarations::{self, DeclarationFile, Declarations, Resolution, Uncached},
 };
 
@@ -461,23 +461,33 @@ fn within(roots: &[PathBuf], file: &Path) -> bool {
     roots.iter().any(|root| file.starts_with(root))
 }
 
-/// Whether the package in `dir` with `package_json` has no JavaScript for a
-/// browser: no `exports` target other than a declaration, no `module` or
-/// `main`, and no `index.js`.
-pub(crate) fn type_only(dir: &Path, package_json: &serde_json::Value) -> bool {
-    let runtime = |field: &str| package_json.get(field).is_some_and(runtime_target);
-    !(runtime("exports") || runtime("module") || runtime("main") || dir.join("index.js").is_file())
+/// The files under the package directory `dir`, as paths inside it; a
+/// directory that cannot be read is an error naming it.
+pub(crate) fn files_in(dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    under(dir, dir)
 }
 
-/// Whether `target` (an `exports` value or a `module`/`main` string) names
-/// anything but a declaration file.
-fn runtime_target(target: &serde_json::Value) -> bool {
-    use serde_json::Value;
-    match target {
-        Value::String(file) => !file.is_empty() && !file.contains(".d."),
-        Value::Array(targets) => targets.iter().any(runtime_target),
-        Value::Object(map) => map.values().any(runtime_target),
-        Value::Null | Value::Bool(_) | Value::Number(_) => false,
+/// The files under `dir`, as paths inside `root`.
+fn under(root: &Path, dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    let unread = |source| Error::Read { path: dir.to_path_buf(), source };
+    let entries = std::fs::read_dir(dir).map_err(unread)?;
+    let nested = entries
+        .map(|entry| of_entry(root, &entry.map_err(unread)?, unread))
+        .collect::<Result<Vec<_>, Error>>()?;
+    Ok(nested.concat())
+}
+
+/// The files of `entry`: itself, or what is under it when it is a directory;
+/// `unread` says what an entry that cannot be told apart is.
+fn of_entry(
+    root: &Path,
+    entry: &std::fs::DirEntry,
+    unread: impl Fn(std::io::Error) -> Error,
+) -> Result<Vec<PathBuf>, Error> {
+    let path = entry.path();
+    match entry.file_type().map_err(unread)? {
+        kind if kind.is_dir() => under(root, &path),
+        _ => Ok(path.strip_prefix(root).map(Path::to_path_buf).into_iter().collect()),
     }
 }
 
@@ -485,25 +495,28 @@ fn runtime_target(target: &serde_json::Value) -> bool {
 mod tests {
     use super::*;
     use crate::test_support::integrity;
-    use sofi_types::package::Pin;
+    use rstest::rstest;
+    use sofi_types::pin::Pin;
 
-    #[test]
-    fn only_typescript_files_are_read() {
-        assert!(is_typescript(Path::new("/a/index.d.ts")));
-        assert!(is_typescript(Path::new("/a/index.ts")));
-        assert!(is_typescript(Path::new("/a/index.d.mts")));
-        assert!(is_typescript(Path::new("/a/index.d.cts")));
-        assert!(!is_typescript(Path::new("/a/.npmrc")));
-        assert!(!is_typescript(Path::new("/a/index.js")));
-        assert!(!is_typescript(Path::new("/a/ts")));
+    #[rstest]
+    #[case::ts("/a/index.ts", true)]
+    #[case::d_ts("/a/index.d.ts", true)]
+    #[case::d_mts("/a/index.d.mts", true)]
+    #[case::d_cts("/a/index.d.cts", true)]
+    #[case::npmrc("/a/.npmrc", false)]
+    #[case::js("/a/index.js", false)]
+    #[case::bare_ts("/a/ts", false)]
+    fn only_typescript_files_are_read(#[case] path: &str, #[case] expected: bool) {
+        assert_eq!(is_typescript(Path::new(path)), expected);
     }
 
-    #[test]
-    fn only_files_under_a_root_are_within() {
+    #[rstest]
+    #[case::under_the_root("/a/b/x.d.ts", true)]
+    #[case::sibling_with_the_prefix("/ab/x.d.ts", false)]
+    #[case::outside("/x.d.ts", false)]
+    fn only_files_under_a_root_are_within(#[case] path: &str, #[case] expected: bool) {
         let roots = [PathBuf::from("/a")];
-        assert!(within(&roots, Path::new("/a/b/x.d.ts")));
-        assert!(!within(&roots, Path::new("/ab/x.d.ts")));
-        assert!(!within(&roots, Path::new("/x.d.ts")));
+        assert_eq!(within(&roots, Path::new(path)), expected);
     }
 
     #[test]
@@ -526,6 +539,16 @@ mod tests {
         assert_eq!(scope.locked("lit"), Some(Ok(dir.path().to_path_buf())));
     }
 
+    #[test]
+    fn a_package_directory_that_cannot_be_listed_is_an_error_naming_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gone = tmp.path().join("gone");
+
+        let error = files_in(&gone).unwrap_err();
+
+        assert_eq!(error.to_string(), format!("cannot read {}", gone.display()));
+    }
+
     fn paths(found: &[PathBuf]) -> Vec<&str> {
         found.iter().filter_map(|path| path.to_str()).collect()
     }
@@ -545,15 +568,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_js_ending_maps_to_its_declaration_file() {
+    #[rstest]
+    #[case::mjs("../x.mjs", "/a/../x.d.mts")]
+    #[case::js("./x.js", "/a/./x.d.ts")]
+    fn a_js_ending_maps_to_its_declaration_file(#[case] specifier: &str, #[case] first: &str) {
         assert_eq!(
-            paths(&candidates(Path::new("/a"), "../x.mjs", None)).first().copied(),
-            Some("/a/../x.d.mts")
-        );
-        assert_eq!(
-            paths(&candidates(Path::new("/a"), "./x.js", None)).first().copied(),
-            Some("/a/./x.d.ts")
+            paths(&candidates(Path::new("/a"), specifier, None)).first().copied(),
+            Some(first)
         );
     }
 
@@ -562,11 +583,12 @@ mod tests {
         assert_eq!(candidates(Path::new("/a"), "lit", None), Vec::<PathBuf>::new());
     }
 
-    #[test]
-    fn a_dependency_of_the_library_leads_nowhere() {
+    #[rstest]
+    #[case::dependency("lit")]
+    #[case::sibling_name("kit-other")]
+    fn a_dependency_of_the_library_leads_nowhere(#[case] specifier: &str) {
         let package_json = serde_json::json!({"name": "kit"});
-        assert_eq!(from_library("lit", &package_json), Vec::<PathBuf>::new());
-        assert_eq!(from_library("kit-other", &package_json), Vec::<PathBuf>::new());
+        assert_eq!(from_library(specifier, &package_json), Vec::<PathBuf>::new());
     }
 
     #[test]
@@ -581,8 +603,14 @@ mod tests {
         assert!(paths(&found).contains(&"/lib/old.d.ts"));
     }
 
-    #[test]
-    fn a_subpath_resolves_through_the_longest_exports_pattern() {
+    #[rstest]
+    #[case::pattern_with_suffix("@s/kit/ui/a.js", "/lib/ui/a.d.ts")]
+    #[case::exact("@s/kit/x", "/lib/x.d.ts")]
+    #[case::catch_all("@s/kit/y", "/lib/any/y.d.ts")]
+    fn a_subpath_resolves_through_the_longest_exports_pattern(
+        #[case] specifier: &str,
+        #[case] first: &str,
+    ) {
         let package_json = serde_json::json!({
             "name": "@s/kit",
             "exports": {
@@ -591,18 +619,7 @@ mod tests {
                 "./x": "./x.d.ts"
             }
         });
-        assert_eq!(
-            paths(&from_library("@s/kit/ui/a.js", &package_json)).first().copied(),
-            Some("/lib/ui/a.d.ts")
-        );
-        assert_eq!(
-            paths(&from_library("@s/kit/x", &package_json)).first().copied(),
-            Some("/lib/x.d.ts")
-        );
-        assert_eq!(
-            paths(&from_library("@s/kit/y", &package_json)).first().copied(),
-            Some("/lib/any/y.d.ts")
-        );
+        assert_eq!(paths(&from_library(specifier, &package_json)).first().copied(), Some(first));
     }
 
     #[test]
@@ -626,39 +643,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_percent_encoded_node_modules_segment_is_not_a_package_target() {
-        assert!(!is_package_target("./%6Eode_modules/x.js"));
-    }
-
-    #[test]
-    fn a_percent_encoded_parent_segment_is_not_a_package_target() {
-        assert!(!is_package_target("./%2E%2E/x.js"));
-    }
-
-    #[test]
-    fn a_lowercase_percent_encoded_dot_is_not_a_package_target() {
-        assert!(!is_package_target("./%2e/x.js"));
-    }
-
-    #[test]
-    fn a_mixed_case_percent_encoded_node_modules_is_not_a_package_target() {
-        assert!(!is_package_target("./Node%5Fmodules/x.js"));
-    }
-
-    #[test]
-    fn an_encoded_slash_is_not_a_package_target() {
-        assert!(!is_package_target("./a%2Fb.js"));
-    }
-
-    #[test]
-    fn an_encoded_backslash_is_not_a_package_target() {
-        assert!(!is_package_target("./a%5cb.js"));
-    }
-
-    #[test]
-    fn an_ordinary_or_malformed_percent_segment_is_a_package_target() {
-        assert!(is_package_target("./a%20b/%zz%2.js"));
+    #[rstest]
+    #[case::encoded_node_modules("./%6Eode_modules/x.js", false)]
+    #[case::encoded_parent("./%2E%2E/x.js", false)]
+    #[case::lowercase_encoded_dot("./%2e/x.js", false)]
+    #[case::mixed_case_node_modules("./Node%5Fmodules/x.js", false)]
+    #[case::encoded_slash("./a%2Fb.js", false)]
+    #[case::encoded_backslash("./a%5cb.js", false)]
+    #[case::ordinary_or_malformed("./a%20b/%zz%2.js", true)]
+    fn percent_encoding_decides_a_package_target(#[case] target: &str, #[case] expected: bool) {
+        assert_eq!(is_package_target(target), expected);
     }
 
     #[test]

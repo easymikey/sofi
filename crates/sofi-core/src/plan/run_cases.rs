@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 
 use super::{Command, Plan, Project, answer::Read};
 use crate::{
-    app::{failed, reported, requested, run},
+    cli::{failed, reported, requested, run},
     event::Verbosity,
     exchange::{Registry, Request, Responses},
     file::{File, Paths},
-    package::{PackageName, RegistryUrl},
+    package_name::PackageName,
+    registry_url::RegistryUrl,
     report::{Report, Write},
     secret::Text,
 };
@@ -100,7 +101,7 @@ impl Command for Strict {
 }
 
 fn pins_of(resolved: super::answer::Resolved<crate::config::Config>) -> Report {
-    let pins = crate::package::Pins::from(&resolved.into_parts().1);
+    let pins = crate::pin::Pins::from(&resolved.into_parts().1);
     saying(pins.into_iter().map(|(name, pin)| format!("{name} {}", pin.version)).collect())
 }
 
@@ -116,7 +117,7 @@ impl Command for Pinned {
 #[test]
 fn a_plan_stops_at_what_the_shell_has_not_brought_and_goes_on_when_it_has() {
     let before = run(Count { dry_run: false }, &Responses::default(), Verbosity::Verbose);
-    assert_eq!(requested(before), Some((Request::Read("a.txt".into()), 1)));
+    assert_eq!(requested(before), Some((Request::Reads(vec!["a.txt".into()]), 1)));
     let responses = file("a.txt", "abc");
     assert_eq!(lines_of(Count { dry_run: false }, &responses), Some((vec!["3".to_owned()], 1)));
 }

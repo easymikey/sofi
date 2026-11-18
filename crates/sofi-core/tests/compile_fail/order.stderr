@@ -1,0 +1,440 @@
+error[E0277]: already started: `config` and `ready` open a plan, and only one of them does
+ --> tests/compile_fail/order.rs:4:54
+  |
+4 |     let _plan = project.config("sofi.toml".as_ref()).config("sofi.toml".as_ref());
+  |                                                      ^^^^^^ this plan is at `Configured`
+  |
+  = help: the trait `Unstarted` is not implemented for `Configured`
+  = note: a second file is a `.read()` of a value with `impl file::Paths`
+help: the trait `Unstarted` is implemented for `sofi_core::plan::stage::Start`
+ --> src/plan/stage.rs
+  |
+  |                   impl $mark for $d at {}
+  |                   ^^^^^^^^^^^^^^^^^^^^
+...
+  | / stages! {
+  | |     $ "the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between"
+  | |     [Start Configured Loaded Resolved Audited Fetched Described Reported]
+  | |     effects {
+... |
+  | | }
+  | |_- in this macro invocation
+note: required by a bound in `Plan::<'w, T, S>::config`
+ --> src/plan.rs
+  |
+  | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+  |     pub fn config(self, path: &Path) -> Plan<'w, Config, stage::Configured>
+  |     where
+  |         S: Unstarted,
+  |            ^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::config`
+  = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: already started: `config` and `ready` open a plan, and only one of them does
+ --> tests/compile_fail/order.rs:8:64
+  |
+8 |     let _plan = project.config("sofi.toml".as_ref()).resolve().config("sofi.toml".as_ref());
+  |                                                                ^^^^^^ this plan is at `sofi_core::plan::stage::Resolved`
+  |
+  = help: the trait `Unstarted` is not implemented for `sofi_core::plan::stage::Resolved`
+  = note: a second file is a `.read()` of a value with `impl file::Paths`
+help: the trait `Unstarted` is implemented for `sofi_core::plan::stage::Start`
+ --> src/plan/stage.rs
+  |
+  |                   impl $mark for $d at {}
+  |                   ^^^^^^^^^^^^^^^^^^^^
+...
+  | / stages! {
+  | |     $ "the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between"
+  | |     [Start Configured Loaded Resolved Audited Fetched Described Reported]
+  | |     effects {
+... |
+  | | }
+  | |_- in this macro invocation
+note: required by a bound in `Plan::<'w, T, S>::config`
+ --> src/plan.rs
+  |
+  | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+  |     pub fn config(self, path: &Path) -> Plan<'w, Config, stage::Configured>
+  |     where
+  |         S: Unstarted,
+  |            ^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::config`
+  = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no method named `or_default` found for struct `Plan<'_, (), sofi_core::plan::stage::Start>` in the current scope
+  --> tests/compile_fail/order.rs:12:25
+   |
+12 |     let _plan = project.or_default();
+   |                         ^^^^^^^^^^ method not found in `Plan<'_, (), sofi_core::plan::stage::Start>`
+   |
+   = note: the method was found for `Plan<'w, sofi_core::config::Config, Configured>`
+
+error[E0599]: no method named `or_default` found for struct `Plan<'_, sofi_core::config::Config, Loaded>` in the current scope
+  --> tests/compile_fail/order.rs:16:67
+   |
+16 |     let _plan = project.config("sofi.toml".as_ref()).or_default().or_default();
+   |                                                                   ^^^^^^^^^^ method not found in `Plan<'_, sofi_core::config::Config, Loaded>`
+   |
+   = note: the method was found for `Plan<'w, sofi_core::config::Config, Configured>`
+
+error[E0599]: no method named `or_default` found for struct `Plan<'_, sofi_core::config::Config, Loaded>` in the current scope
+  --> tests/compile_fail/order.rs:20:75
+   |
+20 |     let _plan = project.config("sofi.toml".as_ref()).map(|config| config).or_default();
+   |                                                                           ^^^^^^^^^^ method not found in `Plan<'_, sofi_core::config::Config, Loaded>`
+   |
+   = note: the method was found for `Plan<'w, sofi_core::config::Config, Configured>`
+
+error[E0277]: too late for `resolve` at `sofi_core::plan::stage::Resolved`: it goes once, before `.fetch()`
+  --> tests/compile_fail/order.rs:24:66
+   |
+24 |     let _plan = resolved.map(|resolved| resolved.into_parts().0).resolve();
+   |                                                                  ^^^^^^^ this plan is at `sofi_core::plan::stage::Resolved`
+   |
+   = help: the trait `sofi_core::plan::stage::Unresolved` is not implemented for `sofi_core::plan::stage::Resolved`
+   = note: the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between
+help: the following other types implement trait `sofi_core::plan::stage::Unresolved`
+  --> src/plan/stage.rs
+   |
+   |                   impl $mark for $d at {}
+   |                   ^^^^^^^^^^^^^^^^^^^^
+   |                   |
+   |                   `Configured`
+   |                   `Loaded`
+...
+   | / stages! {
+   | |     $ "the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between"
+   | |     [Start Configured Loaded Resolved Audited Fetched Described Reported]
+   | |     effects {
+...  |
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `Plan::<'w, R, S>::resolve`
+  --> src/plan.rs
+   |
+   | impl<'w, R: Resolvable, S: Stage> Plan<'w, R, S> {
+...
+   |     pub fn resolve(self) -> Plan<'w, Resolved<R>, stage::Resolved>
+   |     where
+   |         S: Unresolved,
+   |            ^^^^^^^^^^ required by this bound in `Plan::<'w, R, S>::resolve`
+   = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no method named `audit` found for struct `Plan<'_, sofi_core::config::Config, Configured>` in the current scope
+  --> tests/compile_fail/order.rs:28:54
+   |
+28 |     let _plan = project.config("sofi.toml".as_ref()).audit();
+   |                                                      ^^^^^ method not found in `Plan<'_, sofi_core::config::Config, Configured>`
+   |
+   = note: the method was found for `Plan<'w, sofi_core::plan::answer::Resolved<T>, S>`
+
+error[E0277]: no `audit` at `sofi_core::plan::stage::Audited`: it goes once, straight after `.resolve()`
+  --> tests/compile_fail/order.rs:32:72
+   |
+32 |     let _plan = resolved.audit().map(|audited| audited.into_parts().0).audit();
+   |                                                                        ^^^^^ this plan is at `sofi_core::plan::stage::Audited`
+   |
+   = help: the trait `Unaudited` is not implemented for `sofi_core::plan::stage::Audited`
+   = note: the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between
+help: the trait `Unaudited` is implemented for `sofi_core::plan::stage::Resolved`
+  --> src/plan/stage.rs
+   |
+   |                   impl $mark for $d at {}
+   |                   ^^^^^^^^^^^^^^^^^^^^
+...
+   | / stages! {
+   | |     $ "the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between"
+   | |     [Start Configured Loaded Resolved Audited Fetched Described Reported]
+   | |     effects {
+...  |
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `Plan::<'w, sofi_core::plan::answer::Resolved<T>, S>::audit`
+  --> src/plan.rs
+   |
+   | impl<'w, T: Resolvable, S: Stage> Plan<'w, Resolved<T>, S> {
+...
+   |     pub fn audit(self) -> Plan<'w, Audited<Resolved<T>>, stage::Audited>
+   |     where
+   |         S: Unaudited,
+   |            ^^^^^^^^^ required by this bound in `Plan::<'w, Resolved<T>, S>::audit`
+   = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: too late for `fetch`: it goes once, before `.describe()`
+  --> tests/compile_fail/order.rs:36:68
+   |
+36 |     let _plan = loaded.fetch().map(|fetched| fetched.into_value()).fetch();
+   |                                                                    ^^^^^ this plan is at `sofi_core::plan::stage::Fetched`
+   |
+   = help: the trait `Unfetched` is not implemented for `sofi_core::plan::stage::Fetched`
+   = note: the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between
+help: the following other types implement trait `Unfetched`
+  --> src/plan/stage.rs
+   |
+   |                   impl $mark for $d at {}
+   |                   ^^^^^^^^^^^^^^^^^^^^
+   |                   |
+   |                   `Configured`
+   |                   `Loaded`
+   |                   `sofi_core::plan::stage::Audited`
+   |                   `sofi_core::plan::stage::Resolved`
+...
+   | / stages! {
+   | |     $ "the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between"
+   | |     [Start Configured Loaded Resolved Audited Fetched Described Reported]
+   | |     effects {
+...  |
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `Plan::<'w, T, S>::fetch`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn fetch(self) -> Plan<'w, Fetched<T>, stage::Fetched>
+   |     where
+   |         S: Unfetched,
+   |            ^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::fetch`
+   = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: too late for `fetch`: it goes once, before `.describe()`
+  --> tests/compile_fail/order.rs:40:27
+   |
+40 |     let _plan = described.fetch();
+   |                           ^^^^^ this plan is at `sofi_core::plan::stage::Described`
+   |
+   = help: the trait `Unfetched` is not implemented for `sofi_core::plan::stage::Described`
+   = note: the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between
+help: the following other types implement trait `Unfetched`
+  --> src/plan/stage.rs
+   |
+   |                   impl $mark for $d at {}
+   |                   ^^^^^^^^^^^^^^^^^^^^
+   |                   |
+   |                   `Configured`
+   |                   `Loaded`
+   |                   `sofi_core::plan::stage::Audited`
+   |                   `sofi_core::plan::stage::Resolved`
+...
+   | / stages! {
+   | |     $ "the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between"
+   | |     [Start Configured Loaded Resolved Audited Fetched Described Reported]
+   | |     effects {
+...  |
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `Plan::<'w, T, S>::fetch`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn fetch(self) -> Plan<'w, Fetched<T>, stage::Fetched>
+   |     where
+   |         S: Unfetched,
+   |            ^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::fetch`
+   = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: too late for `describe` at `sofi_core::plan::stage::Described`: it goes once, and last
+  --> tests/compile_fail/order.rs:44:73
+   |
+44 |     let _plan = diff.describe().map(|described| described.into_value()).describe();
+   |                                                                         ^^^^^^^^ this plan is at `sofi_core::plan::stage::Described`
+   |
+   = help: the trait `Undescribed` is not implemented for `sofi_core::plan::stage::Described`
+   = note: the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between
+   = note: name every manifest in one value with `impl elements::Manifests`
+   = help: the following other types implement trait `Undescribed`:
+             Configured
+             Loaded
+             sofi_core::plan::stage::Audited
+             sofi_core::plan::stage::Fetched
+             sofi_core::plan::stage::Resolved
+note: required by a bound in `Plan::<'w, T, S>::describe`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn describe(self) -> Plan<'w, Described<T>, stage::Described>
+   |     where
+   |         S: Undescribed,
+   |            ^^^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::describe`
+
+error[E0277]: no `read`, `list`, `then` or `report` at `sofi_core::plan::stage::Read<Loaded>`
+  --> tests/compile_fail/order.rs:48:31
+   |
+48 |     let _plan = folder.read().read();
+   |                               ^^^^ this plan is at `sofi_core::plan::stage::Read<Loaded>`
+   |
+   = help: the trait `Settled` is not implemented for `sofi_core::plan::stage::Read<Loaded>`
+   = note: after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over
+   = help: the following other types implement trait `Settled`:
+             Configured
+             Loaded
+             sofi_core::plan::stage::Audited
+             sofi_core::plan::stage::Described
+             sofi_core::plan::stage::Fetched
+             sofi_core::plan::stage::Resolved
+note: required by a bound in `Plan::<'w, T, S>::read`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn read(self) -> Plan<'w, Read<T>, stage::Read<S>>
+   |     where
+   |         S: Settled,
+   |            ^^^^^^^ required by this bound in `Plan::<'w, T, S>::read`
+
+error[E0277]: `read` needs paths: `sofi_core::plan::answer::Read<P>` names no files
+  --> tests/compile_fail/order.rs:48:31
+   |
+48 |     let _plan = folder.read().read();
+   |                               ^^^^ this value has no files to read
+   |
+   = help: the trait `Paths` is not implemented for `sofi_core::plan::answer::Read<P>`
+   = note: `.read()` goes on a value with `impl file::Paths`, at a value that holds one
+   = help: the following other types implement trait `Paths`:
+             sofi_core::cli::Add
+             sofi_core::cli::Fetch
+             sofi_core::cli::Generate
+             sofi_core::cli::Lint
+             sofi_core::cli::Pins
+             sofi_core::cli::Prune
+             sofi_core::cli::Remove
+             sofi_core::cli::Update
+             sofi_core::cli::Why
+note: required by a bound in `Plan::<'w, T, S>::read`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn read(self) -> Plan<'w, Read<T>, stage::Read<S>>
+...
+   |         T: Paths,
+   |            ^^^^^ required by this bound in `Plan::<'w, T, S>::read`
+
+error[E0277]: no `read`, `list`, `then` or `report` at `sofi_core::plan::stage::Listed<Loaded>`
+  --> tests/compile_fail/order.rs:52:31
+   |
+52 |     let _plan = locked.list().list();
+   |                               ^^^^ this plan is at `sofi_core::plan::stage::Listed<Loaded>`
+   |
+   = help: the trait `Settled` is not implemented for `sofi_core::plan::stage::Listed<Loaded>`
+   = note: after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over
+   = help: the following other types implement trait `Settled`:
+             Configured
+             Loaded
+             sofi_core::plan::stage::Audited
+             sofi_core::plan::stage::Described
+             sofi_core::plan::stage::Fetched
+             sofi_core::plan::stage::Resolved
+note: required by a bound in `Plan::<'w, T, S>::list`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn list(self) -> Plan<'w, Listed<T>, stage::Listed<S>>
+   |     where
+   |         S: Settled,
+   |            ^^^^^^^ required by this bound in `Plan::<'w, T, S>::list`
+
+error[E0277]: `list` needs directories: `sofi_core::plan::answer::Listed<D>` names none
+  --> tests/compile_fail/order.rs:52:31
+   |
+52 |     let _plan = locked.list().list();
+   |                               ^^^^ this value has no directories to list
+   |
+   = help: the trait `Dirs` is not implemented for `sofi_core::plan::answer::Listed<D>`
+   = note: `.list()` goes on a value with `impl file::Dirs`, at a value that holds one
+note: required by a bound in `Plan::<'w, T, S>::list`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn list(self) -> Plan<'w, Listed<T>, stage::Listed<S>>
+...
+   |         T: Dirs,
+   |            ^^^^ required by this bound in `Plan::<'w, T, S>::list`
+
+error[E0277]: no `read`, `list`, `then` or `report` at `Reported`
+  --> tests/compile_fail/order.rs:56:33
+   |
+56 |     let _plan = add.then::<C>().report();
+   |                                 ^^^^^^ this plan is at `Reported`
+   |
+   = help: the trait `Settled` is not implemented for `Reported`
+   = note: after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over
+   = help: the following other types implement trait `Settled`:
+             Configured
+             Loaded
+             sofi_core::plan::stage::Audited
+             sofi_core::plan::stage::Described
+             sofi_core::plan::stage::Fetched
+             sofi_core::plan::stage::Resolved
+note: required by a bound in `Plan::<'w, T, S>::report`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn report(self) -> Plan<'w, Report>
+   |     where
+   |         S: Settled,
+   |            ^^^^^^^ required by this bound in `Plan::<'w, T, S>::report`
+
+error[E0277]: no `read`, `list`, `then` or `report` at `sofi_core::plan::stage::Start`
+  --> tests/compile_fail/order.rs:60:25
+   |
+60 |     let _plan = project.report();
+   |                         ^^^^^^ this plan is at `sofi_core::plan::stage::Start`
+   |
+   = help: the trait `Settled` is not implemented for `sofi_core::plan::stage::Start`
+   = note: after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over
+   = help: the following other types implement trait `Settled`:
+             Configured
+             Loaded
+             sofi_core::plan::stage::Audited
+             sofi_core::plan::stage::Described
+             sofi_core::plan::stage::Fetched
+             sofi_core::plan::stage::Resolved
+note: required by a bound in `Plan::<'w, T, S>::report`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn report(self) -> Plan<'w, Report>
+   |     where
+   |         S: Settled,
+   |            ^^^^^^^ required by this bound in `Plan::<'w, T, S>::report`
+
+error[E0277]: `report` needs a report: `()` has none
+  --> tests/compile_fail/order.rs:60:25
+   |
+60 |     let _plan = project.report();
+   |                         ^^^^^^ this says nothing of what to write or print
+   |
+   = help: the trait `IntoReport` is not implemented for `()`
+   = note: `.report()` goes once, last, on a value with `impl IntoReport`
+help: the following other types implement trait `IntoReport`
+  --> src/report.rs
+   |
+   | impl IntoReport for Report {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::report::Report`
+   |
+  ::: src/command/audit.rs
+   |
+   | impl IntoReport for Audited<Resolved<Config>> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::plan::answer::Audited<sofi_core::plan::answer::Resolved<sofi_core::config::Config>>`
+   |
+  ::: src/command/lint.rs
+   |
+   | impl IntoReport for Linted {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ `Linted`
+note: required by a bound in `Plan::<'w, T, S>::report`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn report(self) -> Plan<'w, Report>
+...
+   |         T: IntoReport,
+   |            ^^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::report`

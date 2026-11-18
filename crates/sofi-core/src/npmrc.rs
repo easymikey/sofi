@@ -4,7 +4,9 @@
 
 use crate::{
     exchange::Registry,
-    package::{PackageName, ParseError, RegistryUrl},
+    package_name::PackageName,
+    range::ParseError,
+    registry_url::RegistryUrl,
     secret::{Bearer, Text},
 };
 use alloc::collections::BTreeMap;
@@ -85,7 +87,7 @@ impl Tokens {
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{npmrc::Registries, package::PackageName, secret::Text};
+/// # use sofi_core::{npmrc::Registries, package_name::PackageName, secret::Text};
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
 /// let text = Text::new("@acme:registry=https://npm.acme.dev\n//npm.acme.dev/:_authToken=s3cret\n".to_owned());
 /// let registries = Registries::read(&text)?;
@@ -219,6 +221,8 @@ fn parse(text: &str) -> Result<(Routes, Tokens), Error> {
 #[cfg(test)]
 mod tests {
 
+    use rstest::rstest;
+
     use super::*;
 
     type TestResult = Result<(), Box<dyn core::error::Error>>;
@@ -234,32 +238,6 @@ mod tests {
     }
 
     #[test]
-    fn registry_lines_are_read_and_the_rest_is_ignored() -> TestResult {
-        let (routes, tokens) = parse(
-            "; a comment\n# another\nregistry = https://npm.acme.dev/\n\
-             @acme:registry=https://npm.acme.dev/private\n\
-             //npm.acme.dev/:_authToken=s3cret\nsave-exact=true\n[section]\n",
-        )?;
-        assert_eq!(
-            registry_of(&routes, "@acme/ui")?,
-            RegistryUrl::try_from("https://npm.acme.dev/private")?
-        );
-        assert_eq!(registry_of(&routes, "lit")?, RegistryUrl::try_from("https://npm.acme.dev")?);
-        assert_eq!(bearer(&tokens, "https://npm.acme.dev")?, Some("Bearer s3cret".to_owned()));
-        Ok(())
-    }
-
-    #[test]
-    fn a_later_line_wins_over_an_earlier_one() -> TestResult {
-        let (routes, tokens) = parse(
-            "registry=https://first/\nregistry=https://second/\n//h/:_authToken=a\n//h/:_authToken=b\n",
-        )?;
-        assert_eq!(registry_of(&routes, "lit")?, RegistryUrl::try_from("https://second")?);
-        assert_eq!(bearer(&tokens, "https://h")?, Some("Bearer b".to_owned()));
-        Ok(())
-    }
-
-    #[test]
     fn a_missing_variable_is_named() {
         assert_eq!(
             parse("//h/:_authToken=${NOPE}").err().map(|error| error.to_string()),
@@ -267,36 +245,94 @@ mod tests {
         );
     }
 
+    const ACME: &str = "; a comment\n# another\nregistry = https://npm.acme.dev/\n\
+         @acme:registry=https://npm.acme.dev/private\n\
+         //npm.acme.dev/:_authToken=s3cret\nsave-exact=true\n[section]\n";
+    const SCOPED: &str = "registry=https://public/\n@acme:registry=https://private/\n";
+
+    #[rstest]
+    #[case::scope_of_the_line(ACME, "@acme/ui", "https://npm.acme.dev/private")]
+    #[case::default_of_the_line(ACME, "lit", "https://npm.acme.dev")]
+    #[case::later_line_wins(
+        "registry=https://first/\nregistry=https://second/\n",
+        "lit",
+        "https://second"
+    )]
+    #[case::scope(SCOPED, "@acme/ui", "https://private")]
+    #[case::other_scope_takes_default(SCOPED, "@other/ui", "https://public")]
+    #[case::unscoped_takes_default(SCOPED, "lit", "https://public")]
+    fn a_package_goes_to_its_scope_then_the_default(
+        #[case] text: &str,
+        #[case] package: &str,
+        #[case] expected: &str,
+    ) -> TestResult {
+        let (routes, _) = parse(text)?;
+        assert_eq!(registry_of(&routes, package)?, RegistryUrl::try_from(expected)?);
+        Ok(())
+    }
+
     #[test]
-    fn a_package_goes_to_its_scope_then_the_default_then_npmjs() -> TestResult {
-        let (both, _) = parse("registry=https://public/\n@acme:registry=https://private/\n")?;
-        assert_eq!(registry_of(&both, "@acme/ui")?, RegistryUrl::try_from("https://private")?);
-        assert_eq!(registry_of(&both, "@other/ui")?, RegistryUrl::try_from("https://public")?);
-        assert_eq!(registry_of(&both, "lit")?, RegistryUrl::try_from("https://public")?);
+    fn without_a_line_a_package_goes_to_npmjs() -> TestResult {
         assert_eq!(registry_of(&Routes::default(), "lit")?, RegistryUrl::npmjs());
-        assert!(both.is_routed(&"@acme/ui".parse::<PackageName>()?));
-        assert!(!both.is_routed(&"@other/ui".parse::<PackageName>()?));
         Ok(())
     }
 
-    #[test]
-    fn the_longest_key_gives_the_token_and_another_host_gets_none() -> TestResult {
-        let (_, tokens) = parse("//h/:_authToken=short\n//h/private/:_authToken=long\n")?;
-        assert_eq!(bearer(&tokens, "https://h/private/@a%2fb")?, Some("Bearer long".to_owned()));
-        assert_eq!(bearer(&tokens, "https://h/lit")?, Some("Bearer short".to_owned()));
-        assert_eq!(bearer(&tokens, "https://h.evil.dev/lit")?, None);
-        assert_eq!(bearer(&tokens, "https://other/lit")?, None);
+    #[rstest]
+    #[case::scoped("@acme/ui", true)]
+    #[case::other_scope("@other/ui", false)]
+    fn only_a_scope_with_a_line_is_routed(
+        #[case] package: &str,
+        #[case] routed: bool,
+    ) -> TestResult {
+        let (routes, _) = parse(SCOPED)?;
+        assert_eq!(routes.is_routed(&package.parse::<PackageName>()?), routed);
         Ok(())
     }
 
-    #[test]
-    fn a_key_without_a_trailing_slash_still_names_only_its_host() -> TestResult {
-        let (_, tokens) = parse("//npm.acme.dev:_authToken=SECRET\n")?;
-        assert_eq!(
-            bearer(&tokens, "https://npm.acme.dev/x.tgz")?,
-            Some("Bearer SECRET".to_owned())
-        );
-        assert_eq!(bearer(&tokens, "https://npm.acme.dev.evil.com/x.tgz")?, None);
+    #[rstest]
+    #[case::line_of_the_file(ACME, "https://npm.acme.dev", Some("Bearer s3cret"))]
+    #[case::later_line_wins(
+        "//h/:_authToken=a\n//h/:_authToken=b\n",
+        "https://h",
+        Some("Bearer b")
+    )]
+    #[case::longest_key(
+        "//h/:_authToken=short\n//h/private/:_authToken=long\n",
+        "https://h/private/@a%2fb",
+        Some("Bearer long")
+    )]
+    #[case::shorter_key(
+        "//h/:_authToken=short\n//h/private/:_authToken=long\n",
+        "https://h/lit",
+        Some("Bearer short")
+    )]
+    #[case::lookalike_host(
+        "//h/:_authToken=short\n//h/private/:_authToken=long\n",
+        "https://h.evil.dev/lit",
+        None
+    )]
+    #[case::other_host(
+        "//h/:_authToken=short\n//h/private/:_authToken=long\n",
+        "https://other/lit",
+        None
+    )]
+    #[case::no_trailing_slash(
+        "//npm.acme.dev:_authToken=SECRET\n",
+        "https://npm.acme.dev/x.tgz",
+        Some("Bearer SECRET")
+    )]
+    #[case::no_trailing_slash_lookalike(
+        "//npm.acme.dev:_authToken=SECRET\n",
+        "https://npm.acme.dev.evil.com/x.tgz",
+        None
+    )]
+    fn the_longest_key_of_the_host_gives_the_token(
+        #[case] text: &str,
+        #[case] url: &str,
+        #[case] expected: Option<&str>,
+    ) -> TestResult {
+        let (_, tokens) = parse(text)?;
+        assert_eq!(bearer(&tokens, url)?, expected.map(str::to_owned));
         Ok(())
     }
 }

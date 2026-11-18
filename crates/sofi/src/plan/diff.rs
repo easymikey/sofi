@@ -2,37 +2,22 @@
 
 use std::collections::BTreeMap;
 
+use sofi_types::{
+    diff::{Change, Magnitude},
+    element::TagName,
+};
+
 use crate::{
     Generated,
     model::{AttributeKind, Element, JsonShape, Slot, UnionMember},
 };
 
-/// Whether a [`Change`] can break code written against the old module.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Magnitude {
-    /// New API only.
-    Minor,
-    /// Code using the old module may stop compiling or behave differently.
-    Major,
-}
-
-/// One difference between two manifests as seen from the generated Rust.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Change {
-    /// Whether it breaks users.
-    pub magnitude: Magnitude,
-    /// The element's tag.
-    pub tag: String,
-    /// What changed, as a sentence fragment such as ``attribute `size`
-    /// removed``.
-    pub message: String,
-}
-
 /// Changes from `old` to `new`, by tag.
 pub(crate) fn elements(old: &[Element], new: &[Element]) -> Vec<Change> {
-    let old: BTreeMap<&str, &Element> = old.iter().map(|e| (e.tag.as_str(), e)).collect();
-    let new: BTreeMap<&str, &Element> = new.iter().map(|e| (e.tag.as_str(), e)).collect();
-    let tags: std::collections::BTreeSet<&str> = old.keys().chain(new.keys()).copied().collect();
+    let old: BTreeMap<&TagName, &Element> = old.iter().map(|e| (&e.tag, e)).collect();
+    let new: BTreeMap<&TagName, &Element> = new.iter().map(|e| (&e.tag, e)).collect();
+    let tags: std::collections::BTreeSet<&TagName> =
+        old.keys().chain(new.keys()).copied().collect();
     tags.into_iter()
         .flat_map(|tag| {
             let changes = match (old.get(tag), new.get(tag)) {
@@ -43,7 +28,7 @@ pub(crate) fn elements(old: &[Element], new: &[Element]) -> Vec<Change> {
             };
             changes.into_iter().map(move |(magnitude, message)| Change {
                 magnitude,
-                tag: tag.to_owned(),
+                tag: tag.clone(),
                 message,
             })
         })
@@ -249,9 +234,11 @@ mod tests {
 
     /// The elements of the fixture manifest `name` of this crate's tests.
     fn generated(name: &str) -> Generated {
-        html::Elements::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name))
-            .generate()
-            .unwrap()
+        html::Elements::new(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures").join(name),
+        )
+        .generate()
+        .unwrap()
     }
 
     #[test]

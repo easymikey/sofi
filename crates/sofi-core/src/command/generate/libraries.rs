@@ -11,16 +11,20 @@ use std::{
 
 use super::Generate;
 use crate::{
-    config::{Backend, Layout, RenameRule, Source, read_file, together},
+    codegen::{CodegenSettings, Layout},
+    config::{Source, read_file, together},
     error,
     exchange::{CacheKeys, InCache},
     file::{self, Cause, File, Paths},
-    package::{Integrity, PackageId, Pins, Range, Version},
+    integrity::Integrity,
+    package_name::PackageId,
+    pin::Pins,
     plan::{
         Plan, Project,
         answer::{Cached, Read},
         stage,
     },
+    range::{Range, Version},
 };
 
 /// One library to generate from, as the config file and the libraries'
@@ -36,20 +40,9 @@ pub struct Library {
     pub dir: PathBuf,
     /// The `customElements` field of the library's package.json.
     pub custom_elements: String,
-    /// A `.rs` file, or a directory, relative to the working directory.
-    pub output: PathBuf,
-    /// Directory of the `.d.ts` files, relative to the working directory.
-    pub types: Option<PathBuf>,
-    /// What the generated code plugs into.
-    pub backend: Backend,
-    /// How the module is laid out.
-    pub layout: Layout,
-    /// Globs of the tags to keep.
-    pub only: Vec<String>,
-    /// Globs of the tags to drop.
-    pub except: Vec<String>,
-    /// Rules that rename tags.
-    pub rename: Vec<RenameRule>,
+    /// What it generates, with `output` and `types` relative to the working
+    /// directory.
+    pub settings: CodegenSettings,
     /// Every pin of the config file.
     pub pins: Pins,
 }
@@ -171,6 +164,10 @@ impl Error {
 impl Paths for Generate {
     fn paths(&self) -> Vec<PathBuf> {
         vec![self.config.clone()]
+    }
+
+    fn config(&self) -> Option<&Path> {
+        Some(&self.config)
     }
 }
 
@@ -487,8 +484,9 @@ impl Slot<Seed> {
         shared: &Shared,
         print_features: bool,
     ) -> Self {
-        let misfit = (print_features && library.layout != Layout::Features)
-            .then(|| Problem::PrintFeatures { layout: library.layout.name() });
+        let layout = library.settings.layout;
+        let misfit = (print_features && layout != Layout::Features)
+            .then(|| Problem::PrintFeatures { layout: layout.name() });
         let state = match &library.source {
             Source::Path(path) => Ok(Seed::Folder(shared.dir.join(path))),
             Source::Registry(range) => within(&name, range, &shared.pins).map(Seed::Registry),
@@ -565,8 +563,8 @@ impl Slot<Depends> {
         held: &BTreeMap<Integrity, InCache>,
     ) -> Result<Library, Vec<Entry>> {
         let Self { name, library, misfit, state } = self;
-        let output = shared.dir.join(&library.output);
-        let placed = |located| match misplaced(&output, library.layout) {
+        let output = shared.dir.join(&library.settings.output);
+        let placed = |located| match misplaced(&output, library.settings.layout) {
             Some(misplaced) => Err(misplaced),
             None => Ok(located),
         };
@@ -576,13 +574,11 @@ impl Slot<Depends> {
                 name,
                 dir: located.library,
                 custom_elements: located.custom_elements,
-                output,
-                types: library.types.map(|types| shared.dir.join(types)),
-                backend: library.backend,
-                layout: library.layout,
-                only: library.only,
-                except: library.except,
-                rename: library.rename,
+                settings: CodegenSettings {
+                    output,
+                    types: library.settings.types.map(|types| shared.dir.join(types)),
+                    ..library.settings
+                },
                 pins: shared.pins.clone(),
             }),
             (misfit, located) => Err(misfit
@@ -601,12 +597,15 @@ mod peek;
 mod tests {
     use super::{peek::Peek, *};
     use crate::{
-        app::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run},
+        codegen::{Backend, Diagnostic},
         event::Verbosity,
-        exchange::{Answer, Asked, Editor, Effect, Kind, Request, Responses},
-        package::{PackageName, Pin},
+        exchange::{CodegenChanges, CodegenRequest, CodegenResponse, Editor, Request, Responses},
+        package_name::PackageName,
+        pin::Pin,
         report::{ExitStatus, Format, Report},
     };
+    use rstest::rstest;
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 
@@ -653,13 +652,15 @@ mod tests {
             name: name.into(),
             dir: library.into(),
             custom_elements: manifest.into(),
-            output: output.into(),
-            types: None,
-            backend: Backend::Html,
-            layout: Layout::File,
-            only: Vec::new(),
-            except: Vec::new(),
-            rename: Vec::new(),
+            settings: CodegenSettings {
+                output: output.into(),
+                types: None,
+                backend: Backend::Html,
+                layout: Layout::File,
+                only: Vec::new(),
+                except: Vec::new(),
+                rename: Vec::new(),
+            },
             pins: Pins::from_iter([("lit".parse::<PackageName>()?, pin)]),
         })
     }
@@ -762,8 +763,9 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }
         let answers = responses(REGISTRY, &[("/cache/lit/3.3.1/package.json", LIT_JSON)]);
         let answers = cache_holds(answers, InCache::Dir(LIT_DIR.into()))?;
 
+        let lit = job("lit", LIT_DIR, "./cem.json", "app/lit.rs")?;
         let expected =
-            Library { backend: Backend::Maud, ..job("lit", LIT_DIR, "./cem.json", "app/lit.rs")? };
+            Library { settings: CodegenSettings { backend: Backend::Maud, ..lit.settings }, ..lit };
         assert_eq!(jobs(&answers)?, [format!("{expected:?}")]);
         Ok(())
     }
@@ -773,40 +775,63 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }
         let answers = responses(PATH, &[("app/a/package.json", A_JSON)]);
         let answers = cache_holds(answers, InCache::Dir(LIT_DIR.into()))?;
 
-        let expected = Library {
-            types: Some("app/t".into()),
-            ..job("a", "app/a", "./dist/cem.json", "app/out")?
-        };
-        assert_eq!(jobs(&answers)?, [format!("{expected:?}")]);
+        assert_eq!(jobs(&answers)?, [format!("{:?}", path_job()?)]);
         Ok(())
     }
 
-    #[test]
-    fn a_path_library_with_an_unfetched_dependency_is_a_problem_with_its_help() -> Fallible {
-        let answers = responses(PATH, &[("app/a/package.json", A_JSON)]);
-        let answers = cache_holds(answers, InCache::Absent)?;
-
-        let unfetched = said("a", &["lit@3.3.1 is not in the cache"], Some("run sofi fetch"));
-        assert_eq!(problems(&answers, false)?, [unfetched]);
-        Ok(())
-    }
-
-    #[test]
-    fn an_unfetched_pin_is_a_problem_with_its_help() -> Fallible {
-        let answers = cache_holds(responses(REGISTRY, &[]), InCache::Absent)?;
-
-        let unfetched = said("lit", &["lit@3.3.1 is not in the cache"], Some("run sofi fetch"));
-        assert_eq!(problems(&answers, false)?, [unfetched]);
-        Ok(())
-    }
-
-    #[test]
-    fn a_cache_that_is_nowhere_is_a_problem_for_a_registry_dependency() -> Fallible {
-        let answers = cache_holds(responses(REGISTRY, &[]), InCache::NoCache)?;
-
-        let nowhere =
-            said("lit", &["there is no cache directory"], Some("set XDG_CACHE_HOME or HOME"));
-        assert_eq!(problems(&answers, false)?, [nowhere]);
+    #[rstest]
+    #[case::path_dependency_unfetched(
+        responses(PATH, &[("app/a/package.json", A_JSON)]),
+        InCache::Absent,
+        false,
+        said("a", &["lit@3.3.1 is not in the cache"], Some("run sofi fetch"))
+    )]
+    #[case::pin_unfetched(
+        responses(REGISTRY, &[]),
+        InCache::Absent,
+        false,
+        said("lit", &["lit@3.3.1 is not in the cache"], Some("run sofi fetch"))
+    )]
+    #[case::no_cache_for_registry(
+        responses(REGISTRY, &[]),
+        InCache::NoCache,
+        false,
+        said("lit", &["there is no cache directory"], Some("set XDG_CACHE_HOME or HOME"))
+    )]
+    #[case::other_package(
+        responses(PATH, &[("app/a/package.json", r#"{ "name": "b", "customElements": "./c.json" }"#)]),
+        InCache::Absent,
+        false,
+        said("a", &["app/a/package.json names b, not a"], None)
+    )]
+    #[case::pin_outside_range(
+        responses(&REGISTRY.replace("^3", "^4"), &[]),
+        InCache::Absent,
+        false,
+        said("lit", &["the pin 3.3.1 does not satisfy ^4"], Some("run sofi update"))
+    )]
+    #[case::no_pin(
+        responses(
+            &REGISTRY.replace("lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }\n", ""),
+            &[]
+        ),
+        InCache::Absent,
+        false,
+        said("lit", &["lit has no pin in [pins]"], Some("run sofi update"))
+    )]
+    #[case::print_features_needs_features_layout(
+        responses(PATH, &[("app/a/package.json", A_JSON)]),
+        InCache::Dir(LIT_DIR.into()),
+        true,
+        said("a", &["print-features needs the features layout, not file"], None)
+    )]
+    fn an_entry_that_cannot_be_used_is_a_problem_with_its_help(
+        #[case] answers: Responses,
+        #[case] held: InCache,
+        #[case] print_features: bool,
+        #[case] expected: Said,
+    ) -> Fallible {
+        assert_eq!(problems(&cache_holds(answers, held)?, print_features)?, [expected]);
         Ok(())
     }
 
@@ -837,92 +862,77 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }
         Ok(())
     }
 
-    #[test]
-    fn a_library_that_is_another_package_is_a_problem() -> Fallible {
-        let answers = responses(
-            PATH,
-            &[("app/a/package.json", r#"{ "name": "b", "customElements": "./c.json" }"#)],
-        );
-
-        let other = said("a", &["app/a/package.json names b, not a"], None);
-        assert_eq!(problems(&answers, false)?, [other]);
-        Ok(())
-    }
-
-    #[test]
-    fn a_pin_outside_the_range_and_a_missing_pin_stop_the_entry_before_the_cache() -> Fallible {
-        let outside = REGISTRY.replace("^3", "^4");
-        let unpinned =
-            REGISTRY.replace("lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }\n", "");
-        let help = Some("run sofi update");
-
-        assert_eq!(
-            problems(&responses(&outside, &[]), false)?,
-            [said("lit", &["the pin 3.3.1 does not satisfy ^4"], help)]
-        );
-        assert_eq!(
-            problems(&responses(&unpinned, &[]), false)?,
-            [said("lit", &["lit has no pin in [pins]"], help)]
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn print_features_needs_every_entry_in_the_features_layout() -> Fallible {
-        let answers = responses(PATH, &[("app/a/package.json", A_JSON)]);
-        let answers = cache_holds(answers, InCache::Dir(LIT_DIR.into()))?;
-
-        let misfit = said("a", &["print-features needs the features layout, not file"], None);
-        assert_eq!(problems(&answers, true)?, [misfit]);
-        Ok(())
-    }
-
     /// The one job of `PATH`.
     fn path_job() -> Result<Library, Box<dyn core::error::Error>> {
-        Ok(Library {
-            types: Some("app/t".into()),
-            ..job("a", "app/a", "./dist/cem.json", "app/out")?
-        })
+        let a = job("a", "app/a", "./dist/cem.json", "app/out")?;
+        Ok(Library { settings: CodegenSettings { types: Some("app/t".into()), ..a.settings }, ..a })
     }
 
     /// The generator asked for the job of `PATH`.
-    fn asked() -> Result<Asked, Box<dyn core::error::Error>> {
+    fn requested_jobs() -> Result<CodegenRequest, Box<dyn core::error::Error>> {
         let (config, editor, format) = ("app/sofi.toml".into(), Editor::default(), Format::Text);
-        Ok(Asked { config, jobs: vec![path_job()?], editor, format })
+        Ok(CodegenRequest { config, jobs: vec![path_job()?], editor, format })
     }
 
-    /// The answers of a project of `PATH` whose generator says `answer` to `asked`.
-    fn generated(asked: Asked, answer: Answer) -> Result<Responses, Box<dyn core::error::Error>> {
+    /// The answers of a project of `PATH` whose generator says `response` to `request`.
+    fn generated(
+        request: CodegenRequest,
+        response: Result<CodegenResponse, Vec<String>>,
+    ) -> Result<Responses, Box<dyn core::error::Error>> {
         let answers = responses(PATH, &[("app/a/package.json", A_JSON)]);
         let answers = cache_holds(answers, InCache::Dir(LIT_DIR.into()))?;
-        Ok(Responses { generate: [(asked, answer)].into(), ..answers })
+        Ok(Responses { generate: [(request, response)].into(), ..answers })
     }
 
-    /// The report of `sofi gen` with `flags` once the generator says `effects` of the one job.
+    /// The report of `sofi gen` with `flags` once the generator says `changes` of the one job.
     fn ran_with(
         flags: Generate,
-        effects: Vec<Effect>,
+        changes: CodegenChanges,
     ) -> Result<Report, Box<dyn core::error::Error>> {
-        let answer = Answer::Ran { jobs: vec![Ok(effects)], editor: Ok(Vec::new()) };
-        let asked = Asked { format: flags.format, ..asked()? };
-        let answers = generated(asked, answer)?;
+        let response = Ok(CodegenResponse { jobs: vec![Ok(changes)], editor: Ok(Vec::new()) });
+        let request = CodegenRequest { format: flags.format, ..requested_jobs()? };
+        let answers = generated(request, response)?;
         Ok(reported(run(flags, &answers, Verbosity::Normal)).ok_or("not done")?)
     }
 
-    fn a_write() -> Effect {
-        Effect::Write {
-            path: "app/out/a.rs".into(),
-            old: Some("old\n".into()),
-            new: "new\n".into(),
+    fn a_write() -> CodegenChanges {
+        CodegenChanges {
+            write: [("app/out/a.rs".into(), (Some("old\n".into()), "new\n".into()))].into(),
+            ..CodegenChanges::default()
         }
     }
 
-    fn a_remove() -> Effect {
-        Effect::Remove { path: "app/out/b.rs".into(), old: "gone\n".into() }
+    fn a_remove() -> CodegenChanges {
+        CodegenChanges {
+            remove: [("app/out/b.rs".into(), "gone\n".into())].into(),
+            ..CodegenChanges::default()
+        }
     }
 
-    fn a_note(kind: Kind) -> Effect {
-        Effect::Note { kind, lines: vec!["  ! kept".into()] }
+    fn a_keep() -> CodegenChanges {
+        CodegenChanges { kept: ["app/out/k.rs".into()].into(), ..CodegenChanges::default() }
+    }
+
+    fn a_warning() -> CodegenChanges {
+        let diagnostic = Diagnostic::InvalidPackageJson {
+            path: "app/a/package.json".into(),
+            problem: "bad".into(),
+        };
+        CodegenChanges {
+            warnings: vec![("app/a/cem.json".into(), diagnostic)],
+            ..CodegenChanges::default()
+        }
+    }
+
+    /// `changes` together, their files and lines in the order given.
+    fn all(changes: [CodegenChanges; 3]) -> CodegenChanges {
+        changes.into_iter().fold(CodegenChanges::default(), |all, one| CodegenChanges {
+            write: all.write.into_iter().chain(one.write).collect(),
+            remove: all.remove.into_iter().chain(one.remove).collect(),
+            kept: all.kept.into_iter().chain(one.kept).collect(),
+            warnings: [all.warnings, one.warnings].concat(),
+            features: all.features,
+        })
     }
 
     #[test]
@@ -931,97 +941,103 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }
         let answers = cache_holds(answers, InCache::Dir(LIT_DIR.into()))?;
 
         let round = run(flags(false), &answers, Verbosity::Normal);
-        assert_eq!(requested(round), Some((Request::Generate(Box::new(asked()?)), 0)));
+        assert_eq!(requested(round), Some((Request::Generate(Box::new(requested_jobs()?)), 0)));
         Ok(())
     }
 
     #[test]
-    fn a_run_writes_the_files_removes_the_stale_ones_and_tells_the_notes() -> Fallible {
-        let report = ran_with(flags(false), vec![a_write(), a_remove(), a_note(Kind::Kept)])?;
+    fn a_run_writes_the_files_removes_the_stale_ones_and_tells_what_was_kept() -> Fallible {
+        let changes = all([a_write(), a_remove(), a_keep()]);
+        let report = ran_with(flags(false), changes)?;
 
         assert_eq!(report.files.keys().collect::<Vec<_>>(), [&PathBuf::from("app/out/a.rs")]);
         assert_eq!(report.removed, [PathBuf::from("app/out/b.rs")]);
-        assert_eq!(report.stderr, ["  ! kept"]);
-        assert_eq!(report.verdict, ExitStatus::Success);
+        assert_eq!(report.stderr, ["  ⚠ app/out/k.rs is not generated by sofi so it is kept"]);
+        assert_eq!(report.status, ExitStatus::Success);
         Ok(())
     }
 
-    #[test]
-    fn a_check_writes_nothing_and_diffs_every_change_as_drift() -> Fallible {
-        let report = ran_with(
-            Generate { check: true, ..flags(false) },
-            vec![a_write(), a_remove(), a_note(Kind::Kept)],
-        )?;
+    #[rstest]
+    #[case::drift(
+        Generate { check: true, ..flags(false) },
+        all([a_write(), a_remove(), a_keep()]),
+        &[
+            "--- app/out/a.rs",
+            "+++ generated",
+            "@@ -1 +1 @@",
+            "-old",
+            "+new",
+            "--- app/out/b.rs",
+            "+++ generated",
+            "@@ -1 +0,0 @@",
+            "-gone",
+        ],
+        ExitStatus::Failure
+    )]
+    #[case::clean(
+        Generate { check: true, ..flags(false) },
+        a_warning(),
+        &["  ⚠ in app/a/cem.json, app/a/package.json: bad"],
+        ExitStatus::Success
+    )]
+    #[case::quiet(
+        Generate { quiet: true, check: true, ..flags(false) },
+        all([a_warning(), a_write(), a_keep()]),
+        &["--- app/out/a.rs", "+++ generated", "@@ -1 +1 @@", "-old", "+new"],
+        ExitStatus::Failure
+    )]
+    #[case::json(
+        Generate { check: true, format: Format::Json, ..flags(false) },
+        a_remove(),
+        &[r#"{"kind":"remove","path":"app/out/b.rs"}"#],
+        ExitStatus::Failure
+    )]
+    #[case::json_warning(
+        Generate { check: true, format: Format::Json, ..flags(false) },
+        a_warning(),
+        &[r#"{"kind":"warn","manifest":"app/a/cem.json","diagnostic":{"kind":"invalid_package_json","path":"app/a/package.json","problem":"bad"}}"#],
+        ExitStatus::Success
+    )]
+    #[case::json_keep(
+        Generate { format: Format::Json, ..flags(false) },
+        a_keep(),
+        &[r#"{"kind":"keep","path":"app/out/k.rs"}"#],
+        ExitStatus::Success
+    )]
+    fn the_changes_are_told_and_a_check_writes_nothing(
+        #[case] flags: Generate,
+        #[case] changes: CodegenChanges,
+        #[case] stderr: &[&str],
+        #[case] status: ExitStatus,
+    ) -> Fallible {
+        let report = ran_with(flags, changes)?;
 
-        assert!(report.files.is_empty() && report.removed.is_empty());
         assert_eq!(
-            report.stderr,
-            [
-                "--- app/out/a.rs",
-                "+++ generated",
-                "@@ -1 +1 @@",
-                "-old",
-                "+new",
-                "--- app/out/b.rs",
-                "+++ generated",
-                "@@ -1 +0,0 @@",
-                "-gone",
-            ]
+            (report.stderr, report.status, report.files.is_empty() && report.removed.is_empty()),
+            (stderr.iter().map(ToString::to_string).collect(), status, true)
         );
-        assert_eq!(report.verdict, ExitStatus::Failure);
-        Ok(())
-    }
-
-    #[test]
-    fn a_check_of_a_job_with_nothing_to_change_is_clean() -> Fallible {
-        let report =
-            ran_with(Generate { check: true, ..flags(false) }, vec![a_note(Kind::Warned)])?;
-
-        assert_eq!(
-            (report.stderr, report.verdict),
-            (vec!["  ! kept".to_owned()], ExitStatus::Success)
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn quiet_hides_the_notes_but_not_the_changes() -> Fallible {
-        let quiet = Generate { quiet: true, check: true, ..flags(false) };
-        let report = ran_with(quiet, vec![a_note(Kind::Warned), a_write()])?;
-
-        assert_eq!(report.stderr.first().map(String::as_str), Some("--- app/out/a.rs"));
-        assert!(!report.stderr.iter().any(|line| line == "  ! kept"));
-        Ok(())
-    }
-
-    #[test]
-    fn a_json_check_is_a_line_per_change() -> Fallible {
-        let json = Generate { check: true, format: Format::Json, ..flags(false) };
-        let report = ran_with(json, vec![a_remove()])?;
-
-        assert_eq!(report.stderr, [r#"{"kind":"remove","path":"app/out/b.rs"}"#]);
         Ok(())
     }
 
     #[test]
     fn jobs_that_cannot_run_are_the_lines_of_their_problems() -> Fallible {
-        let answer = Answer::Refused(vec!["the entries a and b both write x".into()]);
-        let answers = generated(asked()?, answer)?;
+        let response = Err(vec!["the entries a and b both write x".into()]);
+        let answers = generated(requested_jobs()?, response)?;
         let report = reported(run(flags(false), &answers, Verbosity::Normal)).ok_or("not done")?;
 
         assert_eq!(report.stderr, ["the entries a and b both write x"]);
-        assert_eq!((report.files.len(), report.verdict), (0, ExitStatus::Error));
+        assert_eq!((report.files.len(), report.status), (0, ExitStatus::Error));
         Ok(())
     }
 
     #[test]
     fn editor_files_are_written_with_the_files_of_the_jobs() -> Fallible {
         let editor = Editor { vscode: Some("app/html.json".into()), css: None };
-        let answer = Answer::Ran {
-            jobs: vec![Ok(Vec::new())],
+        let response = Ok(CodegenResponse {
+            jobs: vec![Ok(CodegenChanges::default())],
             editor: Ok(vec![("app/html.json".into(), "{}\n".into())]),
-        };
-        let answers = generated(Asked { editor, ..asked()? }, answer)?;
+        });
+        let answers = generated(CodegenRequest { editor, ..requested_jobs()? }, response)?;
         let flags = Generate { vscode_data: Some("app/html.json".into()), ..flags(false) };
         let report = reported(run(flags, &answers, Verbosity::Normal)).ok_or("not done")?;
 

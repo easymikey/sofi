@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use crate::{
+    codegen::TagGlob,
     command::Command,
     elements::{self, Kept, Magnitude, Manifest, Manifests, Request, Selection},
     plan::answer::Described,
@@ -42,10 +43,10 @@ pub struct Diff {
     pub types: Option<PathBuf>,
     /// Only elements whose tag matches one of these comma-separated globs (`*` any text, `?` one character)
     #[arg(long, value_delimiter = ',', value_name = "GLOBS")]
-    pub only: Vec<String>,
+    pub only: Vec<TagGlob>,
     /// Skip elements whose tag matches one of these comma-separated globs (`*` any text, `?` one character)
     #[arg(long, value_delimiter = ',', value_name = "GLOBS")]
-    pub except: Vec<String>,
+    pub except: Vec<TagGlob>,
     /// How changes are printed on stdout: `text`, or `json` for one object per line
     #[arg(long, value_enum, default_value_t = Format::Text)]
     pub format: Format,
@@ -126,8 +127,8 @@ impl IntoReport for Changes {
             Format::Json => json(change),
         };
         let breaking = self.changes.iter().find(|change| change.magnitude == Magnitude::Major);
-        let verdict = breaking.map(|_| ExitStatus::Failure).unwrap_or(ExitStatus::Success);
-        Report { lines: self.changes.iter().map(line).collect(), verdict, ..Report::default() }
+        let status = breaking.map(|_| ExitStatus::Failure).unwrap_or(ExitStatus::Success);
+        Report { lines: self.changes.iter().map(line).collect(), status, ..Report::default() }
     }
 }
 
@@ -135,12 +136,13 @@ impl IntoReport for Changes {
 mod tests {
     use super::*;
     use crate::{
-        app::{failed, reported, requested, run},
-        elements::{Change, Module, Tag},
+        cli::{failed, reported, requested, run},
+        elements::{Change, InvalidTagName, Module},
         error::Error as Failure,
         event::Verbosity,
         exchange::Responses,
     };
+    use rstest::rstest;
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 
@@ -149,14 +151,14 @@ mod tests {
             old: "old.json".into(),
             new: "new.json".into(),
             types: None,
-            only: only.iter().map(|glob| (*glob).to_owned()).collect(),
+            only: only.iter().flat_map(|glob| glob.parse()).collect(),
             except: Vec::new(),
             format: Format::Text,
         }
     }
 
-    fn change(magnitude: Magnitude, tag: &str, message: &str) -> Change {
-        Change { magnitude, tag: Tag(tag.to_owned()), message: message.to_owned() }
+    fn change(magnitude: Magnitude, tag: &str, message: &str) -> Result<Change, InvalidTagName> {
+        Ok(Change { magnitude, tag: tag.parse()?, message: message.to_owned() })
     }
 
     /// The answers to the one request of `diff`.
@@ -177,36 +179,42 @@ mod tests {
         let wanted = Request {
             manifest: Manifest::File("new.json".into()),
             since: Box::new(Manifest::File("old.json".into())),
-            select: Box::new(Selection { only: vec!["x-*".to_owned()], ..Selection::default() }),
+            select: Box::new(Selection { only: vec!["x-*".parse()?], ..Selection::default() }),
         };
         assert_eq!(request, crate::Request::Describe(wanted));
         Ok(())
     }
 
-    #[test]
-    fn a_removed_element_is_breaking_and_an_added_one_is_not() -> Fallible {
-        let changes = vec![
-            change(Magnitude::Major, "x-a", "element removed"),
-            change(Magnitude::Minor, "x-b", "element added"),
-        ];
-        let responses = answered(&diff(&[]), &Ok(module(Kept::Elements, changes)));
-        let report = reported(run(diff(&[]), &responses, Verbosity::Normal)).ok_or("not done")?;
-        assert_eq!(report.lines, ["major <x-a> element removed", "minor <x-b> element added"]);
-        assert_eq!(report.verdict, ExitStatus::Failure);
-        Ok(())
-    }
-
-    #[test]
-    fn additive_changes_alone_are_clean_and_json_has_one_object_per_change() -> Fallible {
-        let changes = vec![change(Magnitude::Minor, "x-new", "element added")];
-        let json = Diff { format: Format::Json, ..diff(&[]) };
-        let responses = answered(&json, &Ok(module(Kept::Elements, changes)));
-        let report = reported(run(json, &responses, Verbosity::Normal)).ok_or("not done")?;
+    #[rstest]
+    #[case::removed_is_breaking(
+        Format::Text,
+        &[(Magnitude::Major, "x-a", "element removed"), (Magnitude::Minor, "x-b", "element added")],
+        &["major <x-a> element removed", "minor <x-b> element added"],
+        ExitStatus::Failure
+    )]
+    #[case::additive_json(
+        Format::Json,
+        &[(Magnitude::Minor, "x-new", "element added")],
+        &[r#"{"kind":"change","magnitude":"minor","tag":"x-new","change":"element added"}"#],
+        ExitStatus::Success
+    )]
+    fn a_removed_element_is_breaking_and_an_added_one_is_not(
+        #[case] format: Format,
+        #[case] changes: &[(Magnitude, &str, &str)],
+        #[case] lines: &[&str],
+        #[case] status: ExitStatus,
+    ) -> Fallible {
+        let changes = changes
+            .iter()
+            .map(|(magnitude, tag, message)| change(*magnitude, tag, message))
+            .collect::<Result<Vec<_>, _>>()?;
+        let command = Diff { format, ..diff(&[]) };
+        let responses = answered(&command, &Ok(module(Kept::Elements, changes)));
+        let report = reported(run(command, &responses, Verbosity::Normal)).ok_or("not done")?;
         assert_eq!(
-            report.lines,
-            [r#"{"kind":"change","magnitude":"minor","tag":"x-new","change":"element added"}"#]
+            (report.lines, report.status),
+            (lines.iter().map(ToString::to_string).collect(), status)
         );
-        assert_eq!(report.verdict, ExitStatus::Success);
         Ok(())
     }
 

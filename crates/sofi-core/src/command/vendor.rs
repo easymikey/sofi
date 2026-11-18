@@ -11,19 +11,17 @@ use crate::{
     },
     exchange::{CacheKeys, InCache},
     file::{self, Dir, Dirs, File, Paths},
-    lock::Locked,
-    package::{Integrity, PackageId, PackageName, ParseError, Version},
+    integrity::Integrity,
+    package_json::{served, type_only},
+    package_name::{PackageId, PackageName},
     plan::{
         Plan, Project,
         answer::{Cached, Listed, Read},
         stage::{Settled, Stage},
     },
+    range::{ParseError, Version},
     report::Report,
 };
-
-/// Extensions a browser loads from a package; sources, declarations, source
-/// maps, docs and tests stay behind.
-const SERVED: &[&str] = &["js", "mjs", "cjs", "json", "css", "wasm"];
 
 /// Copies the JavaScript of the libraries into a directory a server serves.
 #[derive(Debug, Clone, clap::Args)]
@@ -84,8 +82,8 @@ impl Command for Vendor {
 
 /// The folder's dependencies are searched, as `sofi add` searches a path library's.
 fn of_library(project: Project<'_>, out: PathBuf, manifest: PathBuf) -> Plan<'_, Report> {
-    let locked = fetch::manifested(project, &manifest).map(fetch::locked);
-    vendored(locked, out, Some(manifest))
+    let pinned = fetch::manifested(project, &manifest).map(fetch::searched);
+    vendored(pinned, out, Some(manifest))
 }
 
 /// The config file has its pins already.
@@ -94,14 +92,14 @@ fn of_config(project: Project<'_>, out: PathBuf, config: PathBuf) -> Plan<'_, Re
     vendored(fetch::pinned(project, flags), out, None)
 }
 
-/// The files of `locked` vendored into `dir`, at whichever stage the plan has settled.
+/// The files of `pinned` vendored into `dir`, at whichever stage the plan has settled.
 fn vendored<S: Stage<Settled = S> + Settled>(
-    locked: Plan<'_, Locked, S>,
+    pinned: Plan<'_, fetch::Pinned, S>,
     out: PathBuf,
     manifest: Option<PathBuf>,
 ) -> Plan<'_, Report> {
-    locked
-        .map(|locked| Sources { locked, out, manifest }) // pure: what is to be vendored
+    pinned
+        .map(|pinned| Sources { pinned, out, manifest }) // pure: what is to be vendored
         .cached() //                     effect: where the cache keeps each package
         .try_map(Sources::located) //    pure:   the folder of each package and library
         .list() //                       effect: the files of each folder
@@ -117,7 +115,7 @@ fn vendored<S: Stage<Settled = S> + Settled>(
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct Sources {
-    locked: Locked,
+    pinned: fetch::Pinned,
     out: PathBuf,
     manifest: Option<PathBuf>,
 }
@@ -149,7 +147,7 @@ struct Located {
 impl Sources {
     /// The packages to vendor, each with the digest that names its directory.
     fn releases(&self) -> Vec<(PackageId, Integrity)> {
-        self.locked
+        self.pinned
             .pins()
             .iter()
             .map(|pin| (PackageId::from(pin), pin.1.integrity.clone()))
@@ -160,9 +158,9 @@ impl Sources {
     fn located(cached: Cached<Self>) -> Result<Located, Error> {
         let (sources, found) = cached.into_parts();
         let ids = sources.releases().into_iter().map(|(id, _)| id);
-        let Self { locked, out, manifest } = sources;
+        let Self { pinned, out, manifest } = sources;
         let libraries =
-            locked.libraries().iter().map(|root| Ok((Dir::Folder(root.clone()), root.clone())));
+            pinned.libraries().iter().map(|root| Ok((Dir::Folder(root.clone()), root.clone())));
         let packages = ids.zip(found).map(in_cache);
         Ok(Located {
             sources: libraries.chain(packages).collect::<Result<_, Error>>()?,
@@ -223,30 +221,6 @@ fn parsed(file: &File) -> Option<serde_json::Value> {
     }
 }
 
-/// Whether `target` (an `exports` value or a `module`/`main` string) names
-/// anything but a declaration file.
-fn runtime_target(target: &serde_json::Value) -> bool {
-    use serde_json::Value;
-    match target {
-        Value::String(file) => !file.is_empty() && !file.contains(".d."),
-        Value::Array(targets) => targets.iter().any(runtime_target),
-        Value::Object(map) => map.values().any(runtime_target),
-        Value::Null | Value::Bool(_) | Value::Number(_) => false,
-    }
-}
-
-/// Whether the package with this package.json and these files has no
-/// JavaScript for a browser: no `exports` target other than a declaration, no
-/// `module` or `main`, and no `index.js`. One without a readable package.json
-/// is not.
-fn type_only(package_json: &File, files: &[PathBuf]) -> bool {
-    parsed(package_json).is_some_and(|json| {
-        let runtime = |field: &str| json.get(field).is_some_and(runtime_target);
-        let index = files.iter().any(|file| file == Path::new("index.js"));
-        !(runtime("exports") || runtime("module") || runtime("main") || index)
-    })
-}
-
 /// The `name@version` a library is vendored under, from its package.json;
 /// none when it has no name and version. Both become a path, so a name or a
 /// version that is not one is an error.
@@ -265,11 +239,6 @@ fn library(package_json: &File, root: &Path) -> Result<Option<String>, Error> {
         text: version.to_owned(),
     })?;
     Ok(Some(format!("{name}@{version}")))
-}
-
-/// Whether a browser loads `file`.
-fn served(file: &Path) -> bool {
-    file.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| SERVED.contains(&ext))
 }
 
 /// The files to copy of one source, and what is said of them.
@@ -297,15 +266,15 @@ impl Source {
     /// What to copy of the source.
     fn planned(&self, package_json: &File, out: &Path) -> Result<Option<Group>, Error> {
         match &self.dir {
-            Dir::Cached { .. } => Ok(self.packaged(package_json, out)),
+            Dir::Cached { .. } => Ok(self.packaged(out)),
             Dir::Folder(root) => self.libraried(root, package_json, out).map(Some),
         }
     }
 
-    /// The files of a cached package; none of one without JavaScript.
-    fn packaged(&self, package_json: &File, out: &Path) -> Option<Group> {
+    /// The files of a cached package; none of one with nothing a browser loads.
+    fn packaged(&self, out: &Path) -> Option<Group> {
         let what = self.dir.to_string();
-        (!type_only(package_json, &self.files))
+        (!type_only(self.files.iter().map(PathBuf::as_path)))
             .then(|| Group { pairs: self.pairs(&what, out), what })
     }
 
@@ -417,10 +386,11 @@ impl Copies {
 mod tests {
     use super::*;
     use crate::{
-        app::{failed, reported, run},
+        cli::{failed, reported, requested, run},
         event::Verbosity,
-        exchange::Responses,
+        exchange::{Request, Responses},
     };
+    use rstest::rstest;
 
     const CONFIG: &str =
         "[dependencies]\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-eA==\" }\n";
@@ -477,13 +447,54 @@ mod tests {
     }
 
     #[test]
+    fn every_file_to_copy_and_its_target_is_asked_in_one_request() {
+        let answers = responses(r#"{"main": "a.js"}"#, &["a.js", "b.js"], &[]);
+
+        let round = requested(run(vendor(), &answers, Verbosity::Normal));
+
+        let paths = [
+            "cache/kit@1.0.0/a.js",
+            "static/kit@1.0.0/a.js",
+            "cache/kit@1.0.0/b.js",
+            "static/kit@1.0.0/b.js",
+        ];
+        let asked = Request::Reads(paths.map(PathBuf::from).to_vec());
+        assert_eq!(round.map(|(request, _)| request), Some(asked));
+    }
+
+    #[test]
     fn a_package_with_only_declarations_is_counted_and_not_copied() {
         let answers = responses(r#"{"types": "index.d.ts"}"#, &["index.d.ts"], &[]);
 
         let report = reported(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
-        assert!(report.files.is_empty());
-        assert_eq!(report.lines, ["skipped 1 type-only package"]);
+        assert_eq!(
+            (report.files, report.lines),
+            (BTreeMap::new(), vec!["skipped 1 type-only package".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_package_without_an_entry_point_is_copied_for_its_files_imported_by_path() {
+        let answers = responses(
+            r#"{"name": "kit", "version": "1.0.0"}"#,
+            &["button/filled-button.js", "button/filled-button.d.ts"],
+            &[
+                ("cache/kit@1.0.0/button/filled-button.js", "export {}"),
+                ("static/kit@1.0.0/button/filled-button.js", ""),
+            ],
+        );
+
+        let report = reported(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+
+        let copied = report.files.keys().map(|path| path.display().to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            (copied, report.lines),
+            (
+                vec!["static/kit@1.0.0/button/filled-button.js".to_owned()],
+                vec!["kit@1.0.0: 1 files written to static".to_owned()]
+            )
+        );
     }
 
     #[test]
@@ -500,23 +511,21 @@ mod tests {
         assert_eq!(help, Some("run sofi fetch".to_owned()));
     }
 
-    #[test]
-    fn a_library_version_that_is_not_one_is_not_vendored() {
-        let json = found("ui/package.json", r#"{"name": "ui", "version": "one"}"#, None).1.unwrap();
+    #[rstest]
+    #[case::version_not_one(
+        r#"{"name": "ui", "version": "one"}"#,
+        "one in ui/package.json is not a version"
+    )]
+    #[case::name_not_one(
+        r#"{"name": "a/b/c", "version": "1.0.0"}"#,
+        "cannot vendor the library at ui"
+    )]
+    fn a_library_that_is_not_one_is_not_vendored(#[case] text: &str, #[case] expected: &str) {
+        let json = found("ui/package.json", text, None).1.unwrap();
 
         let error = library(&json, Path::new("ui")).unwrap_err();
 
-        assert_eq!(error.to_string(), "one in ui/package.json is not a version");
-    }
-
-    #[test]
-    fn a_library_whose_name_is_not_one_is_not_vendored() {
-        let json =
-            found("ui/package.json", r#"{"name": "a/b/c", "version": "1.0.0"}"#, None).1.unwrap();
-
-        let error = library(&json, Path::new("ui")).unwrap_err();
-
-        assert_eq!(error.to_string(), "cannot vendor the library at ui");
+        assert_eq!(error.to_string(), expected);
     }
 
     #[test]

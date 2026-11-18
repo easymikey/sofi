@@ -1,14 +1,14 @@
 //! The shell: every write of the files sofi touches, and the read of the target
 //! they replace. The pure core gets text in and gives text out; see
-//! `plan::placement` for the effects this module carries out.
+//! `plan::placement` for what this module carries out.
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::ErrorKind,
     path::{Path, PathBuf},
 };
 
 use crate::{
-    Effect, Error,
+    Error,
     plan::placement::{OnDisk, Placed},
 };
 
@@ -54,18 +54,16 @@ fn list_rs(dir: &Path) -> Result<Vec<PathBuf>, Error> {
     .map_err(|source| Error::Read { path: dir.to_path_buf(), source })
 }
 
-/// Does what `effects` say: writes the files, creating directories, and
-/// removes the stale ones.
-pub(crate) fn apply(effects: &[Effect]) -> Result<(), Error> {
-    effects.iter().try_for_each(|effect| match effect {
-        Effect::Write { path, new, .. } => write_file(path, new),
-        Effect::Remove { path, .. } => {
-            std::fs::remove_file(path).map_err(|source| Error::Write { path: path.clone(), source })
-        }
-        Effect::Input { .. }
-        | Effect::Keep { .. }
-        | Effect::Warn { .. }
-        | Effect::Features { .. } => Ok(()),
+/// Writes the files `write` holds and removes `remove`, both under `root`,
+/// creating directories.
+pub(crate) fn apply(
+    root: &Path,
+    write: &BTreeMap<PathBuf, String>,
+    remove: &BTreeSet<PathBuf>,
+) -> Result<(), Error> {
+    write.iter().try_for_each(|(path, text)| write_file(&root.join(path), text))?;
+    remove.iter().map(|path| root.join(path)).try_for_each(|path| {
+        std::fs::remove_file(&path).map_err(|source| Error::Write { path, source })
     })
 }
 

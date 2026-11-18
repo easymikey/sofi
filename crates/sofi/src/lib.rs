@@ -30,8 +30,9 @@
 //! # Ok::<(), sofi::Errors>(())
 //! ```
 //!
-//! [`Codegen::write_to`] writes under another directory and [`Codegen::check`]
-//! reports the [`Effect`]s without writing; [`Elements::generate`] returns the
+//! [`Codegen::write_to`] writes under another directory and [`Codegen::output`]
+//! returns the files without writing, for [`reconcile`] to compare with a
+//! disk; [`Elements::generate`] returns the
 //! module of one manifest, whose `Display` is the code. The generated module
 //! is included with `include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -55,20 +56,27 @@ mod plan;
 #[cfg(test)]
 mod test_support;
 
-pub use backend::Unsupported;
 pub use backend::{Backend, Content, Equality, Html, Interop, Scripts, Setters, obeys_name_law};
+pub use codegen::GENERATED_HEADER;
 pub use custom_data::{CustomDataData, CustomDataElement, CustomDataName, EditorAttribute};
-pub use error::{Diagnostic, Error, Errors, GlobProblem, PlacementProblem, RenameProblem};
-pub use lint::{Linter, MarkupError, MarkupErrorKind, Syntax};
-pub use manifest::tag::{InvalidTagName, TagName};
+pub use error::{Error, Errors, PlacementProblem};
+pub use lint::Linter;
 #[doc(hidden)]
 pub use packages::exports::package_file;
 pub use packages::{Cache, PackageDir};
-pub use plan::diff::{Change, Magnitude, diff};
+pub use plan::diff::diff;
 pub use plan::elements::{Elements, html};
 pub use plan::import_map::ImportBase;
-pub use plan::placement::{Codegen, Effect, FeatureTable, Input};
-pub use sofi_types::package::{Pin, Pins};
+pub use plan::placement::Codegen;
+pub use plan::reconcile::reconcile;
+pub use sofi_types::{
+    codegen::{CodegenOutput, Diagnostic, GlobProblem, Input, RenameProblem, Unsupported},
+    diff::{Change, Magnitude},
+    element::{InvalidTagName, TagName},
+    lint::{MarkupError, Syntax},
+    package_name::PackageId,
+    pin::{Pin, Pins},
+};
 
 /// Adds `key` to `set`; whether it was new.
 #[expect(
@@ -97,9 +105,3 @@ impl std::fmt::Display for Generated {
         f.write_str(&self.parts.printed.code())
     }
 }
-
-// Carries the `compile_fail` doctests of tests/compile_fail.md: what generated
-// code must not offer is pinned by the compiler, not by text.
-#[cfg(doctest)]
-#[doc = include_str!("../tests/compile_fail.md")]
-struct CompileFail;

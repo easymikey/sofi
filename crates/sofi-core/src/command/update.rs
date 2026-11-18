@@ -13,7 +13,8 @@ use crate::{
     fetch::{self, Package, Packages, Tarball},
     file::{self, Paths},
     npmrc::Registries,
-    package::{PackageId, PackageName, Pin, PinDiff, Pins},
+    package_name::{PackageId, PackageName},
+    pin::{Pin, PinDiff, Pins},
     plan::{
         Plan, Project, Resolvable,
         answer::{Described, Fetched, Read, Resolved},
@@ -70,6 +71,10 @@ pub enum Error {
 impl Paths for Update {
     fn paths(&self) -> Vec<PathBuf> {
         vec![self.config.clone()]
+    }
+
+    fn config(&self) -> Option<&Path> {
+        Some(&self.config)
     }
 
     fn npmrc(&self) -> Option<PathBuf> {
@@ -278,17 +283,19 @@ mod tests {
     use super::*;
     use crate::elements::{self, Module};
     use crate::fetch::Fresh;
-    use crate::package::Version;
+    use crate::range::Version;
     use crate::{
-        app::{failed, reported, requested, run},
-        elements::{Change, Magnitude, Tag},
+        cli::{failed, reported, requested, run},
+        elements::{Change, InvalidTagName, Magnitude},
         event::Verbosity,
         exchange::{self, Registry, Responses},
         fetch::{Kind, Unpacked},
         file::File,
-        package::{Integrity, RegistryUrl},
+        integrity::Integrity,
+        registry_url::RegistryUrl,
         secret::Text,
     };
+    use rstest::rstest;
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 
@@ -304,19 +311,18 @@ mod tests {
         }
     }
 
-    fn module(changes: &[(Magnitude, &str, &str)]) -> Module {
-        Module {
+    fn change(
+        &(magnitude, tag, message): &(Magnitude, &str, &str),
+    ) -> Result<Change, InvalidTagName> {
+        Ok(Change { magnitude, tag: tag.parse()?, message: message.to_owned() })
+    }
+
+    fn module(changes: &[(Magnitude, &str, &str)]) -> Result<Module, InvalidTagName> {
+        Ok(Module {
             manifest: Manifest::File("m.json".into()),
-            changes: changes
-                .iter()
-                .map(|(magnitude, tag, message)| Change {
-                    magnitude: *magnitude,
-                    tag: Tag((*tag).to_owned()),
-                    message: (*message).to_owned(),
-                })
-                .collect(),
+            changes: changes.iter().map(change).collect::<Result<_, _>>()?,
             kept: elements::Kept::Elements,
-        }
+        })
     }
 
     fn registry() -> Registry {
@@ -383,13 +389,25 @@ mod tests {
         assert_eq!(requested(round), Some((exchange::Request::Read("sofi.toml".into()), 0)));
     }
 
-    #[test]
-    fn a_name_that_is_nowhere_in_the_config_is_refused() -> Fallible {
-        let round = run(update(&["nope"]), &responses(CONFIG)?, Verbosity::Normal);
+    #[rstest]
+    #[case::unknown_name(&["nope"], &[], "nope is not in [dependencies] or [pins]")]
+    #[case::changed_tarball(
+        &[],
+        &[("sha512-eA==", "sha512-b2xk"), ("^3", "~3.0.0")],
+        "the registry changed the tarball of lit@3.0.0"
+    )]
+    fn an_update_that_cannot_go_on_is_refused(
+        #[case] names: &[&str],
+        #[case] replacements: &[(&str, &str)],
+        #[case] expected: &str,
+    ) -> Fallible {
+        let config =
+            replacements.iter().fold(CONFIG.to_owned(), |text, (from, to)| text.replace(from, to));
+        let round = run(update(names), &responses(&config)?, Verbosity::Normal);
 
         let error = failed(round).ok_or("did not fail")?;
 
-        assert_eq!(error.to_string(), "nope is not in [dependencies] or [pins]");
+        assert_eq!(error.to_string(), expected);
         Ok(())
     }
 
@@ -410,7 +428,7 @@ mod tests {
         let changes = module(&[
             (Magnitude::Major, "x-a", "attribute `size` removed"),
             (Magnitude::Minor, "x-b", "element added"),
-        ]);
+        ])?;
         let describe = [(lit_request()?, Ok(changes))].into_iter().collect();
         let responses = Responses { describe, ..responses(CONFIG)? };
         let round = run(update(&["lit"]), &responses, Verbosity::Normal);
@@ -454,17 +472,6 @@ mod tests {
             }]
         );
         assert_eq!(report.files.len(), 1);
-        Ok(())
-    }
-
-    #[test]
-    fn a_tarball_the_registry_changed_stops_the_update() -> Fallible {
-        let changed = CONFIG.replace("sha512-eA==", "sha512-b2xk").replace("^3", "~3.0.0");
-        let round = run(update(&[]), &responses(&changed)?, Verbosity::Normal);
-
-        let error = failed(round).ok_or("did not fail")?;
-
-        assert_eq!(error.to_string(), "the registry changed the tarball of lit@3.0.0");
         Ok(())
     }
 }

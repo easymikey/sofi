@@ -38,10 +38,23 @@ lint:
 test:
     cargo bin cargo-nextest run --workspace --exclude sofi-compile-tests --all-features --locked --no-tests=warn
     cargo test --doc --workspace --exclude sofi-compile-tests --all-features --locked
+    cargo bin cargo-nextest run -p sofi-compile-tests --features maud --test compile_fail --locked
 
 # build the docs, rustdoc warnings are errors
 doc:
     RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace --exclude sofi-cli --exclude sofi-compile-tests --all-features --locked
+
+# write docs/reference/cli.md again from the clap definitions, then the completions and man pages of a release under target/dist
+cli-docs:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    SOFI_BLESS=1 cargo test -q -p sofi-cli --test it cli_docs::tests::the_cli_reference
+    sofi() { cargo run -q -p sofi-cli -- "$@"; }
+    mkdir -p target/dist/completions target/dist/man
+    for shell in bash zsh fish; do sofi completions "$shell" > "target/dist/completions/sofi.$shell"; done
+    sofi man > target/dist/man/sofi.1
+    sofi --help | awk '/^Commands:/ { on = 1; next } /^$/ { on = 0 } on && $1 != "help" { print $1 }' |
+        while read -r command; do sofi man "$command" > "target/dist/man/sofi-$command.1"; done
 
 # check what clippy cannot (scripts/style.sh)
 style:
@@ -103,8 +116,8 @@ push-release:
 release-notes tag:
     cargo bin parse-changelog CHANGELOG.md {{ trim_start_match(tag, "v") }}
 
-# serve every ui-kit component rendered by the generated maud code; prints the URL
+# serve the lit example, rendered by the generated maud code; prints the URL
 demo:
-    cargo run -q -p sofi-cli -- fetch --manifest fixtures/ui-kit/dist/custom-elements.json
-    cargo run -q -p sofi-cli -- vendor examples/browser-demo/static/vendor --manifest fixtures/ui-kit/dist/custom-elements.json
-    cargo run -q --manifest-path examples/browser-demo/Cargo.toml
+    cargo run -q -p sofi-cli -- fetch --config examples/lit/sofi.toml
+    cargo run -q -p sofi-cli -- vendor examples/lit/static/vendor --config examples/lit/sofi.toml
+    cargo run -q --manifest-path examples/lit/Cargo.toml

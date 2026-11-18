@@ -1,0 +1,80 @@
+---
+source: crates/sofi-types/src/package_json.rs
+expression: "text.parse::<PackageJson>().unwrap()"
+---
+PackageJson {
+    name: None,
+    version: None,
+    custom_elements: None,
+    files: [],
+    types: None,
+    exports: None,
+    module: None,
+    main: None,
+    dependencies: Dependencies(
+        {
+            PackageName(
+                "lit",
+            ): Ok(
+                Range {
+                    value: Range(
+                        [
+                            BoundSet {
+                                bounds: BoundPair {
+                                    upper: Upper(
+                                        Excluding(
+                                            Version {
+                                                major: 4,
+                                                minor: 0,
+                                                patch: 0,
+                                                meta: Some(
+                                                    VersionMeta {
+                                                        build: Empty,
+                                                        pre_release: One(
+                                                            Numeric(
+                                                                0,
+                                                            ),
+                                                        ),
+                                                    },
+                                                ),
+                                            },
+                                        ),
+                                    ),
+                                    lower: Lower(
+                                        Including(
+                                            Version {
+                                                major: 3,
+                                                minor: 0,
+                                                patch: 0,
+                                                meta: None,
+                                            },
+                                        ),
+                                    ),
+                                },
+                            },
+                        ],
+                    ),
+                    repr: "^3",
+                },
+            ),
+            PackageName(
+                "x",
+            ): Err(
+                Range {
+                    text: "workspace:*",
+                },
+            ),
+        },
+    ),
+    peer_dependencies: Dependencies(
+        {
+            PackageName(
+                "y",
+            ): Err(
+                Range {
+                    text: "latest",
+                },
+            ),
+        },
+    ),
+}

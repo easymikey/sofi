@@ -1,0 +1,8 @@
+---
+source: tests/build_script.rs
+expression: causes(errors)
+---
+the path is absolute, give a path relative to the output root
+the path has a `..` component
+the path is empty
+the path overlaps lib

@@ -9,9 +9,9 @@ use crate::{
     config, error,
     fetch::{Fresh, Package, Packages},
     file::{self, File, Paths},
-    lock::Locked,
     npmrc::Registries,
-    package::{PackageName, Pins},
+    package_name::PackageName,
+    pin::Pins,
     plan::{
         Plan, Project, Resolvable,
         answer::{Fetched, Read, Resolved},
@@ -54,13 +54,49 @@ impl Command for Fetch {
 }
 
 /// The packages the `[pins]` of the config file name, each path library of it checked.
-pub(super) fn pinned(project: Project<'_>, fetch: Fetch) -> Plan<'_, Locked, Loaded> {
+pub(super) fn pinned(project: Project<'_>, fetch: Fetch) -> Plan<'_, Pinned, Loaded> {
     project
         .ready(fetch) //               pure:   the flags
         .read() //                    effect: the config file
         .try_map(Fetch::libraries) // pure: its path libraries and pins
         .read() //                    effect: the package.json of every path library
         .try_map(Libraries::checked) // pure: each is named as its entry
+}
+
+/// The packages and library folders to fetch or vendor, and the directory whose `.npmrc` routes them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use = "a value does nothing until the plan goes on from it"]
+pub(super) struct Pinned {
+    dir: PathBuf,
+    libraries: Vec<PathBuf>,
+    pins: Pins,
+}
+
+impl Pinned {
+    fn new(dir: PathBuf, libraries: Vec<PathBuf>, pins: Pins) -> Self {
+        Self { dir, libraries, pins }
+    }
+
+    /// The folders of the libraries whose files go with the packages.
+    pub(super) fn libraries(&self) -> &[PathBuf] {
+        &self.libraries
+    }
+
+    /// The packages, in the order of their names.
+    pub(super) fn pins(&self) -> &Pins {
+        &self.pins
+    }
+}
+
+/// Only the `.npmrc` beside the config file is read; it routes the packages.
+impl Paths for Pinned {
+    fn paths(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    fn npmrc(&self) -> Option<PathBuf> {
+        Some(self.dir.clone())
+    }
 }
 
 /// The folder of a manifest: the nearest package.json is in it or above it.
@@ -159,9 +195,9 @@ pub(super) fn manifested<'w>(
 }
 
 /// The pins the search made for the library, as what `vendor` starts from.
-pub(super) fn locked(resolved: Resolved<Library>) -> Locked {
+pub(super) fn searched(resolved: Resolved<Library>) -> Pinned {
     let (Library { dir, .. }, resolution) = resolved.into_parts();
-    Locked::pinned(dir.clone(), vec![dir], Pins::from(&resolution))
+    Pinned::new(dir.clone(), vec![dir], Pins::from(&resolution))
 }
 
 /// What is wrong with one path library of the config file.
@@ -214,6 +250,10 @@ impl Paths for Fetch {
     fn paths(&self) -> Vec<PathBuf> {
         vec![self.config.clone()]
     }
+
+    fn config(&self) -> Option<&Path> {
+        Some(&self.config)
+    }
 }
 
 impl Fetch {
@@ -252,7 +292,7 @@ impl Entry {
 
 impl Libraries {
     /// The package.json of every library read: each names the entry it is under.
-    fn checked(read: Read<Self>) -> Result<Locked, Error> {
+    fn checked(read: Read<Self>) -> Result<Pinned, Error> {
         let (Self { config, entries, pins }, files) = read.into_parts();
         let problems: Vec<Entry> = entries
             .iter()
@@ -263,7 +303,7 @@ impl Libraries {
         let libraries = entries.into_iter().map(|(_, library)| library).collect();
         problems
             .is_empty()
-            .then(|| Locked::pinned(dir, libraries, pins))
+            .then(|| Pinned::new(dir, libraries, pins))
             .ok_or(Error::Libraries { problems })
     }
 }
@@ -293,9 +333,9 @@ struct Wanted {
 
 impl Wanted {
     /// The `.npmrc` read: each package with the registry that serves it.
-    fn of(read: Read<Locked>) -> Self {
-        let (locked, _, registries) = read.into_registered();
-        let packages = add::packages(locked.pins(), &registries);
+    fn of(read: Read<Pinned>) -> Self {
+        let (pinned, _, registries) = read.into_registered();
+        let packages = add::packages(pinned.pins(), &registries);
         Self { library: None, packages }
     }
 
@@ -335,7 +375,8 @@ impl Packages for Wanted {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::package::Pin;
+    use crate::pin::Pin;
+    use rstest::rstest;
 
     type TestResult = Result<(), Box<dyn core::error::Error>>;
 
@@ -343,19 +384,18 @@ mod tests {
         File::Found { path: "kit/package.json".into(), bytes: text.as_bytes().to_vec(), mode: None }
     }
 
-    #[test]
-    fn a_library_named_as_its_entry_passes() -> TestResult {
-        let file = package_json(r#"{"name": "kit", "customElements": "c.json"}"#);
-        Ok(Problem::check("kit", file)?)
-    }
-
-    #[test]
-    fn a_library_named_otherwise_names_both() {
-        let file = package_json(r#"{"name": "other", "customElements": "c.json"}"#);
-        assert_eq!(
-            Problem::check("kit", file).err().map(|error| error.to_string()),
-            Some("kit/package.json names other, not kit".to_owned())
-        );
+    #[rstest]
+    #[case::same_name(r#"{"name": "kit", "customElements": "c.json"}"#, None)]
+    #[case::other_name(
+        r#"{"name": "other", "customElements": "c.json"}"#,
+        Some("kit/package.json names other, not kit")
+    )]
+    fn a_library_named_as_its_entry_passes_and_otherwise_names_both(
+        #[case] json: &str,
+        #[case] expected: Option<&str>,
+    ) {
+        let problem = Problem::check("kit", package_json(json)).err();
+        assert_eq!(problem.map(|error| error.to_string()).as_deref(), expected);
     }
 
     #[test]
@@ -370,12 +410,12 @@ mod tests {
     #[test]
     fn every_pin_is_a_package_to_fetch() -> TestResult {
         let pin = Pin {
-            version: crate::package::Version::parse("1.0.0")?,
+            version: crate::range::Version::parse("1.0.0")?,
             integrity: "sha512-eA==".parse()?,
         };
-        let locked =
-            Locked::pinned("app".into(), Vec::new(), [("kit".parse()?, pin)].into_iter().collect());
-        assert_eq!(locked.pins().iter().count(), 1);
+        let pinned =
+            Pinned::new("app".into(), Vec::new(), [("kit".parse()?, pin)].into_iter().collect());
+        assert_eq!(pinned.pins().iter().count(), 1);
         Ok(())
     }
 }

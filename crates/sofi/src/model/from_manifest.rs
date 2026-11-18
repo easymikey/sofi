@@ -1,6 +1,7 @@
 //! Lowers a manifest to the element model: inheritance, slots, events,
 //! dependencies.
 
+use sofi_types::element::{InvalidTagName, TagName};
 use swc_ecma_ast::{TsEntityName, TsType};
 
 use super::{
@@ -14,7 +15,6 @@ use super::{
 };
 use crate::{
     manifest::declarations,
-    manifest::tag::{InvalidTagName, TagName},
     manifest::{
         Deprecated,
         cem::{self, Manifest},

@@ -1,0 +1,12 @@
+---
+source: tests/build_script.rs
+expression: "ran.cargo.join(\"\\n\")"
+---
+cargo::rerun-if-changed=fixtures/named/components/a.d.ts
+cargo::rerun-if-changed=fixtures/named/components/b.d.ts
+cargo::rerun-if-changed=fixtures/named/components/enums.d.ts
+cargo::rerun-if-changed=fixtures/named/components/reexport.d.ts
+cargo::rerun-if-changed=fixtures/named/components/shades.d.ts
+cargo::rerun-if-changed=fixtures/named.json
+cargo::warning=fixtures/named.json: <x-a> loop, missing typed Unknown
+cargo::warning=fixtures/named.json: <x-b> pick typed Unknown

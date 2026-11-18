@@ -1,7 +1,3 @@
-//! `sofi fetch --manifest` and `sofi vendor --manifest` on the built binary: the
-//! `dependencies` of the library's package.json go through a local registry, and
-//! no `package-lock.json` is read.
-
 use std::{
     collections::BTreeSet,
     io,
@@ -9,19 +5,9 @@ use std::{
     process::{Command, Output},
 };
 
-use sofi_core::package::Integrity;
+use sofi_core::integrity::Integrity;
 
-use crate::{shared::tarball_integrity, support::MiniRegistry};
-
-type TestResult<T = ()> = Result<T, Box<dyn core::error::Error>>;
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
-}
+use crate::support::{MiniRegistry, TestResult, stderr, stdout, tarball_integrity};
 
 /// The files under `dir`, relative and sorted.
 fn listed(dir: &Path) -> io::Result<Vec<String>> {
@@ -51,7 +37,7 @@ fn library(registry: &MiniRegistry, dependencies: &str) -> TestResult<tempfile::
         format!(r#"{{"name": "kit", "version": "1.0.0", "dependencies": {{{dependencies}}}}}"#),
     )?;
     std::fs::write(lib.join(".npmrc"), format!("registry={}\n", registry.url))?;
-    let button = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sofi/tests/fixtures/button.json");
+    let button = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/button.json");
     std::fs::copy(button, lib.join("dist/custom-elements.json"))?;
     Ok(tmp)
 }

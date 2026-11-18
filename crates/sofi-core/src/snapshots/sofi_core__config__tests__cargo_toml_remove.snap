@@ -1,0 +1,18 @@
+---
+source: crates/sofi-core/src/config.rs
+expression: operation(doc)?.text()
+---
+# the crate
+[package]
+name = "app"  # kept
+version = "0.1.0"
+
+[package.metadata.sofi.dependencies]
+lit = { version = "^3", output = "src/lit.rs" }
+
+[package.metadata.sofi.pins]
+lit = { version = "3.3.1", integrity = "sha512-eA==" }
+kit = { version = "1.0.0", integrity = "sha512-aw==" }
+
+[profile.release]
+lto = true

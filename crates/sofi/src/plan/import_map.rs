@@ -8,9 +8,17 @@ use std::{
 
 use serde_json::Value;
 
-use sofi_types::package::{PackageName, Pin, Pins, Version};
+use sofi_types::{
+    package_json,
+    package_name::PackageName,
+    pin::{Pin, Pins},
+    range::Version,
+};
 
-use crate::packages::exports::{BROWSER, export_target, type_only};
+use crate::{
+    Error,
+    packages::exports::{BROWSER, export_target},
+};
 
 /// Where the packages of the import map are served from.
 ///
@@ -69,18 +77,20 @@ impl Imports {
     /// subpaths such as `lit/decorators.js`.
     pub(crate) fn of_pins(
         pins: &Pins,
-        read: impl Fn(&PackageName, &Pin) -> Option<(PathBuf, Value)>,
+        read: impl Fn(&PackageName, &Pin) -> Result<Option<Installed>, Error>,
         base: ImportBase,
-    ) -> Self {
+    ) -> Result<Self, Error> {
         let (read_files, entries): (Vec<_>, Vec<_>) = pins
             .iter()
-            .map(|(name, pin)| package_entries(&base, read(name, pin), name, &pin.version))
+            .map(|(name, pin)| Ok(package_entries(&base, read(name, pin)?, name, &pin.version)))
+            .collect::<Result<Vec<_>, Error>>()?
+            .into_iter()
             .unzip();
-        Self {
+        Ok(Self {
             base,
             dependencies: ImportMap(entries.into_iter().flatten().collect()),
             read_files: read_files.into_iter().flatten().collect(),
-        }
+        })
     }
 
     /// The dependencies and the library itself: its name at its entry and
@@ -101,31 +111,45 @@ impl Imports {
     }
 }
 
+/// A package of the cache as the caller read it: where its package.json is,
+/// the document, and the files the package ships, as paths inside it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Installed {
+    pub(crate) package_json: PathBuf,
+    pub(crate) json: Value,
+    pub(crate) files: Vec<PathBuf>,
+}
+
 /// The path of the package.json of `name` at `version` when it was `found`,
-/// and the package's entries: its bare name at its entry when found, and its
-/// `name/` prefix.
+/// and the package's entries: its bare name at its entry when that file is
+/// there, and its `name/` prefix. A package with nothing a browser loads gets
+/// none, as `sofi vendor` copies none of it.
 fn package_entries(
     base: &ImportBase,
-    found: Option<(PathBuf, Value)>,
+    found: Option<Installed>,
     name: &PackageName,
     version: &Version,
 ) -> (Option<PathBuf>, Vec<(String, String)>) {
     let package = base.package(name.as_str(), &version.to_string());
-    let (path, json) = found.unzip();
-    let skipped = path
-        .as_deref()
-        .and_then(Path::parent)
-        .zip(json.as_ref())
-        .is_some_and(|(dir, json)| type_only(dir, json));
-    let entries = if skipped {
-        Vec::new()
-    } else {
-        json.map(|json| (name.to_string(), format!("{package}/{}", entry(&json))))
+    let shipped = found.as_ref().map(|found| found.files.as_slice());
+    let entries = match shipped {
+        Some(files) if package_json::type_only(files.iter().map(PathBuf::as_path)) => Vec::new(),
+        _ => found
+            .as_ref()
+            .map(|found| entry(&found.json))
+            .filter(|target| listed_in(shipped, target))
+            .map(|target| (name.to_string(), format!("{package}/{target}")))
             .into_iter()
             .chain([(format!("{name}/"), format!("{package}/"))])
-            .collect()
+            .collect(),
     };
-    (path, entries)
+    (found.map(|found| found.package_json), entries)
+}
+
+/// Whether `target` is one of the `shipped` files; a package that was not read
+/// has none listed, and its entry is trusted.
+fn listed_in(shipped: Option<&[PathBuf]>, target: &str) -> bool {
+    shipped.is_none_or(|files| files.iter().any(|file| file == Path::new(target)))
 }
 
 /// The entries of the library `name` at `version`: each of `specifiers`
@@ -178,21 +202,44 @@ mod tests {
 
     use super::*;
 
-    fn read(name: &PackageName, _: &Pin) -> Option<(PathBuf, Value)> {
-        [
+    /// The package.json and the other files of each package of a cache.
+    fn packages() -> Vec<(&'static str, Value, &'static [&'static str])> {
+        vec![
             (
                 "lit",
                 json!({ "exports": { ".": { "types": "./i.d.ts", "default": "./index.js" } } }),
+                &["index.js", "i.d.ts"][..],
             ),
-            ("@lit/shim", json!({ "main": "./shim.js" })),
+            ("@lit/shim", json!({ "main": "./shim.js" }), &["shim.js"]),
             (
                 "@types/tiny",
-                json!({ "types": "./index.d.ts", "exports": { ".": { "types": "./index.d.ts" } } }),
+                json!({
+                    "types": "./index.d.ts",
+                    "exports": { ".": { "types": "./index.d.ts" }, "./package.json": "./package.json" },
+                }),
+                &["index.d.ts"],
             ),
+            ("@material/web", json!({ "name": "@material/web" }), &["button/filled-button.js"]),
+            ("gone", json!({ "main": "./gone.js" }), &["other.js"]),
         ]
-        .into_iter()
-        .find(|(known, _)| *known == name.as_str())
-        .map(|(known, package)| (PathBuf::from(known).join("package.json"), package))
+    }
+
+    fn installed((name, json, files): (&str, Value, &[&str])) -> Installed {
+        Installed {
+            package_json: Path::new("/cache").join(name).join("package.json"),
+            json,
+            files: files.iter().chain(&["package.json"]).map(PathBuf::from).collect(),
+        }
+    }
+
+    #[expect(clippy::unnecessary_wraps, reason = "the reader of `of_pins` can fail")]
+    fn read(name: &PackageName, _: &Pin) -> Result<Option<Installed>, Error> {
+        Ok(packages().into_iter().find(|(known, ..)| *known == name.as_str()).map(installed))
+    }
+
+    #[expect(clippy::unnecessary_wraps, reason = "the reader of `of_pins` can fail")]
+    fn nothing(_: &PackageName, _: &Pin) -> Result<Option<Installed>, Error> {
+        Ok(None)
     }
 
     /// The pins of the packages at the `versions` given as `name@version`.
@@ -231,7 +278,7 @@ mod tests {
 
     #[test]
     fn a_self_hosted_map_points_each_package_at_its_entry_file() {
-        let imports = Imports::of_pins(&lock(), read, ImportBase::default());
+        let imports = Imports::of_pins(&lock(), read, ImportBase::default()).unwrap();
         assert_eq!(
             pairs(&map(&imports, &[])),
             [
@@ -248,7 +295,7 @@ mod tests {
     #[test]
     fn a_package_without_javascript_gets_no_entry() {
         let lock = pins(&[("@types/tiny", "1.0.0"), ("@lit/shim", "1.0.0")]);
-        let imports = Imports::of_pins(&lock, read, ImportBase::default());
+        let imports = Imports::of_pins(&lock, read, ImportBase::default()).unwrap();
         assert_eq!(
             pairs(&imports.dependencies.0),
             [
@@ -259,8 +306,25 @@ mod tests {
     }
 
     #[test]
+    fn a_package_without_an_entry_point_gets_its_prefix_only() {
+        let lock = pins(&[("@material/web", "2.5.0")]);
+        let imports = Imports::of_pins(&lock, read, ImportBase::default()).unwrap();
+        assert_eq!(
+            pairs(&imports.dependencies.0),
+            [("@material/web/", "/vendor/@material/web@2.5.0/")]
+        );
+    }
+
+    #[test]
+    fn an_entry_that_is_not_a_file_of_the_package_is_not_listed() {
+        let lock = pins(&[("gone", "1.0.0")]);
+        let imports = Imports::of_pins(&lock, read, ImportBase::default()).unwrap();
+        assert_eq!(pairs(&imports.dependencies.0), [("gone/", "/vendor/gone@1.0.0/")]);
+    }
+
+    #[test]
     fn a_library_module_points_at_the_file_its_exports_name() {
-        let imports = Imports::of_pins(&Pins::default(), read, ImportBase::default());
+        let imports = Imports::of_pins(&Pins::default(), nothing, ImportBase::default()).unwrap();
         assert_eq!(
             pairs(&map(&imports, &["@ui/kit/button.js", "other/x.js"])),
             [
@@ -272,16 +336,16 @@ mod tests {
 
     #[test]
     fn the_map_names_the_package_json_files_it_read() {
-        let imports = Imports::of_pins(&lock(), read, ImportBase::default());
+        let imports = Imports::of_pins(&lock(), read, ImportBase::default()).unwrap();
         assert_eq!(
             imports.read_files,
-            [PathBuf::from("@lit/shim/package.json"), PathBuf::from("lit/package.json")]
+            [Path::new("/cache/@lit/shim/package.json"), Path::new("/cache/lit/package.json")]
         );
     }
 
     #[test]
     fn a_sibling_package_with_a_longer_name_is_not_a_library_module() {
-        let imports = Imports::of_pins(&Pins::default(), read, ImportBase::default());
+        let imports = Imports::of_pins(&Pins::default(), nothing, ImportBase::default()).unwrap();
         let library = json!({ "name": "@acme/ui", "version": "1.0.0", "main": "index.js" });
         let specifiers = ["@acme/ui-icons/icon.js", "@acme/ui/button.js"];
         assert_eq!(
@@ -295,7 +359,8 @@ mod tests {
 
     #[test]
     fn the_json_keeps_markup_out_of_the_script() {
-        let imports = Imports::of_pins(&Pins::default(), read, ImportBase("/</script>".to_owned()));
+        let base = ImportBase("/</script>".to_owned());
+        let imports = Imports::of_pins(&Pins::default(), nothing, base).unwrap();
         assert_eq!(
             imports.with_library(&library(), [].into_iter()).json(),
             r#"{"imports":{"@ui/kit":"/\u003c/script>/@ui/kit@0.0.0/dist/index.js"}}"#

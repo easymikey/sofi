@@ -49,43 +49,9 @@
 //! Each generated element struct has `new()` and one setter per attribute:
 //!
 //! ```
-//! # mod elements { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/maud/generated/button.rs")); }
-//! # use elements::{SlButton, SlButtonVariant};
+//! # use sofi_compile_tests::for_maud::button::{SlButton, SlButtonVariant};
 //! let markup = maud::html! { form { (SlButton::new().variant(SlButtonVariant::Danger).children(maud::html! { "Delete" })) } };
 //! assert_eq!(markup.into_string(), r#"<form><sl-button variant="danger">Delete</sl-button></form>"#);
-//! ```
-//!
-//! A set attribute has a value of its type; an absent one is not set:
-//!
-//! ```compile_fail
-//! # mod elements { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/maud/generated/button.rs")); }
-//! # use elements::SlButton;
-//! let _ = SlButton::new().label(None::<String>);
-//! ```
-//!
-//! Generated enums are not built from text:
-//!
-//! ```compile_fail
-//! # mod elements { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/maud/generated/button.rs")); }
-//! # use elements::SlButton;
-//! let _ = SlButton::new().variant("primary");
-//! ```
-//!
-//! A boolean attribute states its value:
-//!
-//! ```compile_fail
-//! # mod elements { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/maud/generated/button.rs")); }
-//! # use elements::SlButton;
-//! let _ = SlButton::new().disabled();
-//! ```
-//!
-//! A built element is used:
-//!
-//! ```compile_fail
-//! #![deny(unused_must_use)]
-//! # mod elements { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/maud/generated/button.rs")); }
-//! # use elements::SlButton;
-//! SlButton::new().disabled(true);
 //! ```
 
 use std::path::PathBuf;

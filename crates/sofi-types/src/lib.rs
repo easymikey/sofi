@@ -5,4 +5,14 @@
 
 extern crate alloc;
 
-pub mod package;
+pub mod cargo_toml;
+pub mod codegen;
+pub mod diff;
+pub mod element;
+pub mod integrity;
+pub mod lint;
+pub mod package_json;
+pub mod package_name;
+pub mod pin;
+pub mod range;
+pub mod registry_url;

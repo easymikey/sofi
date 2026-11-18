@@ -1,24 +1,10 @@
-//! `sofi init` on the built binary without a terminal: the flags answer the
-//! questions and the run is `sofi add`; what the questions ask is tested next
-//! to them in `src/dependencies/init.rs`, on clacky's scripted terminal.
-
 use std::{
     io,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
-use crate::support::{KIT, MiniRegistry};
-
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
-}
+use crate::support::{KIT, MiniRegistry, TestResult, stderr, stdout};
 
 /// `sofi <command> <args>` in `dir` with the cache `dir/cache`, an empty home
 /// and no terminal on stdin.
@@ -42,11 +28,13 @@ fn project(npmrc: &str) -> TestResult<tempfile::TempDir> {
 }
 
 fn ui_kit() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ui-kit")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ui-kit")
 }
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
     #[test]
@@ -82,40 +70,52 @@ mod tests {
     }
 
     #[test]
-    fn init_refuses_a_build_script_for_a_registry_package() {
-        // given a project routed to a registry that has the kit
+    fn init_in_a_project_whose_cargo_toml_holds_the_config_edits_it_and_makes_no_sofi_toml() {
+        // given a Cargo.toml with the table of the config
+        let registry = MiniRegistry::start(None).unwrap();
+        let project = project(&format!("registry={}\n", registry.url)).unwrap();
+        let text = "[package]\nname = \"app\"\n\n[package.metadata.sofi.dependencies]\n";
+        std::fs::write(project.path().join("Cargo.toml"), text).unwrap();
+
+        // when sofi init adds the kit
+        let initialised = sofi(project.path(), "init", &[KIT, "--commit"]).unwrap();
+
+        // then the entry is in the Cargo.toml, and no sofi.toml is beside it
+        assert!(initialised.status.success(), "{}", stderr(&initialised));
+        let edited = std::fs::read_to_string(project.path().join("Cargo.toml")).unwrap();
+        assert!(edited.starts_with(text), "{edited}");
+        assert!(edited.contains("\"@acme/ui-kit\" = { version = \"^1.1.0\""), "{edited}");
+        assert!(!project.path().join("sofi.toml").exists());
+    }
+
+    #[rstest]
+    #[case::refuses_a_build_script_for_a_registry_package(
+        &[KIT, "--build-rs"],
+        vec![format!("  × build.rs can only generate from a library folder\n  help: run sofi init {KIT} --commit\n")]
+    )]
+    #[case::without_a_package_says_what_to_pass(
+        &[],
+        vec![
+            "sofi init needs a package or a library folder to add".to_owned(),
+            "help: pass it as the argument: sofi init <SPEC>".to_owned(),
+        ]
+    )]
+    fn init_that_fails_says_why_and_writes_nothing(
+        #[case] args: &[&str],
+        #[case] expected: Vec<String>,
+    ) {
         let registry = MiniRegistry::start(None).unwrap();
         let project = project(&format!("registry={}\n", registry.url)).unwrap();
 
-        // when init is asked to generate the kit from build.rs
-        let output = sofi(project.path(), "init", &[KIT, "--build-rs"]).unwrap();
+        let output = sofi(project.path(), "init", args).unwrap();
 
-        // then it says how to commit the code instead, and writes nothing
+        let said = stderr(&output);
+        let missing =
+            expected.iter().filter(|part| !said.contains(part.as_str())).collect::<Vec<_>>();
         assert_eq!(output.status.code(), Some(2));
-        assert_eq!(
-            stderr(&output),
-            format!(
-                "  × build.rs can only generate from a library folder\n  help: run sofi init {KIT} --commit\n"
-            )
-        );
+        assert_eq!(missing, Vec::<&String>::new(), "{said}");
         assert!(!project.path().join("sofi.toml").exists());
         assert!(!project.path().join("build.rs").exists());
-    }
-
-    #[test]
-    fn init_without_a_package_and_without_a_terminal_says_what_to_run() {
-        // given an empty project
-        let project = project("").unwrap();
-
-        // when init runs with nothing to ask and nothing to answer
-        let output = sofi(project.path(), "init", &[]).unwrap();
-
-        // then it fails naming the way out, and writes no sofi.toml
-        assert_eq!(output.status.code(), Some(2));
-        let said = stderr(&output);
-        assert!(said.contains("`Package name` needs an answer and there is no terminal"), "{said}");
-        assert!(said.contains("help: answer it with a flag, or run in a terminal"), "{said}");
-        assert!(!project.path().join("sofi.toml").exists());
     }
 
     #[test]
@@ -149,6 +149,26 @@ mod tests {
             "{}",
             stdout(&output)
         );
+    }
+
+    #[test]
+    fn init_for_a_build_script_writes_an_entry_without_output_that_gen_skips() {
+        let registry = MiniRegistry::start(None).unwrap();
+        let project = project(&format!("registry={}\n", registry.url)).unwrap();
+        let library = ui_kit().display().to_string();
+
+        let initialised = sofi(project.path(), "init", &[&library, "--build-rs"]).unwrap();
+        let generated = sofi(project.path(), "gen", &[]).unwrap();
+
+        assert!(initialised.status.success(), "{}", stderr(&initialised));
+        assert!(generated.status.success(), "{}", stderr(&generated));
+        assert_eq!(
+            std::fs::read_to_string(project.path().join("sofi.toml")).unwrap(),
+            format!(
+                "[dependencies]\n\"@sofi-fixtures/ui-kit\" = {{ path = {library:?} }}\n\n[pins]\nlit = {{ version = \"3.3.1\", integrity = \"sha512-RH8URD15aboikXyE9ua468rbg5v1RSecCMC8sS9rqdFk/PIJjD0MwJU5V4Du8b+5gweSXx9xUKufVofNzxP4vg==\" }}\n"
+            )
+        );
+        assert!(!project.path().join("src").exists());
     }
 
     #[test]

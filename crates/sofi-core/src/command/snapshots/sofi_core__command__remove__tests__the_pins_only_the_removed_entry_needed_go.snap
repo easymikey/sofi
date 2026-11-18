@@ -1,0 +1,16 @@
+---
+source: crates/sofi-core/src/command/remove.rs
+expression: shown(&report)
+---
+- kit 1.0.0
+kit.rs is no longer generated; delete it if unused
+---
+"sofi.toml" None
+[dependencies]
+lit = { version = "^3", output = "lit.rs" }
+
+[pins]
+lit = { version = "3.0.0", integrity = "sha512-b2xk" }
+
+---
+Success

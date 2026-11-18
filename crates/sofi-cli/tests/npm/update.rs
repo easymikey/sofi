@@ -1,23 +1,10 @@
-//! `sofi update` on the built binary against a local registry: which pins move
-//! within the ranges of `sofi.toml`, and what it says about them.
-
 use std::{
     io,
     path::Path,
     process::{Command, Output},
 };
 
-use crate::support::{Added, KIT, MiniRegistry, cached_dir};
-
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8(output.stdout.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8(output.stderr.clone()).unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
-}
+use crate::support::{Added, KIT, MiniRegistry, TestResult, cached_dir, stderr, stdout};
 
 /// `sofi update <args>` in `dir` with the cache `dir/cache` and an empty home.
 fn update(dir: &Path, args: &[&str]) -> io::Result<Output> {
@@ -49,6 +36,8 @@ fn loosen_ranges(dir: &Path) -> TestResult {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
     /// A project that added `specs` (each asking `~1.0.0`, which pins 1.0.0).
@@ -58,99 +47,81 @@ mod tests {
         added
     }
 
-    #[test]
-    fn updating_moves_a_pin_within_its_range_and_says_what_changed() {
-        // given the kit pinned at 1.0.0 under ^1.0.0, whose cached 1.0.0 manifest
-        // has no element
-        let registry = MiniRegistry::start(None).unwrap();
-        let added = added(&registry, &["@acme/ui-kit@~1.0.0"]);
-        let dir = added.project.path();
-        loosen_ranges(dir).unwrap();
+    const MANIFEST: &str = "dist/custom-elements.json";
+
+    fn empty_manifest(kit: &Path) {
+        std::fs::write(kit.join(MANIFEST), r#"{ "schemaVersion": "1.0.0", "modules": [] }"#)
+            .unwrap();
+    }
+
+    fn renamed_attribute(kit: &Path) {
+        let text = std::fs::read_to_string(kit.join(MANIFEST)).unwrap();
         std::fs::write(
-            cached_dir(dir, KIT).unwrap().join("dist/custom-elements.json"),
-            r#"{ "schemaVersion": "1.0.0", "modules": [] }"#,
+            kit.join(MANIFEST),
+            text.replace("\"name\": \"count\"", "\"name\": \"tally\""),
         )
         .unwrap();
+    }
 
-        // when everything is updated
+    fn broken_manifest(kit: &Path) {
+        std::fs::write(kit.join(MANIFEST), "{").unwrap();
+    }
+
+    fn removed(kit: &Path) {
+        std::fs::remove_dir_all(kit).unwrap();
+    }
+
+    #[rstest]
+    #[case::moves_a_pin_within_its_range(
+        empty_manifest,
+        &["~ @acme/ui-kit 1.0.0 -> 1.1.0", "minor <", "> element added"],
+        &[]
+    )]
+    #[case::lists_attribute_changes(
+        renamed_attribute,
+        &["major <ui-button> attribute `tally` removed"],
+        &[]
+    )]
+    #[case::keeps_the_generators_text(
+        broken_manifest,
+        &["cannot generate from @acme/ui-kit@1.0.0: ", "cannot parse the manifest"],
+        &[]
+    )]
+    #[case::old_version_gone_from_the_cache(
+        removed,
+        &[
+            "~ @acme/ui-kit 1.0.0 -> 1.1.0",
+            "⚠ cannot compare the elements of @acme/ui-kit",
+            "@acme/ui-kit@1.0.0 is not in the cache",
+        ],
+        &["element added"]
+    )]
+    fn updating_a_kit_whose_cached_manifest_was_changed(
+        #[case] tamper: fn(&Path),
+        #[case] present: &[&str],
+        #[case] absent: &[&str],
+    ) {
+        let registry = MiniRegistry::start(None).unwrap();
+        let added = added(&registry, &["@acme/ui-kit@~1.0.0"]);
+        let dir = added.project.path();
+        loosen_ranges(dir).unwrap();
+        tamper(&cached_dir(dir, KIT).unwrap());
+
         let updated = update(dir, &[]).unwrap();
 
-        // then the pin is 1.1.0, the range is as written, the output names the
-        // version change and the elements the new version adds
         assert!(updated.status.success(), "{}", stderr(&updated));
-        let at = |pointer: &str| value(dir, pointer);
-        assert_eq!(at("/pins/@acme~1ui-kit/version").unwrap().as_deref(), Some("1.1.0"));
-        assert_eq!(at("/dependencies/@acme~1ui-kit/version").unwrap().as_deref(), Some("^1.0.0"));
+        let at = |pointer: &str| value(dir, pointer).unwrap();
+        assert_eq!(
+            (at("/pins/@acme~1ui-kit/version"), at("/dependencies/@acme~1ui-kit/version")),
+            (Some("1.1.0".to_owned()), Some("^1.0.0".to_owned()))
+        );
         assert!(cached_dir(dir, KIT).unwrap().is_dir());
         let said = stdout(&updated);
-        assert!(said.contains("~ @acme/ui-kit 1.0.0 -> 1.1.0"), "{said}");
-        assert!(said.contains("minor <"), "{said}");
-        assert!(said.contains("> element added"), "{said}");
-    }
-
-    #[test]
-    fn updating_lists_the_attribute_changes_of_an_element_that_stays() {
-        // given the kit pinned at 1.0.0 under ^1.0.0, whose cached 1.0.0 manifest
-        // calls the attribute `count` by another name
-        let registry = MiniRegistry::start(None).unwrap();
-        let added = added(&registry, &["@acme/ui-kit@~1.0.0"]);
-        let dir = added.project.path();
-        loosen_ranges(dir).unwrap();
-        let old = cached_dir(dir, KIT).unwrap().join("dist/custom-elements.json");
-        let text = std::fs::read_to_string(&old).unwrap();
-        std::fs::write(&old, text.replace("\"name\": \"count\"", "\"name\": \"tally\"")).unwrap();
-
-        // when everything is updated
-        let updated = update(dir, &[]).unwrap();
-
-        // then the output lists the attribute change, not only added elements
-        assert!(updated.status.success(), "{}", stderr(&updated));
-        let said = stdout(&updated);
-        assert!(said.contains("major <ui-button> attribute `tally` removed"), "{said}");
-    }
-
-    #[test]
-    fn a_manifest_the_generator_refuses_keeps_the_generators_text() {
-        // given the kit pinned at 1.0.0 under ^1.0.0, whose cached 1.0.0 manifest
-        // is no JSON
-        let registry = MiniRegistry::start(None).unwrap();
-        let added = added(&registry, &["@acme/ui-kit@~1.0.0"]);
-        let dir = added.project.path();
-        loosen_ranges(dir).unwrap();
-        std::fs::write(cached_dir(dir, KIT).unwrap().join("dist/custom-elements.json"), "{")
-            .unwrap();
-
-        // when everything is updated
-        let updated = update(dir, &[]).unwrap();
-
-        // then the warning carries what the generator said of the manifest
-        assert!(updated.status.success(), "{}", stderr(&updated));
-        let said = stdout(&updated);
-        assert!(said.contains("cannot generate from @acme/ui-kit@1.0.0: "), "{said}");
-        assert!(said.contains("cannot parse the manifest"), "{said}");
-    }
-
-    #[test]
-    fn a_cached_old_version_that_is_gone_is_not_described() {
-        // given the kit pinned at 1.0.0 under ^1.0.0, whose cached 1.0.0 was
-        // removed from the cache
-        let registry = MiniRegistry::start(None).unwrap();
-        let added = added(&registry, &["@acme/ui-kit@~1.0.0"]);
-        let dir = added.project.path();
-        loosen_ranges(dir).unwrap();
-        std::fs::remove_dir_all(cached_dir(dir, KIT).unwrap()).unwrap();
-
-        // when everything is updated
-        let updated = update(dir, &[]).unwrap();
-
-        // then the pin moves and the elements are not compared, as a warning that
-        // says the old version is not in the cache
-        assert!(updated.status.success(), "{}", stderr(&updated));
-        let said = stdout(&updated);
-        assert!(said.contains("~ @acme/ui-kit 1.0.0 -> 1.1.0"), "{said}");
-        assert!(said.contains("⚠ cannot compare the elements of @acme/ui-kit"), "{said}");
-        assert!(said.contains("@acme/ui-kit@1.0.0 is not in the cache"), "{said}");
-        assert!(!said.contains("element added"), "{said}");
+        let missing =
+            present.iter().copied().filter(|needle| !said.contains(needle)).collect::<Vec<_>>();
+        let unwanted =
+            absent.iter().copied().filter(|needle| said.contains(needle)).collect::<Vec<_>>();
+        assert_eq!((missing, unwanted), (vec![], vec![]), "{said}");
     }
 
     #[test]
@@ -193,31 +164,54 @@ mod tests {
         assert!(!said.contains("ui-kit"), "{said}");
     }
 
-    #[test]
-    fn updating_one_name_moves_another_pin_only_when_it_no_longer_fits() {
-        // given lit pinned at 3.0.0 under a range raised to ^3.1.0 by hand, and
-        // the icons and the kit pinned at 1.0.0 under ^1.0.0
+    #[rstest]
+    #[case::one_name_leaves_the_others(
+        &["@acme/ui-kit@~1.0.0", "@acme/icons@~1.0.0"],
+        &["~ @acme/icons 1.0.0 -> 1.2.0"],
+        &["ui-kit"],
+        &[("/pins/@acme~1icons/version", "1.2.0"), ("/pins/@acme~1ui-kit/version", "1.0.0")],
+    )]
+    #[case::another_pin_moves_only_when_it_no_longer_fits(
+        &["lit@~3.0.0", "@acme/icons@~1.0.0", "@acme/ui-kit@~1.0.0"],
+        &["~ @acme/icons 1.0.0 -> 1.2.0", "~ lit 3.0.0 -> 3.3.1"],
+        &["ui-kit"],
+        &[
+            ("/pins/@acme~1icons/version", "1.2.0"),
+            ("/pins/lit/version", "3.3.1"),
+            ("/pins/@acme~1ui-kit/version", "1.0.0"),
+        ],
+    )]
+    fn updating_the_icons_alone(
+        #[case] specs: &[&str],
+        #[case] present: &[&str],
+        #[case] absent: &[&str],
+        #[case] pins: &[(&str, &str)],
+    ) {
         let registry = MiniRegistry::start(None).unwrap();
-        let added = added(&registry, &["lit@~3.0.0", "@acme/icons@~1.0.0", "@acme/ui-kit@~1.0.0"]);
+        let added = added(&registry, specs);
         let dir = added.project.path();
         loosen_ranges(dir).unwrap();
         let text = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
         std::fs::write(dir.join("sofi.toml"), text.replace("~3.0.0", "^3.1.0")).unwrap();
 
-        // when only the icons are updated
         let updated = update(dir, &["@acme/icons"]).unwrap();
 
-        // then the icons move, lit moves into its range, and the kit, which
-        // still fits, stays
         assert!(updated.status.success(), "{}", stderr(&updated));
-        let at = |pointer: &str| value(dir, pointer);
-        assert_eq!(at("/pins/@acme~1icons/version").unwrap().as_deref(), Some("1.2.0"));
-        assert_eq!(at("/pins/lit/version").unwrap().as_deref(), Some("3.3.1"));
-        assert_eq!(at("/pins/@acme~1ui-kit/version").unwrap().as_deref(), Some("1.0.0"));
         let said = stdout(&updated);
-        assert!(said.contains("~ @acme/icons 1.0.0 -> 1.2.0"), "{said}");
-        assert!(said.contains("~ lit 3.0.0 -> 3.3.1"), "{said}");
-        assert!(!said.contains("ui-kit"), "{said}");
+        let missing =
+            present.iter().copied().filter(|needle| !said.contains(needle)).collect::<Vec<_>>();
+        let unwanted =
+            absent.iter().copied().filter(|needle| said.contains(needle)).collect::<Vec<_>>();
+        assert_eq!((missing, unwanted), (vec![], vec![]), "{said}");
+        let actual = pins
+            .iter()
+            .map(|(pointer, _)| (*pointer, value(dir, pointer).unwrap()))
+            .collect::<Vec<_>>();
+        let expected = pins
+            .iter()
+            .map(|(pointer, version)| (*pointer, Some((*version).to_owned())))
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
     }
 
     #[test]
@@ -250,7 +244,7 @@ mod tests {
         std::fs::write(
             dir.join("sofi.toml"),
             config
-                .replace(&served, &crate::shared::tarball_integrity("lit/lit-2.8.0.tgz").unwrap()),
+                .replace(&served, &crate::support::tarball_integrity("lit/lit-2.8.0.tgz").unwrap()),
         )
         .unwrap();
         let before = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();

@@ -1,0 +1,5 @@
+---
+source: tests/build_script.rs
+expression: "causes(errors).replace(&root.display().to_string(), \"<root>\")"
+---
+<root>/a.rs exists and was not written by sofi; move it or pick another path

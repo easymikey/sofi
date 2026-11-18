@@ -2,9 +2,10 @@
 //! its tag, and free functions that list the modules a page needs.
 
 use super::{Names, pascal};
-use crate::{manifest::tag::TagName, model::Element};
+use crate::model::Element;
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
+use sofi_types::element::TagName;
 
 /// The `IMPORT_MAP` constant holding `imports`.
 pub(crate) fn import_map(imports: &str) -> TokenStream {
@@ -27,7 +28,7 @@ pub(crate) fn items(
 ) -> TokenStream {
     let consts = elements.iter().zip(structs).map(|(element, name)| {
         let module = element.module.as_str();
-        let dependencies = &element.dependencies;
+        let dependencies = element.dependencies.iter().map(TagName::as_str);
         quote! {
             impl #name {
                 /// The import specifier of the module that defines the tag.
@@ -40,7 +41,7 @@ pub(crate) fn items(
     });
     let rows: Vec<&Element> = elements.iter().chain(outside.iter().copied()).collect();
     let variants = variants(&rows);
-    let names: Vec<&TagName> = rows.iter().map(|row| &row.tag).collect();
+    let names: Vec<&str> = rows.iter().map(|row| row.tag.as_str()).collect();
     let modules: Vec<&str> = rows.iter().map(|row| row.module.as_str()).collect();
     let dependencies: Vec<TokenStream> =
         rows.iter().map(|row| dependencies(row, &rows, &variants)).collect();

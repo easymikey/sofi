@@ -1,0 +1,8 @@
+---
+source: tests/build_script.rs
+expression: text
+---
+3 errors:
+  cannot place "/abs.rs"
+  cannot generate from fixtures/button.json
+  cannot place "hand.rs"

@@ -1,6 +1,6 @@
 # The public API
 
-The API of `sofi` keeps three roles apart. `Elements` says what to generate: a manifest path plus optional `only`, `except`, `rename` and `types` settings. `Codegen` says where it goes: `Codegen::file`, `Codegen::modules` or `Codegen::features` place an `Elements` description. `run`, `write_to` and `check` are the effect: they read, generate and write, or only report. Building an `Elements` or a `Codegen` reads nothing, so one `Codegen` serves all three effects, and every failure of every manifest arrives together from the effect.
+The API of `sofi` keeps three roles apart. `Elements` says what to generate: a manifest path plus optional `only`, `except`, `rename` and `types` settings. `Codegen` says where it goes: `Codegen::file`, `Codegen::modules` or `Codegen::features` place an `Elements` description. `run` and `write_to` are the effect: they read, generate and write; `output` only generates and returns the wanted files, which `reconcile` compares with a disk. Building an `Elements` or a `Codegen` reads nothing, so one `Codegen` serves all three, and every failure of every manifest arrives together from the call.
 
 `Elements::generate` gives a `Generated` (one module, opaque); `diff`, `Linter::new` and `CustomDataData::from` read it for the CLI's `diff`, `lint` and editor data.
 

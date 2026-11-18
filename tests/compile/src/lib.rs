@@ -23,6 +23,14 @@ pub mod for_html {
         properties, reserved, scripts_acme, scripts_dialog, scripts_material,
         scripts_shoelace, scripts_webawesome, shoelace, webawesome
     ], modules: [details_features, details_split]);
+
+    /// The readme example.
+    #[expect(dead_code, reason = "the readme example is only compiled")]
+    pub mod readme {
+        use super::shoelace;
+
+        include!(concat!(env!("OUT_DIR"), "/readme/html.rs"));
+    }
 }
 
 /// The maud port.
@@ -30,6 +38,14 @@ pub mod for_html {
 pub mod for_maud {
     generated!("for_maud", files: [button, button_acme, deprecated, shoelace],
         modules: [shoelace_split]);
+
+    /// The readme example.
+    #[expect(dead_code, reason = "the readme example is only compiled")]
+    pub mod readme {
+        use super::shoelace;
+
+        include!(concat!(env!("OUT_DIR"), "/readme/maud.rs"));
+    }
 }
 
 /// The leptos port.
@@ -40,8 +56,11 @@ pub mod for_leptos {
     ], modules: [shoelace_split]);
 
     /// The readme example.
-    #[rustfmt::skip] // keeps the example verbatim with the readme
-    pub mod readme;
+    pub mod readme {
+        use super::shoelace;
+
+        include!(concat!(env!("OUT_DIR"), "/readme/leptos.rs"));
+    }
 
     #[cfg(test)]
     mod tests {
@@ -84,8 +103,11 @@ pub mod for_dioxus {
     ], modules: [shoelace_split]);
 
     /// The readme example.
-    #[rustfmt::skip] // keeps the example verbatim with the readme
-    pub mod readme;
+    pub mod readme {
+        use super::shoelace;
+
+        include!(concat!(env!("OUT_DIR"), "/readme/dioxus.rs"));
+    }
 
     #[cfg(test)]
     mod tests {

@@ -1,9 +1,9 @@
 //! Files as values: what a value wants read or listed, and what came back.
 
 use core::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::package::PackageId;
+use crate::package_name::PackageId;
 
 /// The kind of an IO failure alone, so no `(os error 13)` reaches the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -42,6 +42,25 @@ pub enum Error {
     NotText {
         /// The file.
         path: PathBuf,
+    },
+    /// The `Cargo.toml` beside the config file is not TOML, so it cannot be
+    /// told whether the config is in it.
+    #[error("{} is not valid TOML", path.display())]
+    NotToml {
+        /// The `Cargo.toml`.
+        path: PathBuf,
+        /// What the TOML reader says.
+        #[source]
+        source: Box<toml::de::Error>,
+    },
+    /// The config is in a `sofi.toml` and in a `Cargo.toml`.
+    #[error("the config is in both {} and {}", sofi_toml.display(), cargo_toml.display())]
+    #[diagnostic(help("keep it in one of them: remove [package.metadata.sofi] or sofi.toml"))]
+    BothConfigs {
+        /// The `sofi.toml`.
+        sofi_toml: PathBuf,
+        /// The `Cargo.toml` with the table `[package.metadata.sofi]`.
+        cargo_toml: PathBuf,
     },
     /// A package is not unpacked in the cache.
     #[error("{0} is not in the cache")]
@@ -145,6 +164,13 @@ pub trait Paths {
     /// ([`Read::into_registered`](crate::plan::answer::Read::into_registered)).
     /// None for a read that wants no registries.
     fn npmrc(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// The config file, the first of the paths: the read also asks for the
+    /// `Cargo.toml` beside it, and answers with the file that holds the config
+    /// ([`config::chosen`](crate::config::chosen)). None when no path is one.
+    fn config(&self) -> Option<&Path> {
         None
     }
 }

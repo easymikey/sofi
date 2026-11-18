@@ -1,0 +1,18 @@
+---
+source: crates/sofi-core/src/command/add.rs
+expression: shown(&report)
+---
+fetched lit 3.0.0
+[pins]: 1 fetched, 0 already cached
++ lit 3.0.0
+lit has no customElements: pinned for vendoring, no Rust generated; run `sofi vendor <dir>` to copy it
+---
+"sofi.toml" None
+[dependencies]
+lit = "^3"
+
+[pins]
+lit = { version = "3.0.0", integrity = "sha512-eA==" }
+
+---
+Success

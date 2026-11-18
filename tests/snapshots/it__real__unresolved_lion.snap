@@ -1,0 +1,28 @@
+---
+source: tests/real.rs
+expression: report
+---
+<lion-accordion> expanded typed Unknown
+<lion-calendar> dayPreprocessor, disableDates, maxDate, minDate, selectedDate typed Unknown
+<lion-combobox> config, modelValue, value typed Unknown
+<lion-dialog> config typed Unknown
+<lion-validation-feedback> feedbackData typed Unknown
+<sb-locale-switcher> show-locales typed Unknown
+<lion-icon> svg typed Unknown
+<lion-input-amount-dropdown> preferredCurrencies, allowedCurrencies, defaultValidators, deserializer, formatter, parser, refs, serializer typed Unknown
+<my-input-amount> dayPreprocessor, disableDates, maxDate, minDate, selectedDate, formatter, parser typed Unknown
+<lion-input-amount> formatter, parser typed Unknown
+<lion-input-date> formatter, parser typed Unknown
+<lion-input-datepicker> config, formatter, parser typed Unknown
+<lion-input-file> uploadResponse, _selectedFilesMetaData, modelValue typed Unknown
+<lion-selected-file-list> fileList typed Unknown
+<lion-input-iban> formatter, parser typed Unknown
+<lion-input-stepper> formatter, parser, timer, values typed Unknown
+<lion-input-tel-dropdown> _phoneUtil, activePhoneNumberType, refs typed Unknown
+<lion-input-tel> _phoneUtil, activePhoneNumberType typed Unknown
+<lion-field-with-select> config typed Unknown
+<lion-select-invoker> selectedElement, hostElement typed Unknown
+<lion-steps> data typed Unknown
+<lion-step> condition typed Unknown
+<lion-tooltip> config typed Unknown
+<test-router> routingMap typed Unknown

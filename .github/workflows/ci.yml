@@ -3,9 +3,9 @@ name: ci
 on:
   push:
     branches: [main]
-    paths-ignore: ["docs/**", "**.md"]
+    paths: ["**", "!docs/**", "!**.md", "readme.md"]
   pull_request:
-    paths-ignore: ["docs/**", "**.md"]
+    paths: ["**", "!docs/**", "!**.md", "readme.md"]
   workflow_dispatch:
 
 permissions:
@@ -44,12 +44,12 @@ jobs:
         if: github.event_name == 'pull_request'
         run: cargo bin committed --config .config/committed.toml --no-merge-commit origin/${{ github.base_ref }}..HEAD
   frameworks:
-    name: check-${{ matrix.recipe }}
+    name: check-${{ matrix.backend }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        recipe: [leptos, dioxus]
+        backend: [leptos, dioxus]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
@@ -61,7 +61,7 @@ jobs:
         with:
           tool: just@1.58.0,cargo-binstall,cargo-run-bin@1.7.5
       - run: cargo bin --install
-      - run: just check-${{ matrix.recipe }}
+      - run: just check-backend ${{ matrix.backend }}
   e2e-registry:
     runs-on: ubuntu-latest
     steps:

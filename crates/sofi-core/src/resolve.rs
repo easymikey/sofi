@@ -11,7 +11,9 @@ use core::{fmt, ops::ControlFlow};
 use std::path::PathBuf;
 
 use crate::{
-    package::{PackageId, PackageName, ParseError, Pin, Pins, Range, Version},
+    package_name::{PackageId, PackageName},
+    pin::{Pin, Pins},
+    range::{ParseError, Range, Version},
     registry::{Packument, Release},
 };
 
@@ -61,7 +63,7 @@ impl fmt::Display for Requester {
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{package::{ParseError, Range}, resolve::{Requirement, Requester}};
+/// # use sofi_core::{range::{ParseError, Range}, resolve::{Requirement, Requester}};
 /// # fn main() -> Result<(), ParseError> {
 /// let requirement = Requirement { range: "^1".parse::<Range>()?, by: Requester::Project };
 /// assert_eq!(requirement.to_string(), "^1 asked by the project");
@@ -128,7 +130,7 @@ pub enum Error {
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{package::{PackageName, ParseError}, registry::Packument, resolve::Packuments};
+/// # use sofi_core::{package_name::PackageName, range::ParseError, registry::Packument, resolve::Packuments};
 /// # fn main() -> Result<(), ParseError> {
 /// let known = Packuments::default()
 ///     .with("lit".parse::<PackageName>()?, Packument { releases: Default::default(), latest: None });
@@ -227,7 +229,7 @@ struct Given<'a> {
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{package::{PackageName, ParseError, Range}, resolve::{Requirement, Packuments, Requester, resolve}};
+/// # use sofi_core::{package_name::PackageName, range::{ParseError, Range}, resolve::{Requirement, Packuments, Requester, resolve}};
 /// # use core::ops::ControlFlow;
 /// # fn main() -> Result<(), ParseError> {
 /// let name = "lit".parse::<PackageName>()?;
@@ -266,7 +268,7 @@ fn resolve_within(
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{package::{PackageName, ParseError}, resolve::{Packuments, tree_of}};
+/// # use sofi_core::{package_name::PackageName, range::ParseError, resolve::{Packuments, tree_of}};
 /// # use core::ops::ControlFlow;
 /// # fn main() -> Result<(), ParseError> {
 /// let names = std::collections::BTreeSet::new();
@@ -507,8 +509,9 @@ fn deeper(first: Conflict, second: Conflict) -> Conflict {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::package::{Integrity, TarballUrl};
+    use crate::{integrity::Integrity, registry_url::TarballUrl};
     use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use rstest::rstest;
 
     type TestResult = Result<(), Box<dyn core::error::Error>>;
     type Fallible<T> = Result<T, Box<dyn core::error::Error>>;
@@ -662,101 +665,42 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn packuments_fed_in_the_order_asked_finish_the_search() -> TestResult {
-        assert_eq!(
-            responses(&[("app", "^1.0.0")], &["app", "lib", "util"])?,
-            [
-                request("app")?,
-                request("lib")?,
-                request("util")?,
-                done(&[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0")])?
-            ]
-        );
+    #[rstest]
+    #[case::root_then_tree(&[("app", "^1.0.0")], &["app", "lib", "util"], &[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0")])]
+    #[case::backtracking(&[("a", "*"), ("b", "*")], &["a", "b", "c"], &[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")])]
+    fn packuments_fed_in_the_order_asked_finish_the_search(
+        #[case] requests: &[(&str, &str)],
+        #[case] fed: &[&str],
+        #[case] picks: &[(&str, &str)],
+    ) -> TestResult {
+        let expected = fed
+            .iter()
+            .map(|package| request(package))
+            .chain([done(picks)])
+            .collect::<Fallible<Vec<_>>>()?;
+        assert_eq!(responses(requests, fed)?, expected);
         Ok(())
     }
 
-    #[test]
-    fn each_packument_is_needed_once_however_often_the_search_backtracks() -> TestResult {
-        assert_eq!(
-            responses(&[("a", "*"), ("b", "*")], &["a", "b", "c"])?,
-            [
-                request("a")?,
-                request("b")?,
-                request("c")?,
-                done(&[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")])?
-            ]
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn the_highest_version_that_satisfies_the_range_is_pinned_with_its_tree() -> TestResult {
-        assert_eq!(
-            settle(&[("app", "~1.0.0")], &[])?,
-            done(&[("app", "1.0.0"), ("lib", "1.2.0")])?
-        );
-        assert_eq!(
-            settle(&[("app", "^1.0.0")], &[])?,
-            done(&[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0")])?
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn the_latest_tag_wins_over_a_higher_version_when_it_satisfies() -> TestResult {
-        assert_eq!(settle(&[("lib", ">=1")], &[])?, done(&[("lib", "1.2.0")])?);
-        assert_eq!(settle(&[("lib", "^2")], &[])?, done(&[("lib", "2.0.0")])?);
-        Ok(())
-    }
-
-    #[test]
-    fn any_version_takes_a_prerelease_latest_tag_as_npm_does() -> TestResult {
-        assert_eq!(settle(&[("next", "*")], &[])?, done(&[("next", "1.0.0-rc.3")])?);
-        assert_eq!(settle(&[("next", "^0.9")], &[])?, done(&[("next", "0.9.0")])?);
-        Ok(())
-    }
-
-    #[test]
-    fn a_package_asked_twice_gets_one_version_that_satisfies_both() -> TestResult {
-        assert_eq!(settle(&[("lib", "^1"), ("lib", "<1.2.0")], &[])?, done(&[("lib", "1.0.0")])?);
-        Ok(())
-    }
-
-    #[test]
-    fn a_preferred_version_that_fits_wins_over_latest() -> TestResult {
-        assert_eq!(settle(&[("lib", "^1")], &[("lib", "1.0.0")])?, done(&[("lib", "1.0.0")])?);
-        Ok(())
-    }
-
-    #[test]
-    fn a_preferred_version_that_conflicts_moves() -> TestResult {
-        assert_eq!(
-            settle(&[("a", "*"), ("b", "*")], &[("a", "2.0.0")])?,
-            done(&[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")])?
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn an_older_version_is_tried_when_the_latest_one_cannot_agree_with_a_sibling() -> TestResult {
-        assert_eq!(
-            settle(&[("a", "*"), ("b", "*")], &[])?,
-            done(&[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")])?
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn a_diamond_that_needs_no_backtracking_keeps_the_latest_first_answer() -> TestResult {
-        assert_eq!(
-            settle(&[("a", "^2"), ("c", "*")], &[])?,
-            done(&[("a", "2.0.0"), ("c", "2.0.0")])?
-        );
-        assert_eq!(
-            settle(&[("b", "*"), ("c", "*")], &[])?,
-            done(&[("b", "1.0.0"), ("c", "1.0.0")])?
-        );
+    #[rstest]
+    #[case::tilde(&[("app", "~1.0.0")], &[], &[("app", "1.0.0"), ("lib", "1.2.0")])]
+    #[case::caret(&[("app", "^1.0.0")], &[], &[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0")])]
+    #[case::latest_satisfies(&[("lib", ">=1")], &[], &[("lib", "1.2.0")])]
+    #[case::latest_does_not_satisfy(&[("lib", "^2")], &[], &[("lib", "2.0.0")])]
+    #[case::prerelease_latest(&[("next", "*")], &[], &[("next", "1.0.0-rc.3")])]
+    #[case::prerelease_range(&[("next", "^0.9")], &[], &[("next", "0.9.0")])]
+    #[case::asked_twice(&[("lib", "^1"), ("lib", "<1.2.0")], &[], &[("lib", "1.0.0")])]
+    #[case::preferred_fits(&[("lib", "^1")], &[("lib", "1.0.0")], &[("lib", "1.0.0")])]
+    #[case::preferred_conflicts(&[("a", "*"), ("b", "*")], &[("a", "2.0.0")], &[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")])]
+    #[case::older_tried(&[("a", "*"), ("b", "*")], &[], &[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")])]
+    #[case::diamond_latest(&[("a", "^2"), ("c", "*")], &[], &[("a", "2.0.0"), ("c", "2.0.0")])]
+    #[case::diamond_old(&[("b", "*"), ("c", "*")], &[], &[("b", "1.0.0"), ("c", "1.0.0")])]
+    fn the_search_pins_the_best_version_with_its_tree(
+        #[case] requests: &[(&str, &str)],
+        #[case] preferred: &[(&str, &str)],
+        #[case] picks: &[(&str, &str)],
+    ) -> TestResult {
+        assert_eq!(settle(requests, preferred)?, done(picks)?);
         Ok(())
     }
 

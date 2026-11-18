@@ -4,7 +4,7 @@
 use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::{elements, package::PackageName};
+use crate::{elements, package_name::PackageName};
 
 /// Something a run says to the person that is not a failure; the shell draws
 /// it.
@@ -12,7 +12,7 @@ use crate::{elements, package::PackageName};
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{elements::{Error, Manifest}, package::PackageName, report::Warning};
+/// # use sofi_core::{elements::{Error, Manifest}, package_name::PackageName, report::Warning};
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
 /// let why = Error::NoElements { manifest: Manifest::File("m.json".into()) };
 /// let warning = Warning::NotCompared { name: "lit".parse::<PackageName>()?, why };
@@ -82,7 +82,7 @@ pub struct Report {
     /// What the shell says after the lines, in its own way.
     pub warnings: Vec<Warning>,
     /// How the run ended.
-    pub verdict: ExitStatus,
+    pub status: ExitStatus,
 }
 
 impl Report {

@@ -21,38 +21,6 @@ pre-release-replacements = [
     { file = "../../CHANGELOG.md", search = "## Unreleased", replace = "## Unreleased\n\n## {{version}} ({{date}})", exactly = 1 },
 ]
 
-[[test]]
-name = "facade"
-required-features = ["maud", "leptos"]
-
-[[test]]
-name = "maud_backend"
-required-features = ["maud"]
-
-[[test]]
-name = "maud_deprecated"
-required-features = ["maud"]
-
-[[test]]
-name = "maud_readme"
-required-features = ["maud"]
-
-[[test]]
-name = "maud_rename"
-required-features = ["maud"]
-
-[[test]]
-name = "maud_split"
-required-features = ["maud"]
-
-[[test]]
-name = "leptos_backend"
-required-features = ["leptos"]
-
-[[test]]
-name = "dioxus_backend"
-required-features = ["dioxus"]
-
 [features]
 maud = []
 leptos = []
@@ -78,8 +46,6 @@ wildmatch.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
-cargo_metadata = "0.23"
-insta.workspace = true
 maud = "=0.27.0"
 rstest.workspace = true
 sha2.workspace = true

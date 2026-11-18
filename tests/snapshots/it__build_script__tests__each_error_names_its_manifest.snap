@@ -1,0 +1,7 @@
+---
+source: tests/build_script.rs
+expression: text
+---
+2 errors:
+  cannot generate from fixtures/button.json
+  cannot generate from fixtures/css.json

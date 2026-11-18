@@ -1,0 +1,17 @@
+[package]
+name = "lion-example"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Standalone: the repository gate does not build it.
+[workspace]
+
+[dependencies]
+axum = "0.8"
+maud = { version = "0.27", features = ["axum"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tower-http = { version = "0.6", features = ["fs"] }
+
+[build-dependencies]
+sofi = { path = "../../crates/sofi", default-features = false, features = ["maud"] }

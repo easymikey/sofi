@@ -10,16 +10,22 @@ authors.workspace = true
 keywords = ["custom-elements", "web-components", "codegen", "cli"]
 categories = ["development-tools", "command-line-utilities"]
 description = "The sofi command: Rust types from a Custom Elements Manifest"
+autotests = false
 include = ["src/**/*.rs", "Cargo.toml"]
 
 [[bin]]
 name = "sofi"
 path = "src/main.rs"
 
+[[test]]
+name = "it"
+path = "tests/main.rs"
+
 [dependencies]
 base64.workspace = true
-clacky.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
+clap_mangen.workspace = true
 flate2.workspace = true
 miette = { workspace = true, features = ["fancy-no-backtrace"] }
 serde.workspace = true
@@ -34,7 +40,6 @@ toml.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]
-clacky = { workspace = true, features = ["fake"] }
 rstest.workspace = true
 tempfile.workspace = true
 

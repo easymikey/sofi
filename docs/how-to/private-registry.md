@@ -16,7 +16,7 @@ You know the registry URL and have a token for it. sofi reads registries and tok
    sofi add @acme/ui-kit --registry https://npm.acme.dev/
    ```
 
-   `--registry` appends `@acme:registry=https://npm.acme.dev/` to the `.npmrc` next to `sofi.toml`. `sofi init @acme/ui-kit --registry https://npm.acme.dev/` does the same and asks the other questions.
+   `--registry` appends `@acme:registry=https://npm.acme.dev/` to the `.npmrc` next to `sofi.toml`. `sofi init @acme/ui-kit --registry https://npm.acme.dev/` does the same.
 
 2. Add the token line to `.npmrc`, with the token in an environment variable:
 

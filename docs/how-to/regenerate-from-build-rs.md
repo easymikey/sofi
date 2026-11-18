@@ -16,7 +16,7 @@ The library is in `sofi.toml` and its packages are in the cache (`sofi fetch` on
    sofi init ../ui-kit --backend maud --build-rs
    ```
 
-   When the project has no `build.rs`, sofi writes one; otherwise it prints the lines to add. For a registry library, the path points at the pinned version in the cache.
+   The `sofi.toml` entry has no `output`, so `sofi gen` skips it. When the project has no `build.rs`, sofi writes one; otherwise it prints the lines to add. For a registry library, the path points at the pinned version in the cache.
 
    ```rust
    fn main() -> Result<(), sofi::Errors> {

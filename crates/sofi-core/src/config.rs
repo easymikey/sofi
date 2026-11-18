@@ -1,143 +1,27 @@
 //! The config file `sofi.toml` as text: the values it shares with the command
 //! line, its `[dependencies]` and `[pins]` read from text, and edited as a
 //! [`SofiTomlMut`] by the commands that write it. Reading and writing the file
-//! are the binary's.
+//! are the binary's. The same keys may sit in the `[package.metadata.sofi]`
+//! table of a `Cargo.toml`.
 use alloc::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
+use sofi_types::cargo_toml::CargoToml;
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
 use crate::{
+    codegen::{Backend, CodegenSettings, Layout, RenameRule, TagGlob},
+    file::{self, File},
     npmrc::Registries,
-    package::{PackageName, ParseError, Pin, Pins, Range, RegistryUrl},
+    package_name::PackageName,
+    pin::{Pin, Pins},
+    range::{ParseError, Range},
+    registry_url::RegistryUrl,
     resolve::{self, Requester, Requirement},
 };
-
-/// A rename rule written `FROM=TO`, as a command line or config value.
-///
-/// # Examples
-///
-/// ```
-/// use sofi_core::config::RenameRule;
-///
-/// # fn main() -> Result<(), sofi_core::config::NotARule> {
-/// let rule: RenameRule = "ui-*=x-*".parse()?;
-/// assert_eq!((rule.from.as_str(), rule.to.as_str()), ("ui-*", "x-*"));
-/// assert!("ui-*".parse::<RenameRule>().is_err());
-/// # Ok(())
-/// # }
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
-#[serde(try_from = "String")]
-pub struct RenameRule {
-    /// The pattern of the tags to rename.
-    pub from: String,
-    /// The pattern of the new tags.
-    pub to: String,
-}
-
-/// A rename rule written without `=`.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{text} is not FROM=TO")]
-pub struct NotARule {
-    /// The rule as written.
-    text: String,
-}
-
-impl core::str::FromStr for RenameRule {
-    type Err = NotARule;
-
-    fn from_str(rule: &str) -> Result<Self, NotARule> {
-        rule.split_once('=')
-            .map(|(from, to)| Self { from: from.to_owned(), to: to.to_owned() })
-            .ok_or_else(|| NotARule { text: rule.to_owned() })
-    }
-}
-
-impl TryFrom<String> for RenameRule {
-    type Error = NotARule;
-
-    fn try_from(rule: String) -> Result<Self, NotARule> {
-        rule.parse()
-    }
-}
-
-/// The backend of the generated code, as a command line or config value.
-///
-/// # Examples
-///
-/// ```
-/// use sofi_core::config::Backend;
-///
-/// assert_eq!(Backend::default(), Backend::Html);
-/// assert_eq!(Backend::Maud.name(), "maud");
-/// ```
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum, serde::Deserialize,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum Backend {
-    /// Plain markup strings.
-    #[default]
-    Html,
-    /// `maud::Render` impls.
-    Maud,
-    /// A component per element.
-    Dioxus,
-    /// A module of leptos components.
-    Leptos,
-}
-
-impl Backend {
-    /// The name of the port of this choice, which is also its `--backend`
-    /// value.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Html => "html",
-            Self::Maud => "maud",
-            Self::Dioxus => "dioxus",
-            Self::Leptos => "leptos",
-        }
-    }
-}
-
-/// How the generated module is laid out: the `--layout` value.
-///
-/// # Examples
-///
-/// ```
-/// use sofi_core::config::Layout;
-///
-/// assert_eq!(Layout::default(), Layout::File);
-/// assert_eq!(Layout::Features.name(), "features");
-/// ```
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum, serde::Deserialize,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum Layout {
-    /// A file per manifest.
-    #[default]
-    File,
-    /// A directory with `mod.rs` and a file per element.
-    Modules,
-    /// As `modules`, each element module behind the cargo feature named after
-    /// its tag.
-    Features,
-}
-
-impl Layout {
-    /// The `--layout` value of this layout.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::File => "file",
-            Self::Modules => "modules",
-            Self::Features => "features",
-        }
-    }
-}
 
 /// `name` as a Rust module name.
 ///
@@ -174,14 +58,16 @@ const BACKEND: &str = "backend";
 const INTEGRITY: &str = "integrity";
 
 /// One `[dependencies]` entry of the config file as written.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Dependency {
     /// A library with a Custom Elements Manifest, whose code `sofi gen` writes
     /// to its `output`.
     Library(Library),
-    /// A package without one (htmx, Alpine): pinned and vendored, no code. It
-    /// is a root of the resolution with the range it is written with.
-    Script(Range),
+    /// An entry `sofi gen` writes no code for: a package without a manifest
+    /// (htmx, Alpine), or a library whose code the build script generates; it
+    /// has no `output`. It is pinned and vendored, and a registry one is a
+    /// root of the resolution with the range it is written with.
+    Script(Source),
 }
 
 impl Dependency {
@@ -193,27 +79,23 @@ impl Dependency {
             Self::Script(_) => None,
         }
     }
+
+    /// Where the entry takes its package from.
+    #[must_use]
+    pub fn into_source(self) -> Source {
+        match self {
+            Self::Library(Library { source, .. }) | Self::Script(source) => source,
+        }
+    }
 }
 
 /// A [`Dependency`] that has an `output`.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Library {
     /// Where its library comes from.
     pub source: Source,
-    /// A `.rs` file, or a directory.
-    pub output: PathBuf,
-    /// Directory of the `.d.ts` files the manifests' module paths map onto.
-    pub types: Option<PathBuf>,
-    /// What the generated code plugs into.
-    pub backend: Backend,
-    /// How the module is laid out.
-    pub layout: Layout,
-    /// Globs of the tags to keep.
-    pub only: Vec<String>,
-    /// Globs of the tags to drop.
-    pub except: Vec<String>,
-    /// Rules that rename tags.
-    pub rename: Vec<RenameRule>,
+    /// What it generates, with paths as written.
+    pub settings: CodegenSettings,
 }
 
 /// The keys of an entry written as a table, all optional.
@@ -226,22 +108,24 @@ struct RawDependency {
     types: Option<PathBuf>,
     backend: Option<Backend>,
     layout: Option<Layout>,
-    only: Vec<String>,
-    except: Vec<String>,
+    only: Vec<TagGlob>,
+    except: Vec<TagGlob>,
     rename: Vec<RenameRule>,
 }
 
 impl RawDependency {
-    /// Whether it has a `version` and nothing that asks for code.
-    fn is_script(&self) -> bool {
-        self.path.is_none()
-            && self.version.is_some()
-            && self.types.is_none()
-            && self.backend.is_none()
-            && self.layout.is_none()
-            && self.only.is_empty()
-            && self.except.is_empty()
-            && self.rename.is_empty()
+    /// The first key that only means something with an `output`.
+    fn code_key(&self) -> Option<&'static str> {
+        [
+            ("types", self.types.is_some()),
+            (BACKEND, self.backend.is_some()),
+            ("layout", self.layout.is_some()),
+            ("only", !self.only.is_empty()),
+            ("except", !self.except.is_empty()),
+            ("rename", !self.rename.is_empty()),
+        ]
+        .into_iter()
+        .find_map(|(key, given)| given.then_some(key))
     }
 }
 
@@ -249,22 +133,24 @@ impl TryFrom<RawDependency> for Dependency {
     type Error = Error;
 
     fn try_from(raw: RawDependency) -> Result<Self, Self::Error> {
-        let script = raw.is_script();
+        let code_key = raw.code_key();
         let source = Source::read(raw.path, raw.version.as_deref())?;
         match raw.output {
             Some(output) => Ok(Self::Library(Library {
                 source,
-                output,
-                types: raw.types,
-                backend: raw.backend.unwrap_or_default(),
-                layout: raw.layout.unwrap_or_default(),
-                only: raw.only,
-                except: raw.except,
-                rename: raw.rename,
+                settings: CodegenSettings {
+                    output,
+                    types: raw.types,
+                    backend: raw.backend.unwrap_or_default(),
+                    layout: raw.layout.unwrap_or_default(),
+                    only: raw.only,
+                    except: raw.except,
+                    rename: raw.rename,
+                },
             })),
-            None => match (script, source) {
-                (true, Source::Registry(range)) => Ok(Self::Script(range)),
-                (true, Source::Path(_)) | (false, _) => Err(Error::NoOutput),
+            None => match code_key {
+                Some(key) => Err(Error::KeyWithoutOutput { key }),
+                None => Ok(Self::Script(source)),
             },
         }
     }
@@ -331,10 +217,13 @@ pub enum Error {
     /// The `version` of a registry dependency is not an npm range.
     #[error(transparent)]
     Range(#[from] ParseError),
-    /// A table without `output` asks for code or holds more than a `version`.
-    #[error("it has no output")]
-    #[diagnostic(help("set output to generate code, or keep only version to pin a script"))]
-    NoOutput,
+    /// A table without `output` has a key that only means something with one.
+    #[error("{key} has no meaning without output")]
+    #[diagnostic(help("set output to generate code, or drop {key}"))]
+    KeyWithoutOutput {
+        /// The key.
+        key: &'static str,
+    },
     /// A dependency has neither `path` nor `version`.
     #[error("it has neither path nor version")]
     #[diagnostic(help("set path to a library folder or version to an npm range"))]
@@ -352,6 +241,14 @@ pub enum Error {
     /// `[dependencies]` is a value, so no entry can be written into it.
     #[error("[dependencies] of the config file is not a table")]
     DependenciesNotATable,
+    /// A key on the way to `[package.metadata.sofi]` is a value, so the config cannot be written.
+    #[error("{key} of {} is not a table", path.display())]
+    MetadataNotATable {
+        /// The `Cargo.toml`.
+        path: PathBuf,
+        /// The key that holds a value.
+        key: &'static str,
+    },
 }
 
 /// A problem of the text of the config file, and where it is.
@@ -376,13 +273,82 @@ pub enum Problem {
 }
 
 /// The config file as written, its entries not yet checked.
-#[derive(serde::Deserialize)]
+#[derive(Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WrittenFile {
     // Absent is told apart from empty, for a clearer error.
     dependencies: Option<BTreeMap<String, Written>>,
     #[serde(default)]
     pins: Pins,
+}
+
+/// Where the config is written: a `sofi.toml` of its own, or the
+/// `[package.metadata.sofi]` table of a `Cargo.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Home {
+    SofiToml,
+    CargoToml,
+}
+
+impl Home {
+    fn of(path: &Path) -> Self {
+        match path.file_name().and_then(OsStr::to_str) {
+            Some("Cargo.toml") => Self::CargoToml,
+            _ => Self::SofiToml,
+        }
+    }
+}
+
+/// The config in the file `path` with `text` read as a `T`; none when a
+/// `Cargo.toml` has no table for it. The whole text is read, so an error
+/// points into the real file.
+fn table<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    text: &str,
+) -> Result<Option<T>, toml::de::Error> {
+    match Home::of(path) {
+        Home::SofiToml => toml::from_str(text).map(Some),
+        Home::CargoToml => toml::from_str::<CargoToml<T>>(text).map(CargoToml::into_table),
+    }
+}
+
+/// The file that holds the config, of `sofi_toml` and the `Cargo.toml` beside
+/// it: the `Cargo.toml` when it has a `[package.metadata.sofi]` table, else
+/// `sofi_toml`, found or not.
+///
+/// # Errors
+///
+/// Both hold the config, or the `Cargo.toml` is not TOML.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_core::{config::chosen, file::File};
+///
+/// # fn main() -> Result<(), sofi_core::file::Error> {
+/// let sofi_toml = File::Missing { path: "sofi.toml".into() };
+/// let bytes = b"[package.metadata.sofi.dependencies]\n".to_vec();
+/// let cargo_toml = File::Found { path: "Cargo.toml".into(), bytes, mode: None };
+/// assert_eq!(chosen(sofi_toml, cargo_toml.clone())?, cargo_toml);
+/// # Ok(())
+/// # }
+/// ```
+pub fn chosen(sofi_toml: File, cargo_toml: File) -> Result<File, file::Error> {
+    let File::Found { path, bytes, .. } = &cargo_toml else {
+        return Ok(sofi_toml);
+    };
+    let text =
+        core::str::from_utf8(bytes).map_err(|_| file::Error::NotText { path: path.clone() })?;
+    let holds = table::<serde::de::IgnoredAny>(path, text)
+        .map_err(|source| file::Error::NotToml { path: path.clone(), source: Box::new(source) })?
+        .is_some();
+    match (sofi_toml, holds) {
+        (File::Found { path: sofi_toml, .. }, true) => {
+            Err(file::Error::BothConfigs { sofi_toml, cargo_toml: path.clone() })
+        }
+        (_, true) => Ok(cargo_toml),
+        (sofi_toml, false) => Ok(sofi_toml),
+    }
 }
 
 /// The config file, every entry checked.
@@ -416,10 +382,10 @@ pub struct SofiToml {
 /// # Ok::<(), String>(())
 /// ```
 pub fn read_file(path: &Path, text: &str) -> Result<(PathBuf, SofiToml), Vec<Problem>> {
-    let written: WrittenFile = toml::from_str(text).map_err(|source| {
+    let written = table::<WrittenFile>(path, text).map_err(|source| {
         vec![Problem::File(Error::Toml { path: path.to_path_buf(), source: Box::new(source) })]
     })?;
-    let WrittenFile { dependencies, pins } = written;
+    let WrittenFile { dependencies, pins } = written.unwrap_or_default();
     let dependencies = dependencies
         .ok_or_else(|| vec![Problem::File(Error::NoDependencies { path: path.to_path_buf() })])?;
     let dependencies =
@@ -489,8 +455,7 @@ pub fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Proble
     let libraries = file
         .dependencies
         .into_iter()
-        .filter_map(|(name, dependency)| Some((name, dependency.into_library()?)))
-        .filter_map(|(name, library)| match library.source {
+        .filter_map(|(name, dependency)| match dependency.into_source() {
             Source::Path(library) => Some((name, dir.join(library))),
             Source::Registry(_) => None,
         })
@@ -609,10 +574,9 @@ impl Config {
 
 /// The entry of a library that comes from a registry: its key and range.
 fn registry_entry((key, dependency): (PackageName, Dependency)) -> Option<(PackageName, Range)> {
-    match dependency {
-        Dependency::Library(Library { source: Source::Registry(range), .. })
-        | Dependency::Script(range) => Some((key, range)),
-        Dependency::Library(Library { source: Source::Path(_), .. }) => None,
+    match dependency.into_source() {
+        Source::Registry(range) => Some((key, range)),
+        Source::Path(_) => None,
     }
 }
 
@@ -661,6 +625,8 @@ pub enum Kind {
     },
     /// A script to vendor: written as a bare range, without `output`.
     Script,
+    /// A library whose code the build script generates: written without `output`.
+    Built,
 }
 
 /// One `[dependencies]` entry to write: its source and what it is for.
@@ -682,10 +648,11 @@ pub struct SofiTomlMut {
     pins: Pins,
     /// The config file, to name in the problems of its entries.
     path: PathBuf,
+    home: Home,
 }
 
 /// The `[pins]` of a config file alone.
-#[derive(serde::Deserialize)]
+#[derive(Default, serde::Deserialize)]
 struct PinsOnly {
     #[serde(default)]
     pins: Pins,
@@ -717,9 +684,10 @@ impl SofiTomlMut {
             path: path.to_path_buf(),
             source: Box::new(source),
         })?;
-        let PinsOnly { pins } = toml::from_str(text)
+        let pins = table::<PinsOnly>(path, text)
             .map_err(|source| Error::Toml { path: path.to_path_buf(), source: Box::new(source) })?;
-        Ok(Self { doc, pins, path: path.to_path_buf() })
+        let PinsOnly { pins } = pins.unwrap_or_default();
+        Ok(Self { doc, pins, path: path.to_path_buf(), home: Home::of(path) })
     }
 
     /// The `[dependencies]` entries, by name, each with its source, chosen as
@@ -749,7 +717,7 @@ impl SofiTomlMut {
     /// The `output` of the entry `name`.
     #[must_use]
     pub fn output_of(&self, name: &str) -> Option<String> {
-        let entry = self.doc.get(DEPENDENCIES)?.as_table_like()?.get(name)?.as_table_like()?;
+        let entry = self.root()?.get(DEPENDENCIES)?.as_table_like()?.get(name)?.as_table_like()?;
         Some(entry.get(OUTPUT)?.as_str()?.to_owned())
     }
 
@@ -760,7 +728,7 @@ impl SofiTomlMut {
     /// `[dependencies]` is not a table.
     pub fn with_dependency(mut self, edit: &Edit) -> Result<Self, Error> {
         let entries = self
-            .doc
+            .root_mut()?
             .entry(DEPENDENCIES)
             .or_insert(toml_edit::table())
             .as_table_like_mut()
@@ -776,7 +744,7 @@ impl SofiTomlMut {
     /// `[dependencies]` is missing or not a table.
     pub fn without_dependency(mut self, name: &str) -> Result<Self, Error> {
         let entries = self
-            .doc
+            .root_mut()?
             .get_mut(DEPENDENCIES)
             .and_then(Item::as_table_like_mut)
             .ok_or(Error::DependenciesNotATable)?;
@@ -784,12 +752,12 @@ impl SofiTomlMut {
         Ok(self)
     }
 
-    /// The doc with its `[pins]` replaced by `pins`; no pins add no table.
+    /// The doc with its `[pins]` replaced by `pins`, where they were; no pins
+    /// add no table.
     #[must_use]
     pub fn with_pins(mut self, pins: &Pins) -> Self {
-        let table: Table = pins.iter().map(|(name, pin)| (name.as_str(), pin_item(pin))).collect();
-        let untouched = pins.is_empty() && self.doc.get(PINS).is_none();
-        drop((!untouched).then(|| self.doc.insert(PINS, Item::Table(table))));
+        // `parse` has read the path to the root as tables, so it is there to write.
+        drop(self.root_mut().map(|root| set_pins(root, pins)));
         self.pins = pins.clone();
         self
     }
@@ -800,9 +768,36 @@ impl SofiTomlMut {
         self.doc.to_string()
     }
 
+    /// The table the config keys are in: the document, or the metadata table
+    /// of a `Cargo.toml`.
+    fn root(&self) -> Option<&dyn TableLike> {
+        match self.home {
+            Home::SofiToml => Some(self.doc.as_table()),
+            Home::CargoToml => ["package", "metadata", "sofi"]
+                .into_iter()
+                .try_fold(self.doc.as_item(), Item::get)?
+                .as_table_like(),
+        }
+    }
+
+    /// [`root`](Self::root) to write into, created when missing.
+    fn root_mut(&mut self) -> Result<&mut dyn TableLike, Error> {
+        let document: &mut dyn TableLike = self.doc.as_table_mut();
+        match self.home {
+            Home::SofiToml => Ok(document),
+            Home::CargoToml => ["package", "metadata", "sofi"]
+                .into_iter()
+                .try_fold(document, |parent, key| child(parent, key, &self.path)),
+        }
+    }
+
     /// The `(key, item)` pairs of the table `key`, none when it is missing.
     fn entries(&self, key: &'static str) -> impl Iterator<Item = (&str, &Item)> {
-        self.doc.get(key).and_then(Item::as_table_like).into_iter().flat_map(TableLike::iter)
+        self.root()
+            .and_then(|root| root.get(key))
+            .and_then(Item::as_table_like)
+            .into_iter()
+            .flat_map(TableLike::iter)
     }
 }
 
@@ -857,7 +852,8 @@ fn bare_range(edit: &Edit, state: &Entry) -> Option<String> {
         (Kind::Script, SourceEdit::Set(_) | SourceEdit::Keep, Entry::Bare(range)) => {
             Some(range.clone())
         }
-        (Kind::Library { .. }, ..) | (Kind::Script, _, Entry::Missing | Entry::Table) => None,
+        (Kind::Library { .. } | Kind::Built, ..)
+        | (Kind::Script, _, Entry::Missing | Entry::Table) => None,
     }
 }
 
@@ -887,6 +883,40 @@ fn text_of<'a>(item: &'a Item, key: &'static str) -> Result<Option<&'a str>, Err
         .transpose()
 }
 
+/// Replaces the `[pins]` of `root` with `pins`, where they were, else beside
+/// `[dependencies]`; no pins add no table.
+fn set_pins(root: &mut dyn TableLike, pins: &Pins) {
+    let table: Table = pins.iter().map(|(name, pin)| (name.as_str(), pin_item(pin))).collect();
+    let was = root.get(PINS);
+    let position = [was, root.get(DEPENDENCIES)]
+        .into_iter()
+        .flatten()
+        .find_map(|item| item.as_table().and_then(Table::position));
+    let untouched = pins.is_empty() && was.is_none();
+    drop((!untouched).then(|| root.insert(PINS, Item::Table(placed(table, position)))));
+}
+
+/// The table `key` of `parent` in the `Cargo.toml` `path`, created when
+/// missing; an error naming `key` when it holds a value.
+fn child<'a>(
+    parent: &'a mut dyn TableLike,
+    key: &'static str,
+    path: &Path,
+) -> Result<&'a mut dyn TableLike, Error> {
+    parent
+        .entry(key)
+        .or_insert(toml_edit::table())
+        .as_table_like_mut()
+        .ok_or_else(|| Error::MetadataNotATable { path: path.to_path_buf(), key })
+}
+
+/// `table` at the document `position` of the table it replaces, so it stays
+/// where it was in the file.
+fn placed(mut table: Table, position: Option<isize>) -> Table {
+    table.set_position(position);
+    table
+}
+
 /// `pin` as an inline table.
 fn pin_item(pin: &Pin) -> Item {
     let fields = [(VERSION, pin.version.to_string()), (INTEGRITY, pin.integrity.to_string())];
@@ -907,7 +937,16 @@ fn edited(entry: &mut dyn TableLike, edit: &Edit, fresh: bool) {
         }
         SourceEdit::Keep => {}
     }
-    let Kind::Library { backend, output } = &edit.kind else { return };
+    let (backend, output) = match &edit.kind {
+        Kind::Library { backend, output } => (backend, output),
+        Kind::Built => {
+            [OUTPUT, BACKEND, "types", "layout", "only", "except", "rename"]
+                .into_iter()
+                .fold((), |(), key| drop(entry.remove(key)));
+            return;
+        }
+        Kind::Script => return,
+    };
     if let Some(backend) = backend {
         set(entry, BACKEND, backend.name());
     }
@@ -926,8 +965,10 @@ fn set(table: &mut dyn TableLike, key: &str, text: &str) {
 mod tests {
     use core::{error::Error, fmt::Debug};
 
+    use rstest::rstest;
+
     use super::{
-        super::package::{Integrity, Version},
+        super::{integrity::Integrity, range::Version},
         Error as ConfigError, *,
     };
 
@@ -966,12 +1007,43 @@ mod tests {
         Ok(())
     }
 
+    #[rstest]
+    #[case::path("ui = { path = \"ui\" }\n", || Ok(Dependency::Script(Source::Path("ui".to_owned()))))]
+    #[case::registry("ui = { version = \"^2\" }\n", || Ok(Dependency::Script(Source::Registry("^2".parse()?))))]
+    fn an_entry_without_output_is_a_library_the_build_script_generates(
+        #[case] entry: &str,
+        #[case] expected: fn() -> Result<Dependency, ParseError>,
+    ) -> Outcome {
+        let text = format!("[dependencies]\n{entry}");
+        let (_, file) = read_file(Path::new("sofi.toml"), &text).map_err(debug)?;
+        assert_eq!(file.dependencies.into_values().collect::<Vec<_>>(), [expected()?]);
+        Ok(())
+    }
+
+    #[rstest]
+    #[case::types("types = \"t\"", "types")]
+    #[case::backend("backend = \"maud\"", "backend")]
+    #[case::layout("layout = \"modules\"", "layout")]
+    #[case::only("only = [\"a-*\"]", "only")]
+    #[case::except("except = [\"a-*\"]", "except")]
+    #[case::rename("rename = [\"a-*=b-*\"]", "rename")]
+    fn a_key_that_needs_an_output_is_an_error_without_one(
+        #[case] key_value: &str,
+        #[case] key: &'static str,
+    ) {
+        let path = Path::new("sofi.toml");
+        let text = format!("[dependencies]\nui = {{ path = \"ui\", {key_value} }}\n");
+        let entry = Problem::Entry {
+            path: path.to_path_buf(),
+            name: "ui".to_owned(),
+            cause: ConfigError::KeyWithoutOutput { key },
+        };
+        assert_eq!(read_file(path, &text).err(), Some(vec![entry]));
+    }
+
     #[test]
     fn a_new_entry_and_the_pins_are_written_as_inline_tables() -> Outcome {
-        assert_eq!(
-            edited()?.0.text(),
-            "# c\n[dependencies]\nlocal = { path = \"../l\", output = \"src/l.rs\" }\n\"@acme/ui-kit\" = { version = \"^1.1.0\", backend = \"maud\", output = \"src/ui_kit.rs\" }\n\n[pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-eA==\" }\n"
-        );
+        insta::assert_snapshot!(edited()?.0.text());
         Ok(())
     }
 
@@ -988,8 +1060,8 @@ mod tests {
         assert_eq!(file.pins, pins);
         assert_eq!(doc.pins(), pins);
         assert_eq!(ui_kit.source, Source::Registry("^1.1.0".parse::<Range>()?));
-        assert_eq!(ui_kit.backend, Backend::Maud);
-        assert_eq!(ui_kit.output, Path::new("src/ui_kit.rs"));
+        assert_eq!(ui_kit.settings.backend, Backend::Maud);
+        assert_eq!(ui_kit.settings.output, Path::new("src/ui_kit.rs"));
         assert_eq!(
             doc.dependencies().map_err(debug)?,
             [
@@ -1009,20 +1081,14 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn a_version_that_is_not_a_string_is_reported_as_one() -> Outcome {
-        doc_reader_gives(
-            "[dependencies]\nboth = { version = 1, output = \"o.rs\" }\n",
-            ConfigError::NotAString { key: VERSION },
-        )
-    }
-
-    #[test]
-    fn a_path_that_is_not_a_string_is_reported_as_one() -> Outcome {
-        doc_reader_gives(
-            "[dependencies]\nboth = { path = 1, output = \"o.rs\" }\n",
-            ConfigError::NotAString { key: PATH },
-        )
+    #[rstest]
+    #[case::version("[dependencies]\nboth = { version = 1, output = \"o.rs\" }\n", VERSION)]
+    #[case::path("[dependencies]\nboth = { path = 1, output = \"o.rs\" }\n", PATH)]
+    fn a_key_that_is_not_a_string_is_reported_as_one(
+        #[case] text: &str,
+        #[case] key: &'static str,
+    ) -> Outcome {
+        doc_reader_gives(text, ConfigError::NotAString { key })
     }
 
     #[test]
@@ -1037,7 +1103,7 @@ mod tests {
             kind: Kind::Library { backend: None, output: None },
         };
         let text = doc.with_dependency(&edit)?.text();
-        assert_eq!(text, "[dependencies]\nlocal = { output = \"l.rs\" , version = \"^1\" }\n");
+        insta::assert_snapshot!(text);
         assert_eq!(
             SofiTomlMut::parse(Path::new("sofi.toml"), &text)?.dependencies().map_err(debug)?,
             [("local".to_owned(), Source::Registry("^1".parse::<Range>()?))]
@@ -1056,6 +1122,26 @@ mod tests {
     }
 
     #[test]
+    fn a_built_entry_drops_the_keys_of_generated_code() -> Outcome {
+        let doc = SofiTomlMut::parse(
+            Path::new("sofi.toml"),
+            "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\", backend = \"maud\", only = [\"x-*\"] }\n",
+        )?;
+        let edit = Edit {
+            name: "lit".parse::<PackageName>()?,
+            source: SourceEdit::Keep,
+            kind: Kind::Built,
+        };
+        let text = doc.with_dependency(&edit)?.text();
+        insta::assert_snapshot!(text);
+        assert_eq!(
+            SofiTomlMut::parse(Path::new("sofi.toml"), &text)?.dependencies().map_err(debug)?,
+            [("lit".to_owned(), Source::Registry("^3".parse::<Range>()?))]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_script_dependency_is_a_bare_range_that_gen_skips() -> Outcome {
         // given a script added to a doc, once fresh and once over a table
         let doc = SofiTomlMut::parse(
@@ -1068,10 +1154,7 @@ mod tests {
             .text();
 
         // then it is written bare and read back as a range
-        assert_eq!(
-            text,
-            "[dependencies]\nhtmx = { version = \"^1\" }\n\"htmx.org\" = \"^2.0.0\"\nalpinejs = \"^3.0.0\"\n"
-        );
+        insta::assert_snapshot!(text);
         let read_back = SofiTomlMut::parse(Path::new("sofi.toml"), &text)?;
         let read_back = read_back.dependencies().map_err(debug)?;
         assert_eq!(
@@ -1106,10 +1189,164 @@ mod tests {
             source: SourceEdit::Keep,
             kind: Kind::Library { backend: None, output: None },
         };
+        insta::assert_snapshot!(doc.with_dependency(&edit)?.text());
+        Ok(())
+    }
+
+    const METADATA: &str = "[package]\nname = \"app\"\n\n[package.metadata.sofi.dependencies]\nlocal = { path = \"../l\", output = \"l.rs\" }\n";
+
+    fn found(path: &str, text: &str) -> File {
+        File::Found { path: path.into(), bytes: text.as_bytes().to_vec(), mode: None }
+    }
+
+    fn missing(path: &str) -> File {
+        File::Missing { path: path.into() }
+    }
+
+    #[rstest]
+    #[case::only_sofi_toml(
+        found("sofi.toml", "x"),
+        missing("Cargo.toml"),
+        Ok(found("sofi.toml", "x"))
+    )]
+    #[case::only_metadata(
+        missing("sofi.toml"),
+        found("Cargo.toml", METADATA),
+        Ok(found("Cargo.toml", METADATA))
+    )]
+    #[case::no_table(
+        found("sofi.toml", "x"),
+        found("Cargo.toml", "[package]\nname = \"app\"\n"),
+        Ok(found("sofi.toml", "x"))
+    )]
+    #[case::both(
+        found("sofi.toml", "x"),
+        found("Cargo.toml", METADATA),
+        Err(file::Error::BothConfigs {
+            sofi_toml: "sofi.toml".into(),
+            cargo_toml: "Cargo.toml".into(),
+        })
+    )]
+    #[case::neither(missing("sofi.toml"), missing("Cargo.toml"), Ok(missing("sofi.toml")))]
+    fn the_config_is_the_file_that_holds_it(
+        #[case] sofi_toml: File,
+        #[case] cargo_toml: File,
+        #[case] expected: Result<File, file::Error>,
+    ) {
+        assert_eq!(chosen(sofi_toml, cargo_toml), expected);
+    }
+
+    #[test]
+    fn the_metadata_table_reads_as_a_config_file() -> Outcome {
+        let (dir, file) = read_file(Path::new("app/Cargo.toml"), METADATA).map_err(debug)?;
+        assert_eq!(dir, Path::new("app"));
+        assert_eq!(file.dependencies.len(), 1);
+        let doc = SofiTomlMut::parse(Path::new("app/Cargo.toml"), METADATA)?;
+        assert_eq!(doc.names(), ["local"]);
+        assert_eq!(doc.output_of("local").as_deref(), Some("l.rs"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_bad_key_in_the_metadata_points_into_the_cargo_toml() -> Outcome {
+        let text = "[package]\nname = \"app\"\n\n[package.metadata.sofi]\nbogus = 1\n";
+        let problems = read_file(Path::new("Cargo.toml"), text).err().ok_or("it was read")?;
+        let source = problems.first().and_then(|problem| problem.source()).ok_or("no source")?;
+        insta::assert_snapshot!(source.to_string());
+        Ok(())
+    }
+
+    #[test]
+    fn a_cargo_toml_that_is_not_toml_is_an_error_naming_it() {
+        let broken = found("Cargo.toml", "[package\nname = \"app\"\n");
         assert_eq!(
-            doc.with_dependency(&edit)?.text(),
-            "[dependencies]\nlit = { version = \"^3\", output = \"src/lit.rs\" }\n"
+            chosen(found("sofi.toml", "x"), broken).err().map(|error| error.to_string()),
+            Some("Cargo.toml is not valid TOML".to_owned())
         );
+    }
+
+    const SOFI_TOML: &str = "# the libraries\n[dependencies]\nlocal = { path = \"../l\", output = \"src/l.rs\" }\nlit = { version = \"^3\", output = \"src/lit.rs\" }\n\n[pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-eA==\" }\nkit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }\n";
+
+    const CARGO_TOML: &str = "# the crate\n[package]\nname = \"app\"  # kept\nversion = \"0.1.0\"\n\n[package.metadata.sofi.dependencies]\nlocal = { path = \"../l\", output = \"src/l.rs\" }\nlit = { version = \"^3\", output = \"src/lit.rs\" }\n\n[package.metadata.sofi.pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-eA==\" }\nkit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }\n\n[profile.release]\nlto = true\n";
+
+    const CARGO_TOML_WITH_SIBLING_TABLE: &str = "[package]\nname = \"app\"\n\n[package.metadata.sofi.dependencies]\nlocal = { path = \"../l\", output = \"src/l.rs\" }\n\n[package.metadata.sofi.other]\nx = 1\n\n[profile.release]\nlto = true\n";
+
+    type Operation = fn(SofiTomlMut) -> Result<SofiTomlMut, Box<dyn Error>>;
+
+    fn pins_of(pins: &[(&str, &str, &str)]) -> Result<Pins, Box<dyn Error>> {
+        pins.iter()
+            .map(|(name, version, integrity)| Ok((name.parse()?, pin(version, integrity)?)))
+            .collect()
+    }
+
+    fn add(doc: SofiTomlMut) -> Result<SofiTomlMut, Box<dyn Error>> {
+        let edit = Edit {
+            name: "@acme/ui-kit".parse::<PackageName>()?,
+            source: SourceEdit::Set(Source::Registry("^1.1.0".parse::<Range>()?)),
+            kind: Kind::Library { backend: Some(Backend::Maud), output: None },
+        };
+        let pins = pins_of(&[
+            ("lit", "3.3.1", "sha512-eA=="),
+            ("kit", "1.0.0", "sha512-aw=="),
+            ("@acme/ui-kit", "1.1.0", "sha512-AQID"),
+        ])?;
+        Ok(doc.with_dependency(&edit)?.with_pins(&pins))
+    }
+
+    fn remove(doc: SofiTomlMut) -> Result<SofiTomlMut, Box<dyn Error>> {
+        Ok(doc.without_dependency("local")?)
+    }
+
+    fn update(doc: SofiTomlMut) -> Result<SofiTomlMut, Box<dyn Error>> {
+        let pins = pins_of(&[("lit", "3.4.0", "sha512-AQID"), ("kit", "1.0.0", "sha512-aw==")])?;
+        Ok(doc.with_pins(&pins))
+    }
+
+    fn prune(doc: SofiTomlMut) -> Result<SofiTomlMut, Box<dyn Error>> {
+        Ok(doc.with_pins(&pins_of(&[("lit", "3.3.1", "sha512-eA==")])?))
+    }
+
+    #[rstest]
+    #[case::package("package = 1\n", "package")]
+    #[case::metadata("[package]\nname = \"app\"\nmetadata = 1\n", "metadata")]
+    #[case::sofi("[package.metadata]\nsofi = 1\n", "sofi")]
+    fn a_value_on_the_way_to_the_metadata_table_is_named(
+        #[case] text: &str,
+        #[case] key: &'static str,
+    ) -> Outcome {
+        let path = Path::new("Cargo.toml");
+        assert_eq!(
+            SofiTomlMut {
+                doc: text.parse()?,
+                pins: Pins::default(),
+                path: path.to_path_buf(),
+                home: Home::CargoToml,
+            }
+            .root_mut()
+            .err(),
+            Some(ConfigError::MetadataNotATable { path: path.to_path_buf(), key })
+        );
+        Ok(())
+    }
+
+    #[rstest]
+    #[case("sofi_toml_add", "sofi.toml", SOFI_TOML, add)]
+    #[case("sofi_toml_remove", "sofi.toml", SOFI_TOML, remove)]
+    #[case("sofi_toml_update", "sofi.toml", SOFI_TOML, update)]
+    #[case("sofi_toml_prune", "sofi.toml", SOFI_TOML, prune)]
+    #[case("cargo_toml_add", "Cargo.toml", CARGO_TOML, add)]
+    #[case("cargo_toml_remove", "Cargo.toml", CARGO_TOML, remove)]
+    #[case("cargo_toml_update", "Cargo.toml", CARGO_TOML, update)]
+    #[case("cargo_toml_prune", "Cargo.toml", CARGO_TOML, prune)]
+    #[case("cargo_toml_first_pins", "Cargo.toml", CARGO_TOML_WITH_SIBLING_TABLE, update)]
+    fn a_command_edits_the_config_where_it_is_and_leaves_the_rest(
+        #[case] name: &str,
+        #[case] path: &str,
+        #[case] text: &str,
+        #[case] operation: Operation,
+    ) -> Outcome {
+        let doc = SofiTomlMut::parse(Path::new(path), text)?;
+        insta::assert_snapshot!(name, operation(doc)?.text());
         Ok(())
     }
 

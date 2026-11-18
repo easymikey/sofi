@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `plan`
+ --> tests/compile_fail/moved.rs:5:19
+  |
+3 | fn used_twice(plan: Plan<Config, stage::Loaded>) {
+  |               ---- move occurs because `plan` has type `Plan<'_, sofi_core::config::Config, Loaded>`, which does not implement the `Copy` trait
+4 |     let _first = plan.resolve();
+  |                       --------- `plan` moved due to this method call
+5 |     let _second = plan.resolve();
+  |                   ^^^^ value used here after move
+  |
+note: `sofi_core::Plan::<'w, R, S>::resolve` takes ownership of the receiver `self`, which moves `plan`
+ --> src/plan.rs
+  |
+  |     pub fn resolve(self) -> Plan<'w, Resolved<R>, stage::Resolved>
+  |                    ^^^^

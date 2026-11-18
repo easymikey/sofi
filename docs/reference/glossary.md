@@ -100,10 +100,6 @@ Where generated modules go: `Codegen::file`, `Codegen::modules` or `Codegen::fea
 **Job**:
 One generation of `sofi gen`: the manifests of the flags or of one dependency, with their selection, rename, backend and output, ready to become a plan.
 
-**Effect**:
-One thing a run of a plan did or would do: a file read (`input`), a file written (`write`), a stale file removed (`remove`), a foreign file kept (`keep`), a warning (`warn`) or the feature table (`features`). `check` reports effects without writing.
-_Avoid_: action, operation
-
 **Placement**:
 The path of a plan under the output root; it must be non-empty, without `..`, and overlap no other.
 
@@ -180,7 +176,7 @@ _Avoid_: checksum
 Where fetched packages live, `$XDG_CACHE_HOME/sofi` else `~/.cache/sofi`, a package at `npm/<algorithm>/<hex>/`, named by its tarball integrity. `sofi gen` reads dependency types from it and never uses the network.
 
 **Input**:
-A file a run read, as `Effect::Input` reports it: a file of the project by its path relative to the manifest's directory as the manifest path was given, a file of a cached package by the package's name and version only.
+A file a run read, as `CodegenOutput::inputs` holds it: a file of the project by its path relative to the manifest's directory as the manifest path was given, a file of a cached package by the package's name and version only.
 _Avoid_: read file, source
 
 **Registry**:
@@ -219,7 +215,7 @@ The `<script type="module">` tags for the modules a set of tags needs, element d
 ## Open questions
 
 - "dependency" names two things: a `[dependencies]` entry (`docs/reference/sofi-toml.md:4`) and a tag an element renders internally (`crates/sofi/src/model.rs:36`, `Element::dependencies`; `readme.md:47` "dependencies included"). The glossary uses "dependency" for the package and "element dependency" for the tag.
-- "module" names a JS module of the manifest (`crates/sofi/src/model.rs:50`) and the generated Rust module (`crates/sofi/src/lib.rs:23`, `docs/reference/cli.md:27`). The glossary qualifies both.
-- "diagnostic" vs "warning": the API says diagnostic (`crates/sofi/src/error.rs:284`, `Effect::Warn`), the printed line says `sofi: warning:` (`crates/sofi/src/bin/sofi/report.rs:105`), and `--quiet` says "Print no diagnostics" (`docs/reference/cli.md:93`). The glossary picks diagnostic and treats warning as its printed form.
-- "config file" vs `sofi.toml`: flags and help say config file (`docs/reference/cli.md:40`, `crates/sofi/src/bin/sofi/init.rs:42`), the docs page is titled `sofi.toml` (`docs/reference/sofi-toml.md:1`). The glossary defines config file as `sofi.toml`.
-- "origin" and "use" (from `sofi init`) are glossary terms with no counterpart in the code or help text, which say "what to add" and "how the project uses it" (`docs/reference/cli.md:114`). Kept as the earlier lane wrote them.
+- "module" names a JS module of the manifest (`crates/sofi/src/model.rs:50`) and the generated Rust module (`crates/sofi/src/lib.rs:23`, [the gen reference](cli.md#sofi-gen)). The glossary qualifies both.
+- "diagnostic" vs "warning": the API says diagnostic (`crates/sofi/src/error.rs:284`, `CodegenOutput::warnings`), the printed line says `sofi: warning:` (`crates/sofi/src/bin/sofi/report.rs:105`), and `--quiet` says "Print no diagnostics" ([the options of `sofi`](cli.md#sofi)). The glossary picks diagnostic and treats warning as its printed form.
+- "config file" vs `sofi.toml`: flags and help say config file ([the options of `sofi gen`](cli.md#sofi-gen), `crates/sofi/src/bin/sofi/init.rs:42`), the docs page is titled `sofi.toml` (`docs/reference/sofi-toml.md:1`). The glossary defines config file as `sofi.toml`.
+- "origin" and "use" (from `sofi init`) are glossary terms with no counterpart in the code or help text, which say "what to add" and "how the project uses it" ([`sofi init`](cli.md#sofi-init)). Kept as the earlier lane wrote them.

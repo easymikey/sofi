@@ -1,0 +1,15 @@
+error: unused `sofi_compile_tests::for_maud::button::SlButton` that must be used
+ --> tests/compile_fail/maud/built_element_is_used.rs:6:5
+  |
+6 |     SlButton::new().disabled(true);
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+note: the lint level is defined here
+ --> tests/compile_fail/maud/built_element_is_used.rs:2:9
+  |
+2 | #![deny(unused_must_use)]
+  |         ^^^^^^^^^^^^^^^
+help: use `let _ = ...` to ignore the resulting value
+  |
+6 |     let _ = SlButton::new().disabled(true);
+  |     +++++++
