@@ -1,0 +1,5 @@
+---
+source: tests/maud_backend.rs
+expression: "maud::html! { (card) }.into_string()"
+---
+<sl-card><sl-button slot="footer" id="a"></sl-button></sl-card>

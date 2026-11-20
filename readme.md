@@ -59,12 +59,12 @@ With `sofi init --build-rs`, sofi writes a `build.rs` that calls `sofi::maud::bu
 
 ## Backends
 
-`sofi gen` also takes a manifest directly. The examples below use the manifest of Shoelace 2.20.1 (`dist/custom-elements.json` in its package).
+`sofi gen` also takes a manifest with `--manifest`. The examples below use the manifest of Shoelace 2.20.1 (`dist/custom-elements.json` in its package).
 
 ### html: strings, no dependencies
 
 ```sh
-sofi gen custom-elements.json -o src/shoelace.rs --only 'sl-*'
+sofi gen --manifest custom-elements.json -o src/shoelace.rs --only 'sl-*'
 ```
 
 ```rust
@@ -90,7 +90,7 @@ The generated `Tag` enum has a variant per element and per tag the elements rend
 ### maud
 
 ```sh
-sofi gen custom-elements.json -o src/shoelace.rs --backend maud
+sofi gen --manifest custom-elements.json -o src/shoelace.rs --backend maud
 ```
 
 ```rust
@@ -107,7 +107,7 @@ fn ready() -> maud::Markup {
 ### leptos
 
 ```sh
-sofi gen custom-elements.json -o src/shoelace.rs --backend leptos
+sofi gen --manifest custom-elements.json -o src/shoelace.rs --backend leptos
 ```
 
 ```rust
@@ -135,7 +135,7 @@ The leptos output needs `leptos`, `wasm-bindgen`, `js-sys` and `web-sys`.
 ### dioxus
 
 ```sh
-sofi gen custom-elements.json -o src/shoelace.rs --backend dioxus
+sofi gen --manifest custom-elements.json -o src/shoelace.rs --backend dioxus
 ```
 
 ```rust

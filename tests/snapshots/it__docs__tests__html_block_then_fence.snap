@@ -1,0 +1,10 @@
+---
+source: tests/docs.rs
+expression: emitted(description)
+---
+/// &lt;div>
+/// ```text
+///
+/// ```rust
+/// run();
+/// ```

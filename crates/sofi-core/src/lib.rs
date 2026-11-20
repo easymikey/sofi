@@ -3,6 +3,7 @@
 
 extern crate alloc;
 
+pub mod advisory;
 pub mod cli;
 pub mod command;
 pub mod config;
@@ -23,4 +24,6 @@ pub use cli::{Cli, Round, Subcommand, execute};
 pub use command::Command;
 pub use exchange::{Request, Responses};
 pub use plan::{Plan, Project};
-pub use sofi_types::{codegen, integrity, package_json, package_name, pin, range, registry_url};
+pub use sofi_types::{
+    codegen, integrity, package_json, package_name, paths, pin, range, registry_url,
+};

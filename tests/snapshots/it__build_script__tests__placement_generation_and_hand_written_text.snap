@@ -3,6 +3,6 @@ source: tests/build_script.rs
 expression: text
 ---
 3 errors:
-  cannot place "/abs.rs"
-  cannot generate from fixtures/button.json
-  cannot place "hand.rs"
+  cannot place "/abs.rs": the path is absolute, give a path relative to the output root
+  cannot generate from fixtures/button.json: renaming <sl-button> with "sl-*" = "*" gives "button", which is not a custom element name
+  cannot place "hand.rs": <root>/hand.rs exists and was not written by sofi; move it or pick another path

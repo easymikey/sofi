@@ -8,7 +8,7 @@ use proc_macro2::{Ident, TokenStream, TokenTree};
 use quote::{format_ident, quote};
 use syn::ext::IdentExt as _;
 
-use crate::Error;
+use crate::{Error, error::Invalid};
 
 /// Macro bodies by placeholder. A component names its body by the struct it
 /// belongs to and a role, the macro it goes into: the placeholder of the
@@ -51,13 +51,11 @@ impl Bodies {
     ///
     /// # Errors
     ///
-    /// [`Error::DuplicateBody`] when two bodies share a placeholder,
-    /// [`Error::PlaceholderInText`] when a doc, a string or a body contains
-    /// one, [`Error::UnmatchedPlaceholder`] when a body's placeholder is not
-    /// exactly one identifier of `tokens` or a placeholder identifier has no
-    /// body.
+    /// [`Error::Internal`] when two bodies share a placeholder, when a doc, a
+    /// string or a body contains one, when a body's placeholder is not exactly
+    /// one identifier of `tokens` or a placeholder identifier has no body.
     pub(super) fn verify(&self, tokens: &TokenStream) -> Result<(), Error> {
-        self.check(&Scan::of(tokens))
+        self.check(&Scan::of(tokens)).map_err(Error::from)
     }
 
     /// `code`, the printed module or a file of it, with each
@@ -77,7 +75,7 @@ impl Bodies {
             .unwrap_or_default()
     }
 
-    fn check(&self, scan: &Scan) -> Result<(), Error> {
+    fn check(&self, scan: &Scan) -> Result<(), Invalid> {
         let placeholders: BTreeSet<&str> =
             self.0.iter().map(|(placeholder, _)| placeholder.as_str()).collect();
         let count =
@@ -86,15 +84,15 @@ impl Bodies {
         let in_text = placeholders
             .iter()
             .find(|placeholder| texts().any(|text| text.contains(**placeholder)))
-            .map(|placeholder| Error::PlaceholderInText((*placeholder).to_owned()));
+            .map(|placeholder| Invalid::PlaceholderInText((*placeholder).to_owned()));
         let unmatched = placeholders
             .iter()
             .copied()
             .find(|placeholder| count(placeholder) != 1)
             .or_else(|| unknown_placeholder(scan, &placeholders))
-            .map(|placeholder| Error::UnmatchedPlaceholder(placeholder.to_owned()));
+            .map(|placeholder| Invalid::UnmatchedPlaceholder(placeholder.to_owned()));
         let duplicate =
-            duplicate(&self.0).map(|placeholder| Error::DuplicateBody(placeholder.clone()));
+            duplicate(&self.0).map(|placeholder| Invalid::DuplicateBody(placeholder.clone()));
         duplicate.or(in_text).or(unmatched).map(Err).unwrap_or(Ok(()))
     }
 }
@@ -254,6 +252,8 @@ pub fn markup_expr(tokens: &TokenStream) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error as _;
+
     use proc_macro2::Span;
     use rstest::rstest;
 
@@ -273,7 +273,7 @@ mod tests {
         bodies
             .verify(&quote! { #extra #tokens })
             .map(|()| bodies.apply(code.to_owned()))
-            .unwrap_or_else(|error| error.to_string())
+            .unwrap_or_else(|error| error.source().map(ToString::to_string).unwrap_or_default())
     }
 
     const ONCE: &str =

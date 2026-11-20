@@ -11,7 +11,7 @@ fetched lit 3.0.0
 lit = { version = "^3", output = "src/lit.rs" }
 
 [pins]
-lit = { version = "3.0.0", integrity = "sha512-eA==" }
+lit = { version = "3.0.0", integrity = "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
 
 ---
 Success

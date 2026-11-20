@@ -53,6 +53,7 @@ impl core::fmt::Display for Html {
 }
 /// Marks the element structs of this file; they convert into raw
 /// content, already escaped by their own `Display`.
+#[doc(hidden)]
 pub trait Renders: core::fmt::Display {}
 impl Renders for XEvents {}
 impl<T: Renders> From<T> for Html {
@@ -85,20 +86,19 @@ pub struct Event {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct XEventsSlInputDetail {
     pub value: String,
     pub checked: Option<bool>,
 }
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ChangeDetail {
     pub value: String,
     pub count: f64,
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum XEventsSlSizeDetail {
-    #[default]
     Small,
     Large,
     /// A value this version does not know, kept verbatim.
@@ -115,10 +115,9 @@ impl XEventsSlSizeDetail {
         }
     }
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum XEventsSlPickDetail {
-    #[default]
     One,
     Two,
     /// A value this version does not know, kept verbatim.
@@ -148,30 +147,30 @@ impl XEventsSlPickDetail {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct XEvents {
-    pub label: Option<String>,
-    pub children: Html,
+    label: Option<String>,
+    children: Html,
     /// The global `id` attribute.
-    pub id: Option<String>,
+    id: Option<String>,
     /// The global `class` attribute.
-    pub class: Option<String>,
+    class: Option<String>,
     /// The global `style` attribute.
-    pub style: Option<String>,
+    style: Option<String>,
     /// The global `slot` attribute.
-    pub slot: Option<String>,
+    slot: Option<String>,
     /// The global `role` attribute.
-    pub role: Option<String>,
+    role: Option<String>,
     /// The global `title` attribute.
-    pub title: Option<String>,
+    title: Option<String>,
     /// The global `hidden` attribute.
-    pub hidden: bool,
+    hidden: bool,
     /// The global `inert` attribute.
-    pub inert: bool,
+    inert: bool,
     /// `aria-*` attributes: names without the prefix.
-    pub aria: Vec<(String, String)>,
+    aria: Vec<(String, String)>,
     /// `data-*` attributes: names without the prefix.
-    pub data: Vec<(String, String)>,
+    data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
-    pub extra: Vec<(String, String)>,
+    extra: Vec<(String, String)>,
 }
 impl XEvents {
     /// An element with no attribute set; equals `Default`.

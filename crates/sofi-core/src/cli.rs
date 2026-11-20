@@ -97,12 +97,12 @@ pub enum Subcommand {
         display_order = 8,
         about = "Write Rust code for each custom-elements.json",
         long_about = "Write Rust code for each custom-elements.json\n\n\
-            Name the manifests and an output, or name none and generate every entry of [dependencies] in sofi.toml. Files that are already up to date are left alone.\n\n\
+            Name the manifests with --manifest and an output, or name none and generate every entry of [dependencies] in sofi.toml. Files that are already up to date are left alone.\n\n\
             A tag glob of --only and --except takes `*` for any run of characters and `?` for one character. A --rename pattern takes `*` only: `?` is an error there. Every key of a [dependencies] entry is listed at https://github.com/easymikey/sofi/blob/main/docs/reference/sofi-toml.md.",
         after_help = "Examples:
   $ sofi gen
-  $ sofi gen custom-elements.json -o src/elements.rs
-  $ sofi gen a.json b.json -o src/generated/ --only 'sl-*' --rename 'sl-*=acme-*' --check
+  $ sofi gen --manifest custom-elements.json -o src/elements.rs
+  $ sofi gen --manifest a.json --manifest b.json -o src/generated/ --only 'sl-*' --rename 'sl-*=acme-*' --check
 
 Exit status: 0 clean, 1 drift under --check, 2 error.
 Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/errors.md#json-output"
@@ -113,8 +113,8 @@ Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/error
         display_order = 0,
         about = "Put a library in the config file, and optionally write a build script",
         long_about = "Put a library in the config file, and optionally write a build script\n\n\
-            Runs `sofi add` with the flags and defaults of init; it asks nothing, with a terminal or without one. The argument is a package from a registry or a library folder (a folder is checked like `sofi add` checks it) and is required: without it init fails and says to pass it. The backend is --backend, else html.\n\n\
-            The library is used through a committed file unless --build-rs says build.rs regenerates the code (only for a library folder: a registry package with --build-rs is an error that says to run `sofi init <name> --commit`). A committed file goes to --output, else the default of `sofi add`. --output and --build-rs exclude each other, as do --build-rs and --commit.\n\n\
+            Runs `sofi add` with the flags and defaults of init; it asks nothing, with a terminal or without one. The argument is a package from a registry or a library folder (a folder is checked like `sofi add` checks it). The backend is --backend, else html.\n\n\
+            The library is used through a committed file unless --build-rs says build.rs regenerates the code (only for a library folder: a registry package with --build-rs is an error that says to run `sofi init <name>`). A committed file goes to --output, else the default of `sofi add`. --output and --build-rs exclude each other.\n\n\
             A package of a scope no .npmrc line routes needs --registry, and `sofi add` appends the line to .npmrc; when a token is missing it prints the .npmrc line with ${NPM_TOKEN} and stops. With --build-rs it writes build.rs when the project has none, else it prints the lines to add; both print the [build-dependencies] line for Cargo.toml and the `include!(concat!(env!(\"OUT_DIR\"), \"/elements.rs\"))` line.\n\n\
             Last it prints what `sofi add` printed, then the next steps: `sofi gen` to run for a committed file, a hint to add `importmap()` (maud: `importmap_markup()`) to the page head, and `sofi vendor <dir>` to run. init does not run `sofi gen` itself, so gen keeps its own flags and errors. An existing sofi.toml is added to.",
         after_help = "Examples:
@@ -173,7 +173,7 @@ Exit status: 0 done, 2 error."
         display_order = 10,
         about = "Copy the JavaScript of the libraries into a directory a server serves",
         long_about = "Copy the JavaScript of the libraries into a directory a server serves\n\n\
-            Copies what the generated import map points at: the built files of the libraries and their dependencies, from the cache into <dir>/<name>@<version>/, so the web server can serve it under the import base (/vendor by default). Run `sofi fetch` first: a package the cache lacks, or holds with another integrity, is an error (`<name> <version> is not in the cache`, then `help: run sofi fetch`). Files that are already up to date are left alone.",
+            Copies what the generated import map points at: the built files of the libraries and their dependencies, from the cache into <dir>/<name>@<version>/, so the web server can serve it under the import base (/vendor by default). Run `sofi fetch` first: a package the cache lacks, or holds with another integrity, is an error (`<name> <version> is not in the cache`, then `help: run sofi fetch`). Files that are already up to date are left alone. The paths an entry lists under `assets` in the config file (`\"@acme/ui\" = { version = \"^2\", assets = [\"dist/assets\"] }`) are copied too, whatever their files are, to the same place under the package; a path the package lacks is an error.",
         after_help = "Examples:
   $ sofi vendor static/vendor
   $ sofi vendor static/vendor --manifest ui/custom-elements.json
@@ -219,7 +219,7 @@ Exit status: 0 done, 2 error."
         about = "Move the pinned versions to the newest the ranges allow",
         long_about = "Move the pinned versions to the newest the ranges allow\n\n\
             `sofi update [<name>...]` resolves again within the ranges of [dependencies] and never rewrites a range, as `cargo update` does. The pins of the named packages and of everything their trees need are ignored, so those move to the newest versions the ranges allow; every other pin is held. With no name every pin is free. The packages that are new are fetched into the cache and [pins] is replaced.\n\n\
-            It prints `~ <name> <old> -> <new>` for each pin that moved (`+` for a new pin, `-` for a dropped one), then, for each dependency whose own version moved, the element changes between its old and new manifest of the cache, as `sofi diff` prints them (`breaking <ui-button> attribute ...`, `additive <ui-card> element added`). When no pin moves it prints `everything is current` and writes nothing. A name that is neither a [dependencies] key nor a [pins] key is an error. Resolution errors keep their .npmrc help line. A pinned version whose tarball the registry changed stops the update, as `sofi add` does, unless --accept-tarball-change is given.",
+            It prints `~ <name> <old> -> <new>` for each pin that moved (`+` for a new pin, `-` for a dropped one), then, for each dependency whose own version moved, the element changes between its old and new manifest of the cache, as `sofi diff` prints them (`major <ui-button> attribute ...`, `minor <ui-card> element added`). When no pin moves it prints `everything is current` and writes nothing. A name that is neither a [dependencies] key nor a [pins] key is an error. Resolution errors keep their .npmrc help line. A pinned version whose tarball the registry changed stops the update, as `sofi add` does, unless --accept-tarball-change is given.",
         after_help = "Examples:
   $ sofi update
   $ sofi update @acme/ui-kit
@@ -284,12 +284,12 @@ Exit status: 0 no advisory, 1 advisory, 2 error."
         display_order = 7,
         about = "Drop the pins no entry needs any more",
         long_about = "Drop the pins no entry needs any more\n\n\
-            Resolves the entries of [dependencies] with every pin held and drops from [pins] each package the search did not pick, printing `- <name> <version>` for each (`{\"kind\":\"pruned\",\"name\",\"version\"}` with --format json). A pin that stays is written as it was. When every pin is needed it is an error and nothing is written. --dry-run says what would be written and writes nothing.",
+            Resolves the entries of [dependencies] with every pin held and drops from [pins] each package the search did not pick, printing `- <name> <version>` for each (`{\"kind\":\"pruned\",\"name\",\"version\"}` with --format json). A pin that stays is written as it was. When every pin is needed it prints `nothing to prune` (`{\"kind\":\"nothing_to_prune\"}` with --format json), writes nothing and succeeds. --dry-run says what would be written and writes nothing.",
         after_help = "Examples:
   $ sofi prune
   $ sofi prune --dry-run
 
-Exit status: 0 done, 2 error, also when every pin is needed."
+Exit status: 0 done, also when every pin is needed; 2 error."
     )]
     Prune(Prune),
     /// `sofi completions`.
@@ -358,6 +358,9 @@ pub struct Completions {
 pub struct Man {
     /// The command to print the page of, for example `gen`; none prints the page of `sofi`
     pub command: Option<String>,
+    /// Write the page of `sofi` and of every command into this directory, as `sofi.1` and `sofi-<command>.1`
+    #[arg(long, conflicts_with = "command")]
+    pub dir: Option<std::path::PathBuf>,
 }
 
 /// The token that opens a project: only this module makes one, so no other
@@ -425,9 +428,9 @@ pub fn execute(Cli { quiet, verbose, command }: Cli, responses: &Responses) -> O
         Subcommand::Diff(diff) => Some(run(diff, responses, verbosity)),
         Subcommand::Fetch(fetch) => Some(run(fetch, responses, verbosity)),
         Subcommand::Init(init) => Some(run(init, responses, verbosity)),
-        Subcommand::Generate(generate) => generate
-            .runs_in_core()
-            .then(|| run(Generate { quiet, ..*generate }, responses, verbosity)),
+        Subcommand::Generate(generate) => {
+            generate.runs_in_core().then(|| run(*generate, responses, verbosity))
+        }
         Subcommand::Vendor(vendor) => Some(run(vendor, responses, verbosity)),
         Subcommand::Completions(_) | Subcommand::Man(_) => None,
     }
@@ -456,6 +459,24 @@ pub(crate) fn failed(round: Round) -> Option<error::Error> {
     }
 }
 
+/// The read answers of a project whose config is a `sofi.toml` alone: no `Cargo.toml` is beside it.
+#[cfg(test)]
+pub(crate) fn sofi_toml_only(
+    read: impl IntoIterator<Item = (std::path::PathBuf, Result<crate::file::File, crate::file::Error>)>,
+) -> alloc::collections::BTreeMap<std::path::PathBuf, Result<crate::file::File, crate::file::Error>>
+{
+    let missing = |path: std::path::PathBuf| {
+        let sibling = path.with_file_name("Cargo.toml");
+        (sibling.clone(), Ok(crate::file::File::Missing { path: sibling }))
+    };
+    read.into_iter()
+        .flat_map(|(path, file)| {
+            let beside = path.ends_with("sofi.toml").then(|| missing(path.clone()));
+            beside.into_iter().chain([(path, file)])
+        })
+        .collect()
+}
+
 /// What a round that stopped asks for, and how many events it told.
 #[cfg(test)]
 pub(crate) fn requested(round: Round) -> Option<(Request, usize)> {
@@ -481,9 +502,18 @@ mod tests {
     #[test]
     fn a_command_without_a_plan_is_left_to_the_caller() -> Fallible {
         let cli =
-            Cli::try_parse_from(["sofi", "gen", "--output", "out.rs", "custom-elements.json"])?;
+            Cli::try_parse_from(["sofi", "gen", "--output", "out.rs", "--manifest", "a.json"])?;
         assert!(execute(cli, &Responses::default()).is_none());
         Ok(())
+    }
+
+    #[test]
+    fn init_without_a_spec_is_refused_by_clap() {
+        let parsed = Cli::try_parse_from(["sofi", "init"]);
+        assert_eq!(
+            parsed.err().map(|error| error.kind()),
+            Some(clap::error::ErrorKind::MissingRequiredArgument)
+        );
     }
 
     #[test]

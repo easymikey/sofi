@@ -3,7 +3,7 @@ source: tests/build_script.rs
 expression: text
 ---
 4 errors:
-  cannot place "/abs.rs"
-  cannot place "../up.rs"
-  cannot place ""
-  cannot place "lib/x.rs"
+  cannot place "/abs.rs": the path is absolute, give a path relative to the output root
+  cannot place "../up.rs": the path has a `..` component
+  cannot place "": the path is empty
+  cannot place "lib/x.rs": the path overlaps lib

@@ -1,0 +1,5 @@
+---
+source: tests/docs.rs
+expression: emitted(description)
+---
+/// See [docs](https://a.b/c?d=1&amp;e=2) and [`x`](http://a.b).

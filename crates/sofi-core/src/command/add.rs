@@ -33,6 +33,19 @@ pub enum Spec {
     Path(String),
 }
 
+impl Spec {
+    /// The package.json a spec may name, beside the config file in `config_dir`:
+    /// a folder, or a bare name probed as one.
+    pub(crate) fn package_json(&self, config_dir: &Path) -> Option<PathBuf> {
+        let folder = match self {
+            Self::Path(dir) => dir.as_str(),
+            Self::Registry(name, None) => name.as_str(),
+            Self::Registry(_, Some(_)) => return None,
+        };
+        Some(config_dir.join(folder).join("package.json"))
+    }
+}
+
 /// A path when it starts like one, else `name@range` split at the last `@` that
 /// is not a scope's; the range is optional. A text without a range that is no
 /// package name, such as `libs/kit`, is a path too.
@@ -68,7 +81,7 @@ pub struct Add {
         value_hint = clap::ValueHint::AnyPath,
         help = "A `.rs` file, or a directory [default: the entry's, else src/<package name>.rs]"
     )]
-    pub output: Option<String>,
+    pub output: Option<PathBuf>,
     /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file, never a token
     #[arg(long, value_name = "URL", value_parser = |url: &str| RegistryUrl::try_from(url))]
     pub registry: Option<RegistryUrl>,
@@ -148,7 +161,7 @@ pub enum Error {
         dir: String,
     },
     /// `--registry` with a package that has no scope to registry.
-    #[error("{name} has no scope for --registry to registry")]
+    #[error("--registry routes a scope, and {name} has none")]
     #[diagnostic(help("give a scoped name such as @scope/name"))]
     NoScope {
         /// The package.
@@ -218,14 +231,8 @@ pub(super) fn whole_file(error: config::Error) -> error::Error {
 /// spec may name; a bare name is probed as a folder beside the config file.
 impl Paths for Add {
     fn paths(&self) -> Vec<PathBuf> {
-        let folder = match &self.spec {
-            Spec::Path(dir) => Some(dir.as_str()),
-            Spec::Registry(name, None) => Some(name.as_str()),
-            Spec::Registry(_, Some(_)) => None,
-        };
         let dir = self.config.parent().unwrap_or_else(|| Path::new(""));
-        let package_json = folder.map(|folder| dir.join(folder).join("package.json"));
-        [self.config.clone()].into_iter().chain(package_json).collect()
+        [self.config.clone()].into_iter().chain(self.spec.package_json(dir)).collect()
     }
 
     fn config(&self) -> Option<&Path> {
@@ -462,7 +469,7 @@ struct Entered {
     libraries: Libraries,
     moving: Option<PackageName>,
     backend: Option<Backend>,
-    output: Option<String>,
+    output: Option<PathBuf>,
     tarball: Tarball,
     after: After,
 }
@@ -762,7 +769,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        cli::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         range::Version,
@@ -783,13 +790,13 @@ mod tests {
         format!("{}\n---\n{files}\n---\n{:?}", report.lines.join("\n"), report.status)
     }
 
-    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eA=="}}}}"#;
+    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
 
     fn add(spec: &str, output: Option<&str>) -> Result<Add, ParseError> {
         Ok(Add {
             spec: parse_spec(spec)?,
             backend: None,
-            output: output.map(str::to_owned),
+            output: output.map(PathBuf::from),
             registry: None,
             config: "sofi.toml".into(),
             accept_tarball_change: false,
@@ -801,18 +808,20 @@ mod tests {
     /// The answers of an empty project whose registry has `lit` 3.0.0, which
     /// the cache unpacked as `kind`.
     fn responses(kind: Kind) -> Result<Responses, Box<dyn core::error::Error>> {
-        let registry = Registry { url: RegistryUrl::npmjs(), token: None };
+        let registry =
+            Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
         let name = "lit".parse::<PackageName>()?;
         let package = Package {
             id: PackageId { name: name.clone(), version: Version::parse("3.0.0")? },
             registry: registry.clone(),
-            integrity: "sha512-eA==".parse()?,
+            integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse()?,
         };
         let unpacked = Unpacked { fresh: Fresh::Downloaded, kind };
         Ok(Responses {
-            read: [("sofi.toml".into(), Ok(File::Missing { path: "sofi.toml".into() }))]
-                .into_iter()
-                .collect(),
+            read: sofi_toml_only([(
+                "sofi.toml".into(),
+                Ok(File::Missing { path: "sofi.toml".into() }),
+            )]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument: [((name, registry), Ok(LIT.to_owned()))].into_iter().collect(),
             fetch: [((package, Tarball::Refuse), Ok(unpacked))].into_iter().collect(),
@@ -866,6 +875,10 @@ mod tests {
         let url = RegistryUrl::try_from("https://npm.acme.dev")?;
         let unscoped = Scope::new(&"lit".parse::<PackageName>()?, Some(url));
         assert_eq!(unscoped, Err(Error::NoScope { name: "lit".parse::<PackageName>()? }));
+        assert_eq!(
+            unscoped.err().map(|error| error.to_string()).as_deref(),
+            Some("--registry routes a scope, and lit has none")
+        );
         Ok(())
     }
 }

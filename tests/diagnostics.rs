@@ -2,7 +2,7 @@
 mod tests {
     use quote::ToTokens;
     use rstest::rstest;
-    use sofi::{Diagnostic, backend::Unsupported, html::Elements};
+    use sofi::{Diagnostic, Member, backend::Unsupported, html::Elements};
 
     /// The names of the public structs and enums in `code`, in order.
     fn public_types(code: &str) -> Vec<String> {
@@ -50,21 +50,55 @@ mod tests {
         "fixtures/diagnostics.json",
         vec![
             Diagnostic::DuplicateTag { tag: "x-a".parse().unwrap(), module: "x.js".to_owned() },
-            Diagnostic::Unresolved { tag: "x-a".parse().unwrap(), names: vec!["mystery".to_owned()] },
+            mystery(),
         ]
     )]
-    #[case::unresolved_lists_only_what_markup_can_set(
+    #[case::unresolved_lists_no_property_html_ignores(
         "fixtures/unresolved.json",
-        vec![Diagnostic::Unresolved {
-            tag: "x-a".parse().unwrap(),
-            names: vec!["mystery".to_owned(), "settable".to_owned()],
-        }]
+        vec![mystery()]
     )]
     fn diagnostics_of(#[case] fixture: &str, #[case] expected: Vec<Diagnostic>) {
         let generated = Elements::new(fixture).generate().unwrap();
         assert_eq!(
             generated.diagnostics().collect::<Vec<_>>(),
             expected.iter().collect::<Vec<_>>()
+        );
+    }
+
+    fn mystery() -> Diagnostic {
+        Diagnostic::Unresolved {
+            tag: "x-a".parse().unwrap(),
+            member: Member::Attribute,
+            name: "mystery".to_owned(),
+            ty: "Mystery".to_owned(),
+        }
+    }
+
+    fn settable() -> Diagnostic {
+        Diagnostic::Unresolved {
+            tag: "x-a".parse().unwrap(),
+            member: Member::Property,
+            name: "settable".to_owned(),
+            ty: "Settable".to_owned(),
+        }
+    }
+
+    #[test]
+    fn unresolved_lists_the_writable_property_a_client_backend_reads() {
+        let generated = sofi::leptos::Elements::new("fixtures/unresolved.json").generate().unwrap();
+        assert_eq!(generated.diagnostics().collect::<Vec<_>>(), [&mystery(), &settable()]);
+    }
+
+    #[test]
+    fn one_manifest_in_several_placements_warns_once() {
+        let manifest = "fixtures/unresolved.json";
+        let plan = sofi::Codegen::from([
+            sofi::Codegen::file("a.rs", sofi::leptos::Elements::new(manifest)),
+            sofi::Codegen::file("b.rs", sofi::leptos::Elements::new(manifest)),
+        ]);
+        assert_eq!(
+            plan.output().unwrap().diagnostics,
+            [(manifest.into(), mystery()), (manifest.into(), settable())]
         );
     }
 

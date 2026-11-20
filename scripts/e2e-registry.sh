@@ -108,7 +108,7 @@ if refused=$(cd "$tmp/denied" && HOME=$tmp/nohome XDG_CACHE_HOME=$tmp/cache \
   exit 1
 fi
 case $refused in
-  *"add this line to .npmrc"*_authToken*) ;;
+  *"add the line //localhost:"*":_authToken="*) ;;
   *) echo "e2e-registry: no .npmrc help in: $refused" >&2; exit 1 ;;
 esac
 

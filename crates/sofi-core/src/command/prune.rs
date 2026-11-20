@@ -5,7 +5,7 @@ use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    command::{Command, add},
+    command::{Command, Libraries, Sought, add},
     config::{Config, SofiTomlMut},
     error,
     file::{self, Paths},
@@ -38,9 +38,11 @@ impl Command for Prune {
         project
             .ready(self) //                  pure:   the flags
             .read() //                       effect: sofi.toml
-            .try_map(Prune::parsed) //       pure:   text -> Config and its document
-            .resolve() //                    effect: packuments of every entry
-            .try_map(Trimmed::of) //         pure:   the search -> the pins it still needs
+            .try_map(Prune::parsed) //       pure:   text -> Config, its path libraries and its document
+            .read() //                       effect: the package.json of every path library
+            .try_map(Sought::rooted) //      pure:   every requirement the search starts from
+            .resolve() //                    effect: packuments of every entry and library
+            .map(Trimmed::of) //             pure:   the search -> the pins it still needs
             .report() //                     pure:   Trimmed -> Report
     }
 
@@ -67,28 +69,16 @@ impl Paths for Prune {
     }
 }
 
-/// Why the config is left as it is.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
-pub enum Error {
-    /// The search still picked every pin.
-    #[error("every pin of {} is needed by an entry", path.display())]
-    #[diagnostic(help("run sofi remove <name> to drop an entry and its pins"))]
-    NothingUnneeded {
-        /// The config file.
-        path: PathBuf,
-    },
-}
-
 impl Prune {
     /// The config file read: its entries and the document to write back.
-    fn parsed(read: Read<Self>) -> Result<(Config, (SofiTomlMut, PathBuf)), error::Error> {
+    fn parsed(read: Read<Self>) -> Result<Sought<(SofiTomlMut, PathBuf)>, error::Error> {
         let (Self { config: asked, .. }, files, registries) = read.into_registered();
         let missing = || file::Error::Missing { path: asked };
         let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
         let doc = SofiTomlMut::parse(&path, &text).map_err(add::whole_file)?;
         let config = Config::read(&path, &text, registries)
             .map_err(|problems| error::Error::Config { problems })?;
-        Ok((config, (doc, path)))
+        Ok(Sought::new(config, Libraries::of(&doc)?, (doc, path)))
     }
 }
 
@@ -104,43 +94,54 @@ struct Trimmed {
 impl Trimmed {
     /// A pin stays as it is written when the search still picked its
     /// package, and goes when it did not; nothing is added or moved.
-    fn of(resolved: Resolved<(Config, (SofiTomlMut, PathBuf))>) -> Result<Self, Error> {
-        let ((_, (doc, path)), resolution) = resolved.into_parts();
+    fn of(resolved: Resolved<Sought<(SofiTomlMut, PathBuf)>>) -> Self {
+        let (Sought { carried: (doc, path), .. }, resolution) = resolved.into_parts();
         let found = Pins::from(&resolution);
         let (kept, dropped): (Vec<_>, Vec<_>) =
             doc.pins().into_iter().partition(|(name, _)| found.get(name).is_some());
         let text = doc.with_pins(&kept.into_iter().collect()).text();
-        let trimmed = Self { path: path.clone(), text, dropped: dropped.into_iter().collect() };
-        (!trimmed.dropped.is_empty()).then_some(trimmed).ok_or(Error::NothingUnneeded { path })
+        Self { path, text, dropped: dropped.into_iter().collect() }
     }
 }
 
-/// A dropped pin as `--format json` prints it.
+/// A result line of `--format json`.
 #[derive(serde::Serialize)]
-#[serde(tag = "kind", rename = "pruned")]
-struct Line<'a> {
-    name: &'a str,
-    version: &'a Version,
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Line<'a> {
+    /// A pin dropped.
+    Pruned { name: &'a str, version: &'a Version },
+    /// Every pin is needed.
+    NothingToPrune,
 }
 
-/// A dropped pin as a line of `format`.
-fn line(format: Format, (name, Pin { version, .. }): (&PackageName, &Pin)) -> String {
-    match format {
-        Format::Text => format!("- {name} {version}"),
+impl<'a> Line<'a> {
+    /// The line of a dropped pin.
+    fn pruned((name, pin): (&'a PackageName, &'a Pin)) -> Self {
+        Self::Pruned { name: name.as_str(), version: &pin.version }
+    }
+}
+
+/// `line` as a line of `format`.
+fn say(format: Format, line: &Line<'_>) -> String {
+    match (format, line) {
+        (Format::Text, Line::Pruned { name, version }) => format!("- {name} {version}"),
+        (Format::Text, Line::NothingToPrune) => "nothing to prune".to_owned(),
         // A line of strings always serializes.
-        Format::Json => {
-            serde_json::to_string(&Line { name: name.as_str(), version }).into_iter().collect()
-        }
+        (Format::Json, line) => serde_json::to_string(line).into_iter().collect(),
     }
 }
 
 impl IntoReport for Trimmed {
     fn report(self, format: Format) -> Report {
-        Report {
-            files: BTreeMap::from([(self.path, (self.text.into_bytes(), None))]),
-            lines: self.dropped.iter().map(|pin| line(format, pin)).collect(),
-            ..Report::default()
-        }
+        let dropped: Vec<String> =
+            self.dropped.iter().map(Line::pruned).map(|line| say(format, &line)).collect();
+        let files = BTreeMap::from([(self.path, (self.text.into_bytes(), None))])
+            .into_iter()
+            .filter(|_| !dropped.is_empty())
+            .collect();
+        let told = Some(dropped).filter(|dropped| !dropped.is_empty());
+        let lines = told.unwrap_or_else(|| vec![say(format, &Line::NothingToPrune)]);
+        Report { files, lines, ..Report::default() }
     }
 }
 
@@ -148,11 +149,12 @@ impl IntoReport for Trimmed {
 mod tests {
     use super::*;
     use crate::{
-        cli::{failed, reported, requested, run},
+        cli::{reported, requested, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         file::File,
         registry_url::RegistryUrl,
+        report::ExitStatus,
         secret::Text,
     };
     use rstest::rstest;
@@ -163,26 +165,45 @@ mod tests {
 kit = { version = \"^1\", output = \"kit.rs\" }
 
 [pins]
-icons = { version = \"2.0.0\", integrity = \"sha512-aQ==\" }
-kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
+icons = { version = \"2.0.0\", integrity = \"sha512-aQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
+kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
 ";
-    const KIT: &str = r#"{"versions":{"1.0.0":{"dist":{"tarball":"https://r/kit.tgz","integrity":"sha512-aw=="}}}}"#;
+    const LIBRARY: &str = "[dependencies]
+kit = { version = \"^1\", output = \"kit.rs\" }
+ui = { path = \"ui\", output = \"ui.rs\" }
+
+[pins]
+icons = { version = \"2.0.0\", integrity = \"sha512-aQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
+kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
+lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
+";
+    const KIT: &str = r#"{"versions":{"1.0.0":{"dist":{"tarball":"https://r/kit.tgz","integrity":"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
+    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
+    const UI: &str = r#"{"dependencies":{"lit":"^3"}}"#;
 
     fn prune(format: Format, dry_run: bool) -> Prune {
         Prune { config: "sofi.toml".into(), format, dry_run }
     }
 
+    fn found(path: &str, text: &str) -> (PathBuf, Result<File, file::Error>) {
+        let file = File::Found { path: path.into(), bytes: text.as_bytes().to_vec(), mode: None };
+        (path.into(), Ok(file))
+    }
+
     /// The answers of a project whose config file is `config`, with an empty
-    /// `.npmrc` and what the registry says of `kit`.
+    /// `.npmrc`, a library folder `ui` that asks for `lit`, and what the registry says of `kit` and `lit`.
     fn responses(config: &str) -> Result<Responses, Box<dyn core::error::Error>> {
-        let found =
-            File::Found { path: "sofi.toml".into(), bytes: config.as_bytes().to_vec(), mode: None };
-        let registry = Registry { url: RegistryUrl::npmjs(), token: None };
-        let key = ("kit".parse::<PackageName>()?, registry);
+        let registry =
+            Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
+        let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
+        let packument = [("kit", KIT), ("lit", LIT)]
+            .into_iter()
+            .map(|(name, text)| Ok((key(name)?, Ok(text.to_owned()))))
+            .collect::<Result<_, crate::range::ParseError>>()?;
         Ok(Responses {
-            read: [("sofi.toml".into(), Ok(found))].into_iter().collect(),
+            read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", UI)]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
-            packument: [(key, Ok(KIT.to_owned()))].into_iter().collect(),
+            packument,
             ..Responses::default()
         })
     }
@@ -238,22 +259,30 @@ kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
     }
 
     #[test]
-    fn pins_that_are_all_needed_are_refused_with_the_way_to_free_one() -> Fallible {
+    fn a_pin_only_a_path_library_needs_stays() -> Fallible {
+        let report = report(prune(Format::Text, false), LIBRARY)?;
+
+        assert_eq!(report.lines, ["- icons 2.0.0"]);
+        Ok(())
+    }
+
+    #[rstest]
+    #[case::text(Format::Text, false, "nothing to prune")]
+    #[case::json(Format::Json, false, r#"{"kind":"nothing_to_prune"}"#)]
+    #[case::dry_run(Format::Text, true, "nothing to prune")]
+    fn pins_that_are_all_needed_are_told_and_nothing_is_written(
+        #[case] format: Format,
+        #[case] dry_run: bool,
+        #[case] line: &str,
+    ) -> Fallible {
         let needed =
-            CONFIG.replace("icons = { version = \"2.0.0\", integrity = \"sha512-aQ==\" }\n", "");
-        let round = run(prune(Format::Text, false), &responses(&needed)?, Verbosity::Normal);
+            CONFIG.replace("icons = { version = \"2.0.0\", integrity = \"sha512-aQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n", "");
 
-        let error = failed(round).ok_or("did not fail")?;
+        let report = report(prune(format, dry_run), &needed)?;
 
-        let head: &dyn core::error::Error = &error;
-        let chain = core::iter::successors(Some(head), |e| e.source());
-        assert_eq!(
-            chain.map(ToString::to_string).collect::<Vec<_>>(),
-            ["cannot prune the pins", "every pin of sofi.toml is needed by an entry"]
-        );
-        let none = Error::NothingUnneeded { path: "sofi.toml".into() };
-        let help = miette::Diagnostic::help(&none).map(|help| help.to_string());
-        assert_eq!(help, Some("run sofi remove <name> to drop an entry and its pins".to_owned()));
+        assert_eq!(report.lines, [line]);
+        assert!(report.files.is_empty());
+        assert_eq!(report.status, ExitStatus::Success);
         Ok(())
     }
 }

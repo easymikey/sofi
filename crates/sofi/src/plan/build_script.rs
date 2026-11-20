@@ -32,23 +32,37 @@ pub(super) fn run_in(
 }
 
 /// `cargo::rerun-if-changed=` for the manifests, also of a placement that
-/// failed, and every file of the project among `inputs`, each once. A cached
-/// package does not change under its version, which the lock names.
+/// failed, and every file of the project and every absent path among
+/// `inputs`, each once. Cargo reruns while a watched path is missing. A cached
+/// package does not change under its version, which the lock names. A path with
+/// a line break would start another cargo instruction, so it is not printed as
+/// one: a `cargo::warning=` names it escaped instead.
 fn rerun_lines(manifests: &[PathBuf], inputs: Option<&BTreeSet<Input>>) -> String {
-    let read = inputs.into_iter().flatten().filter_map(project);
-    manifests
+    let read = inputs.into_iter().flatten().filter_map(watched);
+    let (broken, plain): (Vec<_>, Vec<_>) = manifests
         .iter()
         .chain(read)
         .collect::<BTreeSet<_>>()
         .into_iter()
+        .partition(|file| file.display().to_string().contains(['\n', '\r']));
+    let skipped: Vec<String> = broken
+        .iter()
+        .map(|file| {
+            let text = file.display().to_string();
+            format!("not watched, the path has a line break: \"{}\"", text.escape_debug())
+        })
+        .collect();
+    plain
+        .iter()
         .map(|file| format!("cargo::rerun-if-changed={}\n", file.display()))
-        .collect::<Vec<_>>()
-        .concat()
+        .chain(std::iter::once(warning_lines(&skipped)))
+        .collect()
 }
 
-/// The path of a file of the project; none for a cached package.
-fn project(input: &Input) -> Option<&PathBuf> {
-    let Input::Project { path } = input else {
+/// The path of a file of the project or of an absent path; none for a cached
+/// package.
+fn watched(input: &Input) -> Option<&PathBuf> {
+    let (Input::Project { path } | Input::Absent { path }) = input else {
         return None;
     };
     Some(path)
@@ -148,8 +162,14 @@ mod tests {
                 version: "3.3.1".parse().unwrap(),
             },
         };
-        let inputs =
-            BTreeSet::from([input("a.json"), input("a/package.json"), input("a/x.d.ts"), lit]);
+        let absent = Input::Absent { path: PathBuf::from("cache/sha512/ab") };
+        let inputs = BTreeSet::from([
+            input("a.json"),
+            input("a/package.json"),
+            input("a/x.d.ts"),
+            lit,
+            absent,
+        ]);
         let lines =
             rerun_lines(&[PathBuf::from("a.json"), PathBuf::from("bad.json")], Some(&inputs));
         assert_eq!(
@@ -157,7 +177,22 @@ mod tests {
             "cargo::rerun-if-changed=a/package.json\n\
              cargo::rerun-if-changed=a/x.d.ts\n\
              cargo::rerun-if-changed=a.json\n\
-             cargo::rerun-if-changed=bad.json\n"
+             cargo::rerun-if-changed=bad.json\n\
+             cargo::rerun-if-changed=cache/sha512/ab\n"
+        );
+    }
+
+    #[test]
+    fn a_path_with_a_line_break_is_warned_of_not_watched() {
+        let inputs = BTreeSet::from([
+            Input::Project { path: PathBuf::from("a.d.ts\ncargo::rustc-link-arg=-evil") },
+            Input::Project { path: PathBuf::from("b.d.ts\rcargo::rustc-env=A=B") },
+        ]);
+        assert_eq!(
+            rerun_lines(&[PathBuf::from("a.json")], Some(&inputs)),
+            "cargo::rerun-if-changed=a.json\n\
+             cargo::warning=not watched, the path has a line break: \"a.d.ts\\ncargo::rustc-link-arg=-evil\"\n\
+             cargo::warning=not watched, the path has a line break: \"b.d.ts\\rcargo::rustc-env=A=B\"\n"
         );
     }
 

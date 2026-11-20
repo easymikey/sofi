@@ -2,17 +2,12 @@
 source: tests/real.rs
 expression: report
 ---
-<sl-animation> direction, fill, keyframes, currentTime typed Unknown
-<sl-color-picker> input, dropdown typed Unknown
-<sl-copy-button> tooltip typed Unknown
-<sl-details> detailsObserver typed Unknown
-<sl-dialog> modal typed Unknown
-<sl-drawer> modal typed Unknown
-<sl-dropdown> popup typed Unknown
-<sl-input> valueAsDate, valueAsNumber typed Unknown
-<sl-popup> anchor, flipBoundary, shiftBoundary, autoSizeBoundary typed Unknown
-<sl-progress-ring> indicator typed Unknown
-<sl-rating> getSymbol typed Unknown
-<sl-select> getTag, popup, currentOption, selectedOptions, value typed Unknown
-<sl-split-panel> snap typed Unknown
-<sl-tooltip> popup typed Unknown
+<sl-animation> attribute direction: type "PlaybackDirection" is not modelled
+<sl-animation> attribute fill: type "FillMode" is not modelled
+<sl-popup> attribute anchor: type "Element | string | VirtualElement" is not modelled
+<sl-popup> attribute flipBoundary: type "Element | Element[]" is not modelled
+<sl-popup> attribute shiftBoundary: type "Element | Element[]" is not modelled
+<sl-popup> attribute autoSizeBoundary: type "Element | Element[]" is not modelled
+<sl-rating> attribute getSymbol: type "(value: number) => string" is not modelled
+<sl-select> attribute getTag: type "(option: SlOption, index: number) => TemplateResult | string | HTMLElement" is not modelled
+<sl-split-panel> attribute snap: type "string | SnapFunction" is not modelled

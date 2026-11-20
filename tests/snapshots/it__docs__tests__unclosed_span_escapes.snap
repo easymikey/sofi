@@ -1,0 +1,5 @@
+---
+source: tests/docs.rs
+expression: emitted(description)
+---
+/// `&lt;img src=x onerror=1>

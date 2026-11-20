@@ -327,6 +327,20 @@ impl AttributeKind {
         matches!(self, Self::Unknown(_))
     }
 
+    /// The original type text when the type could not be modelled.
+    pub(crate) fn unmodelled(&self) -> Option<&str> {
+        match self {
+            Self::Unknown(text) => Some(text),
+            Self::String
+            | Self::Number
+            | Self::Boolean
+            | Self::Union(_)
+            | Self::Alias { .. }
+            | Self::Json(_)
+            | Self::JsOnly(_) => None,
+        }
+    }
+
     /// The members of a union, declared or not; `None` for any other type.
     pub(crate) fn union_members(&self) -> Option<&[UnionMember]> {
         match self {

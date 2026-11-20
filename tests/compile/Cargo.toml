@@ -18,8 +18,12 @@ ignored = ["maud", "js-sys", "wasm-bindgen", "leptos", "dioxus", "web-sys"]
 # their cases; the dependency-free HTML cases are always compiled.
 [features]
 # The element features of the `features` layout case, which gates its modules by tag.
-default = ["x-details"]
+default = ["x-details", "a-b-c", "abc-", "type-", "mod-"]
 x-details = []
+a-b-c = []
+abc- = []
+type- = []
+mod- = []
 maud = ["dep:maud", "sofi/maud"]
 leptos = ["dep:leptos", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "sofi/leptos"]
 dioxus = ["dep:dioxus", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "sofi/dioxus"]
@@ -81,6 +85,7 @@ wildcard_enum_match_arm = "deny"
 option_if_let_else = "deny"
 needless_pass_by_ref_mut = "deny"
 shadow_unrelated = "allow"
+struct_field_names = "allow"
 same_name_method = "allow"
 unused_result_ok = "deny"
 let_underscore_must_use = "allow"

@@ -82,6 +82,10 @@ pub enum Event {
         /// The registry asked.
         registry: RegistryUrl,
     },
+    /// A package is downloaded into the cache: told once it is there, never for
+    /// one the cache already held.
+    #[error("installed {0}")]
+    Installed(PackageId),
     /// A file is written.
     #[error("wrote {}", .0.display())]
     Wrote(PathBuf),
@@ -100,7 +104,10 @@ impl Event {
     pub const fn level(&self) -> Verbosity {
         use Verbosity::{Normal, Verbose};
         match self {
-            Self::LookingUp { .. } | Self::Auditing { .. } | Self::Wrote(_) => Normal,
+            Self::LookingUp { .. }
+            | Self::Auditing { .. }
+            | Self::Installed(_)
+            | Self::Wrote(_) => Normal,
             Self::Reading(_) | Self::Npmrc(_) | Self::Listing(_) | Self::Describing(_) => Verbose,
         }
     }

@@ -66,9 +66,10 @@ async fn page() -> Markup {
             body {
                 h1 { "Account settings" }
                 (WaCallout::new().variant(WaCalloutVariant::Brand).children(html! { "Changes apply to every device." }))
-                (WaTabGroup::new().active("profile").children(html! {
-                    (WaTab::new().slot("nav").panel("profile").children(html! { "Profile" }))
-                    (WaTab::new().slot("nav").panel("security").children(html! { "Security" }))
+                (WaTabGroup::new().active("profile").nav([
+                    WaTab::new().panel("profile").children(html! { "Profile" }),
+                    WaTab::new().panel("security").children(html! { "Security" }),
+                ]).children(html! {
                     (WaTabPanel::new().name("profile").children(html! { (profile) }))
                     (WaTabPanel::new().name("security").children(html! {
                         p { "Closing the account removes your data." }

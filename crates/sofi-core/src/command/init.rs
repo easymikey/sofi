@@ -24,9 +24,9 @@ use crate::{
 /// Adds what the arguments name with the flags' choices, or their defaults.
 #[derive(Debug, Clone, clap::Args)]
 pub struct Init {
-    /// `name`, `name@range` or a library folder; required
+    /// `name`, `name@range` or a library folder
     #[arg(value_parser = parse_spec)]
-    pub spec: Option<Spec>,
+    pub spec: Spec,
     /// What the generated code plugs into [default: html]
     #[arg(long, value_enum)]
     pub backend: Option<Backend>,
@@ -38,16 +38,13 @@ pub struct Init {
         conflicts_with = "build_rs",
         help = "A `.rs` file, or a directory [default: src/<package name>.rs]"
     )]
-    pub output: Option<String>,
+    pub output: Option<PathBuf>,
     /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file
     #[arg(long, value_name = "URL", value_parser = |url: &str| RegistryUrl::try_from(url))]
     pub registry: Option<RegistryUrl>,
-    /// Let build.rs regenerate the code
-    #[arg(long, conflicts_with = "commit")]
+    /// Let build.rs regenerate the code.
+    #[arg(long, help = "Let build.rs regenerate the code [default: commit the generated file]")]
     pub build_rs: bool,
-    /// Commit the generated file.
-    #[arg(long, help = "Commit the generated file [default]")]
-    pub commit: bool,
     /// The config file to write; created when missing
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
@@ -61,15 +58,11 @@ pub struct Init {
 pub enum Error {
     /// `--build-rs` with a package of a registry: build.rs names its manifest by path.
     #[error("build.rs can only generate from a library folder")]
-    #[diagnostic(help("run sofi init {name} --commit"))]
+    #[diagnostic(help("run sofi init {name}"))]
     BuildRsRegistry {
         /// The package.
         name: PackageName,
     },
-    /// Nothing says what to add, and init asks nothing.
-    #[error("sofi init needs a package or a library folder to add")]
-    #[diagnostic(help("pass it as the argument: sofi init <SPEC>"))]
-    NoSpec,
 }
 
 /// How the project uses the generated code.
@@ -86,12 +79,12 @@ const VENDOR: &str =
     "Run `sofi vendor <dir>` to copy the scripts it names where the server serves them.";
 
 impl Init {
-    /// The use the flags ask for.
-    const fn usage(&self) -> Option<Use> {
-        match (self.build_rs, self.commit) {
-            (true, _) => Some(Use::BuildRs),
-            (false, true) => Some(Use::Commit),
-            (false, false) => None,
+    /// The use the flags ask for: the committed file unless `--build-rs`.
+    const fn usage(&self) -> Use {
+        // A one-field tuple: `match_bool` refuses a `bool` match, and `if` is a nested block.
+        match (self.build_rs,) {
+            (true,) => Use::BuildRs,
+            (false,) => Use::Commit,
         }
     }
 
@@ -106,7 +99,7 @@ impl Command for Init {
         added(
             project
                 .ready(self) //                                pure:   the flags
-                .try_map(Chosen::of), //                       pure:   the spec, or the refusal
+                .map(Chosen::of), //                           pure:   the spec
         )
     }
 }
@@ -119,19 +112,15 @@ struct Chosen {
 }
 
 impl Chosen {
-    fn of(init: Init) -> Result<Self, Error> {
-        let spec = init.spec.clone().ok_or(Error::NoSpec)?;
-        Ok(Self { init, spec })
+    fn of(init: Init) -> Self {
+        Self { spec: init.spec.clone(), init }
     }
 }
 
 /// The package.json of a library folder is read for its name.
 impl Paths for Chosen {
     fn paths(&self) -> Vec<PathBuf> {
-        match &self.spec {
-            Spec::Path(dir) => vec![self.init.dir().join(dir).join("package.json")],
-            Spec::Registry(..) => Vec::new(),
-        }
+        self.spec.package_json(self.init.dir()).into_iter().collect()
     }
 }
 
@@ -145,7 +134,7 @@ where
     plan.read() //                                     effect: the folder's package.json
         .try_map(Known::of) //                         pure:   its name
         .map(Backed::of) //                            pure:   the backend of the flag, or html
-        .and_then(|backed, plan| match backed.usage() {
+        .and_then(|backed, plan| match backed.known.chosen.init.usage() {
             Use::Commit => committed(plan.map(|()| backed)),
             Use::BuildRs => built(plan.map(|()| backed)),
         })
@@ -155,7 +144,7 @@ where
 #[derive(Debug)]
 struct Known {
     chosen: Chosen,
-    name: String,
+    name: PackageName,
     /// The library's manifest, as build.rs names it; a package has none.
     manifest: Option<PathBuf>,
 }
@@ -163,23 +152,35 @@ struct Known {
 impl Known {
     fn of(read: Read<Chosen>) -> Result<Self, error::Error> {
         let (chosen, files) = read.into_parts();
-        let (name, manifest) = match &chosen.spec {
-            Spec::Registry(name, _) => (chosen.init.usage() != Some(Use::BuildRs))
-                .then(|| (name.to_string(), None))
-                .ok_or_else(|| Error::BuildRsRegistry { name: name.clone() })?,
-            Spec::Path(dir) => library(dir, files.into_iter().next())?,
-        };
+        let (name, manifest) = named(&chosen, files.into_iter().next())?;
         Ok(Self { chosen, name, manifest })
+    }
+}
+
+/// The name and the manifest of what `chosen` adds; `file` is the package.json
+/// it may name, and a bare name is a folder when it is one, as for `sofi add`.
+fn named(
+    chosen: &Chosen,
+    file: Option<File>,
+) -> Result<(PackageName, Option<PathBuf>), error::Error> {
+    match (&chosen.spec, file) {
+        (Spec::Path(dir), file) => library(dir, file),
+        (Spec::Registry(name, None), Some(file)) if matches!(file, File::Found { .. }) => {
+            library(name.as_str(), Some(file))
+        }
+        (Spec::Registry(name, _), _) => (chosen.init.usage() != Use::BuildRs)
+            .then(|| (name.clone(), None))
+            .ok_or_else(|| Error::BuildRsRegistry { name: name.clone() }.into()),
     }
 }
 
 /// The name and the manifest of the library in `dir`, from its package.json; a
 /// package has no manifest, and build.rs cannot use it.
-fn library(dir: &str, file: Option<File>) -> Result<(String, Option<PathBuf>), error::Error> {
+fn library(dir: &str, file: Option<File>) -> Result<(PackageName, Option<PathBuf>), error::Error> {
     let missing = File::Missing { path: Path::new(dir).join("package.json") };
     let (path, text) = file.unwrap_or(missing).found()?;
     let package = add::package_json(&path, &text)?;
-    let name = add::typed_name(&path, &package)?.to_string();
+    let name = add::typed_name(&path, &package)?.clone();
     let manifest =
         package.custom_elements.as_deref().and_then(|field| package_file(Path::new(dir), field));
     Ok((name, manifest))
@@ -207,18 +208,14 @@ impl Backed {
         Self { known, backend }
     }
 
-    /// The committed file is the default use.
-    fn usage(&self) -> Use {
-        self.known.chosen.init.usage().unwrap_or(Use::Commit)
-    }
-
-    /// `sofi add`, with what `after` says and writes when it is done.
-    fn add(self, output: Option<String>, after: After) -> Add {
+    /// `sofi add` with the flags as given, which decides the defaults, and what
+    /// `after` says and writes when it is done.
+    fn add(self, after: After) -> Add {
         let Chosen { init, spec } = self.known.chosen;
         Add {
             spec,
-            backend: Some(self.backend),
-            output,
+            backend: init.backend,
+            output: init.output,
             registry: init.registry,
             config: init.config,
             accept_tarball_change: false,
@@ -237,13 +234,13 @@ impl Backed {
             .clone()
             .unwrap_or_else(|| default_output(&self.known.name));
         let library = vec![
-            format!("Run `sofi gen` to write {output}."),
+            format!("Run `sofi gen` to write {}.", output.display()),
             head(self.backend),
             VENDOR.to_owned(),
         ];
         let after =
             After { library, script: vec![VENDOR.to_owned()], file: None, code: Code::Committed };
-        self.add(Some(output), after)
+        self.add(after)
     }
 
     /// `sofi add` for build.rs: written when the project has none, else
@@ -274,7 +271,7 @@ impl Backed {
             .into_iter()
             .chain([cargo, include.to_owned(), head(backed.backend), VENDOR.to_owned()])
             .collect();
-        Ok(backed.add(None, After { library, script: Vec::new(), file, code: Code::Built }))
+        Ok(backed.add(After { library, script: Vec::new(), file, code: Code::Built }))
     }
 
     fn build_rs_missing(&self) -> file::Error {
@@ -304,9 +301,9 @@ fn features(backend: Backend) -> String {
     }
 }
 
-/// The line that says build.rs is written at `path`, and the file.
+/// No line, and the file: the shell tells each file it writes.
 fn written(path: PathBuf, snippet: String) -> (Vec<String>, Option<(PathBuf, Vec<u8>)>) {
-    (vec![format!("wrote {}", shown(&path))], Some((path, snippet.into_bytes())))
+    (Vec::new(), Some((path, snippet.into_bytes())))
 }
 
 /// The lines that put `snippet` into the build.rs at `path`.
@@ -350,7 +347,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        cli::{failed, reported, run},
+        cli::{failed, reported, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Responses},
         fetch::{Fresh, Kind, Package, Tarball, Unpacked},
@@ -361,35 +358,44 @@ mod tests {
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 
-    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eA=="}}}}"#;
+    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
 
-    fn init(spec: Option<&str>) -> Result<Init, ParseError> {
+    fn init(spec: &str) -> Result<Init, ParseError> {
         Ok(Init {
-            spec: spec.map(parse_spec).transpose()?,
+            spec: parse_spec(spec)?,
             backend: None,
             output: None,
             registry: None,
             build_rs: false,
-            commit: false,
             config: "sofi.toml".into(),
             cache: None,
         })
     }
 
-    /// The answers of an empty project whose registry has `lit` 3.0.0.
-    fn responses() -> Result<Responses, Box<dyn core::error::Error>> {
-        let registry = Registry { url: RegistryUrl::npmjs(), token: None };
+    fn found(path: &str, text: &str) -> (PathBuf, Result<File, file::Error>) {
+        let file = File::Found { path: path.into(), bytes: text.as_bytes().to_vec(), mode: None };
+        (path.into(), Ok(file))
+    }
+
+    /// The answers of a project whose registry has `lit` 3.0.0, which the cache
+    /// unpacked as `kind`; `files` are the files it has, and sofi.toml is missing unless given.
+    fn responses(
+        kind: Kind,
+        files: &[(&str, &str)],
+    ) -> Result<Responses, Box<dyn core::error::Error>> {
+        let registry =
+            Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
         let name = "lit".parse::<PackageName>()?;
         let package = Package {
             id: PackageId { name: name.clone(), version: Version::parse("3.0.0")? },
             registry: registry.clone(),
-            integrity: "sha512-eA==".parse()?,
+            integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse()?,
         };
-        let unpacked = Unpacked { fresh: Fresh::Downloaded, kind: Kind::Library };
+        let unpacked = Unpacked { fresh: Fresh::Downloaded, kind };
+        let missing = ("sofi.toml".into(), Ok(File::Missing { path: "sofi.toml".into() }));
+        let found = files.iter().map(|(path, text)| found(path, text));
         Ok(Responses {
-            read: [("sofi.toml".into(), Ok(File::Missing { path: "sofi.toml".into() }))]
-                .into_iter()
-                .collect(),
+            read: sofi_toml_only([missing].into_iter().chain(found)),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument: [((name, registry), Ok(LIT.to_owned()))].into_iter().collect(),
             fetch: [((package, Tarball::Refuse), Ok(unpacked))].into_iter().collect(),
@@ -399,7 +405,6 @@ mod tests {
 
     #[rstest]
     #[case::with_every_flag_given_the_package_is_added(
-        true,
         Some(Backend::Maud),
         Some("src/ui.rs"),
         [
@@ -409,7 +414,6 @@ mod tests {
         ]
     )]
     #[case::without_a_flag_the_defaults_are_html_and_a_committed_file(
-        false,
         None,
         None,
         [
@@ -419,43 +423,66 @@ mod tests {
         ]
     )]
     fn an_init_with_a_package_adds_it(
-        #[case] commit: bool,
         #[case] backend: Option<Backend>,
         #[case] output: Option<&str>,
         #[case] tail: [&str; 3],
     ) -> Fallible {
-        let flags =
-            Init { commit, backend, output: output.map(Into::into), ..init(Some("lit@^3"))? };
+        let flags = Init { backend, output: output.map(PathBuf::from), ..init("lit@^3")? };
 
-        let round = run(flags, &responses()?, Verbosity::Normal);
+        let round = run(flags, &responses(Kind::Library, &[])?, Verbosity::Normal);
 
         let report = reported(round).ok_or("asked or failed")?;
         assert_eq!(report.lines.iter().skip(3).map(String::as_str).collect::<Vec<_>>(), tail);
         Ok(())
     }
 
-    #[rstest]
-    #[case::a_package_asked_for_a_build_script_is_refused(
-        Some("lit@^3"),
-        true,
-        "build.rs can only generate from a library folder"
-    )]
-    #[case::without_a_spec_it_fails_naming_the_argument_to_pass(
-        None,
-        false,
-        "sofi init needs a package or a library folder to add"
-    )]
-    fn a_bad_init_fails_with_a_reason(
-        #[case] spec: Option<&str>,
-        #[case] build_rs: bool,
-        #[case] message: &str,
-    ) -> Fallible {
-        let flags = Init { build_rs, ..init(spec)? };
+    #[test]
+    fn an_init_with_a_script_adds_it_and_says_how_to_vendor_it() -> Fallible {
+        let round = run(init("lit@^3")?, &responses(Kind::Script, &[])?, Verbosity::Normal);
 
-        let round = run(flags, &responses()?, Verbosity::Normal);
+        let report = reported(round).ok_or("asked or failed")?;
+        assert_eq!(report.lines.last().map(String::as_str), Some(VENDOR));
+        Ok(())
+    }
+
+    #[test]
+    fn an_init_over_an_entry_keeps_the_flags_it_was_not_given() -> Fallible {
+        let config = "[dependencies]\nlit = { version = \"^3\", backend = \"maud\", output = \"src/ui.rs\" }\n\n[pins]\nlit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
+        let round = run(
+            init("lit@^3")?,
+            &responses(Kind::Library, &[("sofi.toml", config)])?,
+            Verbosity::Normal,
+        );
+
+        let report = reported(round).ok_or("asked or failed")?;
+        let (written, _) = report.files.get(Path::new("sofi.toml")).ok_or("no config written")?;
+        assert!(
+            String::from_utf8(written.clone())?
+                .contains(r#"lit = { version = "^3", backend = "maud", output = "src/ui.rs" }"#)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_bare_name_is_the_folder_beside_the_config_file_when_it_is_one() -> Fallible {
+        let manifest = r#"{"name":"acme-ui","customElements":"custom-elements.json"}"#;
+        let responses = responses(Kind::Library, &[("kit/package.json", manifest)])?;
+
+        let round = run(init("kit")?, &responses, Verbosity::Normal);
+
+        let report = reported(round).ok_or("asked or failed")?;
+        assert!(report.lines.contains(&"Run `sofi gen` to write src/acme_ui.rs.".to_owned()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_package_asked_for_a_build_script_is_refused() -> Fallible {
+        let flags = Init { build_rs: true, ..init("lit@^3")? };
+
+        let round = run(flags, &responses(Kind::Library, &[])?, Verbosity::Normal);
 
         let error = failed(round).ok_or("did not fail")?;
-        assert_eq!(error.to_string(), message);
+        assert_eq!(error.to_string(), "build.rs can only generate from a library folder");
         Ok(())
     }
 }

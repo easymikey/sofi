@@ -98,6 +98,7 @@ mod tests {
         let flagged = gen_in(
             by_flag.path(),
             &[
+                "--manifest",
                 library.join("dist/custom-elements.json").to_str().unwrap_or_default(),
                 "-o",
                 "src/ui.rs",
@@ -209,6 +210,58 @@ mod tests {
     }
 
     #[test]
+    fn vendor_copies_the_listed_assets_of_a_path_library_whatever_they_are() {
+        // given a path library that lists its icons directory as assets
+        let project = project(
+            "[dependencies]\n\"ui\" = { path = \"ui\", output = \"src/ui.rs\", assets = [\"icons\"] }\n[pins]\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(project.path().join("ui/icons/sub")).unwrap();
+        std::fs::write(
+            project.path().join("ui/package.json"),
+            r#"{ "name": "ui", "version": "1.0.0", "customElements": "c.json" }"#,
+        )
+        .unwrap();
+        std::fs::write(project.path().join("ui/index.js"), "export {}").unwrap();
+        std::fs::write(project.path().join("ui/icons/sub/a.svg"), "<svg/>").unwrap();
+        std::fs::write(project.path().join("ui/other.svg"), "<svg/>").unwrap();
+
+        // when sofi vendor runs
+        let output = vendor(project.path(), "out").unwrap();
+
+        // then the icons are copied under the library, and other svg files are not
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(project.path().join("out/ui@1.0.0/icons/sub/a.svg").is_file());
+        assert!(!project.path().join("out/ui@1.0.0/other.svg").exists());
+    }
+
+    #[test]
+    fn vendor_refuses_an_asset_the_library_lacks() {
+        // given a path library that lists a directory it does not have
+        let project = project(
+            "[dependencies]\n\"ui\" = { path = \"ui\", output = \"src/ui.rs\", assets = [\"icons\"] }\n[pins]\n",
+        )
+        .unwrap();
+        std::fs::create_dir(project.path().join("ui")).unwrap();
+        std::fs::write(
+            project.path().join("ui/package.json"),
+            r#"{ "name": "ui", "version": "1.0.0", "customElements": "c.json" }"#,
+        )
+        .unwrap();
+
+        // when sofi vendor runs
+        let output = vendor(project.path(), "out").unwrap();
+
+        // then it fails naming the entry and the path
+        assert!(!output.status.success());
+        assert!(
+            stderr(&output).contains("ui lists the asset icons and the package has no such file"),
+            "{}",
+            stderr(&output)
+        );
+    }
+
+    #[test]
     fn vendor_refuses_a_pin_the_cache_lacks() {
         // given a pinned lit that was never fetched
         let project = project(&format!("[dependencies]\n{}", lit_pin().unwrap())).unwrap();
@@ -246,7 +299,9 @@ mod tests {
 
         // then the second run writes nothing and nothing nests
         assert!(second.status.success(), "{}", stderr(&second));
-        assert!(String::from_utf8(second.stdout).unwrap().contains("0 files written"));
+        assert!(
+            String::from_utf8(second.stdout).unwrap().contains("@acme/ui@1.0.0: 0 files written")
+        );
         assert!(!project.path().join("ui/public/@acme/ui@1.0.0/public").exists());
     }
 

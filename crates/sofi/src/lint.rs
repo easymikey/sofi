@@ -12,7 +12,7 @@ use crate::{Generated, model};
 ///
 /// ```no_run
 /// # fn main() -> Result<(), sofi::Errors> {
-/// use sofi::{Linter, Syntax, html::Elements};
+/// use sofi::{__private::{Linter, Syntax}, html::Elements};
 ///
 /// let generated = Elements::new("custom-elements.json").generate()?;
 /// let errors =

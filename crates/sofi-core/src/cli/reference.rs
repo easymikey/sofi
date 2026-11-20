@@ -15,7 +15,7 @@ use super::Cli;
 /// ```
 /// let page = sofi_core::cli::reference();
 /// assert!(page.contains("## `sofi gen`"));
-/// assert!(page.contains("$ sofi gen custom-elements.json -o src/elements.rs"));
+/// assert!(page.contains("$ sofi gen --manifest custom-elements.json -o src/elements.rs"));
 /// ```
 #[must_use]
 pub fn reference() -> String {
@@ -163,6 +163,7 @@ fn label(arg: &Arg) -> String {
     .join(", ");
     let values = arg
         .get_value_names()
+        .filter(|_| arg.get_action().takes_values())
         .unwrap_or_default()
         .iter()
         .map(|name| format!("<{name}>"))

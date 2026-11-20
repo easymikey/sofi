@@ -83,10 +83,13 @@ pub(crate) fn read(
         .and_then(|(_, value)| value.as_ref().ok());
     let package = types.map(absolute).unwrap_or_else(|| Ok(types_dir(adjacent, &dir)))?;
     // The pins are the ones given, else the `[pins]` of the sofi.toml of the
-    // package a build script runs for, as cargo reads the Cargo.lock there.
+    // package a build script runs for, as cargo reads the Cargo.lock there;
+    // outside a build script there is no such package.
     let config = match packages.pins {
         Some(_) => None,
-        None => sofi_toml_pins(&env_path("CARGO_MANIFEST_DIR").unwrap_or_default())?,
+        None => {
+            env_path("CARGO_MANIFEST_DIR").map(|root| sofi_toml_pins(&root)).transpose()?.flatten()
+        }
     };
     let pins = packages.pins.or_else(|| config.as_ref().map(|(_, pins)| pins));
     let places = Places::new(&shown, cache.as_ref(), pins);
@@ -113,12 +116,19 @@ pub(crate) fn read(
             Ok::<_, Error>(PackageJson { path: places.shown(&path), value, imports })
         })
         .transpose()?;
+    let next_to = manifest.with_file_name("package.json");
+    let absent = parsed
+        .iter()
+        .flat_map(|parsed| parsed.declarations.absent_files().cloned())
+        .chain(std::fs::metadata(&next_to).is_err().then_some(next_to))
+        .map(|path| Input::Absent { path });
     let read_files = parsed
         .iter()
         .flat_map(|parsed| parsed.declarations.read_files())
         .chain(config.iter().map(|(path, _)| path.clone()))
         .chain(package_json.iter().flat_map(|found| found.imports.read_files.iter().cloned()))
         .map(|file| places.input(&file))
+        .chain(absent)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -270,6 +280,7 @@ pub(crate) fn out_dir() -> Result<PathBuf, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::packages::store_package;
     use crate::test_support::integrity;
     use sofi_types::integrity::Integrity;
 
@@ -284,9 +295,8 @@ mod tests {
             format!("[pins]\nlit = {{ version = \"3.3.1\", integrity = \"{real}\" }}\n"),
         )?;
         let package_json = r#"{ "main": "index.js" }"#;
-        Cache::new(tmp.path().join("cache"))
-            .package(held)
-            .store(|into| std::fs::write(into.join("package.json"), package_json))?;
+        let dir = Cache::new(tmp.path().join("cache")).package(held);
+        store_package(&dir, |into| std::fs::write(into.join("package.json"), package_json))?;
         Ok(tmp)
     }
 
@@ -328,6 +338,42 @@ mod tests {
         let tmp = library(&integrity(b"lit 3.3.1")).unwrap();
         let dir = Cache::new(tmp.path().join("cache")).package(&integrity(b"lit 3.3.1"));
         assert_eq!(imports(tmp.path()).read_files, [dir.path().join("package.json")]);
+    }
+
+    /// What reading a library whose `x.d.ts` is `declarations` says it looked
+    /// for in vain, with lit 3.3.1 pinned and missing from the cache.
+    fn absent(declarations: &str) -> (tempfile::TempDir, Vec<Input>) {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("package.json"), "{}").unwrap();
+        std::fs::write(tmp.path().join("x.d.ts"), declarations).unwrap();
+        let manifest = tmp.path().join("custom-elements.json");
+        let modules =
+            r#"{"schemaVersion":"1.0.0","modules":[{"kind":"javascript-module","path":"x.js"}]}"#;
+        std::fs::write(&manifest, modules).unwrap();
+        let pin = Pin { version: "3.3.1".parse().unwrap(), integrity: integrity(b"lit 3.3.1") };
+        let pins = Pins::from_iter([("lit".parse().unwrap(), pin)]);
+        let cache = Cache::new(tmp.path().join("cache"));
+        let packages = Packages { cache: Some(&cache), pins: Some(&pins) };
+        let inputs = read(&manifest, None, &ImportBase::default(), packages).unwrap();
+        let absent = inputs
+            .read_files
+            .into_iter()
+            .filter(|input| matches!(input, Input::Absent { .. }))
+            .collect();
+        (tmp, absent)
+    }
+
+    #[test]
+    fn a_locked_package_the_cache_lacks_is_watched_at_its_directory() {
+        let (tmp, absent) = absent("import { A } from 'lit'; export type T = A;");
+        let dir = Cache::new(tmp.path().join("cache")).package(&integrity(b"lit 3.3.1"));
+        assert_eq!(absent, [Input::Absent { path: dir.path().to_path_buf() }]);
+    }
+
+    #[test]
+    fn a_relative_import_that_leads_nowhere_is_watched_at_its_declaration_file() {
+        let (tmp, absent) = absent("import { A } from './y'; export type T = A;");
+        assert_eq!(absent, [Input::Absent { path: tmp.path().join("y.d.ts") }]);
     }
 
     #[test]

@@ -82,15 +82,58 @@ pub enum Slotted<C> {
 pub trait Slottable: core::fmt::Display {
     /// Length of the start tag up to the end of its name, `<` included.
     const OPEN: usize;
+    /// Unsets the element's own `slot` attribute, which the slot it is
+    /// put in replaces.
+    fn clear_slot(&mut self);
     /// The element in the slot `slot`: its markup with `slot` after the
     /// tag name.
     fn in_slot<C>(self, slot: &str) -> Slotted<C>
     where
         Self: Sized,
     {
+        Slotted::Element(self.slot_html(slot))
+    }
+    /// The markup of [`Self::in_slot`].
+    fn slot_html(mut self, slot: &str) -> String
+    where
+        Self: Sized,
+    {
+        self.clear_slot();
         let mut html = self.to_string();
         html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
-        Slotted::Element(html)
+        html
+    }
+}
+/// What a named slot setter takes: one generated element, or an array
+/// or a `Vec` of them. Each element carries the slot itself.
+pub trait IntoSlotted {
+    /// The elements in the slot `slot`, in order; `None` when there are
+    /// none, which leaves the slot unset.
+    fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>>;
+}
+impl<E: Slottable> IntoSlotted for E {
+    fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
+        Some(self.in_slot(slot))
+    }
+}
+impl<E: Slottable, const N: usize> IntoSlotted for [E; N] {
+    fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
+        (N > 0)
+            .then(|| {
+                Slotted::Element(
+                    self.into_iter().map(|element| element.slot_html(slot)).collect(),
+                )
+            })
+    }
+}
+impl<E: Slottable> IntoSlotted for Vec<E> {
+    fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
+        (!self.is_empty())
+            .then(|| {
+                Slotted::Element(
+                    self.into_iter().map(|element| element.slot_html(slot)).collect(),
+                )
+            })
     }
 }
 /// A slot; `""` is the default one.
@@ -105,7 +148,7 @@ pub struct Slot {
 /// - `trigger`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct XS {
-    /// Holds a generated element, written with `slot="trigger"` on its root tag, or free content inside `<span slot="trigger" style="display:contents">`.
+    /// Holds generated elements, written with `slot="trigger"` on its root tag, or free content inside `<span slot="trigger" style="display:contents">`.
     pub trigger: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
@@ -132,6 +175,9 @@ pub struct XS {
 }
 impl Slottable for XS {
     const OPEN: usize = 4usize;
+    fn clear_slot(&mut self) {
+        self.slot = None;
+    }
 }
 impl core::fmt::Display for XS {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

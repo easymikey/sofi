@@ -53,6 +53,7 @@ impl core::fmt::Display for Html {
 }
 /// Marks the element structs of this file; they convert into raw
 /// content, already escaped by their own `Display`.
+#[doc(hidden)]
 pub trait Renders: core::fmt::Display {}
 impl Renders for XA {}
 impl Renders for XAB {}
@@ -83,6 +84,7 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
 }
 /// What a named slot holds: a generated element, written with `slot`
 /// on its root tag, or free content inside a `<span>`.
+#[doc(hidden)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Slotted<C> {
     /// The element's markup, `slot` already on its root tag.
@@ -92,18 +94,63 @@ pub enum Slotted<C> {
 }
 /// Implemented by the element structs of this file, which a named slot
 /// takes as itself.
+#[doc(hidden)]
 pub trait Slottable: core::fmt::Display {
     /// Length of the start tag up to the end of its name, `<` included.
     const OPEN: usize;
+    /// Unsets the element's own `slot` attribute, which the slot it is
+    /// put in replaces.
+    fn clear_slot(&mut self);
     /// The element in the slot `slot`: its markup with `slot` after the
     /// tag name.
     fn in_slot<C>(self, slot: &str) -> Slotted<C>
     where
         Self: Sized,
     {
+        Slotted::Element(self.slot_html(slot))
+    }
+    /// The markup of [`Self::in_slot`].
+    fn slot_html(mut self, slot: &str) -> String
+    where
+        Self: Sized,
+    {
+        self.clear_slot();
         let mut html = self.to_string();
         html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
-        Slotted::Element(html)
+        html
+    }
+}
+/// What a named slot setter takes: one generated element, or an array
+/// or a `Vec` of them. Each element carries the slot itself.
+#[doc(hidden)]
+pub trait IntoSlotted {
+    /// The elements in the slot `slot`, in order; `None` when there are
+    /// none, which leaves the slot unset.
+    fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>>;
+}
+impl<E: Slottable> IntoSlotted for E {
+    fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
+        Some(self.in_slot(slot))
+    }
+}
+impl<E: Slottable, const N: usize> IntoSlotted for [E; N] {
+    fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
+        (N > 0)
+            .then(|| {
+                Slotted::Element(
+                    self.into_iter().map(|element| element.slot_html(slot)).collect(),
+                )
+            })
+    }
+}
+impl<E: Slottable> IntoSlotted for Vec<E> {
+    fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
+        (!self.is_empty())
+            .then(|| {
+                Slotted::Element(
+                    self.into_iter().map(|element| element.slot_html(slot)).collect(),
+                )
+            })
     }
 }
 /// A slot; `""` is the default one.
@@ -113,10 +160,9 @@ pub struct Slot {
     /// The first line of the description, empty when absent.
     pub description: &'static str,
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Size {
-    #[default]
     Small,
     Large,
     /// A value this version does not know, kept verbatim.
@@ -133,10 +179,9 @@ impl Size {
         }
     }
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Level {
-    #[default]
     Low,
     High,
     Max,
@@ -155,10 +200,9 @@ impl Level {
         }
     }
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Size2 {
-    #[default]
     Tiny,
     Huge,
     /// A value this version does not know, kept verbatim.
@@ -175,7 +219,7 @@ impl Size2 {
         }
     }
 }
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct XAData {
     pub foo_bar: String,
     pub foo_bar_2: f64,
@@ -217,10 +261,9 @@ impl XAData {
         out.push('}');
     }
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum XAB2 {
-    #[default]
     On,
     Off,
     /// A value this version does not know, kept verbatim.
@@ -237,10 +280,9 @@ impl XAB2 {
         }
     }
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum XAMode {
-    #[default]
     AB,
     AB2,
     Empty,
@@ -281,51 +323,51 @@ impl XAMode {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct XA {
-    pub size: Option<Size>,
-    pub b: Option<XAB2>,
-    pub word: Option<String>,
-    pub level: Option<Level>,
-    pub foo_bar: Option<String>,
-    pub foo_bar_2: Option<f64>,
-    pub r#type: Option<String>,
-    pub self_: Option<String>,
-    pub self_2: Option<String>,
-    pub crate_: Option<String>,
-    pub super_: Option<String>,
-    pub r#async: Option<String>,
-    pub r#gen: Option<String>,
-    pub v1st: Option<String>,
-    pub naive: Option<String>,
-    pub iolka: Option<String>,
-    pub zhong: Option<String>,
-    pub children_2: Option<String>,
-    pub mode: Option<XAMode>,
-    pub data: Option<XAData>,
-    pub children: Html,
-    /// Holds a generated element, written with `slot="type"` on its root tag, or free content inside `<span slot="type" style="display:contents">`.
-    pub type_slot: Option<Slotted<Html>>,
-    /// Holds a generated element, written with `slot="children"` on its root tag, or free content inside `<span slot="children" style="display:contents">`.
-    pub children_slot: Option<Slotted<Html>>,
+    size: Option<Size>,
+    b: Option<XAB2>,
+    word: Option<String>,
+    level: Option<Level>,
+    foo_bar: Option<String>,
+    foo_bar_2: Option<f64>,
+    r#type: Option<String>,
+    self_: Option<String>,
+    self_2: Option<String>,
+    crate_: Option<String>,
+    super_: Option<String>,
+    r#async: Option<String>,
+    r#gen: Option<String>,
+    v1st: Option<String>,
+    naive: Option<String>,
+    iolka: Option<String>,
+    zhong: Option<String>,
+    children_2: Option<String>,
+    mode: Option<XAMode>,
+    data: Option<XAData>,
+    children: Html,
+    /// Holds generated elements, written with `slot="type"` on its root tag, or free content inside `<span slot="type" style="display:contents">`.
+    type_slot: Option<Slotted<Html>>,
+    /// Holds generated elements, written with `slot="children"` on its root tag, or free content inside `<span slot="children" style="display:contents">`.
+    children_slot: Option<Slotted<Html>>,
     /// The global `id` attribute.
-    pub id: Option<String>,
+    id: Option<String>,
     /// The global `class` attribute.
-    pub class: Option<String>,
+    class: Option<String>,
     /// The global `style` attribute.
-    pub style: Option<String>,
+    style: Option<String>,
     /// The global `slot` attribute.
-    pub slot: Option<String>,
+    slot: Option<String>,
     /// The global `role` attribute.
-    pub role: Option<String>,
+    role: Option<String>,
     /// The global `title` attribute.
-    pub title: Option<String>,
+    title: Option<String>,
     /// The global `hidden` attribute.
-    pub hidden: bool,
+    hidden: bool,
     /// The global `inert` attribute.
-    pub inert: bool,
+    inert: bool,
     /// `aria-*` attributes: names without the prefix.
-    pub aria: Vec<(String, String)>,
+    aria: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
-    pub extra: Vec<(String, String)>,
+    extra: Vec<(String, String)>,
 }
 impl XA {
     /// An element with no attribute set; equals `Default`.
@@ -456,10 +498,10 @@ impl XA {
             ..self
         }
     }
-    /// Takes a generated element, written with `slot="type"` on its root tag and no wrapper. Free content goes through `type_slot_markup`.
-    pub fn type_slot(self, type_slot: impl Slottable) -> Self {
+    /// Takes a generated element, or an array or a `Vec` of them, each written with `slot="type"` on its root tag and no wrapper. An empty array or `Vec` leaves the slot unset. Free content goes through `type_slot_markup`.
+    pub fn type_slot(self, type_slot: impl IntoSlotted) -> Self {
         Self {
-            type_slot: Some(type_slot.in_slot("type")),
+            type_slot: type_slot.into_slotted("type"),
             ..self
         }
     }
@@ -470,10 +512,10 @@ impl XA {
             ..self
         }
     }
-    /// Takes a generated element, written with `slot="children"` on its root tag and no wrapper. Free content goes through `children_slot_markup`.
-    pub fn children_slot(self, children_slot: impl Slottable) -> Self {
+    /// Takes a generated element, or an array or a `Vec` of them, each written with `slot="children"` on its root tag and no wrapper. An empty array or `Vec` leaves the slot unset. Free content goes through `children_slot_markup`.
+    pub fn children_slot(self, children_slot: impl IntoSlotted) -> Self {
         Self {
-            children_slot: Some(children_slot.in_slot("children")),
+            children_slot: children_slot.into_slotted("children"),
             ..self
         }
     }
@@ -491,6 +533,9 @@ __sofi_globals!(
 );
 impl Slottable for XA {
     const OPEN: usize = 4usize;
+    fn clear_slot(&mut self) {
+        self.slot = None;
+    }
 }
 impl core::fmt::Display for XA {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -659,30 +704,30 @@ impl XA {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct XAB {
-    pub size: Option<Size2>,
-    pub children: Html,
+    size: Option<Size2>,
+    children: Html,
     /// The global `id` attribute.
-    pub id: Option<String>,
+    id: Option<String>,
     /// The global `class` attribute.
-    pub class: Option<String>,
+    class: Option<String>,
     /// The global `style` attribute.
-    pub style: Option<String>,
+    style: Option<String>,
     /// The global `slot` attribute.
-    pub slot: Option<String>,
+    slot: Option<String>,
     /// The global `role` attribute.
-    pub role: Option<String>,
+    role: Option<String>,
     /// The global `title` attribute.
-    pub title: Option<String>,
+    title: Option<String>,
     /// The global `hidden` attribute.
-    pub hidden: bool,
+    hidden: bool,
     /// The global `inert` attribute.
-    pub inert: bool,
+    inert: bool,
     /// `aria-*` attributes: names without the prefix.
-    pub aria: Vec<(String, String)>,
+    aria: Vec<(String, String)>,
     /// `data-*` attributes: names without the prefix.
-    pub data: Vec<(String, String)>,
+    data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
-    pub extra: Vec<(String, String)>,
+    extra: Vec<(String, String)>,
 }
 impl XAB {
     /// An element with no attribute set; equals `Default`.
@@ -709,6 +754,9 @@ __sofi_globals!(
 );
 impl Slottable for XAB {
     const OPEN: usize = 6usize;
+    fn clear_slot(&mut self) {
+        self.slot = None;
+    }
 }
 impl core::fmt::Display for XAB {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -749,29 +797,29 @@ impl core::fmt::Display for XAB {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct X1 {
-    pub children: Html,
+    children: Html,
     /// The global `id` attribute.
-    pub id: Option<String>,
+    id: Option<String>,
     /// The global `class` attribute.
-    pub class: Option<String>,
+    class: Option<String>,
     /// The global `style` attribute.
-    pub style: Option<String>,
+    style: Option<String>,
     /// The global `slot` attribute.
-    pub slot: Option<String>,
+    slot: Option<String>,
     /// The global `role` attribute.
-    pub role: Option<String>,
+    role: Option<String>,
     /// The global `title` attribute.
-    pub title: Option<String>,
+    title: Option<String>,
     /// The global `hidden` attribute.
-    pub hidden: bool,
+    hidden: bool,
     /// The global `inert` attribute.
-    pub inert: bool,
+    inert: bool,
     /// `aria-*` attributes: names without the prefix.
-    pub aria: Vec<(String, String)>,
+    aria: Vec<(String, String)>,
     /// `data-*` attributes: names without the prefix.
-    pub data: Vec<(String, String)>,
+    data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
-    pub extra: Vec<(String, String)>,
+    extra: Vec<(String, String)>,
 }
 impl X1 {
     /// An element with no attribute set; equals `Default`.
@@ -792,6 +840,9 @@ __sofi_globals!(
 );
 impl Slottable for X1 {
     const OPEN: usize = 4usize;
+    fn clear_slot(&mut self) {
+        self.slot = None;
+    }
 }
 impl core::fmt::Display for X1 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -827,29 +878,29 @@ impl core::fmt::Display for X1 {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct MyElement {
-    pub children: Html,
+    children: Html,
     /// The global `id` attribute.
-    pub id: Option<String>,
+    id: Option<String>,
     /// The global `class` attribute.
-    pub class: Option<String>,
+    class: Option<String>,
     /// The global `style` attribute.
-    pub style: Option<String>,
+    style: Option<String>,
     /// The global `slot` attribute.
-    pub slot: Option<String>,
+    slot: Option<String>,
     /// The global `role` attribute.
-    pub role: Option<String>,
+    role: Option<String>,
     /// The global `title` attribute.
-    pub title: Option<String>,
+    title: Option<String>,
     /// The global `hidden` attribute.
-    pub hidden: bool,
+    hidden: bool,
     /// The global `inert` attribute.
-    pub inert: bool,
+    inert: bool,
     /// `aria-*` attributes: names without the prefix.
-    pub aria: Vec<(String, String)>,
+    aria: Vec<(String, String)>,
     /// `data-*` attributes: names without the prefix.
-    pub data: Vec<(String, String)>,
+    data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
-    pub extra: Vec<(String, String)>,
+    extra: Vec<(String, String)>,
 }
 impl MyElement {
     /// An element with no attribute set; equals `Default`.
@@ -870,6 +921,9 @@ __sofi_globals!(
 );
 impl Slottable for MyElement {
     const OPEN: usize = 13usize;
+    fn clear_slot(&mut self) {
+        self.slot = None;
+    }
 }
 impl core::fmt::Display for MyElement {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -905,29 +959,29 @@ impl core::fmt::Display for MyElement {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct AB {
-    pub children: Html,
+    children: Html,
     /// The global `id` attribute.
-    pub id: Option<String>,
+    id: Option<String>,
     /// The global `class` attribute.
-    pub class: Option<String>,
+    class: Option<String>,
     /// The global `style` attribute.
-    pub style: Option<String>,
+    style: Option<String>,
     /// The global `slot` attribute.
-    pub slot: Option<String>,
+    slot: Option<String>,
     /// The global `role` attribute.
-    pub role: Option<String>,
+    role: Option<String>,
     /// The global `title` attribute.
-    pub title: Option<String>,
+    title: Option<String>,
     /// The global `hidden` attribute.
-    pub hidden: bool,
+    hidden: bool,
     /// The global `inert` attribute.
-    pub inert: bool,
+    inert: bool,
     /// `aria-*` attributes: names without the prefix.
-    pub aria: Vec<(String, String)>,
+    aria: Vec<(String, String)>,
     /// `data-*` attributes: names without the prefix.
-    pub data: Vec<(String, String)>,
+    data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
-    pub extra: Vec<(String, String)>,
+    extra: Vec<(String, String)>,
 }
 impl AB {
     /// An element with no attribute set; equals `Default`.
@@ -948,6 +1002,9 @@ __sofi_globals!(
 );
 impl Slottable for AB {
     const OPEN: usize = 5usize;
+    fn clear_slot(&mut self) {
+        self.slot = None;
+    }
 }
 impl core::fmt::Display for AB {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -983,30 +1040,30 @@ impl core::fmt::Display for AB {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct XD {
-    pub size: Option<Size>,
-    pub children: Html,
+    size: Option<Size>,
+    children: Html,
     /// The global `id` attribute.
-    pub id: Option<String>,
+    id: Option<String>,
     /// The global `class` attribute.
-    pub class: Option<String>,
+    class: Option<String>,
     /// The global `style` attribute.
-    pub style: Option<String>,
+    style: Option<String>,
     /// The global `slot` attribute.
-    pub slot: Option<String>,
+    slot: Option<String>,
     /// The global `role` attribute.
-    pub role: Option<String>,
+    role: Option<String>,
     /// The global `title` attribute.
-    pub title: Option<String>,
+    title: Option<String>,
     /// The global `hidden` attribute.
-    pub hidden: bool,
+    hidden: bool,
     /// The global `inert` attribute.
-    pub inert: bool,
+    inert: bool,
     /// `aria-*` attributes: names without the prefix.
-    pub aria: Vec<(String, String)>,
+    aria: Vec<(String, String)>,
     /// `data-*` attributes: names without the prefix.
-    pub data: Vec<(String, String)>,
+    data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
-    pub extra: Vec<(String, String)>,
+    extra: Vec<(String, String)>,
 }
 impl XD {
     /// An element with no attribute set; equals `Default`.
@@ -1033,6 +1090,9 @@ __sofi_globals!(
 );
 impl Slottable for XD {
     const OPEN: usize = 4usize;
+    fn clear_slot(&mut self) {
+        self.slot = None;
+    }
 }
 impl core::fmt::Display for XD {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

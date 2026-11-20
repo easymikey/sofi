@@ -4,10 +4,7 @@
 
 use core::fmt;
 
-use miette::{
-    Diagnostic, GraphicalReportHandler, GraphicalTheme, JSONReportHandler, MietteHandlerOpts,
-    ReportHandler as _,
-};
+use miette::{Diagnostic, JSONReportHandler, MietteHandlerOpts, ReportHandler as _};
 
 pub(crate) use sofi_core::report::Format;
 
@@ -15,10 +12,7 @@ pub(crate) use sofi_core::report::Format;
 /// message and causes say what is wrong.
 #[derive(Debug, thiserror::Error, Diagnostic)]
 #[error(transparent)]
-pub(crate) enum CoreError {
-    /// The error of sofi.
-    Core(#[from] sofi::Error),
-}
+pub(crate) struct CoreError<'a>(pub(crate) &'a sofi::Error);
 
 /// A diagnostic as `format` shows it.
 struct Shown<'a>(&'a dyn Diagnostic, Format);
@@ -45,23 +39,6 @@ fn handler() -> miette::MietteHandler {
 /// object (one line) in JSON.
 pub(crate) fn render(error: &dyn Diagnostic, format: Format) -> Vec<String> {
     Shown(error, format).to_string().lines().map(str::to_owned).collect()
-}
-
-/// The lines of `warning` in `miette`'s graphical text, without colour: the
-/// same on every terminal.
-pub(crate) fn warn(warning: &dyn Diagnostic) -> Vec<String> {
-    Drawn(warning).to_string().lines().map(str::to_owned).collect()
-}
-
-/// A diagnostic in the graphical text without colour.
-struct Drawn<'a>(&'a dyn Diagnostic);
-
-impl fmt::Display for Drawn<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        GraphicalReportHandler::new_themed(GraphicalTheme::unicode_nocolor())
-            .with_wrap_lines(false)
-            .render_report(f, self.0)
-    }
 }
 
 #[cfg(test)]

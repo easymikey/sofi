@@ -4,13 +4,166 @@ use std::collections::BTreeSet;
 
 use super::{Deprecated, Element, Named, TokenStream, quote};
 
-/// `#[doc]` attributes for the lines of `description`, none when absent.
+/// `#[doc]` attributes for the lines of `description`, none when absent. The
+/// text is manifest input: see `inert_markdown`.
+///
+/// # Examples
+///
+/// ```
+/// use sofi::backend::doc_attributes;
+///
+/// let docs = doc_attributes(Some("Go.\n\n```rust\nrun();\n```"));
+/// assert!(docs.is_some_and(|docs| docs.to_string().contains("```text")));
+/// ```
 #[must_use]
 pub fn docs(description: Option<&str>) -> Option<TokenStream> {
-    let lines = description?.replace("\r\n", "\n").replace('\r', "\n");
+    let text = inert_markdown(&description?.replace("\r\n", "\n").replace('\r', "\n"));
     let lines =
-        lines.lines().map(|line| if line.is_empty() { String::new() } else { format!(" {line}") });
+        text.lines().map(|line| if line.is_empty() { String::new() } else { format!(" {line}") });
     Some(quote! { #(#[doc = #lines])* })
+}
+
+/// `text` for the inside of a code span of a generated doc line: one line, and
+/// no backtick that could end the span.
+pub(crate) fn code_text(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '`' => '\'',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect()
+}
+
+/// `text` for a generated doc line outside of code spans: one line, with
+/// `<`, `&` and `[` escaped.
+pub(super) fn prose_text(text: &str) -> String {
+    escaped_line(&text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>())
+}
+
+/// The fence a line opens or closes: its character and length, and the text
+/// after it.
+fn fence(line: &str) -> Option<(char, usize, &str)> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    let rest = line.get(indent..).filter(|_| indent < 4)?;
+    let mark = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let length = rest.chars().take_while(|c| *c == mark).count();
+    let after = rest.get(length..)?;
+    (length >= 3 && !(mark == '`' && after.contains('`'))).then_some((mark, length, after))
+}
+
+/// Backslash-escapes a fence that follows only container marks (`>`, `-`,
+/// `1.`): a fence inside a quote or list item is not tracked, so none may form.
+fn without_nested_fence(line: &str) -> String {
+    let body = line.trim_start_matches(|c: char| {
+        c.is_ascii_digit() || matches!(c, '>' | '-' | '*' | '+' | '.' | ')' | ' ' | '\t')
+    });
+    let nested = body.starts_with("```") || body.starts_with("~~~");
+    let head = line.strip_suffix(body).unwrap_or_default();
+    if nested { format!("{head}\\{body}") } else { line.to_owned() }
+}
+
+/// `line` with `<`, `&` and `[` turned into text outside of code spans, so no
+/// inline HTML, entity or link (intra-doc ones too) survives.
+fn escaped_line(line: &str) -> String {
+    std::iter::successors(Some((String::new(), line)), |(_, rest)| escape_step(rest))
+        .map(|(piece, _)| piece)
+        .collect()
+}
+
+/// The escaped text of the first token of `rest` (a char, a backslash pair or
+/// a code span) and what follows it; none at the end.
+fn escape_step(rest: &str) -> Option<(String, &str)> {
+    let c = rest.chars().next()?;
+    let after = rest.get(c.len_utf8()..)?;
+    let next = after.chars().next();
+    let beyond = next.and_then(|next| after.get(next.len_utf8()..)).unwrap_or(after);
+    Some(match (c, next) {
+        ('`', _) => code_span(rest),
+        // `[text](https://…)` names its target: no intra-doc link, no script URL.
+        ('[', _) if is_web_link(after) => ("[".to_owned(), after),
+        ('\\', Some(next @ ('<' | '&' | '['))) => (escaped_char(next), beyond),
+        ('\\', Some(next)) if next.is_ascii_punctuation() => (format!("\\{next}"), beyond),
+        _ => (escaped_char(c), after),
+    })
+}
+
+/// Whether `after`, the text after a `[`, is `text](http://…` or `text](https://…`.
+fn is_web_link(after: &str) -> bool {
+    after.split_once(']').is_some_and(|(text, target)| {
+        !text.contains('[') && (target.starts_with("(https://") || target.starts_with("(http://"))
+    })
+}
+
+/// The text of `c` for markdown: `&lt;`, `&amp;`, `\[`, or itself.
+fn escaped_char(c: char) -> String {
+    match c {
+        '<' => "&lt;".to_owned(),
+        '&' => "&amp;".to_owned(),
+        '[' => "\\[".to_owned(),
+        c => c.to_string(),
+    }
+}
+
+/// The code span at the start of `rest` (which starts with a backtick) kept
+/// as it is, and what follows it; the run of backticks alone when it is not
+/// closed.
+fn code_span(rest: &str) -> (String, &str) {
+    let body = rest.trim_start_matches('`');
+    let run = rest.len() - body.len();
+    let ticks = "`".repeat(run);
+    let after = body.match_indices(&ticks).find_map(|(at, _)| {
+        let (before, tail) = (body.get(..at)?, body.get(at + run..)?);
+        (!before.ends_with('`') && !tail.starts_with('`')).then_some(tail)
+    });
+    match after {
+        Some(tail) => (rest.strip_suffix(tail).unwrap_or(rest).to_owned(), tail),
+        None => (ticks, body),
+    }
+}
+
+/// A line outside a fence: indented by at most three columns (a tab is four),
+/// so it is never an indented code block but a list may still nest, escaped.
+fn prose(line: &str) -> String {
+    let text = line.trim_start_matches([' ', '\t']);
+    let indent = line.strip_suffix(text).unwrap_or_default();
+    let columns: usize = indent.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum();
+    let pad = " ".repeat(if text.is_empty() { 0 } else { columns.min(3) });
+    format!("{pad}{}", escaped_line(&without_nested_fence(text)))
+}
+
+/// `text` as markdown that rustdoc shows as prose and never runs or renders as
+/// HTML: fenced blocks get the info string `text`, so they are no doctests;
+/// outside fences indentation is capped at three columns (no indented code block), a fence
+/// inside a quote or a list item is escaped, and `<`, `&` and `[` become text
+/// (no HTML, entity or link) outside of code spans.
+fn inert_markdown(text: &str) -> String {
+    text.lines()
+        .scan(None, |open, line| {
+            let (kept, next) = fence_step(*open, line);
+            *open = next;
+            Some(kept)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The open fence (character and length): the text `line` becomes, and the
+/// fence open after it. An opener is written at column 0 with the info string
+/// `text`, so no container can hold it.
+fn fence_step(open: Option<(char, usize)>, line: &str) -> (String, Option<(char, usize)>) {
+    match (open, fence(line)) {
+        (Some((mark, length)), Some((m, l, after)))
+            if m == mark && l >= length && after.trim().is_empty() =>
+        {
+            (line.to_owned(), None)
+        }
+        (Some(open), _) => (line.to_owned(), Some(open)),
+        (None, Some((mark, length, _))) => {
+            (format!("{}text", mark.to_string().repeat(length)), Some((mark, length)))
+        }
+        (None, None) => (prose(line), None),
+    }
 }
 
 /// A `# title` doc section listing `items`, none when there are none.
@@ -66,7 +219,18 @@ pub(super) fn pairs(list: &[Named]) -> Vec<(&str, &str)> {
     list.iter().map(|item| (item.name.as_str(), item.description.as_str())).collect()
 }
 
-/// `#[deprecated]` for a manifest `deprecated`, with its note when it has one.
+/// `note` as the one inert line of a `#[deprecated]` note: rustdoc renders it
+/// as markdown, so lines are joined and `prose` escapes what is left.
+fn note_line(note: &str) -> String {
+    let words: Vec<&str> = note
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect();
+    prose(&words.join(" "))
+}
+
+/// `#[deprecated]` for a manifest `deprecated`, with its note when it has one,
+/// as one line of inert markdown.
 pub(super) fn deprecation(deprecated: Option<&Deprecated>) -> Option<TokenStream> {
     match deprecated? {
         Deprecated::Flag(false) => None,
@@ -75,7 +239,10 @@ pub(super) fn deprecation(deprecated: Option<&Deprecated>) -> Option<TokenStream
         Deprecated::Note(note) if note == "true" || note.trim().is_empty() => {
             Some(quote! { #[deprecated] })
         }
-        Deprecated::Note(note) => Some(quote! { #[deprecated(note = #note)] }),
+        Deprecated::Note(note) => {
+            let note = note_line(note);
+            Some(quote! { #[deprecated(note = #note)] })
+        }
     }
 }
 

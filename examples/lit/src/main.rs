@@ -36,7 +36,7 @@ async fn page() -> Markup {
                     .footer(MyCounter::new().count(5).children(html! { "Footer slot" })))
                 (MyCard::new().heading("Closable")
                     .closable(true)
-                    .style(MyCardStyle::new().padding("2rem").to_string())
+                    .style(MyCardStyle::new().padding("2rem"))
                     .children(html! { "Padding comes from a typed custom property." }))
                 script { (PreEscaped(log)) }
             }

@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
+
+    use crate::support::parsed;
     use sofi::dioxus::{Codegen, Dioxus, Elements};
     use sofi::{Backend, Diagnostic, backend::Unsupported};
 
@@ -30,7 +32,7 @@ mod tests {
 
     #[test]
     fn generated_renamed_code_snapshot() {
-        let elements = crate::support::fixture::<Dioxus>("button").rename("sl-*", "acme-*");
+        let elements = crate::support::fixture::<Dioxus>("button").rename(parsed(["sl-*=acme-*"]));
         insta::assert_snapshot!("button_acme", crate::support::code(&elements));
     }
 
@@ -141,6 +143,23 @@ mod tests {
     }
 
     #[test]
+    fn braces_in_attribute_and_slot_names_are_reported_and_leave_no_code() {
+        let generated = Elements::new("fixtures/brace-names.json").generate().unwrap();
+        let name = "{std::process::abort()}".to_owned();
+        let invalid = Diagnostic::InvalidName { tag: "x-a".parse().unwrap(), name };
+        assert_eq!(generated.diagnostics().collect::<Vec<_>>(), [&invalid, &invalid]);
+        let code = generated.to_string();
+        let live: Vec<&str> = code
+            .lines()
+            .map(str::trim_start)
+            .filter(|line| line.contains("abort"))
+            .filter(|line| !line.starts_with("///") && !line.starts_with("name: \""))
+            .collect();
+        assert_eq!(live, Vec::<&str>::new());
+        assert!(code.contains("slot: \"fine\""), "{code}");
+    }
+
+    #[test]
     fn element_structs_have_no_setters() {
         let button = crate::support::code(&crate::support::fixture::<Dioxus>("button"));
         let public_fns = button
@@ -162,6 +181,6 @@ mod tests {
 
     #[test]
     fn the_backend_name_obeys_the_law() {
-        assert!(sofi::obeys_name_law::<Dioxus>());
+        assert!(sofi::__private::obeys_name_law::<Dioxus>());
     }
 }

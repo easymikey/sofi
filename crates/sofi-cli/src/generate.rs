@@ -10,13 +10,17 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Error as JobError, Nested};
 use job::{Entry, Job, Layout};
-use report::{Mode, Report, View};
-use sofi::{Cache, CustomDataData, Error, Errors};
-use sofi_core::codegen;
+use report::Report;
+use sofi::{__private::CustomDataData, Cache, Error, Errors};
+use sofi_core::{codegen, paths};
 
-use sofi_core::report::ExitStatus;
+use sofi_core::{
+    exchange::{CodegenChanges, Run as Told},
+    report::ExitStatus,
+};
 
-use crate::{dependencies::package_field, render::CoreError};
+use crate::render::CoreError;
+use sofi_core::package_json::PackageJson;
 
 pub(crate) use sofi_core::cli::Generate;
 
@@ -28,35 +32,29 @@ pub(crate) struct Run {
 }
 
 /// Every job of the flags or the config file, each planned, written or
-/// checked, with what it says; `quiet` is the global `-q`.
-pub(crate) fn run(args: &Generate, quiet: bool) -> Run {
-    let view = View {
-        mode: args.check.into(),
-        format: args.format,
-        warnings: quiet.into(),
-        features: args.print_features.into(),
-    };
+/// checked, with what it says.
+pub(crate) fn run(args: &Generate) -> Run {
+    let told = Told { check: args.check, features: args.print_features, format: args.format };
     match jobs(args) {
         Err(problems) => {
-            Run { report: report::rendered(problems, view.format), status: ExitStatus::Error }
+            Run { report: report::rendered(problems, told.format), status: ExitStatus::Error }
         }
-        Ok(jobs) => run_jobs(&jobs, args, view),
+        Ok(jobs) => run_jobs(&jobs, args, told),
     }
 }
 
 /// Every job written or checked, then, when all were written, the editor
 /// custom data of all of them.
-fn run_jobs(jobs: &[Job], args: &Generate, view: View) -> Run {
-    let runs: Vec<Run> = jobs.iter().map(|job| run_job(job, view)).collect();
+fn run_jobs(jobs: &[Job], args: &Generate, told: Told) -> Run {
+    let runs: Vec<Run> = jobs.iter().map(|job| run_job(job, told)).collect();
     let status = runs.iter().map(|run| run.status).max().unwrap_or(ExitStatus::Success);
-    let editor = if view.mode == Mode::Write && status != ExitStatus::Error {
+    let editor = if !told.check && status != ExitStatus::Error {
         write_editor_data(args, jobs)
     } else {
         Ok(())
     };
-    let failure = editor
-        .err()
-        .map(|errors| report::rendered(errors.into_iter().map(CoreError::from), view.format));
+    let failure =
+        editor.err().map(|errors| report::rendered(errors.iter().map(CoreError), told.format));
     Run {
         status: failure.as_ref().map(|_| ExitStatus::Error).unwrap_or(status),
         report: runs.into_iter().map(|run| run.report).chain(failure).collect(),
@@ -87,14 +85,12 @@ fn overlaps_of<'a>(
     earlier: impl Iterator<Item = &'a (&'a str, PathBuf)>,
 ) -> Vec<JobError> {
     earlier
-        .filter(|(first, other)| {
-            first != second && (path.starts_with(other) || other.starts_with(path))
-        })
+        .filter(|(first, other)| first != second && paths::overlap(path, other))
         .map(|(first, other)| JobError::Overlap {
             config: config.to_path_buf(),
             first: (*first).to_owned(),
             second: (*second).to_owned(),
-            output: if path.starts_with(other) { path.clone() } else { other.clone() },
+            output: if paths::inside(path, other) { path.clone() } else { other.clone() },
         })
         .collect()
 }
@@ -126,7 +122,7 @@ fn flags_without_manifests(args: &Generate) -> Vec<JobError> {
     ]
     .into_iter()
     .filter(|(_, given)| *given)
-    .map(|(flag, _)| JobError::FlagWithConfig { flag, config: args.config.clone() })
+    .map(|(flag, _)| JobError::FlagWithConfig { flag })
     .collect()
 }
 
@@ -160,38 +156,32 @@ fn flag_job(args: &Generate, output: &Path) -> Result<Vec<Job>, Vec<JobError>> {
 }
 
 /// Writes or checks the plan of `job`.
-fn run_job(job: &Job, view: View) -> Run {
-    let result = changes::of(job).and_then(|changes| {
-        match view.mode {
-            Mode::Write => changes::apply(&changes).map_err(|error| vec![error]),
-            Mode::Check => Ok(()),
-        }
-        .map(|()| changes)
-    });
+fn run_job(job: &Job, told: Told) -> Run {
+    let result = changes::of(job)
+        .and_then(|changes| applied(&changes, told).map_err(Errors::from).map(|()| changes));
     match result {
-        Ok(changes) => Run {
-            status: if view.mode == Mode::Check
-                && (!changes.write.is_empty() || !changes.remove.is_empty())
-            {
-                ExitStatus::Failure
-            } else {
-                ExitStatus::Success
-            },
-            report: report::effects(&changes, view),
-        },
+        Ok(changes) => {
+            let said = told.report(&changes);
+            Run { report: Report { stdout: said.lines, stderr: said.stderr }, status: said.status }
+        }
         Err(errors) => Run {
-            report: report::rendered(errors.into_iter().map(CoreError::from), view.format),
+            report: report::rendered(errors.iter().map(CoreError), told.format),
             status: ExitStatus::Error,
         },
     }
 }
 
-/// Creates the directory of `path` and writes `text` to it.
+/// Writes `changes`, unless the run only checks.
+fn applied(changes: &CodegenChanges, told: Told) -> Result<(), Error> {
+    if told.check { Ok(()) } else { changes::apply(changes) }
+}
+
+/// Creates the directory of `path` and writes `text` to it, all or nothing.
 fn write_file(path: &Path, text: &str) -> Result<(), Error> {
     path.parent()
         .map(std::fs::create_dir_all)
         .unwrap_or(Ok(()))
-        .and_then(|()| std::fs::write(path, text))
+        .and_then(|()| sofi::__private::replace_file(path, text.as_bytes()))
         .map_err(|source| Error::Write { path: path.to_path_buf(), source })
 }
 
@@ -214,7 +204,7 @@ pub(crate) fn editor_files(
     if vscode.is_none() && css.is_none() {
         return Ok(Vec::new());
     }
-    let editor: Vec<sofi::CustomDataElement> = jobs
+    let editor: Vec<sofi::__private::CustomDataElement> = jobs
         .iter()
         .flat_map(|job| {
             job.manifests().iter().map(|manifest| job.editor_elements(manifest).generate())
@@ -230,7 +220,7 @@ pub(crate) fn editor_files(
 }
 
 /// VS Code `html.customData`: tags with their attributes and literal values.
-fn html_data(elements: &[sofi::CustomDataElement]) -> serde_json::Value {
+fn html_data(elements: &[sofi::__private::CustomDataElement]) -> serde_json::Value {
     let tags: Vec<serde_json::Value> = elements
         .iter()
         .map(|element| {
@@ -247,7 +237,7 @@ fn html_data(elements: &[sofi::CustomDataElement]) -> serde_json::Value {
 }
 
 /// One attribute of `html.customData` with its literal values.
-fn attribute_data(attribute: &sofi::EditorAttribute) -> serde_json::Value {
+fn attribute_data(attribute: &sofi::__private::EditorAttribute) -> serde_json::Value {
     let values: Vec<serde_json::Value> =
         attribute.values.iter().map(|value| serde_json::json!({ "name": value })).collect();
     serde_json::json!({
@@ -258,7 +248,9 @@ fn attribute_data(attribute: &sofi::EditorAttribute) -> serde_json::Value {
 }
 
 /// The `::part()` pseudo-elements of `element` for `css.customData`.
-fn part_data(element: &sofi::CustomDataElement) -> impl Iterator<Item = serde_json::Value> + '_ {
+fn part_data(
+    element: &sofi::__private::CustomDataElement,
+) -> impl Iterator<Item = serde_json::Value> + '_ {
     element.parts.iter().map(move |item| {
         serde_json::json!({
             "name": format!("::part({})", item.name),
@@ -268,7 +260,7 @@ fn part_data(element: &sofi::CustomDataElement) -> impl Iterator<Item = serde_js
 }
 
 /// VS Code `css.customData`: custom properties and `::part()` pseudo-elements.
-fn css_data(elements: &[sofi::CustomDataElement]) -> serde_json::Value {
+fn css_data(elements: &[sofi::__private::CustomDataElement]) -> serde_json::Value {
     let properties: Vec<serde_json::Value> = elements
         .iter()
         .flat_map(|element| &element.css_properties)
@@ -291,11 +283,29 @@ pub(crate) fn module(manifest: &Path) -> String {
 fn module_name(manifest: &Path, package_json: Option<&str>) -> String {
     // `Job` refuses a stem that is not UTF-8, so the default is for no stem.
     let name = package_json
-        .and_then(|text| package_field(text, "name"))
-        .and_then(|name| name.rsplit('/').next().map(str::to_owned))
+        .and_then(|text| serde_json::from_str::<PackageJson>(text).ok())
+        .and_then(|package| package.name)
+        .and_then(|name| name.as_str().rsplit('/').next().map(str::to_owned))
         .or_else(|| manifest.file_stem().and_then(|stem| stem.to_str()).map(str::to_owned))
         .unwrap_or_default();
     rust_name(&name)
 }
 
 pub(crate) use sofi_core::config::rust_name;
+
+#[cfg(test)]
+mod tests {
+    use super::module_name;
+    use rstest::rstest;
+    use std::path::Path;
+
+    #[rstest]
+    #[case::scoped(Some(r#"{"name":"@lit/task"}"#), "task")]
+    #[case::plain(Some(r#"{"name":"shoelace"}"#), "shoelace")]
+    #[case::invalid_name(Some(r#"{"name":"Not A Name"}"#), "custom_elements")]
+    #[case::broken(Some("{ broken"), "custom_elements")]
+    #[case::absent(None, "custom_elements")]
+    fn module_name_of_package(#[case] package_json: Option<&str>, #[case] expected: &str) {
+        assert_eq!(module_name(Path::new("custom-elements.json"), package_json), expected);
+    }
+}

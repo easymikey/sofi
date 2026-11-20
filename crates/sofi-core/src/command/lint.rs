@@ -20,7 +20,7 @@ use crate::{
 #[derive(Debug, Clone, clap::Args)]
 pub struct Lint {
     /// The custom-elements.json the markup uses
-    #[arg(long)]
+    #[arg(long, value_name = "PATH")]
     pub manifest: PathBuf,
     /// Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
     #[arg(long)]
@@ -80,14 +80,13 @@ fn checked(read: Read<Lint>) -> Result<Check, Error> {
 /// A file that is missing or not text cannot be read, as `std::fs::read_to_string` says.
 fn unreadable(error: file::Error) -> file::Error {
     match error {
-        file::Error::Missing { path } => {
-            file::Error::Read { path, cause: Cause(ErrorKind::NotFound) }
-        }
+        file::Error::Missing { path } => file::Error::Read { path, cause: Cause::NOT_FOUND },
         file::Error::NotText { path } => {
-            file::Error::Read { path, cause: Cause(ErrorKind::InvalidData) }
+            file::Error::Read { path, cause: Cause::from(ErrorKind::InvalidData) }
         }
         other @ (file::Error::Read { .. }
         | file::Error::Write { .. }
+        | file::Error::Symlink { .. }
         | file::Error::NotToml { .. }
         | file::Error::BothConfigs { .. }
         | file::Error::Uncached { .. }) => other,
@@ -254,7 +253,7 @@ mod tests {
         let chain = core::iter::successors(Some(head), |e| e.source());
         assert_eq!(
             chain.map(ToString::to_string).collect::<Vec<_>>(),
-            ["cannot read page.html", "entity not found"]
+            ["cannot read page.html", "No such file or directory (os error 2)"]
         );
         Ok(())
     }

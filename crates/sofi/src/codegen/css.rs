@@ -3,7 +3,8 @@
 use crate::model::CssProperty;
 
 /// `XxxStyle`: one setter per custom property of `element`, collecting
-/// `--name: value;` declarations for the `style` attribute.
+/// `--name: value;` declarations for the `style` attribute. A repeated setter
+/// replaces its declaration; `From<XxxStyle> for String` feeds `.style(..)`.
 pub(super) fn style_builder(
     tag: &str,
     element: &Ident,
@@ -20,42 +21,37 @@ pub(super) fn style_builder(
                 .or_else(|| item.name.strip_prefix("--"))
                 .unwrap_or(&item.name);
             let setter = field_ident(&names.fresh(&field_base(short)));
-            let blank = |line: String| [String::new(), line];
-            let doc: Vec<String> = std::iter::once(format!(" Sets `{}`.", item.name))
-                .chain(
-                    (!item.description.is_empty())
-                        .then(|| blank(format!(" {}", item.description)))
-                        .into_iter()
-                        .flatten(),
-                )
-                .chain(item.syntax.iter().flat_map(|syntax| blank(format!(" Syntax: `{syntax}`."))))
-                .chain(
-                    item.default
-                        .iter()
-                        .flat_map(|default| blank(format!(" Default: `{default}`."))),
-                )
-                .chain([
-                    String::new(),
-                    " A value holding `;`, `{`, `}` or a line break is dropped, so it".to_owned(),
-                    " cannot add declarations of its own.".to_owned(),
-                ])
-                .collect();
-            let declaration = format!("{}: ", item.name);
+            let paragraphs: Vec<String> = [
+                Some(format!("Sets `{}`.", code_text(&item.name))),
+                (!item.description.is_empty()).then(|| item.description.clone()),
+                item.syntax.as_ref().map(|syntax| format!("Syntax: `{}`.", code_text(syntax))),
+                item.default.as_ref().map(|default| format!("Default: `{}`.", code_text(default))),
+                Some(
+                    "A value holding `;`, `{`, `}` or a line break is dropped, so it\n\
+                     cannot add declarations of its own."
+                        .to_owned(),
+                ),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            let doc = docs(Some(&paragraphs.join("\n\n")));
+            let name = &item.name;
             Some(quote! {
-                #(#[doc = #doc])*
+                #doc
                 #[must_use]
-                pub fn #setter(mut self, value: impl ::core::fmt::Display) -> Self {
+                pub fn #setter(self, value: impl ::core::fmt::Display) -> Self {
                     let value = value.to_string();
                     if value.contains([';', '{', '}', '\n', '\r']) {
                         return self;
                     }
-                    if !self.0.is_empty() {
-                        self.0.push(' ');
-                    }
-                    self.0.push_str(#declaration);
-                    self.0.push_str(&value);
-                    self.0.push(';');
-                    self
+                    Self(
+                        self.0
+                            .into_iter()
+                            .filter(|(name, _)| *name != #name)
+                            .chain(::core::iter::once((#name, value)))
+                            .collect(),
+                    )
                 }
             })
         });
@@ -65,7 +61,7 @@ pub(super) fn style_builder(
     quote! {
         #[doc = #doc]
         #[derive(Debug, Clone, Default, PartialEq, Eq)]
-        pub struct #id(String);
+        pub struct #id(Vec<(&'static str, String)>);
 
         impl #id {
             /// No declarations.
@@ -78,13 +74,18 @@ pub(super) fn style_builder(
 
         impl ::core::fmt::Display for #id {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                f.write_str(&self.0)
+                self.0.iter().enumerate().try_for_each(|(index, (name, value))| {
+                    if index > 0 {
+                        f.write_str(" ")?;
+                    }
+                    write!(f, "{name}: {value};")
+                })
             }
         }
 
-        impl From<#id> for Option<String> {
+        impl ::core::convert::From<#id> for String {
             fn from(style: #id) -> Self {
-                Some(style.0)
+                style.to_string()
             }
         }
     }
@@ -109,8 +110,8 @@ pub(super) fn selector(enum_name: &Ident, suffix: &str) -> Option<TokenStream> {
 }
 
 use super::{
-    Deprecated, Element, Ident, Named, Names, TokenStream, TypeNames, deprecation, field_base,
-    field_ident, format_ident, pascal, quote,
+    Deprecated, Element, Ident, Named, Names, TokenStream, TypeNames, code_text, deprecation, docs,
+    field_base, field_ident, format_ident, pascal, quote,
 };
 
 /// Generated type names for the style lists, `None` when no element has

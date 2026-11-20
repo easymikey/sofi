@@ -96,7 +96,7 @@ mod tests {
         let generated = sofi(project.path(), "gen", &[]).unwrap();
         let by_flag = tempfile::tempdir().unwrap();
         let flagged = Command::new(env!("CARGO_BIN_EXE_sofi"))
-            .arg("gen")
+            .args(["gen", "--manifest"])
             .arg(ui_kit().join("dist/custom-elements.json"))
             .args(["-o", "src/ui.rs", "--backend", "maud", "--cache"])
             .arg(project.path().join("cache"))
@@ -178,12 +178,12 @@ mod tests {
     )]
     #[case::outside_the_range(
         None,
-        format!("{KIT:?} = {{ version = \"2.0.0\", integrity = \"sha512-eA==\" }}\n"),
+        format!("{KIT:?} = {{ version = \"2.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }}\n"),
         vec!["2.0.0".to_owned(), "^1.1.0".to_owned()]
     )]
     #[case::missing_from_the_cache_says_to_fetch(
         None,
-        format!("{KIT:?} = {{ version = \"1.1.0\", integrity = \"sha512-eA==\" }}\n"),
+        format!("{KIT:?} = {{ version = \"1.1.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }}\n"),
         vec!["sofi fetch".to_owned()]
     )]
     fn gen_with_a_bad_pin_names_the_problem_and_writes_nothing(

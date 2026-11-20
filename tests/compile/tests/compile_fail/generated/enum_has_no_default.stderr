@@ -1,0 +1,5 @@
+error[E0599]: no variant, associated function, or constant named `default` found for enum `sofi_compile_tests::for_html::button::SlButtonVariant` in the current scope
+ --> tests/compile_fail/generated/enum_has_no_default.rs:5:30
+  |
+5 |     let _ = SlButtonVariant::default();
+  |                              ^^^^^^^ variant, associated function, or constant not found in `sofi_compile_tests::for_html::button::SlButtonVariant`

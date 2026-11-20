@@ -1,6 +1,8 @@
 //! Fetching: what a value wants in the cache, what the world unpacked, and
 //! how asking a registry fails.
 
+use std::path::PathBuf;
+
 use crate::{
     exchange::Registry,
     file::Cause,
@@ -52,9 +54,37 @@ pub enum RegistryError {
         /// The registry asked.
         registry: RegistryUrl,
     },
+    /// The registry sent a packument that is not one.
+    #[error("the packument of {name} from {} is not valid", registry.host())]
+    #[diagnostic(help("a proxy or a login page may answer in place of the registry"))]
+    NotPackument {
+        /// The package asked for.
+        name: PackageName,
+        /// The registry asked.
+        registry: RegistryUrl,
+    },
+    /// The packument does not list the release.
+    #[error("{} lists no version {} of {}", registry.host(), id.version, id.name)]
+    #[diagnostic(help("the release may be unpublished: pin another one with sofi update"))]
+    NoVersion {
+        /// The package release asked for.
+        id: PackageId,
+        /// The registry asked.
+        registry: RegistryUrl,
+    },
     /// The tarball is not the one the digest names.
     #[error("the tarball does not match its pinned integrity")]
     Mismatch,
+    /// The tarball is not a readable archive.
+    #[error("the tarball of {name} is not a readable archive")]
+    #[diagnostic(help("run again; if it stays, the registry serves a damaged file"))]
+    Archive {
+        /// The package asked for.
+        name: PackageName,
+        /// What the world said.
+        #[source]
+        cause: Cause,
+    },
 }
 
 /// Why a package did not get into the cache.
@@ -69,6 +99,16 @@ pub enum Error {
         #[source]
         #[diagnostic_source]
         source: RegistryError,
+    },
+    /// The cache could not take the unpacked package.
+    #[error("cannot write {}", path.display())]
+    #[diagnostic(help("check that the cache directory is writable and the disk has room"))]
+    Store {
+        /// Where the package belongs in the cache.
+        path: PathBuf,
+        /// What the world said.
+        #[source]
+        cause: Cause,
     },
     /// There is no cache directory to put the package in.
     #[error("there is no cache directory")]
@@ -124,8 +164,8 @@ impl Tarball {
     ///     Ok(Pin { version: Version::parse("1.2.0")?, integrity: integrity.parse::<Integrity>()? })
     /// };
     /// let name = "lit".parse::<PackageName>()?;
-    /// let old: Pins = [(name.clone(), pin("sha512-eA==")?)].into_iter().collect();
-    /// let new: Pins = [(name, pin("sha512-eQ==")?)].into_iter().collect();
+    /// let old: Pins = [(name.clone(), pin("sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==")?)].into_iter().collect();
+    /// let new: Pins = [(name, pin("sha512-eQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==")?)].into_iter().collect();
     /// let change = old.diff(&new).next().ok_or("no change")?;
     /// assert!(Tarball::Refuse.allow(change.clone()).is_err());
     /// assert_eq!(Tarball::Accept.allow(change.clone())?, change);

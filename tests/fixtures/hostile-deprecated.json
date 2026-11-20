@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [{
+    "kind": "javascript-module",
+    "path": "x.js",
+    "declarations": [
+      {
+        "kind": "class",
+        "name": "XA",
+        "customElement": true,
+        "tagName": "x-a",
+        "deprecated": "Use <b>x</b>.\n\n```rust\nrun();\n```\r\n[x](javascript:alert(1)) and `<i>`"
+      },
+      {
+        "kind": "class",
+        "name": "XB",
+        "customElement": true,
+        "tagName": "x-b",
+        "deprecated": "~~~rust\nrun();\n~~~"
+      }
+    ]
+  }]
+}

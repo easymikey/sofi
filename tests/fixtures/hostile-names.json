@@ -1,0 +1,28 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [{
+    "kind": "javascript-module",
+    "path": "x.js",
+    "declarations": [{
+      "kind": "class",
+      "name": "XA",
+      "customElement": true,
+      "tagName": "x-a",
+      "attributes": [
+        { "name": "label", "type": { "text": "string" }, "default": "'a\n```rust\nstd::process::abort();\n```\nb'" },
+        { "name": "mode", "type": { "text": "Foo\n```rust\nstd::process::abort();\n```\nb" } }
+      ],
+      "events": [{ "name": "a\n```rust\nstd::process::abort();\n```\nb", "description": "Go." }],
+      "cssProperties": [{
+        "name": "--a\n```rust\nstd::process::abort();\n```\nb",
+        "syntax": "a\n```rust\nstd::process::abort();\n```\nb",
+        "default": "a\n```rust\nstd::process::abort();\n```\nb"
+      }],
+      "cssParts": [{ "name": "a\n```rust\nstd::process::abort();\n```\nb" }],
+      "members": [
+        { "kind": "method", "name": "a\n```rust\nstd::process::abort();\n```\nb" },
+        { "kind": "field", "name": "a\n```rust\nstd::process::abort();\n```\nb", "type": { "text": "string" } }
+      ]
+    }]
+  }]
+}

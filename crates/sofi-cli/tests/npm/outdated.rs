@@ -12,8 +12,8 @@ const CONFIG: &str = "[dependencies]
 \"@acme/ui-kit\" = { version = \"^1\", output = \"kit.rs\" }
 
 [pins]
-\"@acme/icons\" = { version = \"1.0.0\", integrity = \"sha512-aQ==\" }
-\"@acme/ui-kit\" = { version = \"1.1.0\", integrity = \"sha512-aw==\" }
+\"@acme/icons\" = { version = \"1.0.0\", integrity = \"sha512-aQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
+\"@acme/ui-kit\" = { version = \"1.1.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
 ";
 
 /// A project with `config` as its `sofi.toml` and `registry` as its registry.

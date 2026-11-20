@@ -7,7 +7,6 @@ gate: fmt-check spell lint style test doc deps audit unused-deps msrv
 
 # install git hooks and pinned tools, once after clone
 setup:
-    test -f Cargo.lock || cargo generate-lockfile
     cargo bin --install
     cargo bin prek install --hook-type pre-commit --hook-type commit-msg --hook-type pre-push
 
@@ -46,15 +45,10 @@ doc:
 
 # write docs/reference/cli.md again from the clap definitions, then the completions and man pages of a release under target/dist
 cli-docs:
-    #!/usr/bin/env bash
-    set -euo pipefail
     SOFI_BLESS=1 cargo test -q -p sofi-cli --test it cli_docs::tests::the_cli_reference
-    sofi() { cargo run -q -p sofi-cli -- "$@"; }
-    mkdir -p target/dist/completions target/dist/man
-    for shell in bash zsh fish; do sofi completions "$shell" > "target/dist/completions/sofi.$shell"; done
-    sofi man > target/dist/man/sofi.1
-    sofi --help | awk '/^Commands:/ { on = 1; next } /^$/ { on = 0 } on && $1 != "help" { print $1 }' |
-        while read -r command; do sofi man "$command" > "target/dist/man/sofi-$command.1"; done
+    mkdir -p target/dist/completions
+    for shell in bash zsh fish; do cargo run -q -p sofi-cli -- completions "$shell" > "target/dist/completions/sofi.$shell"; done
+    cargo run -q -p sofi-cli -- man --dir target/dist/man
 
 # check what clippy cannot (scripts/style.sh)
 style:
@@ -83,16 +77,7 @@ audit:
 
 # build with the MSRV from Cargo.toml
 msrv:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    stable_version="$(rustup run stable rustc --version | awk '{print $2}')"
-    cargo metadata --no-deps --format-version 1 | jq -r '.workspace_members as $members | .packages[] | select(.id as $id | $members | index($id)) | select(.rust_version != null) | [.name, .rust_version] | @tsv' | while IFS=$'\t' read -r package version; do
-        case "$stable_version" in
-            "$version"|"$version".*) toolchain=stable ;;
-            *) toolchain="$version"; rustup toolchain install "$toolchain" --profile minimal ;;
-        esac
-        cargo "+$toolchain" check -p "$package" --locked --all-features
-    done
+    cargo bin cargo-hack check --rust-version --workspace --all-features --locked
 
 # release checks
 release-check: msrv doc

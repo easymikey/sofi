@@ -25,7 +25,7 @@ use crate::{
 #[derive(Debug, Clone, clap::Args)]
 pub struct Fetch {
     /// The library's custom-elements.json; the nearest package.json above it is resolved like a registry library's [default: the `[pins]` of the config file]
-    #[arg(long)]
+    #[arg(long, value_name = "PATH")]
     pub manifest: Option<PathBuf>,
     /// The config file read when there is no `--manifest`
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
@@ -69,12 +69,18 @@ pub(super) fn pinned(project: Project<'_>, fetch: Fetch) -> Plan<'_, Pinned, Loa
 pub(super) struct Pinned {
     dir: PathBuf,
     libraries: Vec<PathBuf>,
+    assets: config::Assets,
     pins: Pins,
 }
 
 impl Pinned {
     fn new(dir: PathBuf, libraries: Vec<PathBuf>, pins: Pins) -> Self {
-        Self { dir, libraries, pins }
+        Self { dir, libraries, assets: config::Assets::new(), pins }
+    }
+
+    /// The paths the entries list to copy as they are.
+    pub(super) const fn assets(&self) -> &config::Assets {
+        &self.assets
     }
 
     /// The folders of the libraries whose files go with the packages.
@@ -262,17 +268,18 @@ impl Fetch {
         let (reading, files) = read.into_parts();
         let missing = || file::Error::Missing { path: reading.config.clone() };
         let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
-        let config::FetchEntries { libraries, pins } = config::fetch_entries(&path, &text)
+        let config::FetchEntries { libraries, assets, pins } = config::fetch_entries(&path, &text)
             .map_err(|problems| error::Error::Config { problems })?;
-        Ok(Libraries { config: path, entries: libraries, pins })
+        Ok(Libraries { config: path, entries: libraries, assets, pins })
     }
 }
 
-/// The path libraries of a config file, to check, and its pins.
+/// The path libraries of a config file, to check, its `assets`, and its pins.
 #[derive(Debug)]
 struct Libraries {
     config: PathBuf,
     entries: Vec<(PackageName, PathBuf)>,
+    assets: config::Assets,
     pins: Pins,
 }
 
@@ -293,7 +300,7 @@ impl Entry {
 impl Libraries {
     /// The package.json of every library read: each names the entry it is under.
     fn checked(read: Read<Self>) -> Result<Pinned, Error> {
-        let (Self { config, entries, pins }, files) = read.into_parts();
+        let (Self { config, entries, assets, pins }, files) = read.into_parts();
         let problems: Vec<Entry> = entries
             .iter()
             .zip(files)
@@ -303,7 +310,7 @@ impl Libraries {
         let libraries = entries.into_iter().map(|(_, library)| library).collect();
         problems
             .is_empty()
-            .then(|| Pinned::new(dir, libraries, pins))
+            .then_some(Pinned { dir, libraries, assets, pins })
             .ok_or(Error::Libraries { problems })
     }
 }
@@ -411,7 +418,7 @@ mod tests {
     fn every_pin_is_a_package_to_fetch() -> TestResult {
         let pin = Pin {
             version: crate::range::Version::parse("1.0.0")?,
-            integrity: "sha512-eA==".parse()?,
+            integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse()?,
         };
         let pinned =
             Pinned::new("app".into(), Vec::new(), [("kit".parse()?, pin)].into_iter().collect());

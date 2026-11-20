@@ -9,6 +9,7 @@ use crate::{
         Command,
         fetch::{self, Fetch},
     },
+    config::{AssetPath, Assets},
     exchange::{CacheKeys, InCache},
     file::{self, Dir, Dirs, File, Paths},
     integrity::Integrity,
@@ -29,7 +30,7 @@ pub struct Vendor {
     /// The directory to write `<name>@<version>/...` into, for example `static/vendor`
     pub dir: PathBuf,
     /// The library's custom-elements.json; the nearest package.json above it is resolved like a registry library's [default: the path libraries and the `[pins]` of the config file]
-    #[arg(long)]
+    #[arg(long, value_name = "PATH")]
     pub manifest: Option<PathBuf>,
     /// The config file read when there is no `--manifest`
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
@@ -67,6 +68,14 @@ pub enum Error {
         path: PathBuf,
         /// Its `version`.
         text: String,
+    },
+    /// An entry lists an asset the package does not have.
+    #[error("{name} lists the asset {} and the package has no such file", path.display())]
+    NoAsset {
+        /// The entry.
+        name: PackageName,
+        /// The listed path.
+        path: PathBuf,
     },
 }
 
@@ -140,6 +149,7 @@ fn in_cache((id, found): (PackageId, InCache)) -> Result<(Dir, PathBuf), Error> 
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct Located {
     sources: Vec<(Dir, PathBuf)>,
+    assets: Assets,
     out: PathBuf,
     manifest: Option<PathBuf>,
 }
@@ -164,6 +174,7 @@ impl Sources {
         let packages = ids.zip(found).map(in_cache);
         Ok(Located {
             sources: libraries.chain(packages).collect::<Result<_, Error>>()?,
+            assets: pinned.assets().clone(),
             out,
             manifest,
         })
@@ -189,19 +200,20 @@ struct Source {
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct Listing {
     sources: Vec<Source>,
+    assets: Assets,
     out: PathBuf,
     manifest: Option<PathBuf>,
 }
 
 impl Located {
     fn listed(listed: Listed<Self>) -> Listing {
-        let (Self { sources, out, manifest }, dirs) = listed.into_parts();
+        let (Self { sources, assets, out, manifest }, dirs) = listed.into_parts();
         let sources = sources
             .into_iter()
             .zip(dirs)
             .map(|((dir, _), (_, root, files))| Source { dir, root, files })
             .collect();
-        Listing { sources, out, manifest }
+        Listing { sources, assets, out, manifest }
     }
 }
 
@@ -256,33 +268,70 @@ impl Group {
 }
 
 impl Source {
-    /// Each served file of the folder, with its place under `out/label`.
-    fn pairs(&self, label: &str, out: &Path) -> Vec<(PathBuf, PathBuf)> {
+    /// Each served file of the folder and each file under a listed asset, with
+    /// its place under `out/label`.
+    fn pairs(&self, label: &str, out: &Path, listed: &[AssetPath]) -> Vec<(PathBuf, PathBuf)> {
         let to = out.join(label);
-        let files = self.files.iter().filter(|file| served(file));
+        let under = |file: &Path| listed.iter().any(|asset| file.starts_with(asset.as_path()));
+        let files = self.files.iter().filter(|file| served(file) || under(file));
         files.map(|file| (self.root.join(file), to.join(file))).collect()
     }
 
-    /// What to copy of the source.
-    fn planned(&self, package_json: &File, out: &Path) -> Result<Option<Group>, Error> {
-        match &self.dir {
-            Dir::Cached { .. } => Ok(self.packaged(out)),
-            Dir::Folder(root) => self.libraried(root, package_json, out).map(Some),
+    /// Whether the folder has a file at `asset` or under it.
+    fn holds(&self, asset: &AssetPath) -> bool {
+        self.files.iter().any(|file| file.starts_with(asset.as_path()))
+    }
+
+    /// What `assets` lists for the package `name`; an error when the folder
+    /// has no file at one of the paths.
+    fn listed<'a>(&self, name: &PackageName, assets: &'a Assets) -> Result<&'a [AssetPath], Error> {
+        let listed = assets.get(name).map(Vec::as_slice).unwrap_or_default();
+        let missing =
+            |asset: &AssetPath| Error::NoAsset { name: name.clone(), path: asset.as_path().into() };
+        match listed.iter().find(|asset| !self.holds(asset)) {
+            Some(asset) => Err(missing(asset)),
+            None => Ok(listed),
         }
     }
 
-    /// The files of a cached package; none of one with nothing a browser loads.
-    fn packaged(&self, out: &Path) -> Option<Group> {
+    /// What to copy of the source.
+    fn planned(
+        &self,
+        package_json: &File,
+        assets: &Assets,
+        out: &Path,
+    ) -> Result<Option<Group>, Error> {
+        match &self.dir {
+            Dir::Cached(id) => self.packaged(&id.name, assets, out),
+            Dir::Folder(_) => self.libraried(package_json, assets, out).map(Some),
+        }
+    }
+
+    /// The files of a cached package; none of one with nothing a browser
+    /// loads and no asset.
+    fn packaged(
+        &self,
+        name: &PackageName,
+        assets: &Assets,
+        out: &Path,
+    ) -> Result<Option<Group>, Error> {
+        let listed = self.listed(name, assets)?;
         let what = self.dir.to_string();
-        (!type_only(self.files.iter().map(PathBuf::as_path)))
-            .then(|| Group { pairs: self.pairs(&what, out), what })
+        let loads = !type_only(self.files.iter().map(PathBuf::as_path));
+        Ok((loads || !listed.is_empty())
+            .then(|| Group { pairs: self.pairs(&what, out, listed), what }))
     }
 
     /// The files of a library; none when it has no name and version.
-    fn libraried(&self, root: &Path, package_json: &File, out: &Path) -> Result<Group, Error> {
+    fn libraried(&self, package_json: &File, assets: &Assets, out: &Path) -> Result<Group, Error> {
+        let root = &self.root;
         let label = library(package_json, root)?;
-        let pairs = label.map(|label| self.pairs(&label, out)).unwrap_or_default();
-        Ok(Group { what: root.display().to_string(), pairs })
+        let name = parsed(package_json)
+            .and_then(|json| json.get("name")?.as_str()?.parse::<PackageName>().ok());
+        let listed = name.map(|name| self.listed(&name, assets)).transpose()?.unwrap_or_default();
+        let pairs = label.as_ref().map(|label| self.pairs(label, out, listed)).unwrap_or_default();
+        // The summary is keyed as the directory the files go to is.
+        Ok(Group { what: label.unwrap_or_else(|| root.display().to_string()), pairs })
     }
 }
 
@@ -309,11 +358,11 @@ impl Listing {
     /// The files to copy. A manifest given as a flag names one group of
     /// everything; the config file names one group for each library and pin.
     fn copies(read: Read<Self>) -> Result<Copies, Error> {
-        let (Self { sources, out, manifest }, jsons) = read.into_parts();
+        let (Self { sources, assets, out, manifest }, jsons) = read.into_parts();
         let planned = sources
             .iter()
             .zip(&jsons)
-            .map(|(source, json)| source.planned(json, &out))
+            .map(|(source, json)| source.planned(json, &assets, &out))
             .collect::<Result<Vec<_>, _>>()?;
         let skipped = planned.iter().filter(|group| group.is_none()).count();
         let groups: Vec<Group> = planned.into_iter().flatten().collect();
@@ -351,7 +400,9 @@ fn differs(pair: &Pair, [from, target]: &[File; 2]) -> Option<Result<(usize, Cop
         }
         (File::Found { bytes, .. }, File::Found { bytes: there, .. }) if there == bytes => None,
         (File::Found { bytes, mode, .. }, _) => {
-            Some(Ok((pair.group, (pair.to.clone(), (bytes.clone(), *mode)))))
+            // Never the write bits of group and others, nor setuid, setgid or sticky.
+            let mode = mode.map(|mode| mode & 0o755);
+            Some(Ok((pair.group, (pair.to.clone(), (bytes.clone(), mode)))))
         }
     }
 }
@@ -378,7 +429,7 @@ impl Copies {
         let left = (skipped > 0).then(|| format!("skipped {skipped} type-only package{plural}"));
         let lines = written.chain(left).collect();
         let files = copies.into_iter().map(|(_, copy)| copy).collect::<BTreeMap<_, _>>();
-        Ok(Report { files, lines, ..Report::default() })
+        Ok(Report { files, generated_under: vec![out], lines, ..Report::default() })
     }
 }
 
@@ -386,14 +437,13 @@ impl Copies {
 mod tests {
     use super::*;
     use crate::{
-        cli::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Request, Responses},
     };
     use rstest::rstest;
 
-    const CONFIG: &str =
-        "[dependencies]\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-eA==\" }\n";
+    const CONFIG: &str = "[dependencies]\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
     const CACHED: &str = "cache/kit@1.0.0";
 
     fn vendor() -> Vendor {
@@ -405,7 +455,7 @@ mod tests {
     }
 
     fn cache_key() -> Integrity {
-        "sha512-eA==".parse().unwrap()
+        "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse().unwrap()
     }
 
     /// The answers of a run whose pinned `kit` is in the cache with these files.
@@ -413,17 +463,69 @@ mod tests {
         let listed = (CACHED.into(), files.iter().map(PathBuf::from).collect());
         let texts = read.iter().map(|(path, text)| found(path, text, Some(0o755)));
         Responses {
-            read: [
-                found("sofi.toml", CONFIG, None),
-                found("cache/kit@1.0.0/package.json", package_json, None),
-            ]
-            .into_iter()
-            .chain(texts)
-            .collect(),
+            read: sofi_toml_only(
+                [
+                    found("sofi.toml", CONFIG, None),
+                    found("cache/kit@1.0.0/package.json", package_json, None),
+                ]
+                .into_iter()
+                .chain(texts),
+            ),
             cached: [(cache_key(), InCache::Dir(CACHED.into()))].into_iter().collect(),
             list: [(Dir::Folder(CACHED.into()), Ok(listed))].into_iter().collect(),
             ..Responses::default()
         }
+    }
+
+    const ASSET_CONFIG: &str = "[dependencies]\nkit = { version = \"^1\", assets = [\"dist/assets\"] }\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
+
+    /// `answers` of a run whose config file lists `dist/assets` for `kit`.
+    fn with_assets(answers: Responses) -> Responses {
+        let config = found("sofi.toml", ASSET_CONFIG, None);
+        Responses { read: answers.read.into_iter().chain([config]).collect(), ..answers }
+    }
+
+    #[test]
+    fn every_file_under_a_listed_asset_is_copied_whatever_it_is() {
+        let answers = with_assets(responses(
+            r#"{"main": "a.js"}"#,
+            &["a.js", "dist/assets/icons/x.svg", "dist/assets/b.js", "other/y.svg"],
+            &[
+                ("cache/kit@1.0.0/a.js", "a"),
+                ("static/kit@1.0.0/a.js", ""),
+                ("cache/kit@1.0.0/dist/assets/icons/x.svg", "<svg/>"),
+                ("static/kit@1.0.0/dist/assets/icons/x.svg", ""),
+                ("cache/kit@1.0.0/dist/assets/b.js", "b"),
+                ("static/kit@1.0.0/dist/assets/b.js", ""),
+            ],
+        ));
+
+        let report = reported(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+
+        let copied = report.files.keys().map(|path| path.display().to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            (copied, report.lines),
+            (
+                vec![
+                    "static/kit@1.0.0/a.js".to_owned(),
+                    "static/kit@1.0.0/dist/assets/b.js".to_owned(),
+                    "static/kit@1.0.0/dist/assets/icons/x.svg".to_owned(),
+                ],
+                vec!["kit@1.0.0: 3 files written to static".to_owned()]
+            )
+        );
+    }
+
+    #[test]
+    fn an_asset_the_package_lacks_is_an_error_naming_the_entry_and_the_path() {
+        let answers = with_assets(responses(r#"{"main": "a.js"}"#, &["a.js", "other/y.svg"], &[]));
+
+        let error = failed(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+
+        assert_eq!(
+            error.to_string(),
+            "kit lists the asset dist/assets and the package has no such file"
+        );
     }
 
     #[test]
@@ -444,6 +546,28 @@ mod tests {
         let copied = (PathBuf::from("static/kit@1.0.0/a.js"), (b"new".to_vec(), Some(0o755)));
         assert_eq!(report.files, BTreeMap::from([copied]));
         assert_eq!(report.lines, ["kit@1.0.0: 1 files written to static"]);
+    }
+
+    #[rstest]
+    #[case::everyone_writes(0o777, 0o755)]
+    #[case::group_writes(0o664, 0o644)]
+    #[case::setuid(0o4750, 0o750)]
+    fn a_copied_file_never_has_a_write_bit_of_group_or_others(
+        #[case] cached: u32,
+        #[case] copied: u32,
+    ) {
+        let answers = responses(r#"{"main": "a.js"}"#, &["a.js"], &[]);
+        let files = [
+            found("cache/kit@1.0.0/a.js", "new", Some(cached)),
+            found("static/kit@1.0.0/a.js", "old", None),
+        ];
+        let answers =
+            Responses { read: answers.read.into_iter().chain(files).collect(), ..answers };
+
+        let report = reported(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+
+        let expected = (PathBuf::from("static/kit@1.0.0/a.js"), (b"new".to_vec(), Some(copied)));
+        assert_eq!(report.files, BTreeMap::from([expected]));
     }
 
     #[test]

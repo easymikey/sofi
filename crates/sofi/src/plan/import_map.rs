@@ -3,7 +3,9 @@
 
 use std::{
     collections::BTreeMap,
+    fmt,
     path::{Path, PathBuf},
+    str::FromStr,
 };
 
 use serde_json::Value;
@@ -20,21 +22,79 @@ use crate::{
     packages::exports::{BROWSER, export_target},
 };
 
-/// Where the packages of the import map are served from.
+/// Where the packages of the import map are served from: each package at
+/// `{base}/{name}@{version}/`, where `sofi vendor` puts it.
+///
+/// A base is a path from the site root (`/vendor`) or an absolute http(s) URL
+/// (`https://cdn.example.com/lib`); trailing slashes are dropped, so
+/// `/vendor/` and `/vendor` are one base.
 ///
 /// # Examples
 ///
 /// ```
-/// use sofi::ImportBase;
+/// use sofi::{ImportBase, ImportBaseProblem};
 ///
-/// assert_eq!(ImportBase::default(), ImportBase("/vendor".to_owned()));
+/// # fn main() -> Result<(), ImportBaseProblem> {
+/// assert_eq!("/vendor/".parse::<ImportBase>()?, ImportBase::default());
+/// assert!("vendor".parse::<ImportBase>().is_err());
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportBase(
-    /// Self-hosted: each package at `{base}/{name}@{version}/`, where
-    /// `sofi vendor` puts it.
-    pub String,
-);
+pub struct ImportBase(String);
+
+/// What is wrong with an import base.
+///
+/// # Examples
+///
+/// ```
+/// use sofi::{ImportBase, ImportBaseProblem};
+///
+/// assert_eq!("".parse::<ImportBase>(), Err(ImportBaseProblem::Empty));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ImportBaseProblem {
+    /// The base is empty.
+    #[error("the import base is empty")]
+    Empty,
+    /// The base is neither a path from the root nor an absolute http(s) URL.
+    #[error("{0:?} is neither a path from the root (/vendor) nor an absolute http(s) URL")]
+    Neither(String),
+    /// The base is the root itself, so a package would sit beside the pages.
+    #[error("the import base is the root itself, give a directory such as /vendor")]
+    Root,
+    /// The base has a character that cannot be in the prefix of a URL.
+    #[error("the import base has {0:?}, which a URL prefix cannot have")]
+    Character(char),
+}
+
+impl FromStr for ImportBase {
+    type Err = ImportBaseProblem;
+
+    fn from_str(text: &str) -> Result<Self, ImportBaseProblem> {
+        let host = |rest: &str| rest.split('/').next().is_some_and(|host| !host.is_empty());
+        let kept = text.trim_end_matches('/');
+        let url = text
+            .strip_prefix("https://")
+            .or_else(|| text.strip_prefix("http://"))
+            .is_some_and(host);
+        let path = text.starts_with('/') && !text.starts_with("//");
+        match text.chars().find(|c| c.is_whitespace() || c.is_control() || "?#".contains(*c)) {
+            _ if text.is_empty() => Err(ImportBaseProblem::Empty),
+            Some(c) => Err(ImportBaseProblem::Character(c)),
+            None if path && kept.is_empty() => Err(ImportBaseProblem::Root),
+            None if path || url => Ok(Self(kept.to_owned())),
+            None => Err(ImportBaseProblem::Neither(text.to_owned())),
+        }
+    }
+}
+
+impl fmt::Display for ImportBase {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 impl Default for ImportBase {
     fn default() -> Self {
@@ -45,7 +105,7 @@ impl Default for ImportBase {
 impl ImportBase {
     /// The URL of the package directory.
     fn package(&self, name: &str, version: &str) -> String {
-        format!("{}/{name}@{version}", self.0.trim_end_matches('/'))
+        format!("{}/{name}@{version}", self.0)
     }
 }
 
@@ -198,6 +258,7 @@ fn entry(package_json: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
     use serde_json::json;
 
     use super::*;
@@ -249,7 +310,7 @@ mod tests {
 
     fn pin(name: &str, version: &str) -> (PackageName, Pin) {
         let pin =
-            Pin { version: version.parse().unwrap(), integrity: "sha512-AQ==".parse().unwrap() };
+            Pin { version: version.parse().unwrap(), integrity: "sha512-AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse().unwrap() };
         (name.parse().unwrap(), pin)
     }
 
@@ -357,9 +418,33 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::path("/vendor", Ok("/vendor"))]
+    #[case::trailing_slash("/vendor/", Ok("/vendor"))]
+    #[case::trailing_slashes("/a/b//", Ok("/a/b"))]
+    #[case::https("https://cdn.example.com/lib", Ok("https://cdn.example.com/lib"))]
+    #[case::http_with_port("http://localhost:3000/", Ok("http://localhost:3000"))]
+    #[case::host_only("https://cdn.example.com", Ok("https://cdn.example.com"))]
+    #[case::empty("", Err(ImportBaseProblem::Empty))]
+    #[case::relative("vendor", Err(ImportBaseProblem::Neither("vendor".to_owned())))]
+    #[case::dot_relative("./x", Err(ImportBaseProblem::Neither("./x".to_owned())))]
+    #[case::protocol_relative("//cdn/x", Err(ImportBaseProblem::Neither("//cdn/x".to_owned())))]
+    #[case::other_scheme("ftp://x", Err(ImportBaseProblem::Neither("ftp://x".to_owned())))]
+    #[case::no_host("https://", Err(ImportBaseProblem::Neither("https://".to_owned())))]
+    #[case::root("/", Err(ImportBaseProblem::Root))]
+    #[case::space("/a b", Err(ImportBaseProblem::Character(' ')))]
+    #[case::query("/a?x", Err(ImportBaseProblem::Character('?')))]
+    fn an_import_base_is_a_root_path_or_an_http_url(
+        #[case] text: &str,
+        #[case] expected: Result<&str, ImportBaseProblem>,
+    ) {
+        let parsed = text.parse::<ImportBase>().map(|base| base.to_string());
+        assert_eq!(parsed, expected.map(str::to_owned));
+    }
+
     #[test]
     fn the_json_keeps_markup_out_of_the_script() {
-        let base = ImportBase("/</script>".to_owned());
+        let base = "/</script>".parse().unwrap();
         let imports = Imports::of_pins(&Pins::default(), nothing, base).unwrap();
         assert_eq!(
             imports.with_library(&library(), [].into_iter()).json(),

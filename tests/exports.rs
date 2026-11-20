@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use sofi::{Diagnostic, html::Elements};
+    use sofi::{Diagnostic, Member, html::Elements};
 
     /// The diagnostics of generating from `exports/{manifest}`.
     fn diagnostics(manifest: &str) -> Vec<Diagnostic> {
@@ -32,7 +32,9 @@ mod tests {
             found,
             [Diagnostic::Unresolved {
                 tag: "x-a".parse().unwrap(),
-                names: vec!["gone".to_owned()]
+                member: Member::Attribute,
+                name: "gone".to_owned(),
+                ty: "Gone".to_owned(),
             }]
         );
     }

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     command::{Command, Libraries},
-    config::{Config, SofiTomlMut},
+    config::{Config, Section, SofiTomlMut},
     error,
     file::{self, Paths},
     npmrc::Registries,
@@ -53,7 +53,7 @@ impl Command for Why {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
     /// The config file has entries, and none leads to the package.
-    #[error("nothing in [dependencies] of {} needs {package}", path.display())]
+    #[error("nothing in {} of {} needs {package}", Section::Dependencies.in_file(path), path.display())]
     #[diagnostic(help("the entries are {}", .entries.join(", ")))]
     Unneeded {
         /// The name asked for.
@@ -64,7 +64,7 @@ pub enum Error {
         entries: Vec<String>,
     },
     /// The config file has no entry at all.
-    #[error("nothing in [dependencies] of {} needs {package}", path.display())]
+    #[error("nothing in {} of {} needs {package}", Section::Dependencies.in_file(path), path.display())]
     #[diagnostic(help("run sofi add <package> to add a library"))]
     NoEntries {
         /// The name asked for.
@@ -240,7 +240,7 @@ impl IntoReport for Pulled {
 mod tests {
     use super::*;
     use crate::{
-        cli::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         file::File,
@@ -258,9 +258,9 @@ kit = { version = \"^1\", output = \"kit.rs\" }
 lit = \"^3\"
 ui = { path = \"ui\", output = \"ui.rs\" }
 ";
-    const KIT: &str = r#"{"versions":{"1.0.0":{"dist":{"tarball":"https://r/kit.tgz","integrity":"sha512-aw=="},"dependencies":{"icons":"^1"}}}}"#;
-    const ICONS: &str = r#"{"versions":{"1.0.0":{"dist":{"tarball":"https://r/icons.tgz","integrity":"sha512-aQ=="},"dependencies":{"kit":"^1"}}}}"#;
-    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-bA=="}}}}"#;
+    const KIT: &str = r#"{"versions":{"1.0.0":{"dist":{"tarball":"https://r/kit.tgz","integrity":"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="},"dependencies":{"icons":"^1"}}}}"#;
+    const ICONS: &str = r#"{"versions":{"1.0.0":{"dist":{"tarball":"https://r/icons.tgz","integrity":"sha512-aQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="},"dependencies":{"kit":"^1"}}}}"#;
+    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
     const UI: &str = r#"{"dependencies":{"icons":"^1"}}"#;
 
     fn why(package: &str, format: Format) -> Why {
@@ -275,7 +275,8 @@ ui = { path = \"ui\", output = \"ui.rs\" }
     }
 
     fn responses(config: &str) -> Result<Responses, Box<dyn core::error::Error>> {
-        let registry = Registry { url: RegistryUrl::npmjs(), token: None };
+        let registry =
+            Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
         let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
         let packument = [("kit", KIT), ("icons", ICONS), ("lit", LIT)]
             .into_iter()
@@ -283,7 +284,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
             .collect::<Result<_, crate::range::ParseError>>()?;
         // A library folder is read by the path the config gives, beside the config file.
         Ok(Responses {
-            read: [found("sofi.toml", config), found("ui/package.json", UI)].into_iter().collect(),
+            read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", UI)]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument,
             ..Responses::default()

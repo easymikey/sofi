@@ -5,22 +5,25 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi::{CodegenOutput, Diagnostic, Error, GENERATED_HEADER, PlacementProblem, reconcile};
+use sofi::{
+    __private::GENERATED_HEADER, CodegenOutput, Error, Errors, PlacementProblem, Reconciled,
+    reconcile,
+};
 use sofi_core::exchange::CodegenChanges;
 
-use super::{job::Job, module, write_file};
+use super::{job::Job, module};
 
 /// What `job` would change, or every problem with it.
-pub(crate) fn of(job: &Job) -> Result<CodegenChanges, Vec<Error>> {
+pub(crate) fn of(job: &Job) -> Result<CodegenChanges, Errors> {
     let root = job.target().root();
-    let want =
-        job.plan(module).output().map_err(|errors| errors.into_iter().collect::<Vec<_>>())?;
-    let disk = on_disk(root, &want).map_err(|error| vec![error])?;
-    let foreign = not_generated(root, &want, &disk);
-    (!foreign.is_empty()).then_some(foreign).map(Err).unwrap_or(Ok(()))?;
-    let (write, remove, kept) = reconcile(&want, &disk);
+    let want = job.plan(module).output()?;
+    let disk = on_disk(root, &want).map_err(Errors::from)?;
+    let foreign = not_generated(job, &want, &disk);
+    foreign.into_iter().map(Errors::from).reduce(Errors::combine).map(Err).unwrap_or(Ok(()))?;
+    let Reconciled { write, remove, keep } = reconcile(&want, &disk);
     Ok(CodegenChanges {
-        warnings: warnings(job, &want),
+        root: root.to_path_buf(),
+        diagnostics: want.diagnostics,
         write: write
             .into_iter()
             .map(|(path, new)| (root.join(&path), (disk.get(&path).cloned(), new)))
@@ -29,52 +32,30 @@ pub(crate) fn of(job: &Job) -> Result<CodegenChanges, Vec<Error>> {
             .into_iter()
             .map(|path| (root.join(&path), disk.get(&path).cloned().unwrap_or_default()))
             .collect(),
-        kept: kept.into_iter().map(|path| root.join(path)).collect(),
+        keep: keep.into_iter().map(|path| root.join(path)).collect(),
         features: want.features,
     })
 }
 
 /// Writes the files, creating directories, and removes the stale ones.
 pub(crate) fn apply(changes: &CodegenChanges) -> Result<(), Error> {
-    changes.write.iter().try_for_each(|(path, (_, new))| write_file(path, new))?;
+    changes.write.iter().try_for_each(|(path, (_, new))| {
+        sofi::__private::write_under(&changes.root, path, new.as_bytes())
+    })?;
     changes.remove.keys().try_for_each(|path| {
         std::fs::remove_file(path).map_err(|source| Error::Write { path: path.clone(), source })
     })
 }
 
-/// The diagnostics of `want`, each with the manifest it is about: a job with
-/// several manifests is generated once more per manifest to tell them apart.
-fn warnings(job: &Job, want: &CodegenOutput) -> Vec<(PathBuf, Diagnostic)> {
-    match job.manifests() {
-        [manifest] => {
-            want.warnings.iter().map(|diagnostic| (manifest.clone(), diagnostic.clone())).collect()
-        }
-        manifests => manifests.iter().flat_map(|manifest| warnings_of(job, manifest)).collect(),
-    }
-}
-
-/// The diagnostics of generating `manifest` alone, each with it.
-fn warnings_of(job: &Job, manifest: &Path) -> Vec<(PathBuf, Diagnostic)> {
-    job.plan_of(manifest, &module)
-        .output()
-        .into_iter()
-        .flat_map(|output| output.warnings)
-        .map(|diagnostic| (manifest.to_path_buf(), diagnostic))
-        .collect()
-}
-
 /// An error for every wanted file that exists without the generated header,
 /// which nothing overwrites.
-fn not_generated(
-    root: &Path,
-    want: &CodegenOutput,
-    disk: &BTreeMap<PathBuf, String>,
-) -> Vec<Error> {
+fn not_generated(job: &Job, want: &CodegenOutput, disk: &BTreeMap<PathBuf, String>) -> Vec<Error> {
+    let root = job.target().root();
     want.files
         .keys()
         .filter(|path| disk.get(*path).is_some_and(|old| !old.starts_with(GENERATED_HEADER)))
         .map(|path| Error::Placement {
-            path: path.clone(),
+            path: job.target().placement_of(path),
             problem: PlacementProblem::NotGenerated(root.join(path)),
         })
         .collect()
@@ -139,13 +120,33 @@ fn read_existing(path: &Path) -> Result<Option<String>, Error> {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use super::{
+        super::job::{CodegenSettings, Entry, Layout, codegen},
+        *,
+    };
 
     fn wanted() -> CodegenOutput {
         CodegenOutput {
             files: BTreeMap::from([(PathBuf::from("a.rs"), "new".to_owned())]),
             ..CodegenOutput::default()
         }
+    }
+
+    fn job(output: &str, layout: Layout) -> Job {
+        Job::try_from(Entry {
+            manifests: vec!["a.json".into()],
+            settings: CodegenSettings {
+                output: output.into(),
+                types: None,
+                backend: codegen::Backend::Html,
+                layout,
+                only: Vec::new(),
+                except: Vec::new(),
+                rename: Vec::new(),
+            },
+            pins: None,
+        })
+        .unwrap()
     }
 
     #[rstest]
@@ -158,6 +159,30 @@ mod tests {
     ) {
         let disk: BTreeMap<PathBuf, String> =
             on_disk.map(|text| (PathBuf::from("a.rs"), text.to_owned())).into_iter().collect();
-        assert_eq!(not_generated(Path::new("out"), &wanted(), &disk).len(), foreign);
+        assert_eq!(not_generated(&job("out/a.rs", Layout::File), &wanted(), &disk).len(), foreign);
+    }
+
+    #[rstest]
+    #[case::file("out/a.rs", Layout::File, "a.rs", "a.rs")]
+    #[case::each("out", Layout::File, "a.rs", "a.rs")]
+    #[case::modules("out/gen", Layout::Modules, "gen/button.rs", "gen")]
+    fn the_error_names_the_placement_of_the_file(
+        #[case] output: &str,
+        #[case] layout: Layout,
+        #[case] file: &str,
+        #[case] placement: &str,
+    ) {
+        let want = CodegenOutput {
+            files: BTreeMap::from([(PathBuf::from(file), "new".to_owned())]),
+            ..CodegenOutput::default()
+        };
+        let disk = BTreeMap::from([(PathBuf::from(file), "// mine".to_owned())]);
+
+        let errors: Vec<String> = not_generated(&job(output, layout), &want, &disk)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+
+        assert_eq!(errors, [format!("cannot place {placement:?}")]);
     }
 }

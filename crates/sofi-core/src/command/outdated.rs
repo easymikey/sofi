@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     command::Command,
-    config::Config,
+    config::{Config, Section},
     npmrc::Registries,
     package_name::PackageName,
     plan::{Plan, Project, Resolvable, answer::Resolved},
@@ -46,7 +46,7 @@ impl Command for Outdated {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
     /// The config file has no entry that a registry serves.
-    #[error("{} has no registry entries under [dependencies]", path.display())]
+    #[error("{} has no registry entries under {}", path.display(), Section::Dependencies.in_file(path))]
     #[diagnostic(help("run sofi add <package> to add a library"))]
     NoEntries {
         /// The config file.
@@ -177,7 +177,7 @@ mod tests {
     use super::*;
     use crate::report::ExitStatus;
     use crate::{
-        cli::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         file::File,
@@ -194,14 +194,14 @@ lit = { version = \"^3\", output = \"lit.rs\" }
 new = { version = \"^1\", output = \"new.rs\" }
 
 [pins]
-kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
-lit = { version = \"3.3.1\", integrity = \"sha512-bA==\" }
+kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
+lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
 ";
 
     /// The packument of a package with `versions`, each a release with no dependency.
     fn packument(versions: &[&str]) -> String {
         let release = serde_json::json!({
-            "dist": { "tarball": "https://r/x.tgz", "integrity": "sha512-eA==" }
+            "dist": { "tarball": "https://r/x.tgz", "integrity": "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
         });
         let releases: serde_json::Map<String, serde_json::Value> =
             versions.iter().map(|version| ((*version).to_owned(), release.clone())).collect();
@@ -213,7 +213,8 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bA==\" }
     fn responses(config: &str) -> Result<Responses, Box<dyn core::error::Error>> {
         let found =
             File::Found { path: "sofi.toml".into(), bytes: config.as_bytes().to_vec(), mode: None };
-        let registry = Registry { url: RegistryUrl::npmjs(), token: None };
+        let registry =
+            Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
         let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
         let packument =
             [("kit", &["1.0.0", "2.0.0"][..]), ("lit", &["3.3.1"]), ("new", &["4.0.0"])]
@@ -221,7 +222,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bA==\" }
                 .map(|(name, versions)| Ok((key(name)?, Ok(packument(versions)))))
                 .collect::<Result<_, ParseError>>()?;
         Ok(Responses {
-            read: [("sofi.toml".into(), Ok(found))].into_iter().collect(),
+            read: sofi_toml_only([("sofi.toml".into(), Ok(found))]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument,
             ..Responses::default()

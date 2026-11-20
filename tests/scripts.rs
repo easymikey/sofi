@@ -15,16 +15,17 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::support::parsed;
 
     #[rstest]
     #[case::shoelace("shoelace", Elements::new(SHOELACE))]
-    #[case::acme("acme", Elements::new(SHOELACE).rename("sl-*", "acme-*"))]
+    #[case::acme("acme", Elements::new(SHOELACE).rename(parsed(["sl-*=acme-*"])))]
     #[case::webawesome(
         "webawesome",
         Elements::new("fixtures/scripts/webawesome/custom-elements.json")
     )]
     #[case::material("material", Elements::new("fixtures/scripts/material/custom-elements.json"))]
-    #[case::dialog("dialog", Elements::new(SHOELACE).only(["sl-dialog"]))]
+    #[case::dialog("dialog", Elements::new(SHOELACE).only(parsed(["sl-dialog"])))]
     fn generated_modules_snapshot(#[case] name: &str, #[case] elements: Elements) {
         insta::assert_snapshot!(name, elements.generate().unwrap().to_string());
     }

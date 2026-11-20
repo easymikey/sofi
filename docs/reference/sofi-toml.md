@@ -12,6 +12,7 @@ An entry needs exactly one of `path` and `version`: neither is the error `has ne
 - `backend`: `"html"`, `"maud"`, `"dioxus"` or `"leptos"`, default `"html"`. What the generated code plugs into.
 - `layout`: `"file"`, `"modules"` or `"features"`, default `"file"`. A file; a directory with `mod.rs` and a file per element; as `modules` with each element module behind the cargo feature named after its tag.
 - `only`: list of tag globs (`*` any run of characters, `?` one character), default empty (all tags). Tags to keep.
+- `assets`: list of paths inside the package, default empty. Allowed with `path` or `version`, with or without `output`. `sofi vendor` copies each directory (every file under it) or file as it is, whatever its extension, to the same relative place under the package's vendored directory, so a library's own base-path setting finds it: `"@shoelace-style/shoelace" = { version = "^2", assets = ["dist/assets"] }`. A path is relative to the package root and has no `..`; a path the package lacks is an error naming the entry and the path. `sofi add` leaves the key as it is.
 - `except`: list of tag globs, default empty. Tags to drop.
 - `rename`: list of `"FROM=TO"` strings, default empty. Rename tags; the first rule that matches a tag wins.
 

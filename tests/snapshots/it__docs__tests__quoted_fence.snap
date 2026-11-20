@@ -1,0 +1,7 @@
+---
+source: tests/docs.rs
+expression: emitted(description)
+---
+/// > \```rust
+/// > run();
+/// > \```

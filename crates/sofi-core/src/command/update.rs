@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     command::{Command, Libraries, add},
-    config::{Config, SofiTomlMut},
+    config::{Config, Section, SofiTomlMut},
     elements::{Manifest, Manifests, Request},
     error,
     fetch::{self, Package, Packages, Tarball},
@@ -61,10 +61,17 @@ impl Command for Update {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
     /// A name that is no entry and no pin; it may be no package name either.
-    #[error("{name} is not in [dependencies] or [pins]")]
+    #[error(
+        "{name} is not in {} or {} of {}",
+        Section::Dependencies.in_file(path),
+        Section::Pins.in_file(path),
+        path.display()
+    )]
     UnknownPackage {
         /// The name, as written.
         name: String,
+        /// The config file.
+        path: PathBuf,
     },
 }
 
@@ -99,7 +106,11 @@ struct Loosened {
 }
 
 /// `names` as package names, each an entry or a pin of `doc`.
-fn known(names: Vec<String>, doc: &SofiTomlMut) -> Result<BTreeSet<PackageName>, Error> {
+fn known(
+    names: Vec<String>,
+    doc: &SofiTomlMut,
+    path: &Path,
+) -> Result<BTreeSet<PackageName>, Error> {
     let (pins, entries) = (doc.pins(), doc.names());
     names
         .into_iter()
@@ -108,7 +119,10 @@ fn known(names: Vec<String>, doc: &SofiTomlMut) -> Result<BTreeSet<PackageName>,
                 .parse::<PackageName>()
                 .ok()
                 .filter(|parsed| pins.get(parsed).is_some() || entries.contains(&name))
-                .ok_or(Error::UnknownPackage { name })
+                .ok_or_else(|| Error::UnknownPackage {
+                    name: name.clone(),
+                    path: path.to_path_buf(),
+                })
         })
         .collect()
 }
@@ -119,11 +133,9 @@ impl Loosened {
         let (Update { names, config, accept_tarball_change, .. }, files, registries) =
             read.into_registered();
         let missing = || file::Error::Missing { path: config.clone() };
-        let (path, bytes) = files.into_iter().next().ok_or_else(missing)?.or_empty();
-        let text =
-            String::from_utf8(bytes).map_err(|_| file::Error::NotText { path: path.clone() })?;
+        let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
         let doc = SofiTomlMut::parse(&path, &text).map_err(add::whole_file)?;
-        let names = known(names, &doc)?;
+        let names = known(names, &doc, &path)?;
         let libraries = Libraries::of(&doc)?;
         Ok(Self {
             config: add::config_of(&path, &doc, registries)?,
@@ -285,7 +297,7 @@ mod tests {
     use crate::fetch::Fresh;
     use crate::range::Version;
     use crate::{
-        cli::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run, sofi_toml_only},
         elements::{Change, InvalidTagName, Magnitude},
         event::Verbosity,
         exchange::{self, Registry, Responses},
@@ -299,8 +311,8 @@ mod tests {
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 
-    const CONFIG: &str = "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\" }\n\n[pins]\nlit = { version = \"3.0.0\", integrity = \"sha512-eA==\" }\n";
-    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eA=="}},"3.1.0":{"dist":{"tarball":"https://r/lit31.tgz","integrity":"sha512-eQ=="}}}}"#;
+    const CONFIG: &str = "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\" }\n\n[pins]\nlit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
+    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}},"3.1.0":{"dist":{"tarball":"https://r/lit31.tgz","integrity":"sha512-eQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
 
     fn update(names: &[&str]) -> Update {
         Update {
@@ -326,7 +338,7 @@ mod tests {
     }
 
     fn registry() -> Registry {
-        Registry { url: RegistryUrl::npmjs(), token: None }
+        Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() }
     }
 
     fn lit(version: &str, integrity: &str) -> Result<Package, Box<dyn core::error::Error>> {
@@ -349,8 +361,14 @@ mod tests {
     /// The manifest of lit 3.0.0 as the config pins it, and the one of 3.1.0.
     fn lit_request() -> Result<Request, Box<dyn core::error::Error>> {
         Ok(Request {
-            manifest: cached("3.1.0", "sha512-eQ==")?,
-            since: Box::new(cached("3.0.0", "sha512-eA==")?),
+            manifest: cached(
+                "3.1.0",
+                "sha512-eQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            )?,
+            since: Box::new(cached(
+                "3.0.0",
+                "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            )?),
             select: Box::default(),
         })
     }
@@ -361,21 +379,19 @@ mod tests {
         let name = "lit".parse::<PackageName>()?;
         let unpacked = Unpacked { fresh: Fresh::Cached, kind: Kind::Library };
         let entry = |package| ((package, Tarball::Refuse), Ok(unpacked));
-        let fetch = [("3.0.0", "sha512-eA=="), ("3.1.0", "sha512-eQ==")]
+        let fetch = [("3.0.0", "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="), ("3.1.0", "sha512-eQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==")]
             .into_iter()
             .map(|(version, integrity)| lit(version, integrity).map(entry))
             .collect::<Result<_, _>>()?;
         Ok(Responses {
-            read: [(
+            read: sofi_toml_only([(
                 "sofi.toml".into(),
                 Ok(File::Found {
                     path: "sofi.toml".into(),
                     bytes: config.as_bytes().to_vec(),
                     mode: None,
                 }),
-            )]
-            .into_iter()
-            .collect(),
+            )]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument: [((name, registry()), Ok(LIT.to_owned()))].into_iter().collect(),
             fetch,
@@ -390,10 +406,10 @@ mod tests {
     }
 
     #[rstest]
-    #[case::unknown_name(&["nope"], &[], "nope is not in [dependencies] or [pins]")]
+    #[case::unknown_name(&["nope"], &[], "nope is not in [dependencies] or [pins] of sofi.toml")]
     #[case::changed_tarball(
         &[],
-        &[("sha512-eA==", "sha512-b2xk"), ("^3", "~3.0.0")],
+        &[("sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==", "sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="), ("^3", "~3.0.0")],
         "the registry changed the tarball of lit@3.0.0"
     )]
     fn an_update_that_cannot_go_on_is_refused(
@@ -408,6 +424,27 @@ mod tests {
         let error = failed(round).ok_or("did not fail")?;
 
         assert_eq!(error.to_string(), expected);
+        Ok(())
+    }
+
+    #[test]
+    fn a_config_file_that_is_not_there_is_refused() -> Fallible {
+        let missing = File::Missing { path: "sofi.toml".into() };
+        let responses = Responses {
+            read: sofi_toml_only([("sofi.toml".into(), Ok(missing))]),
+            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
+            ..Responses::default()
+        };
+        let round = run(update(&[]), &responses, Verbosity::Normal);
+
+        let error = failed(round).ok_or("did not fail")?;
+
+        let head: &dyn core::error::Error = &error;
+        let chain = core::iter::successors(Some(head), |e| e.source());
+        assert_eq!(
+            chain.map(ToString::to_string).collect::<Vec<_>>(),
+            ["cannot use the files of the project", "sofi.toml does not exist"]
+        );
         Ok(())
     }
 
@@ -447,7 +484,7 @@ mod tests {
         let (bytes, _) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
         let text = String::from_utf8(bytes.clone())?;
         assert!(
-            text.contains("lit = { version = \"3.1.0\", integrity = \"sha512-eQ==\" }"),
+            text.contains("lit = { version = \"3.1.0\", integrity = \"sha512-eQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }"),
             "{text}"
         );
         assert!(text.contains("version = \"^3\""), "{text}");

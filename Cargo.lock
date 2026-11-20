@@ -3733,10 +3733,8 @@ dependencies = [
  "flate2",
  "miette",
  "rstest",
- "serde",
  "serde_json",
  "sha2",
- "similar",
  "sofi",
  "sofi-core",
  "tar",
@@ -3793,7 +3791,6 @@ dependencies = [
  "serde_json",
  "sofi",
  "sofi-compile-tests",
- "sofi-types",
  "syn 2.0.119",
  "tempfile",
 ]

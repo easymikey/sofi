@@ -5,16 +5,18 @@
 use alloc::collections::BTreeMap;
 use std::path::PathBuf;
 
-pub use crate::command::generate::work::{
-    CodegenChanges, CodegenRequest, CodegenResponse, Editor, Library,
+pub use crate::command::generate::{
+    Run,
+    work::{CodegenChanges, CodegenRequest, CodegenResponse, Editor, Library},
 };
 use crate::{
     elements,
     fetch::{self, Package, RegistryError, Tarball, Unpacked},
     file::{self, Dir, File},
     integrity::Integrity,
+    npmrc::Tokens,
     package_name::{PackageId, PackageName},
-    registry_url::RegistryUrl,
+    registry_url::{RegistryUrl, TarballUrl},
     secret::{Bearer, Text},
 };
 
@@ -48,15 +50,17 @@ pub trait CacheKeys {
     fn cache_keys(&self) -> Vec<Integrity>;
 }
 
-/// The registry a package is asked from, and the token it takes, if any.
+/// The registry a package is asked from, and the tokens of `.npmrc` a request
+/// to it may take.
 ///
 /// # Examples
 ///
 /// ```
 /// # use sofi_core::{exchange::Registry, registry_url::RegistryUrl};
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-/// let registry = Registry { url: RegistryUrl::npmjs(), token: None };
-/// assert!(registry < Registry { url: RegistryUrl::try_from("https://z.dev")?, token: None });
+/// let registry = Registry { url: RegistryUrl::npmjs(), tokens: Default::default() };
+/// let z = Registry { url: RegistryUrl::try_from("https://z.dev")?, tokens: Default::default() };
+/// assert!(registry < z);
 /// # Ok(())
 /// # }
 /// ```
@@ -64,8 +68,23 @@ pub trait CacheKeys {
 pub struct Registry {
     /// The registry to ask.
     pub url: RegistryUrl,
-    /// The token of `.npmrc` for the registry, if it has one.
-    pub token: Option<Bearer>,
+    /// Every token of `.npmrc`: a tarball may sit under another path than the registry.
+    pub tokens: Tokens,
+}
+
+impl Registry {
+    /// The token for a request to the registry itself, if `.npmrc` has one.
+    #[must_use]
+    pub fn token(&self) -> Option<&Bearer> {
+        self.tokens.for_key(&self.url.token_key())
+    }
+
+    /// The token for the download of `tarball`, if a key of `.npmrc` prefixes
+    /// its URL: only a host with a key gets a token.
+    #[must_use]
+    pub fn tarball_token(&self, tarball: &TarballUrl) -> Option<&Bearer> {
+        self.tokens.for_key(&tarball.token_key())
+    }
 }
 
 /// Something outside the process a plan has to know before it can go on.
@@ -120,7 +139,7 @@ pub enum Request {
 /// # use sofi_core::exchange::Responses;
 /// assert!(Responses::default().read.is_empty());
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct Responses {
     /// The files read.
     pub read: BTreeMap<PathBuf, Result<File, file::Error>>,

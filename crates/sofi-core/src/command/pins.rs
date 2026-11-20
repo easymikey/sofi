@@ -89,7 +89,7 @@ mod tests {
     use super::*;
     use crate::report::ExitStatus;
     use crate::{
-        cli::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Request, Responses},
         file::File,
@@ -102,8 +102,8 @@ mod tests {
 kit = { version = \"^1\", output = \"kit.rs\" }
 
 [pins]
-lit = { version = \"3.0.0\", integrity = \"sha512-bA==\" }
-kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
+lit = { version = \"3.0.0\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
+kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
 ";
 
     fn pins(format: Format) -> Pins {
@@ -111,10 +111,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
     }
 
     fn responses(file: File) -> Responses {
-        Responses {
-            read: [("sofi.toml".into(), Ok(file))].into_iter().collect(),
-            ..Responses::default()
-        }
+        Responses { read: sofi_toml_only([("sofi.toml".into(), Ok(file))]), ..Responses::default() }
     }
 
     fn found(text: &str) -> Responses {

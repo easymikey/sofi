@@ -15,6 +15,6 @@ cargo run                   # http://127.0.0.1:3000, PORT changes the port
 What the page needs from Web Awesome itself, as its docs say:
 
 - the stylesheet: `<link rel="stylesheet" href="/vendor/@awesome.me/webawesome@3.15.0/dist/styles/webawesome.css">`, a file `sofi vendor` copies; it includes the default theme;
-- tabs are `wa-tab` elements with `slot="nav"`, set with `.slot("nav")`;
+- tabs are `wa-tab` elements passed as an array to the `nav` slot setter of the tab group, which writes `slot="nav"` on each;
 - the dialog opens and closes through `data-dialog="open confirm"` and `data-dialog="close"` on the buttons, set with `.data("dialog", ...)`, so the page has no script of its own;
-- icons are not used: `sofi vendor` copies only the JavaScript and the styles, not the icon assets.
+- icons are not used. Web Awesome loads its icons from the Font Awesome CDN and the package has no icon files, so there is nothing to list under `assets`; list `dist/assets` for the code-highlighting grammars a page may need.

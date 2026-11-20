@@ -209,7 +209,7 @@ fn shape_type(shape: &JsonShape) -> String {
 ///
 /// let old = Elements::new("old/custom-elements.json").generate()?;
 /// let new = Elements::new("new/custom-elements.json").generate()?;
-/// let changes = sofi::diff(&old, &new);
+/// let changes = sofi::__private::diff(&old, &new);
 /// # let _ = changes;
 /// # Ok(())
 /// # }

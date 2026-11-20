@@ -26,12 +26,7 @@ mod tests {
                 property("form", "HTMLFormElement | null", true),
             ]
         );
-        let element = XProps {
-            anchor: Some("a".to_owned()),
-            target: Some("t".to_owned()),
-            label: Some("l".to_owned()),
-            ..Default::default()
-        };
+        let element = XProps::new().anchor("a").target("t").label("l");
         assert_eq!(
             element.to_string(),
             "<x-props anchor=\"a\" target=\"t\" label=\"l\"></x-props>"

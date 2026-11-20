@@ -11,8 +11,8 @@ const STALE: &str = "[dependencies]
 \"@acme/icons\" = { version = \"^1\", output = \"icons.rs\" }
 
 [pins]
-\"@acme/icons\" = { version = \"1.2.0\", integrity = \"sha512-aQ==\" }
-lit = { version = \"3.3.1\", integrity = \"sha512-bA==\" }
+\"@acme/icons\" = { version = \"1.2.0\", integrity = \"sha512-aQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
+lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
 ";
 
 /// The icons alone, with their own pin only.
@@ -20,7 +20,7 @@ const TIDY: &str = "[dependencies]
 \"@acme/icons\" = { version = \"^1\", output = \"icons.rs\" }
 
 [pins]
-\"@acme/icons\" = { version = \"1.2.0\", integrity = \"sha512-aQ==\" }
+\"@acme/icons\" = { version = \"1.2.0\", integrity = \"sha512-aQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
 ";
 
 /// A project with `config` as its `sofi.toml` and `registry` as its registry.
@@ -91,16 +91,21 @@ mod tests {
         );
     }
 
-    #[test]
-    fn pins_that_are_all_needed_are_an_error() {
+    #[rstest]
+    #[case::text(&[], "nothing to prune\n")]
+    #[case::dry_run(&["--dry-run"], "nothing to prune\n")]
+    #[case::json(&["--format", "json"], "{\"kind\":\"nothing_to_prune\"}\n")]
+    fn pins_that_are_all_needed_are_told_and_succeed(
+        #[case] args: &[&str],
+        #[case] expected: &str,
+    ) {
         let registry = MiniRegistry::start(None).unwrap();
         let dir = project(&registry, TIDY).unwrap();
 
-        let output = prune(dir.path(), &[]).unwrap();
+        let output = prune(dir.path(), args).unwrap();
 
-        let text = std::str::from_utf8(&output.stderr).unwrap();
-        assert_eq!(output.status.code(), Some(2), "{text}");
-        assert!(text.contains("every pin of sofi.toml is needed by an entry"), "{text}");
+        assert_eq!(output.status.code(), Some(0), "{:?}", std::str::from_utf8(&output.stderr));
+        assert_eq!(std::str::from_utf8(&output.stdout).unwrap(), expected);
         assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), TIDY);
     }
 }

@@ -15,5 +15,5 @@ cargo run                   # http://127.0.0.1:3000, PORT changes the port
 What the page needs from Shoelace itself, as its docs say:
 
 - the theme: `<link rel="stylesheet" href="/vendor/@shoelace-style/shoelace@2.20.1/dist/themes/light.css">`, a file `sofi vendor` copies;
-- tabs are `sl-tab` elements with `slot="nav"`, set with `.slot("nav")`;
-- icons are not used: `sofi vendor` copies only the JavaScript and the themes, not `dist/assets/icons`, so `sl-icon name="..."` has nothing to load. The dialog and the select use Shoelace's built-in icons.
+- tabs are `sl-tab` elements passed as an array to the `nav` slot setter of the tab group, which writes `slot="nav"` on each;
+- icons: `assets = ["dist/assets"]` in `sofi.toml` makes `sofi vendor` copy `dist/assets` too, at the same place under the package, so `setBasePath("/vendor/@shoelace-style/shoelace@2.20.1/dist")` lets `sl-icon name="..."` load `assets/icons/<name>.svg`. The page uses only the built-in icons of the dialog and the select.

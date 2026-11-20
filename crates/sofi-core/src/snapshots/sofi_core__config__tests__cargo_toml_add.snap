@@ -13,9 +13,9 @@ lit = { version = "^3", output = "src/lit.rs" }
 "@acme/ui-kit" = { version = "^1.1.0", backend = "maud", output = "src/ui_kit.rs" }
 
 [package.metadata.sofi.pins]
-"@acme/ui-kit" = { version = "1.1.0", integrity = "sha512-AQID" }
-kit = { version = "1.0.0", integrity = "sha512-aw==" }
-lit = { version = "3.3.1", integrity = "sha512-eA==" }
+"@acme/ui-kit" = { version = "1.1.0", integrity = "sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
+kit = { version = "1.0.0", integrity = "sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
+lit = { version = "3.3.1", integrity = "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
 
 [profile.release]
 lto = true

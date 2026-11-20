@@ -26,12 +26,12 @@ mod exports_cases;
 /// # Examples
 ///
 /// ```
-/// use sofi_types::integrity::Integrity;
+/// use sofi::Integrity;
 ///
 /// let cache = sofi::Cache::new("/c");
-/// let lit = cache.package(&"sha512-AQID".parse::<Integrity>()?);
-/// assert!(lit.path().ends_with("npm/sha512/010203"));
-/// # Ok::<(), sofi_types::range::ParseError>(())
+/// let lit = cache.package(&"sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?);
+/// assert!(lit.path().ends_with("npm/sha512/01020300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"));
+/// # Ok::<(), sofi::ParseError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cache {
@@ -72,12 +72,12 @@ impl Cache {
     /// # Examples
     ///
     /// ```
-    /// use sofi_types::integrity::Integrity;
+    /// use sofi::Integrity;
     ///
     /// let cache = sofi::Cache::new("/c");
-    /// let dir = cache.package(&"sha512-AQID".parse::<Integrity>()?);
-    /// assert_eq!(dir.path(), std::path::Path::new("/c/npm/sha512/010203"));
-    /// # Ok::<(), sofi_types::range::ParseError>(())
+    /// let dir = cache.package(&"sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?);
+    /// assert_eq!(dir.path(), std::path::Path::new("/c/npm/sha512/01020300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"));
+    /// # Ok::<(), sofi::ParseError>(())
     /// ```
     #[must_use]
     pub fn package(&self, integrity: &Integrity) -> PackageDir {
@@ -108,11 +108,11 @@ fn user_root(var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
 /// # Examples
 ///
 /// ```
-/// use sofi_types::integrity::Integrity;
+/// use sofi::Integrity;
 ///
-/// let lit = sofi::Cache::new("/nowhere").package(&"sha512-AQID".parse::<Integrity>()?);
+/// let lit = sofi::Cache::new("/nowhere").package(&"sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?);
 /// assert!(!lit.exists());
-/// # Ok::<(), sofi_types::range::ParseError>(())
+/// # Ok::<(), sofi::ParseError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageDir(PathBuf);
@@ -123,11 +123,11 @@ impl PackageDir {
     /// # Examples
     ///
     /// ```
-    /// use sofi_types::integrity::Integrity;
+    /// use sofi::Integrity;
     ///
-    /// let lit = sofi::Cache::new("/c").package(&"sha512-AQID".parse::<Integrity>()?);
-    /// assert_eq!(lit.path(), std::path::Path::new("/c/npm/sha512/010203"));
-    /// # Ok::<(), sofi_types::range::ParseError>(())
+    /// let lit = sofi::Cache::new("/c").package(&"sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?);
+    /// assert_eq!(lit.path(), std::path::Path::new("/c/npm/sha512/01020300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"));
+    /// # Ok::<(), sofi::ParseError>(())
     /// ```
     #[must_use]
     pub fn path(&self) -> &Path {
@@ -140,50 +140,53 @@ impl PackageDir {
     /// # Examples
     ///
     /// ```
-    /// use sofi_types::integrity::Integrity;
+    /// use sofi::Integrity;
     ///
-    /// let lit = sofi::Cache::new("/nowhere").package(&"sha512-AQID".parse::<Integrity>()?);
+    /// let lit = sofi::Cache::new("/nowhere").package(&"sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?);
     /// assert!(!lit.exists());
-    /// # Ok::<(), sofi_types::range::ParseError>(())
+    /// # Ok::<(), sofi::ParseError>(())
     /// ```
     #[must_use]
     pub fn exists(&self) -> bool {
         self.0.is_dir()
     }
+}
 
-    /// Puts the files `unpack` writes into the directory it is given in
-    /// place. The files go into a sibling first and are renamed into place,
-    /// so the package is there whole or not at all: the caller has matched
-    /// the tarball against the digest that names the directory, and a
-    /// directory that exists is such a package.
-    ///
-    /// # Errors
-    ///
-    /// When `unpack` fails or the files cannot be put in place, unless
-    /// another run placed the package meanwhile.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use sofi_types::integrity::Integrity;
-    ///
-    /// let tmp = tempfile::tempdir()?;
-    /// let tiny = sofi::Cache::new(tmp.path()).package(&"sha512-AQID".parse::<Integrity>()?);
-    /// tiny.store(|dir| std::fs::write(dir.join("package.json"), "{}"))?;
-    /// assert!(tiny.path().join("package.json").is_file());
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn store(&self, unpack: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
-        let staging = self.0.with_file_name(format!(".partial-{}", std::process::id()));
-        drop(std::fs::remove_dir_all(&staging));
-        let placed = std::fs::create_dir_all(&staging)
-            .and_then(|()| unpack(&staging))
-            .and_then(|()| std::fs::rename(&staging, &self.0));
-        // After a failure nothing is left beside the package.
-        drop(std::fs::remove_dir_all(&staging));
-        // Another run may have placed it first.
-        placed.or_else(|error| self.exists().then_some(()).ok_or(error))
-    }
+/// Puts the files `unpack` writes into the directory it is given in
+/// place of `dir`. The files go into a sibling first and are renamed into place,
+/// so the package is there whole or not at all: the caller has matched
+/// the tarball against the digest that names the directory, and a
+/// directory that exists is such a package.
+///
+/// # Errors
+///
+/// When `unpack` fails or the files cannot be put in place, unless
+/// another run placed the package meanwhile.
+///
+/// # Examples
+///
+/// ```
+/// use sofi::{Integrity, __private::store_package};
+///
+/// let tmp = tempfile::tempdir()?;
+/// let tiny = sofi::Cache::new(tmp.path()).package(&"sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?);
+/// store_package(&tiny, |dir| std::fs::write(dir.join("package.json"), "{}"))?;
+/// assert!(tiny.path().join("package.json").is_file());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn store_package(
+    dir: &PackageDir,
+    unpack: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let staging = dir.0.with_file_name(format!(".partial-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&staging));
+    let placed = std::fs::create_dir_all(&staging)
+        .and_then(|()| unpack(&staging))
+        .and_then(|()| std::fs::rename(&staging, &dir.0));
+    // After a failure nothing is left beside the package.
+    drop(std::fs::remove_dir_all(&staging));
+    // Another run may have placed it first.
+    placed.or_else(|error| dir.exists().then_some(()).ok_or(error))
 }
 
 /// The `[pins]` of a config file alone: the rest of the file is the command
@@ -254,7 +257,7 @@ mod tests {
     #[test]
     fn the_pins_come_from_the_cargo_toml_metadata_unless_a_sofi_toml_is_there_too() {
         let tmp = tempfile::tempdir().unwrap();
-        let table = "[package.metadata.sofi.pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-AQID\" }\n";
+        let table = "[package.metadata.sofi.pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
         std::fs::write(tmp.path().join("Cargo.toml"), table).unwrap();
         let read = sofi_toml_pins(tmp.path()).unwrap();
         assert_eq!(
@@ -275,7 +278,7 @@ mod tests {
     fn a_failed_store_leaves_no_package_and_no_staging() {
         let tmp = tempfile::tempdir().unwrap();
         let tiny = Cache::new(tmp.path()).package(&integrity(b"tiny"));
-        let failed = tiny.store(writes_then_fails);
+        let failed = store_package(&tiny, writes_then_fails);
         assert!(failed.is_err());
         assert!(!tiny.path().exists());
         let beside = tiny.path().parent().unwrap();
@@ -286,16 +289,21 @@ mod tests {
     fn a_package_placed_by_another_run_is_kept() {
         let tmp = tempfile::tempdir().unwrap();
         let tiny = Cache::new(tmp.path()).package(&integrity(b"tiny"));
-        tiny.store(|dir| std::fs::write(dir.join("package.json"), "{}")).unwrap();
-        tiny.store(|dir| std::fs::write(dir.join("package.json"), "{ }")).unwrap();
+        store_package(&tiny, |dir| std::fs::write(dir.join("package.json"), "{}")).unwrap();
+        store_package(&tiny, |dir| std::fs::write(dir.join("package.json"), "{ }")).unwrap();
         assert_eq!(std::fs::read_to_string(tiny.path().join("package.json")).unwrap(), "{}");
     }
 
     #[test]
     fn a_package_lives_at_the_algorithm_and_hex_of_its_digest() {
         let cache = Cache::new("/c");
-        let sri = "sha512-AQID".parse::<Integrity>().unwrap();
-        assert_eq!(cache.package(&sri).0, Path::new("/c/npm/sha512/010203"));
+        let sri = "sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>().unwrap();
+        assert_eq!(
+            cache.package(&sri).0,
+            Path::new(
+                "/c/npm/sha512/01020300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+            )
+        );
     }
 
     /// A `sofi.toml` that pins lit at 3.3.1 with `integrity`.

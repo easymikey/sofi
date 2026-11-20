@@ -25,9 +25,10 @@ fn generated_text(manifest: &Path) -> Result<String, Box<dyn std::error::Error>>
         .join("\n"))
 }
 
-/// The `Unresolved` diagnostics of the library read from `manifest`.
+/// The `Unresolved` diagnostics of the library read from `manifest`, for a
+/// backend that reads properties.
 fn unresolved(manifest: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    Ok(Elements::new(manifest)
+    Ok(sofi::leptos::Elements::new(manifest)
         .generate()?
         .diagnostics()
         .filter(|diagnostic| matches!(diagnostic, sofi::Diagnostic::Unresolved { .. }))
@@ -69,7 +70,7 @@ mod tests {
     #[case::card("pub struct UiCard ")]
     #[case::list("pub struct UiList ")]
     #[case::own_package_type_enum("pub enum Size {")]
-    #[case::own_package_type_use("pub size: Option<Size>,")]
+    #[case::own_package_type_use("    size: Option<Size>,")]
     #[case::library_interface_struct("pub struct PressDetail {")]
     #[case::library_interface_detail("/// Detail: [`PressDetail`].")]
     fn the_generated_html_holds(#[case] needle: &str) {
@@ -81,6 +82,9 @@ mod tests {
     #[case::absolute(manifest().unwrap())]
     #[case::climbing_with_dotdot(Path::new(LIBRARY).join("dist/custom-elements.json"))]
     fn only_the_lit_typed_header_stays_unknown(#[case] manifest: PathBuf) {
-        assert_eq!(unresolved(&manifest).unwrap(), ["<ui-card> header typed Unknown"]);
+        assert_eq!(
+            unresolved(&manifest).unwrap(),
+            ["<ui-card> property header: type \"TemplateResult\" is not modelled"]
+        );
     }
 }

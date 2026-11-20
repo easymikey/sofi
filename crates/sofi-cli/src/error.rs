@@ -83,12 +83,10 @@ pub(crate) enum Error {
     /// A generation flag given without manifests, where the config file's
     /// entries decide instead.
     #[error("{flag} needs manifests on the command line")]
-    #[diagnostic(help("set it per entry in {}, or name the manifests", config.display()))]
+    #[diagnostic(help("set it per entry of the config file, or name the manifests"))]
     FlagWithConfig {
         /// The flag as typed in its long form.
         flag: &'static str,
-        /// The config file.
-        config: PathBuf,
     },
     /// The library's package.json cannot be read.
     #[error(transparent)]

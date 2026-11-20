@@ -15,8 +15,6 @@ use crate::{
     registry_url::{RegistryUrl, TarballUrl},
 };
 
-pub mod advisory;
-
 /// Why what a registry sent is not a packument.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
@@ -60,7 +58,7 @@ pub struct Packument {
 /// let release = Release {
 ///     dependencies: Default::default(),
 ///     tarball: TarballUrl::try_from("https://r/x.tgz")?,
-///     integrity: "sha512-eA==".parse::<Integrity>()?,
+///     integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?,
 /// };
 /// assert_eq!(release.dependencies.iter().count(), 0);
 /// # Ok(())
@@ -180,7 +178,7 @@ mod tests {
     fn a_release_without_a_digest_is_left_out_and_latest_must_be_kept()
     -> Result<(), serde_json::Error> {
         let text = r#"{"versions":{
-            "1.0.0":{"dist":{"tarball":"https://r/a.tgz","integrity":"sha512-eA=="}},
+            "1.0.0":{"dist":{"tarball":"https://r/a.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}},
             "2.0.0":{"dist":{"tarball":"https://r/b.tgz"}}},
             "dist-tags":{"latest":"2.0.0"}}"#;
         let packument: Packument = text.parse()?;
@@ -204,11 +202,11 @@ mod tests {
                 "optionalDependencies": {"fsevents": "^2"},
                 "peerDependencies": {"b": "^2", "c": "^3"},
                 "peerDependenciesMeta": {"c": {"optional": true}},
-                "dist": {"tarball": "https://r/x.tgz", "integrity": "sha512-eA=="}
+                "dist": {"tarball": "https://r/x.tgz", "integrity": "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}
               },
               "1.1.0": {"dist": {"tarball": "https://r/y.tgz"}},
               "1.2.0": {"dist": {"tarball": "https://r/z.tgz", "integrity": "sha1-eg=="}},
-              "1.3.0": {"dist": {"tarball": "http://r/w.tgz", "integrity": "sha512-dw=="}},
+              "1.3.0": {"dist": {"tarball": "http://r/w.tgz", "integrity": "sha512-dwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}},
               "not-a-version": {"dist": {"tarball": "t", "integrity": "i"}}
             }}"#
         .parse()?;
@@ -227,7 +225,7 @@ mod tests {
     fn a_bad_dependency_range_waits_in_its_entry() -> TestResult {
         let packument: Packument = r#"{"versions": {"1.0.0": {
                 "dependencies": {"a": "^1", "b": "banana"},
-                "dist": {"tarball": "https://r/x.tgz", "integrity": "sha512-eA=="}
+                "dist": {"tarball": "https://r/x.tgz", "integrity": "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}
             }}}"#
             .parse()?;
         let release =

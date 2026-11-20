@@ -31,7 +31,7 @@ pub(super) const RESERVED_METHODS: [&str; 5] = ["new", "default", "clone", "into
 
 /// What [`globals`] gives an element struct.
 pub(super) struct Globals {
-    /// The `pub` fields.
+    /// The fields.
     pub(super) fields: Vec<TokenStream>,
     /// `Display` writes.
     pub(super) renders: TokenStream,
@@ -39,6 +39,8 @@ pub(super) struct Globals {
     pub(super) setters: TokenStream,
     /// The helpers `renders` call.
     pub(super) helpers: Vec<Helper>,
+    /// The field of the global `slot` attribute, when the element has no own one.
+    pub(super) slot: Option<Ident>,
 }
 
 /// The field doc of the global attribute `name` of `kind`.
@@ -50,9 +52,14 @@ fn global_doc(kind: Global, name: &str) -> String {
     }
 }
 
-/// Fields, `Display` writes and setters for the global attributes `element`
-/// does not already have as its own; `owner` is its struct.
-pub(super) fn globals(element: &Element, owner: &Ident, taken: Names) -> Globals {
+/// Fields (of visibility `vis`), `Display` writes and setters for the global
+/// attributes `element` does not already have as its own; `owner` is its struct.
+pub(super) fn globals(
+    element: &Element,
+    owner: &Ident,
+    taken: Names,
+    vis: &TokenStream,
+) -> Globals {
     let picked: Vec<(Ident, Global, &str)> = GLOBALS
         .iter()
         .filter(|(name, _)| element.attributes.iter().all(|own| own.name != *name))
@@ -67,7 +74,7 @@ pub(super) fn globals(element: &Element, owner: &Ident, taken: Names) -> Globals
                 Global::Flag => quote! { bool },
                 Global::Pairs(_) => quote! { Vec<(String, String)> },
             };
-            quote! { #[doc = #doc] pub #field: #ty, }
+            quote! { #[doc = #doc] #vis #field: #ty, }
         })
         .collect();
     let texts: Vec<TokenStream> = picked
@@ -107,8 +114,11 @@ pub(super) fn globals(element: &Element, owner: &Ident, taken: Names) -> Globals
     };
     // An attribute on a macro call is unused, so the call hands it to the impl.
     let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });
+    let slot =
+        picked.iter().find(|(_, _, name)| *name == "slot").map(|(field, _, _)| field.clone());
     Globals {
         helpers,
+        slot,
         fields,
         renders: quote! { #texts #(#flags)* #(#pairs)* },
         setters: quote! {

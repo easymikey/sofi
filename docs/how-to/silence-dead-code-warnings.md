@@ -31,7 +31,7 @@ Pick one of these.
 3. Generate each element behind a cargo feature, and enable only the elements you use. Set `layout = "features"` on the entry in `sofi.toml`, or pass `--layout features` to `sofi gen`, and print the feature table for `Cargo.toml`:
 
    ```sh
-   sofi gen ../ui-kit/dist/custom-elements.json --layout features -o src/ui_kit --print-features
+   sofi gen --manifest ../ui-kit/dist/custom-elements.json --layout features -o src/ui_kit --print-features
    ```
 
    ```toml

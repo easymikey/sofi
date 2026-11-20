@@ -2,13 +2,12 @@
 //! planned become generator jobs, are checked against each other and planned;
 //! what each would write goes back as data. Nothing is written here.
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use sofi::Cache;
 use sofi_core::{
     config::together,
-    exchange::{CodegenChanges, CodegenRequest, CodegenResponse, Editor, Library},
-    report::Format,
+    exchange::{CodegenRequest, CodegenResponse, Editor, Library},
 };
 
 use super::{
@@ -16,13 +15,10 @@ use super::{
     job::{Entry, Job},
     overlaps, report,
 };
-use crate::{
-    error::{Error as JobError, Nested},
-    render::CoreError,
-};
+use crate::error::{Error as JobError, Nested};
 
 /// What the generator makes of the jobs of `request`, reading dependency types from `cache`;
-/// the lines of every problem when the jobs cannot be run.
+/// the lines of every problem of the shell's own when the jobs cannot be run.
 pub(crate) fn run(
     request: &CodegenRequest,
     cache: Option<&Cache>,
@@ -32,21 +28,20 @@ pub(crate) fn run(
     match named(request, cache) {
         Err(problems) => Err(refused(problems)),
         Ok(named) => match overlaps(&request.config, &named) {
-            overlapping if overlapping.is_empty() => Ok(ran(&named, &request.editor, format)),
+            overlapping if overlapping.is_empty() => Ok(ran(&named, &request.editor)),
             overlapping => Err(refused(overlapping)),
         },
     }
 }
 
 /// Every job planned, then the editor files when all of them were.
-fn ran(named: &[(String, Job)], editor: &Editor, format: Format) -> CodegenResponse {
+fn ran(named: &[(String, Job)], editor: &Editor) -> CodegenResponse {
     let jobs: Vec<Job> = named.iter().map(|(_, job)| job.clone()).collect();
-    let planned: Vec<_> = jobs.iter().map(|job| planned(job, format)).collect();
+    let planned: Vec<_> = jobs.iter().map(|job| changes::of(job).map_err(Arc::new)).collect();
     let editor = if planned.iter().any(Result::is_err) {
         Ok(Vec::new())
     } else {
-        editor_files(editor.vscode.as_ref(), editor.css.as_ref(), &jobs)
-            .map_err(|errors| drawn(errors, format))
+        editor_files(editor.vscode.as_ref(), editor.css.as_ref(), &jobs).map_err(Arc::new)
     };
     CodegenResponse { jobs: planned, editor }
 }
@@ -66,7 +61,7 @@ fn named(
 /// The generator job of `job`: its manifest is the `customElements` of the
 /// library, which must stay inside it.
 fn generator_job(job: &Library) -> Result<Job, Vec<JobError>> {
-    let manifest = sofi::package_file(&job.dir, &job.custom_elements)
+    let manifest = sofi::__private::package_file(&job.dir, &job.custom_elements)
         .ok_or_else(|| JobError::NoCustomElements { path: job.dir.join("package.json") })
         .map_err(|problem| vec![problem])?;
     Job::try_from(Entry {
@@ -89,18 +84,9 @@ pub(crate) fn of_job_entry(config: &Path, name: &str, problems: Vec<JobError>) -
         .collect()
 }
 
-/// What `job` would change, or the lines of what stops it.
-fn planned(job: &Job, format: Format) -> Result<CodegenChanges, Vec<String>> {
-    changes::of(job).map_err(|errors| drawn(errors, format))
-}
-
-/// The lines of the errors of the generator.
-fn drawn(errors: impl IntoIterator<Item = sofi::Error>, format: Format) -> Vec<String> {
-    report::rendered(errors.into_iter().map(CoreError::from), format).stderr
-}
-
 #[cfg(test)]
 mod tests {
+    use sofi_core::report::Format;
 
     use sofi_core::codegen::{Backend, CodegenSettings, Layout};
 
@@ -135,8 +121,8 @@ mod tests {
         let response = run(&request(vec![job("a", "lib/a", "../b/cem.json")]), None);
 
         assert_eq!(
-            response,
-            Err(vec![
+            response.err(),
+            Some(vec![
                 "  × cannot use the entry a of sofi.toml".into(),
                 "  ╰─▶   × lib/a/package.json has no customElements field inside the package"
                     .into(),
@@ -151,8 +137,8 @@ mod tests {
         let response = run(&request(jobs), None);
 
         assert_eq!(
-            response,
-            Err(vec![
+            response.err(),
+            Some(vec![
                 "  × the entries a and b both write out.rs".into(),
                 "  help: give each entry its own output".into(),
             ])

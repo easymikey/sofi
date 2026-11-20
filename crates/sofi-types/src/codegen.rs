@@ -16,13 +16,18 @@ use crate::{
 ///
 /// # Examples
 ///
+/// Import with `use sofi::{GlobProblem, TagGlob};`.
+///
 /// ```
-/// use sofi_types::codegen::{GlobProblem, TagGlob};
+/// # use sofi_types::codegen::{GlobProblem, TagGlob};
 ///
 /// # fn main() -> Result<(), GlobProblem> {
 /// let glob: TagGlob = "sl-icon-*".parse()?;
 /// assert_eq!(glob.as_str(), "sl-icon-*");
-/// assert_eq!("SL-*".parse::<TagGlob>(), Err(GlobProblem::Character('S')));
+/// assert_eq!(
+///     "SL-*".parse::<TagGlob>(),
+///     Err(GlobProblem::UpperCase("sl-*".into())),
+/// );
 /// # Ok(())
 /// # }
 /// ```
@@ -35,8 +40,10 @@ impl TagGlob {
     ///
     /// # Examples
     ///
+    /// Import with `use sofi::{GlobProblem, TagGlob};`.
+    ///
     /// ```
-    /// use sofi_types::codegen::{GlobProblem, TagGlob};
+    /// # use sofi_types::codegen::{GlobProblem, TagGlob};
     ///
     /// # fn main() -> Result<(), GlobProblem> {
     /// assert_eq!("x-?".parse::<TagGlob>()?.as_str(), "x-?");
@@ -65,12 +72,14 @@ impl core::str::FromStr for TagGlob {
     type Err = GlobProblem;
 
     fn from_str(text: &str) -> Result<Self, GlobProblem> {
-        text.chars()
-            .find(|&c| c != '*' && c != '?' && !is_tag_char(c))
-            .map(GlobProblem::Character)
-            .or_else(|| text.is_empty().then_some(GlobProblem::Empty))
-            .map(Err)
-            .unwrap_or_else(|| Ok(Self(text.into())))
+        let lower = text.to_ascii_lowercase();
+        let is_glob = lower.chars().all(|c| c == '*' || c == '?' || is_tag_char(c));
+        match text.chars().find(|&c| c != '*' && c != '?' && !is_tag_char(c)) {
+            Some(c) if c.is_ascii_uppercase() && is_glob => Err(GlobProblem::UpperCase(lower)),
+            Some(c) => Err(GlobProblem::Character(c)),
+            None if text.is_empty() => Err(GlobProblem::Empty),
+            None => Ok(Self(text.into())),
+        }
     }
 }
 
@@ -86,12 +95,14 @@ impl TryFrom<String> for TagGlob {
 ///
 /// # Examples
 ///
+/// Import with `use sofi::{GlobProblem, TagGlob};`.
+///
 /// ```
-/// use sofi_types::codegen::{GlobProblem, TagGlob};
+/// # use sofi_types::codegen::{GlobProblem, TagGlob};
 ///
 /// assert_eq!("".parse::<TagGlob>(), Err(GlobProblem::Empty));
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum GlobProblem {
     /// The glob is empty, so it matches no tag.
@@ -101,14 +112,19 @@ pub enum GlobProblem {
     /// but a lower-case ASCII letter, a digit, `-`, `.`, `_` or `*`.
     #[error("the glob has {0:?}, which a custom element name cannot have")]
     Character(char),
+    /// The glob has an upper-case letter, but its lower-case form is a glob.
+    #[error("the glob has an upper-case letter, did you mean {0:?}?")]
+    UpperCase(String),
 }
 
 /// What is wrong with the patterns of a rename rule.
 ///
 /// # Examples
 ///
+/// Import with `use sofi::{RenameProblem, RenameRule, RuleError};`.
+///
 /// ```
-/// use sofi_types::codegen::{RenameProblem, RenameRule, RuleError};
+/// # use sofi_types::codegen::{RenameProblem, RenameRule, RuleError};
 ///
 /// assert_eq!(
 ///     "a-*=b".parse::<RenameRule>(),
@@ -136,8 +152,10 @@ pub enum RenameProblem {
 ///
 /// # Examples
 ///
+/// Import with `use sofi::{RenameRule, RuleError};`.
+///
 /// ```
-/// use sofi_types::codegen::{RenameRule, RuleError};
+/// # use sofi_types::codegen::{RenameRule, RuleError};
 ///
 /// # fn main() -> Result<(), RuleError> {
 /// let rule: RenameRule = "ui-*=x-*".parse()?;
@@ -162,8 +180,10 @@ impl RenameRule {
     ///
     /// # Examples
     ///
+    /// Import with `use sofi::RenameRule;`.
+    ///
     /// ```
-    /// use sofi_types::codegen::RenameRule;
+    /// # use sofi_types::codegen::RenameRule;
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let rule = RenameRule::new("sl-*".parse()?, "acme-*".parse()?)?;
@@ -186,8 +206,10 @@ impl RenameRule {
     ///
     /// # Examples
     ///
+    /// Import with `use sofi::{RenameRule, RuleError};`.
+    ///
     /// ```
-    /// use sofi_types::codegen::{RenameRule, RuleError};
+    /// # use sofi_types::codegen::{RenameRule, RuleError};
     ///
     /// # fn main() -> Result<(), RuleError> {
     /// assert_eq!("a-*=b-*".parse::<RenameRule>()?.from().as_str(), "a-*");
@@ -203,8 +225,10 @@ impl RenameRule {
     ///
     /// # Examples
     ///
+    /// Import with `use sofi::{RenameRule, RuleError};`.
+    ///
     /// ```
-    /// use sofi_types::codegen::{RenameRule, RuleError};
+    /// # use sofi_types::codegen::{RenameRule, RuleError};
     ///
     /// # fn main() -> Result<(), RuleError> {
     /// assert_eq!("a-*=b-*".parse::<RenameRule>()?.to().as_str(), "b-*");
@@ -227,8 +251,10 @@ impl core::fmt::Display for RenameRule {
 ///
 /// # Examples
 ///
+/// Import with `use sofi::RenameRule;`.
+///
 /// ```
-/// use sofi_types::codegen::RenameRule;
+/// # use sofi_types::codegen::RenameRule;
 ///
 /// let error = "sl-x".parse::<RenameRule>().err().map(|error| error.to_string());
 /// assert_eq!(error.as_deref(), Some("sl-x is not FROM=TO"));
@@ -375,14 +401,22 @@ pub enum Input {
         #[serde(flatten)]
         id: PackageId,
     },
+    /// A path the run looked for and did not find, as the run found it: a
+    /// build script watches it, so that it reruns once the path exists.
+    Absent {
+        /// The path.
+        path: PathBuf,
+    },
 }
 
 /// The state a generation wants: the files, not the actions that make them.
 ///
 /// # Examples
 ///
+/// Import with `use sofi::CodegenOutput;`.
+///
 /// ```
-/// use sofi_types::codegen::CodegenOutput;
+/// # use sofi_types::codegen::CodegenOutput;
 ///
 /// let output = CodegenOutput::default();
 /// assert!(output.files.is_empty() && output.features.is_empty());
@@ -393,8 +427,9 @@ pub struct CodegenOutput {
     pub files: BTreeMap<PathBuf, String>,
     /// The cargo `[features]` table; empty when the layout has none.
     pub features: BTreeMap<String, Vec<String>>,
-    /// What went wrong without stopping generation.
-    pub warnings: Vec<Diagnostic>,
+    /// What went wrong without stopping generation, each with the manifest it
+    /// is about, as given.
+    pub diagnostics: Vec<(PathBuf, Diagnostic)>,
     /// The files the generation read.
     pub inputs: BTreeSet<Input>,
 }
@@ -472,16 +507,18 @@ pub enum Diagnostic {
         /// The undeclared tag.
         dependency: TagName,
     },
-    /// Attributes and properties of a kept element typed `Unknown`.
-    #[error(
-        "<{tag}> {} typed Unknown",
-        names.iter().map(|name| name.escape_debug().to_string()).collect::<Vec<_>>().join(", ")
-    )]
+    /// An attribute or property of a kept element whose type sofi does not
+    /// model, so the value is passed as text or `JsValue`.
+    #[error("<{tag}> {member} {}: type {ty:?} is not modelled", name.escape_debug())]
     Unresolved {
-        /// The element that declares them.
+        /// The element that declares it.
         tag: TagName,
-        /// Their names, attributes first.
-        names: Vec<String>,
+        /// Whether it is an attribute or a property.
+        member: Member,
+        /// Its name.
+        name: String,
+        /// Its type as the manifest writes it.
+        ty: String,
     },
     /// A package the lock names that a `.d.ts` imports, but the cache lacks,
     /// so the types it holds are typed `Unknown`; `sofi fetch` fills the cache.
@@ -508,6 +545,28 @@ pub enum Diagnostic {
         /// `*`s, the nearest first.
         closest: Option<TagName>,
     },
+}
+
+/// What kind of member of an element a [`Diagnostic::Unresolved`] is about.
+///
+/// # Examples
+///
+/// Import with `use sofi::Member;`.
+///
+/// ```
+/// # use sofi_types::codegen::Member;
+///
+/// assert_eq!(Member::Property.to_string(), "property");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
+pub enum Member {
+    /// An HTML attribute.
+    #[error("attribute")]
+    Attribute,
+    /// A JS property.
+    #[error("property")]
+    Property,
 }
 
 /// What a `Backend` cannot express of an element. A backend
@@ -601,6 +660,8 @@ pub struct CodegenSettings {
     pub rename: Vec<RenameRule>,
 }
 
+pub use crate::error::{Error, Errors, PlacementProblem, Source};
+
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
@@ -613,7 +674,11 @@ mod tests {
     #[case::question("sl-?utton", Ok(()))]
     #[case::digits_and_dots("x-1.2_a", Ok(()))]
     #[case::empty("", Err(GlobProblem::Empty))]
-    #[case::upper("SL-*", Err(GlobProblem::Character('S')))]
+    #[case::upper("SL-*", Err(GlobProblem::UpperCase("sl-*".to_owned())))]
+    #[case::upper_in_a_bad_glob("SL *", Err(GlobProblem::Character('S')))]
+    #[case::star_only("*", Ok(()))]
+    #[case::quote_and_star("x-\"*", Err(GlobProblem::Character('"')))]
+    #[case::upper_and_space("X Y", Err(GlobProblem::Character('X')))]
     #[case::space("sl button", Err(GlobProblem::Character(' ')))]
     #[case::quote("sl-\"", Err(GlobProblem::Character('"')))]
     fn glob(#[case] text: &str, #[case] expected: Result<(), GlobProblem>) {
@@ -628,7 +693,7 @@ mod tests {
     #[case::no_equals("sl-x", Err(RuleError::NotARule("sl-x".to_owned())))]
     #[case::empty_from("=x-*", Err(RuleError::FromGlob(GlobProblem::Empty)))]
     #[case::empty_to("x-*=", Err(RuleError::ToGlob(GlobProblem::Empty)))]
-    #[case::upper_to("x-*=X-*", Err(RuleError::ToGlob(GlobProblem::Character('X'))))]
+    #[case::upper_to("x-*=X-*", Err(RuleError::ToGlob(GlobProblem::UpperCase("x-*".to_owned()))))]
     #[case::two_stars("a-*-*=b-*", Err(RuleError::Pair(RenameProblem::MoreThanOneStar)))]
     #[case::two_stars_to("a-*=b-*-*", Err(RuleError::Pair(RenameProblem::MoreThanOneStar)))]
     #[case::unequal("sl-*=acme", Err(RuleError::Pair(RenameProblem::UnequalStars)))]
@@ -699,8 +764,13 @@ mod tests {
         "<x-a> depends on <x-a>, which the manifest does not declare"
     )]
     #[case::unresolved(
-        |tag| Diagnostic::Unresolved { tag, names: vec!["mode".to_owned(), "a\nb".to_owned()] },
-        "<x-a> mode, a\\nb typed Unknown"
+        |tag| Diagnostic::Unresolved {
+            tag,
+            member: Member::Property,
+            name: "a\nb".to_owned(),
+            ty: "TemplateResult | undefined".to_owned(),
+        },
+        "<x-a> property a\\nb: type \"TemplateResult | undefined\" is not modelled"
     )]
     fn diagnostic_text_is_pinned(
         #[case] diagnostic: fn(TagName) -> Diagnostic,

@@ -53,6 +53,7 @@ impl core::fmt::Display for Html {
 }
 /// Marks the element structs of this file; they convert into raw
 /// content, already escaped by their own `Display`.
+#[doc(hidden)]
 pub trait Renders: core::fmt::Display {}
 impl Renders for XData {}
 impl<T: Renders> From<T> for Html {
@@ -76,7 +77,7 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
         parts.into_iter().collect()
     }
 }
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct XDataPoint {
     pub x: f64,
     pub label: Option<String>,
@@ -113,11 +114,6 @@ pub enum XDataValue {
     One(String),
     Many(Vec<String>),
 }
-impl Default for XDataValue {
-    fn default() -> Self {
-        Self::One(<String>::default())
-    }
-}
 impl XDataValue {
     fn write_json(&self, out: &mut String) {
         match self {
@@ -137,10 +133,9 @@ impl XDataValue {
         }
     }
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum XDataItemsTags {
-    #[default]
     A,
     B,
     /// A value this version does not know, kept verbatim.
@@ -168,7 +163,7 @@ impl XDataItemsTags {
         }
     }
 }
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct XDataItems {
     pub id: String,
     pub tags: Option<Vec<XDataItemsTags>>,
@@ -202,7 +197,7 @@ impl XDataItems {
         out.push('}');
     }
 }
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct XDataList {
     pub first: String,
     pub rest: Vec<f64>,
@@ -227,7 +222,7 @@ impl XDataList {
     }
 }
 /// Leaves out the function members `run`, `done`: they only exist in JS.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct XDataJob {
     pub id: String,
 }
@@ -249,39 +244,39 @@ impl XDataJob {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct XData {
-    pub tags: Option<Vec<String>>,
-    pub pair: Option<(String, f64)>,
-    pub point: Option<XDataPoint>,
-    pub value: Option<XDataValue>,
-    pub items: Option<Vec<XDataItems>>,
+    tags: Option<Vec<String>>,
+    pair: Option<(String, f64)>,
+    point: Option<XDataPoint>,
+    value: Option<XDataValue>,
+    items: Option<Vec<XDataItems>>,
     /// Manifest type: `Element[]`.
-    pub nodes: Option<String>,
-    pub range: Option<(f64, Option<f64>, Option<String>)>,
-    pub list: Option<XDataList>,
-    pub job: Option<XDataJob>,
-    pub children: Html,
+    nodes: Option<String>,
+    range: Option<(f64, Option<f64>, Option<String>)>,
+    list: Option<XDataList>,
+    job: Option<XDataJob>,
+    children: Html,
     /// The global `id` attribute.
-    pub id: Option<String>,
+    id: Option<String>,
     /// The global `class` attribute.
-    pub class: Option<String>,
+    class: Option<String>,
     /// The global `style` attribute.
-    pub style: Option<String>,
+    style: Option<String>,
     /// The global `slot` attribute.
-    pub slot: Option<String>,
+    slot: Option<String>,
     /// The global `role` attribute.
-    pub role: Option<String>,
+    role: Option<String>,
     /// The global `title` attribute.
-    pub title: Option<String>,
+    title: Option<String>,
     /// The global `hidden` attribute.
-    pub hidden: bool,
+    hidden: bool,
     /// The global `inert` attribute.
-    pub inert: bool,
+    inert: bool,
     /// `aria-*` attributes: names without the prefix.
-    pub aria: Vec<(String, String)>,
+    aria: Vec<(String, String)>,
     /// `data-*` attributes: names without the prefix.
-    pub data: Vec<(String, String)>,
+    data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
-    pub extra: Vec<(String, String)>,
+    extra: Vec<(String, String)>,
 }
 impl XData {
     /// An element with no attribute set; equals `Default`.

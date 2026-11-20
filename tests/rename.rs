@@ -7,7 +7,8 @@ mod tests {
 
     use rstest::rstest;
 
-    use sofi::{Diagnostic, Error, Errors, RenameProblem, html::Elements};
+    use crate::support::parsed;
+    use sofi::{Diagnostic, Error, Errors, html::Elements};
 
     const BUTTON: &str = "fixtures/button.json";
     const SHOELACE: &str = "fixtures/shoelace-2.20.1.json";
@@ -22,11 +23,11 @@ mod tests {
 
     #[test]
     fn rename_emits_the_new_tag_under_the_old_name() {
-        let code = text(&Elements::new(BUTTON).rename("sl-*", "acme-*-v2")).unwrap();
+        let code = text(&Elements::new(BUTTON).rename(parsed(["sl-*=acme-*-v2"]))).unwrap();
         assert!(code.contains("pub struct SlButton"), "{code}");
         assert!(code.contains("<acme-button-v2"), "{code}");
         assert!(!code.contains("<sl-button"), "{code}");
-        let plain = text(&Elements::new(BUTTON).rename("sl-*", "acme-*")).unwrap();
+        let plain = text(&Elements::new(BUTTON).rename(parsed(["sl-*=acme-*"]))).unwrap();
         assert!(plain.contains("<acme-button"), "{plain}");
         assert!(!plain.contains("<sl-button"), "{plain}");
     }
@@ -34,7 +35,7 @@ mod tests {
     #[test]
     fn only_with_a_question_mark_keeps_the_tag_with_any_one_character() {
         // given
-        let elements = Elements::new(BUTTON).only(["sl-?utton"]);
+        let elements = Elements::new(BUTTON).only(parsed(["sl-?utton"]));
         // when
         let code = text(&elements).unwrap();
         // then
@@ -42,40 +43,12 @@ mod tests {
     }
 
     #[test]
-    fn rename_pattern_with_a_question_mark_is_an_error() {
-        // given
-        let elements = Elements::new(BUTTON).rename("sl-?utton", "acme-button");
-        // when
-        let errors = failure(&elements).unwrap();
-        // then
-        let kinds: Vec<_> = errors.into_iter().collect();
-        assert!(
-            matches!(
-                kinds.as_slice(),
-                [Error::Rename { problem: RenameProblem::QuestionMark, .. }]
-            ),
-            "{kinds:?}"
-        );
-    }
-
-    #[rstest]
-    #[case::uppercase("Acme-*", r#"tag glob "Acme-*" cannot match a tag"#)]
-    #[case::bare_star(
-        "*",
-        r#"renaming <sl-button> with "sl-*" = "*" gives "button", which is not a custom element name"#
-    )]
-    fn invalid_renamed_tag_is_an_error_naming_it(#[case] to: &str, #[case] expected: &str) {
-        let shown = failure(&Elements::new(BUTTON).rename("sl-*", to)).unwrap().to_string();
-        assert_eq!(shown, expected);
-    }
-
-    #[test]
     fn the_first_rule_that_matches_renames_and_other_tags_stay() {
         let elements = Elements::new(SHOELACE)
-            .only(["sl-button", "sl-badge", "sl-icon"])
-            .rename("sl-button", "acme-btn")
-            .rename("sl-b*", "acme-b*")
-            .rename("sl-button", "never");
+            .only(parsed(["sl-button", "sl-badge", "sl-icon"]))
+            .rename(parsed(["sl-button=acme-btn"]))
+            .rename(parsed(["sl-b*=acme-b*"]))
+            .rename(parsed(["sl-button=never"]));
         let code = text(&elements).unwrap();
         assert!(code.contains("<acme-btn"), "{code}");
         assert!(code.contains("<acme-badge"), "{code}");
@@ -86,12 +59,13 @@ mod tests {
     #[test]
     fn only_extends_and_no_globs_change_nothing() {
         let all = Elements::new(SHOELACE);
-        let both = text(&all.clone().only(["sl-button"]).only(["sl-badge"])).unwrap();
-        assert_eq!(both, text(&all.clone().only(["sl-button", "sl-badge"])).unwrap());
+        let both =
+            text(&all.clone().only(parsed(["sl-button"])).only(parsed(["sl-badge"]))).unwrap();
+        assert_eq!(both, text(&all.clone().only(parsed(["sl-button", "sl-badge"]))).unwrap());
         assert!(both.contains("SlBadge") && both.contains("SlButton"), "{both}");
         assert!(!both.contains("pub struct SlIcon "), "{both}");
-        assert_eq!(text(&all.clone().only(Vec::<String>::new())).unwrap(), text(&all).unwrap());
-        let fewer = text(&all.except(["sl-icon*"]).except(["sl-button"])).unwrap();
+        assert_eq!(text(&all.clone().only([])).unwrap(), text(&all).unwrap());
+        let fewer = text(&all.except(parsed(["sl-icon*"])).except(parsed(["sl-button"]))).unwrap();
         assert!(fewer.contains("SlBadge") && !fewer.contains("pub struct SlIcon "), "{fewer}");
         assert!(!fewer.contains("pub struct SlButton "), "{fewer}");
     }
@@ -99,70 +73,27 @@ mod tests {
     #[test]
     fn settings_select_by_the_manifest_tag_whatever_the_order() {
         let base = || Elements::new(SHOELACE);
-        let a = base().only(["sl-b*"]).except(["sl-badge"]).rename("sl-*", "acme-*");
-        let b = base().rename("sl-*", "acme-*").except(["sl-badge"]).only(["sl-b*"]);
+        let a = base()
+            .only(parsed(["sl-b*"]))
+            .except(parsed(["sl-badge"]))
+            .rename(parsed(["sl-*=acme-*"]));
+        let b = base()
+            .rename(parsed(["sl-*=acme-*"]))
+            .except(parsed(["sl-badge"]))
+            .only(parsed(["sl-b*"]));
         let code = text(&a).unwrap();
         assert_eq!(code, text(&b).unwrap());
         assert!(code.contains("<acme-button"), "{code}");
         assert!(!code.contains("SlBadge"), "{code}");
     }
 
-    #[test]
-    fn bad_patterns_globs_and_results_are_reported_together() {
-        let errors = failure(
-            &Elements::new(BUTTON).only(["X Y"]).rename("a-*-*", "b-*").rename("sl-*", "acme"),
-        )
-        .unwrap();
-        let shown = errors.to_string();
-        let kinds: Vec<_> = errors.into_iter().collect();
-        assert!(
-            matches!(
-                kinds.as_slice(),
-                [
-                    Error::Glob { .. },
-                    Error::Rename { problem: RenameProblem::MoreThanOneStar, .. },
-                    Error::Rename { problem: RenameProblem::UnequalStars, .. },
-                ]
-            ),
-            "{shown}"
-        );
-        assert!(shown.contains("cannot rename \"sl-*\" to \"acme\""), "{shown}");
-        assert!(shown.contains("cannot rename \"a-*-*\" to \"b-*\""), "{shown}");
-        let causes: Vec<String> =
-            kinds.iter().filter_map(|kind| kind.source().map(ToString::to_string)).collect();
-        assert_eq!(
-            causes,
-            [
-                "the glob has 'X', which a custom element name cannot have",
-                "a pattern has more than one `*`",
-                "the patterns need the same number of `*`",
-            ]
-        );
-        assert_eq!(shown.lines().count(), 4, "{shown}");
-        assert!(shown.starts_with("3 errors:\n"), "{shown}");
-        let invalid = failure(&Elements::new(BUTTON).only(["X Y"]).rename("sl-*", "*")).unwrap();
-        let invalid_shown = invalid.to_string();
-        let invalid_kinds: Vec<_> = invalid.into_iter().collect();
-        assert!(
-            matches!(invalid_kinds.as_slice(), [Error::Glob { .. }, Error::RenamedTag { .. }]),
-            "{invalid_kinds:?}"
-        );
-        assert!(invalid_shown.contains("gives \"button\""), "{invalid_shown}");
-    }
-
-    #[test]
-    fn missing_manifest_and_bad_glob_are_reported_together() {
-        let errors = failure(&Elements::new("fixtures/missing.json").only(["X Y"])).unwrap();
-        assert_eq!(errors.into_iter().count(), 2);
-    }
-
     #[rstest]
     #[case::unused(
-        Elements::new(BUTTON).only(["sl-*", "zz-*"]).except(["md-*"]),
+        Elements::new(BUTTON).only(parsed(["sl-*", "zz-*"])).except(parsed(["md-*"])),
         vec![r#"tag glob "zz-*" matches no tag"#, r#"tag glob "md-*" matches no tag"#]
     )]
     #[case::closest_tag(
-        Elements::new(BUTTON).only(["sl-button", "sl-buton", "zz-*"]),
+        Elements::new(BUTTON).only(parsed(["sl-button", "sl-buton", "zz-*"])),
         vec![
             r#"tag glob "sl-buton" matches no tag; did you mean "sl-button"?"#,
             r#"tag glob "zz-*" matches no tag"#,
@@ -193,9 +124,9 @@ mod tests {
     #[test]
     fn a_rename_that_only_a_skipped_tag_would_break_is_fine() {
         let elements = Elements::new(SHOELACE)
-            .only(["sl-badge"])
-            .rename("sl-icon", "icon")
-            .rename("sl-*", "acme-*");
+            .only(parsed(["sl-badge"]))
+            .rename(parsed(["sl-icon=icon"]))
+            .rename(parsed(["sl-*=acme-*"]));
         let code = text(&elements).unwrap();
         assert!(code.contains("<acme-badge"), "{code}");
         assert_eq!(
@@ -207,8 +138,8 @@ mod tests {
     #[test]
     fn a_rename_of_an_emitted_dependency_is_used() {
         let elements = Elements::new(SHOELACE)
-            .only(["sl-dialog"])
-            .rename("sl-icon-button", "acme-icon-button");
+            .only(parsed(["sl-dialog"]))
+            .rename(parsed(["sl-icon-button=acme-icon-button"]));
         let code = text(&elements).unwrap();
         assert!(code.contains("acme-icon-button"), "{code}");
         assert_eq!(unused(&elements).unwrap(), Vec::<Diagnostic>::new());
@@ -217,7 +148,9 @@ mod tests {
     #[test]
     fn a_rename_of_an_emitted_dependency_is_still_validated() {
         let errors = failure(
-            &Elements::new(SHOELACE).only(["sl-dialog"]).rename("sl-icon-button", "button"),
+            &Elements::new(SHOELACE)
+                .only(parsed(["sl-dialog"]))
+                .rename(parsed(["sl-icon-button=button"])),
         )
         .unwrap();
         let shown = errors.to_string();
@@ -229,9 +162,9 @@ mod tests {
     #[test]
     fn a_rule_that_renames_nothing_is_a_diagnostic() {
         let generated = Elements::new(BUTTON)
-            .rename("md-*", "x-*")
-            .rename("sl-*", "acme-*")
-            .rename("sl-button", "never-used")
+            .rename(parsed(["md-*=x-*"]))
+            .rename(parsed(["sl-*=acme-*"]))
+            .rename(parsed(["sl-button=never-used"]))
             .generate()
             .unwrap();
         let unused: Vec<_> = generated

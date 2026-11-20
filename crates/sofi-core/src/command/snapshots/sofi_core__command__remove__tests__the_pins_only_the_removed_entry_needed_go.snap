@@ -10,7 +10,7 @@ kit.rs is no longer generated; delete it if unused
 lit = { version = "^3", output = "lit.rs" }
 
 [pins]
-lit = { version = "3.0.0", integrity = "sha512-b2xk" }
+lit = { version = "3.0.0", integrity = "sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
 
 ---
 Success

@@ -12,7 +12,7 @@ use std::{
 use super::Generate;
 use crate::{
     codegen::{CodegenSettings, Layout},
-    config::{Source, read_file, together},
+    config::{Section, Source, read_file, together},
     error,
     exchange::{CacheKeys, InCache},
     file::{self, Cause, File, Paths},
@@ -31,7 +31,7 @@ use crate::{
 /// package.json files give it: what the generator is built from.
 ///
 /// The library's `customElements` field is kept as written: whether it stays
-/// inside the library is for the generator (`sofi::package_file`) to say.
+/// inside the library is for the generator (`sofi::__private::package_file`) to say.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Library {
     /// The key of the entry: the package name.
@@ -52,11 +52,13 @@ pub struct Library {
 pub enum Problem {
     /// A registry dependency, or a dependency of a path library, has no entry
     /// in `[pins]`.
-    #[error("{name} has no pin in [pins]")]
+    #[error("{name} has no pin in {}", Section::Pins.in_file(config))]
     #[diagnostic(help("run sofi update"))]
     NotPinned {
         /// The package.
         name: String,
+        /// The config file.
+        config: PathBuf,
     },
     /// The pinned version is not in the dependency's range.
     #[error("the pin {version} does not satisfy {range}")]
@@ -316,19 +318,21 @@ fn misplaced(output: &Path, layout: Layout) -> Option<Problem> {
 }
 
 /// The release the pin of `name` names.
-fn pinned(name: &str, pins: &Pins) -> Result<Release, Problem> {
-    pins.get_key_value(name)
+fn pinned(name: &str, shared: &Shared) -> Result<Release, Problem> {
+    shared
+        .pins
+        .get_key_value(name)
         .map(|(name, pin)| Release {
             id: PackageId::from((name, pin)),
             integrity: pin.integrity.clone(),
         })
-        .ok_or_else(|| Problem::NotPinned { name: name.to_owned() })
+        .ok_or_else(|| Problem::NotPinned { name: name.to_owned(), config: shared.config.clone() })
 }
 
 /// The pinned release of the registry dependency `name`, which must satisfy
 /// `range`.
-fn within(name: &str, range: &Range, pins: &Pins) -> Result<Release, Problem> {
-    let key = pinned(name, pins)?;
+fn within(name: &str, range: &Range, shared: &Shared) -> Result<Release, Problem> {
+    let key = pinned(name, shared)?;
     range
         .allows(&key.id.version)
         .then_some(key.clone())
@@ -366,7 +370,7 @@ impl Folder {
         self,
         name: &str,
         files: &BTreeMap<PathBuf, File>,
-        pins: &Pins,
+        shared: &Shared,
     ) -> Result<Depends, Problem> {
         let path = self.dir.join("package.json");
         let file =
@@ -385,7 +389,7 @@ impl Folder {
             .ok_or_else(|| Problem::NoCustomElements { path: path.clone() })?;
         let dependencies = match self.origin {
             Origin::Cache(_) => Vec::new(),
-            Origin::Path => dependencies(&json, pins),
+            Origin::Path => dependencies(&json, shared),
         };
         Ok(Depends { located: Located { library: self.dir, custom_elements }, dependencies })
     }
@@ -394,26 +398,25 @@ impl Folder {
 /// The package.json of a library, as the JSON it is, or `null` for text that
 /// is not JSON (its name is then none, which the caller reports).
 fn package_json(path: &Path, origin: &Origin, file: File) -> Result<serde_json::Value, Problem> {
-    let unreadable =
-        |kind| Problem::File(file::Error::Read { path: path.to_owned(), cause: Cause(kind) });
+    let unreadable = |cause| Problem::File(file::Error::Read { path: path.to_owned(), cause });
     match (file, origin) {
         (File::Found { bytes, .. }, _) => String::from_utf8(bytes)
             .map(|text| serde_json::from_str(&text).unwrap_or(serde_json::Value::Null))
-            .map_err(|_| unreadable(ErrorKind::InvalidData)),
+            .map_err(|_| unreadable(Cause::from(ErrorKind::InvalidData))),
         (File::Missing { .. }, Origin::Cache(key)) => Err(uncached(key)),
-        (File::Missing { .. }, Origin::Path) => Err(unreadable(ErrorKind::NotFound)),
+        (File::Missing { .. }, Origin::Path) => Err(unreadable(Cause::NOT_FOUND)),
     }
 }
 
 /// The packages the library needs at run time, `dependencies` and
 /// `peerDependencies`, each as its pinned release.
-fn dependencies(json: &serde_json::Value, pins: &Pins) -> Vec<Result<Release, Problem>> {
+fn dependencies(json: &serde_json::Value, shared: &Shared) -> Vec<Result<Release, Problem>> {
     ["dependencies", "peerDependencies"]
         .iter()
         .filter_map(|field| json.get(field)?.as_object())
         .flatten()
         .filter(|(_, range)| range.is_string())
-        .map(|(name, _)| pinned(name, pins))
+        .map(|(name, _)| pinned(name, shared))
         .collect()
 }
 
@@ -489,7 +492,7 @@ impl Slot<Seed> {
             .then(|| Problem::PrintFeatures { layout: layout.name() });
         let state = match &library.source {
             Source::Path(path) => Ok(Seed::Folder(shared.dir.join(path))),
-            Source::Registry(range) => within(&name, range, &shared.pins).map(Seed::Registry),
+            Source::Registry(range) => within(&name, range, shared).map(Seed::Registry),
         };
         Self { name, library, misfit, state }
     }
@@ -522,11 +525,11 @@ impl Pending<Folder> {
     fn described(read: Read<Self>) -> Pending<Depends> {
         let (pending, files) = read.into_parts();
         let found: BTreeMap<PathBuf, File> = pending.paths().into_iter().zip(files).collect();
-        let pins = &pending.shared.pins;
+        let shared = &pending.shared;
         let slots = pending
             .slots
             .into_iter()
-            .map(|slot| slot.then(|name, folder| folder.described(name, &found, pins)))
+            .map(|slot| slot.then(|name, folder| folder.described(name, &found, shared)))
             .collect();
         Pending { shared: pending.shared, slots }
     }
@@ -591,19 +594,37 @@ impl Slot<Depends> {
 }
 
 #[cfg(test)]
-mod peek;
+use crate::{command::Command, report::Report};
+
+/// A command that plans the jobs and reports each one as its `Debug` text, so
+/// a test sees the jobs through the whole run.
+#[cfg(test)]
+struct Peek(Generate);
+
+#[cfg(test)]
+impl Command for Peek {
+    fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
+        self.0.libraries(project).map(listed).report()
+    }
+}
+
+/// `jobs` as a report that says one line per job.
+#[cfg(test)]
+fn listed(jobs: Vec<Library>) -> Report {
+    Report { lines: jobs.into_iter().map(|job| format!("{job:?}")).collect(), ..Report::default() }
+}
 
 #[cfg(test)]
 mod tests {
-    use super::{peek::Peek, *};
+    use super::*;
     use crate::{
-        cli::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run, sofi_toml_only},
         codegen::{Backend, Diagnostic},
         event::Verbosity,
         exchange::{CodegenChanges, CodegenRequest, CodegenResponse, Editor, Request, Responses},
         package_name::PackageName,
         pin::Pin,
-        report::{ExitStatus, Format, Report},
+        report::{ExitStatus, Format},
     };
     use rstest::rstest;
 
@@ -629,7 +650,6 @@ mod tests {
             vscode_data: None,
             css_data: None,
             cache: None,
-            quiet: false,
         }
     }
 
@@ -646,7 +666,7 @@ mod tests {
     ) -> Result<Library, Box<dyn core::error::Error>> {
         let pin = Pin {
             version: Version::parse("3.3.1")?,
-            integrity: "sha512-bGl0".parse::<Integrity>()?,
+            integrity: "sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?,
         };
         Ok(Library {
             name: name.into(),
@@ -666,7 +686,7 @@ mod tests {
     }
 
     fn lit() -> Result<Integrity, Box<dyn core::error::Error>> {
-        Ok("sha512-bGl0".parse::<Integrity>()?)
+        Ok("sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?)
     }
 
     fn found(path: &str, text: &str) -> (PathBuf, Result<File, file::Error>) {
@@ -681,8 +701,8 @@ mod tests {
             .iter()
             .chain(files)
             .map(|(path, text)| found(path, text))
-            .collect();
-        Responses { read, ..Responses::default() }
+            .collect::<Vec<_>>();
+        Responses { read: sofi_toml_only(read), ..Responses::default() }
     }
 
     fn cache_holds(
@@ -696,13 +716,13 @@ mod tests {
 lit = { version = \"^3\", output = \"lit.rs\", backend = \"maud\" }
 
 [pins]
-lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }
+lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
 ";
     const PATH: &str = "[dependencies]
 a = { path = \"a\", output = \"out\", types = \"t\" }
 
 [pins]
-lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }
+lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
 ";
     const LIT_JSON: &str = r#"{ "name": "lit", "customElements": "./cem.json" }"#;
     const A_JSON: &str =
@@ -812,7 +832,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }
     )]
     #[case::no_pin(
         responses(
-            &REGISTRY.replace("lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }\n", ""),
+            &REGISTRY.replace("lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n", ""),
             &[]
         ),
         InCache::Absent,
@@ -846,18 +866,21 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }
     #[test]
     fn a_missing_package_json_names_the_file_then_the_kind() -> Fallible {
         let answers = Responses {
-            read: [
+            read: sofi_toml_only([
                 found("app/sofi.toml", PATH),
                 (
                     "app/a/package.json".into(),
                     Ok(File::Missing { path: "app/a/package.json".into() }),
                 ),
-            ]
-            .into(),
+            ]),
             ..Responses::default()
         };
 
-        let missing = said("a", &["cannot read app/a/package.json", "entity not found"], None);
+        let missing = said(
+            "a",
+            &["cannot read app/a/package.json", "No such file or directory (os error 2)"],
+            None,
+        );
         assert_eq!(problems(&answers, false)?, [missing]);
         Ok(())
     }
@@ -910,7 +933,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }
     }
 
     fn a_keep() -> CodegenChanges {
-        CodegenChanges { kept: ["app/out/k.rs".into()].into(), ..CodegenChanges::default() }
+        CodegenChanges { keep: ["app/out/k.rs".into()].into(), ..CodegenChanges::default() }
     }
 
     fn a_warning() -> CodegenChanges {
@@ -919,7 +942,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }
             problem: "bad".into(),
         };
         CodegenChanges {
-            warnings: vec![("app/a/cem.json".into(), diagnostic)],
+            diagnostics: vec![("app/a/cem.json".into(), diagnostic)],
             ..CodegenChanges::default()
         }
     }
@@ -927,10 +950,11 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }
     /// `changes` together, their files and lines in the order given.
     fn all(changes: [CodegenChanges; 3]) -> CodegenChanges {
         changes.into_iter().fold(CodegenChanges::default(), |all, one| CodegenChanges {
+            root: all.root,
             write: all.write.into_iter().chain(one.write).collect(),
             remove: all.remove.into_iter().chain(one.remove).collect(),
-            kept: all.kept.into_iter().chain(one.kept).collect(),
-            warnings: [all.warnings, one.warnings].concat(),
+            keep: all.keep.into_iter().chain(one.keep).collect(),
+            diagnostics: [all.diagnostics, one.diagnostics].concat(),
             features: all.features,
         })
     }
@@ -980,12 +1004,6 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }
         &["  ⚠ in app/a/cem.json, app/a/package.json: bad"],
         ExitStatus::Success
     )]
-    #[case::quiet(
-        Generate { quiet: true, check: true, ..flags(false) },
-        all([a_warning(), a_write(), a_keep()]),
-        &["--- app/out/a.rs", "+++ generated", "@@ -1 +1 @@", "-old", "+new"],
-        ExitStatus::Failure
-    )]
     #[case::json(
         Generate { check: true, format: Format::Json, ..flags(false) },
         a_remove(),
@@ -1007,14 +1025,18 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0\" }
     fn the_changes_are_told_and_a_check_writes_nothing(
         #[case] flags: Generate,
         #[case] changes: CodegenChanges,
-        #[case] stderr: &[&str],
+        #[case] told: &[&str],
         #[case] status: ExitStatus,
     ) -> Fallible {
         let report = ran_with(flags, changes)?;
 
         assert_eq!(
-            (report.stderr, report.status, report.files.is_empty() && report.removed.is_empty()),
-            (stderr.iter().map(ToString::to_string).collect(), status, true)
+            (
+                [report.lines, report.stderr].concat(),
+                report.status,
+                report.files.is_empty() && report.removed.is_empty()
+            ),
+            (told.iter().map(ToString::to_string).collect(), status, true)
         );
         Ok(())
     }

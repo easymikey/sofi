@@ -21,4 +21,7 @@ expression: output.inputs
     Project {
         path: "fixtures/named.json",
     },
+    Absent {
+        path: "fixtures/package.json",
+    },
 }

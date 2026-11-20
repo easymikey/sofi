@@ -2,8 +2,8 @@
 
 use super::{
     BackendOutput, Bodies, Field, Helper, Ident, Interop, JsonShape, Names, Presence, TokenStream,
-    TypeNames, UnionMember, field_base, field_ident, format_ident, other_variant, pascal, quote,
-    union_enum, variants,
+    TypeNames, UnionMember, code_text, field_base, field_ident, format_ident, other_variant,
+    pascal, quote, union_enum, variants,
 };
 
 /// The number formatter attributes and JSON share: shortest round-trip
@@ -345,7 +345,7 @@ fn rest_type(
         ));
     }
     types.json.add(quote! {
-        #[derive(Debug, Clone, Default, PartialEq)]
+        #[derive(Debug, Clone, PartialEq)]
         pub struct #id {
             pub first: #first_ty,
             pub rest: Vec<#rest_ty>,
@@ -413,12 +413,6 @@ fn one_or_many_type(
             Many(Vec<#item>),
         }
 
-        impl Default for #id {
-            fn default() -> Self {
-                Self::One(<#item>::default())
-            }
-        }
-
         impl #id {
             fn write_json(&self, out: &mut String) {
                 match self {
@@ -433,7 +427,11 @@ fn one_or_many_type(
 
 fn object(types: &mut Types<'_>, id: &Ident, fields: &[Field], dropped: &[String]) -> TokenStream {
     let doc = (!dropped.is_empty()).then(|| {
-        let names = dropped.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
+        let names = dropped
+            .iter()
+            .map(|name| format!("`{}`", code_text(name)))
+            .collect::<Vec<_>>()
+            .join(", ");
         let doc = format!(" Leaves out the function members {names}: they only exist in JS.");
         quote! { #[doc = #doc] }
     });
@@ -462,7 +460,7 @@ fn object(types: &mut Types<'_>, id: &Ident, fields: &[Field], dropped: &[String
     if types.emit == Emit::PlainType {
         return quote! {
             #doc
-            #[derive(Debug, Clone, Default, PartialEq)]
+            #[derive(Debug, Clone, PartialEq)]
             pub struct #id {
                 #(#defs)*
             }
@@ -473,7 +471,7 @@ fn object(types: &mut Types<'_>, id: &Ident, fields: &[Field], dropped: &[String
     quote! {
 
         #doc
-        #[derive(Debug, Clone, Default, PartialEq)]
+        #[derive(Debug, Clone, PartialEq)]
         pub struct #id {
             #(#defs)*
         }

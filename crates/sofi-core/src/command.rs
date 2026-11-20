@@ -20,10 +20,11 @@ use std::path::{Path, PathBuf};
 use crate::{
     config::{Config, SofiTomlMut, Source},
     error,
-    file::File,
-    plan::{Plan, Project},
+    file::{File, Paths},
+    npmrc::Registries,
+    plan::{Plan, Project, Resolvable, answer::Read},
     report::{Format, Report, Write},
-    resolve::Requirements,
+    resolve::{Preferences, Requirements},
 };
 
 /// What a command could not do: the head line, with the error of the
@@ -68,13 +69,6 @@ pub enum Error {
         #[from]
         #[diagnostic_source]
         outdated::Error,
-    ),
-    /// `sofi prune`.
-    #[error("cannot prune the pins")]
-    Prune(
-        #[from]
-        #[diagnostic_source]
-        prune::Error,
     ),
     /// `sofi remove`.
     #[error("cannot remove the library")]
@@ -193,5 +187,49 @@ impl Libraries {
     pub(crate) fn requirements(&self, config: &Config, own: &Requirements) -> Requirements {
         let asked = self.roots.iter().flat_map(|(_, roots)| roots.iter().cloned());
         config.requirements().iter().cloned().chain(own.iter().cloned()).chain(asked).collect()
+    }
+}
+
+/// A config and its path libraries, with what a command carries past the
+/// search: the whole project, as the search of `remove`, `prune` and `audit`
+/// starts from it. Its `package.json` files are read before it resolves.
+#[derive(Debug)]
+#[must_use = "a value does nothing until the plan goes on from it"]
+pub(crate) struct Sought<T> {
+    pub(crate) config: Config,
+    libraries: Libraries,
+    pub(crate) carried: T,
+}
+
+impl<T> Sought<T> {
+    /// `config`, whose path libraries are `libraries`, with `carried`.
+    pub(crate) const fn new(config: Config, libraries: Libraries, carried: T) -> Self {
+        Self { config, libraries, carried }
+    }
+
+    /// The package.json of the path libraries read: their dependencies join the requirements.
+    pub(crate) fn rooted(read: Read<Self>) -> Result<Self, error::Error> {
+        let (sought, files) = read.into_parts();
+        Ok(Self { libraries: sought.libraries.rooted(files)?, ..sought })
+    }
+}
+
+impl<T> Paths for Sought<T> {
+    fn paths(&self) -> Vec<PathBuf> {
+        self.libraries.paths(self.config.dir())
+    }
+}
+
+impl<T> Resolvable for Sought<T> {
+    fn requirements(&self) -> Requirements {
+        self.libraries.requirements(&self.config, &Vec::new())
+    }
+
+    fn kept_preferences(&self) -> Preferences {
+        self.config.pins().clone()
+    }
+
+    fn registries(&self) -> &Registries {
+        self.config.registries()
     }
 }

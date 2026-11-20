@@ -2,9 +2,10 @@
 mod tests {
     use sofi_compile_tests::for_html::button;
 
+    use rstest::rstest;
+
     use button::{
         Html, SlButton, SlButtonSize, SlButtonStep, SlButtonTarget, SlButtonType, SlButtonVariant,
-        Slotted,
     };
 
     /// The generated source, or the error text so a failure shows in the diff.
@@ -22,21 +23,18 @@ mod tests {
 
     #[test]
     fn renders_html() {
-        let button = SlButton {
-            label: Some("Say \"hi\" & <go>".to_owned()),
-            tab_index: Some(2.0),
-            disabled: true,
-            variant: Some(SlButtonVariant::Danger),
-            href: None,
-            form: Some("f1".to_owned()),
-            r#type: Some(SlButtonType::Submit),
-            target: Some(SlButtonTarget::String("a\"b".to_owned())),
-            size: Some(SlButtonSize::V2_5),
-            step: Some(SlButtonStep::Number(0.5)),
-            children: Html::Raw("<b>Go</b>".to_owned()),
-            prefix: Some(Slotted::Markup(Html::Raw("<i></i>".to_owned()))),
-            ..Default::default()
-        };
+        let button = SlButton::new()
+            .label("Say \"hi\" & <go>")
+            .tab_index(2.0)
+            .disabled(true)
+            .variant(SlButtonVariant::Danger)
+            .form("f1")
+            .r#type(SlButtonType::Submit)
+            .target(SlButtonTarget::String("a\"b".to_owned()))
+            .size(SlButtonSize::V2_5)
+            .step(SlButtonStep::Number(0.5))
+            .children(Html::Raw("<b>Go</b>".to_owned()))
+            .prefix_markup(Html::Raw("<i></i>".to_owned()));
         assert_eq!(
             button.to_string(),
             "<sl-button label=\"Say &quot;hi&quot; &amp; &lt;go&gt;\" tab-index=\"2\" \
@@ -60,16 +58,12 @@ mod tests {
 
     #[test]
     fn escapes_children_unless_raw() {
-        let text = SlButton {
-            children: "<script>".into(),
-            prefix: Some(Slotted::Markup(Html::Text("'&'".to_owned()))),
-            ..Default::default()
-        };
+        let text = SlButton::new().children("<script>").prefix_markup(Html::Text("'&'".to_owned()));
         assert_eq!(
             text.to_string(),
             r#"<sl-button>&lt;script&gt;<span slot="prefix" style="display:contents">&#39;&amp;&#39;</span></sl-button>"#
         );
-        let raw = SlButton { children: Html::Raw("<b>Go</b>".to_owned()), ..Default::default() };
+        let raw = SlButton::new().children(Html::Raw("<b>Go</b>".to_owned()));
         assert_eq!(raw.to_string(), "<sl-button><b>Go</b></sl-button>");
     }
 
@@ -89,5 +83,18 @@ mod tests {
             SlButton::new().prefix(icon).to_string(),
             r#"<sl-button><sl-button slot="prefix" label="Go" disabled id="i" aria-busy="true"></sl-button></sl-button>"#
         );
+    }
+
+    fn icon(id: &str) -> SlButton {
+        SlButton::new().id(id)
+    }
+
+    #[rstest]
+    #[case::one("one", SlButton::new().prefix(icon("a")))]
+    #[case::array("array", SlButton::new().prefix([icon("a"), icon("b")]))]
+    #[case::vec("vec", SlButton::new().prefix(vec![icon("a"), icon("b")]))]
+    #[case::last_call_wins("last_call_wins", SlButton::new().prefix([icon("a")]).prefix(icon("b")))]
+    fn a_named_slot_takes_one_element_or_several(#[case] name: &str, #[case] button: SlButton) {
+        insta::assert_snapshot!(name, button.to_string());
     }
 }

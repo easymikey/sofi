@@ -42,7 +42,7 @@ pub struct CustomDataName {
 ///
 /// ```no_run
 /// # fn main() -> Result<(), sofi::Errors> {
-/// use sofi::{CustomDataData, html::Elements};
+/// use sofi::{__private::CustomDataData, html::Elements};
 ///
 /// let generated = Elements::new("custom-elements.json").generate()?;
 /// let CustomDataData(elements) = CustomDataData::from(&generated);

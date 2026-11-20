@@ -1,4 +1,11 @@
+use std::{fmt::Debug, str::FromStr};
+
 use sofi::{Backend, Elements};
+
+/// Each text parsed as a `T`, such as a `TagGlob` or a `RenameRule`; a text that does not parse fails the test.
+pub(crate) fn parsed<T: FromStr<Err: Debug>, const N: usize>(texts: [&str; N]) -> [T; N] {
+    texts.map(|text| text.parse().unwrap())
+}
 
 /// The fixture `name` (without `.json`) as backend `B` describes it; the generated header names this path.
 pub(crate) fn fixture<B: Backend + Default>(name: &str) -> Elements<B> {

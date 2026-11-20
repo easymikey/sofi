@@ -16,18 +16,18 @@
 //! }
 //! ```
 //!
-//! With settings; a bad glob, a bad rename pattern and a missing manifest
-//! arrive together:
+//! With settings; a glob or a rename rule that does not parse fails where it
+//! is parsed:
 //!
 //! ```no_run
-//! use sofi::leptos::{Elements, Errors, Codegen};
+//! use sofi::leptos::{Elements, Codegen};
 //!
-//! fn main() -> Result<(), Errors> {
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     let elements = Elements::new("node_modules/x-kit/custom-elements.json")
-//!         .only(["x-*"])
-//!         .except(["x-icon"])
-//!         .rename("x-*", "acme-*");
-//!     Codegen::file("elements.rs", elements).run()
+//!         .only(["x-*".parse()?])
+//!         .except(["x-icon".parse()?])
+//!         .rename(["x-*=acme-*".parse()?]);
+//!     Ok(Codegen::file("elements.rs", elements).run()?)
 //! }
 //! ```
 //!
@@ -71,6 +71,7 @@ use crate::{
         field_base, field_ident, indent_lines, invalid_markup_tag, json_value_expression,
         markup_children, markup_expr, property_type, slot_base,
     },
+    codegen::code_text,
 };
 pub use crate::{Codegen, Errors};
 use proc_macro2::TokenStream;
@@ -304,7 +305,7 @@ fn properties(element: &Element, taken: Names) -> (Names, Vec<Entry>) {
                 PropertyStorage::JsOnly => Some(quote! { , leptos::prelude::LocalStorage }),
             };
             let value = signal_value(&ty);
-            let note = format!(" Sets the JS property `{}`.", property.name);
+            let note = format!(" Sets the JS property `{}`.", code_text(&property.name));
             let key = format!("prop:{}", property.name);
             (
                 quote! {
@@ -336,7 +337,7 @@ fn events(element: &Element, taken: Names) -> (Names, Vec<Entry>) {
         element.events.iter().filter(|event| markup_name(&event.name, '-')),
         |taken, event| {
             let prop = field_ident(&taken.fresh(&format!("on_{}", field_base(&event.name))));
-            let note = format!(" Called on `{}`.", event.name);
+            let note = format!(" Called on `{}`.", code_text(&event.name));
             let key = format!("on:{}", event.name);
             (
                 quote! {

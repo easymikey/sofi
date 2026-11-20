@@ -3,7 +3,7 @@
 
 use miette::Diagnostic;
 
-use crate::{command, config, elements, fetch, file, npmrc, registry, registry::advisory, resolve};
+use crate::{advisory, command, config, elements, fetch, file, npmrc, registry, resolve};
 
 /// Why a run failed: what could not be done, over the module's own error.
 /// One variant per shared module.

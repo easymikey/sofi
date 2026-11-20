@@ -8,5 +8,5 @@ local = { path = "../l", output = "src/l.rs" }
 lit = { version = "^3", output = "src/lit.rs" }
 
 [pins]
-kit = { version = "1.0.0", integrity = "sha512-aw==" }
-lit = { version = "3.4.0", integrity = "sha512-AQID" }
+kit = { version = "1.0.0", integrity = "sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
+lit = { version = "3.4.0", integrity = "sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }

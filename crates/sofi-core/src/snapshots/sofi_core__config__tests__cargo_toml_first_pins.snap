@@ -9,8 +9,8 @@ name = "app"
 local = { path = "../l", output = "src/l.rs" }
 
 [package.metadata.sofi.pins]
-kit = { version = "1.0.0", integrity = "sha512-aw==" }
-lit = { version = "3.4.0", integrity = "sha512-AQID" }
+kit = { version = "1.0.0", integrity = "sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
+lit = { version = "3.4.0", integrity = "sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
 
 [package.metadata.sofi.other]
 x = 1

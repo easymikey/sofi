@@ -9,7 +9,9 @@ use std::{
     path::PathBuf,
 };
 
-use sofi::{Backend, Cache, Codegen, Elements, Errors, Html};
+use sofi::{
+    Backend, Cache, Codegen, Elements, Errors, GlobProblem, Html, RenameRule, RuleError, TagGlob,
+};
 use thiserror::Error;
 
 /// The readme, from this package's directory.
@@ -23,6 +25,10 @@ const README_BLOCKS: [&str; 4] = ["html", "maud", "leptos", "dioxus"];
 enum BuildError {
     #[error(transparent)]
     Codegen(#[from] Errors),
+    #[error(transparent)]
+    Glob(#[from] GlobProblem),
+    #[error(transparent)]
+    Rule(#[from] RuleError),
     #[error("`OUT_DIR` is not set; cargo sets it for build scripts")]
     NoOutDir,
     #[error("the readme has {found} `rust` blocks, one per backend ({expected}) is expected")]
@@ -66,7 +72,8 @@ struct Case {
     /// The directory searched for `.d.ts` files, below [`TESTS`].
     types: Option<&'static str>,
     only: Option<&'static str>,
-    rename: Option<(&'static str, &'static str)>,
+    /// A rename rule such as `sl-*=acme-*`.
+    rename: Option<&'static str>,
 }
 
 #[derive(Clone, Copy)]
@@ -98,29 +105,32 @@ impl Case {
         Self { only: Some(glob), ..self }
     }
 
-    const fn rename(self, from: &'static str, to: &'static str) -> Self {
-        Self { rename: Some((from, to)), ..self }
+    const fn rename(self, rule: &'static str) -> Self {
+        Self { rename: Some(rule), ..self }
     }
 
-    fn codegen<B: Backend + Default + 'static>(&self, dir: &str) -> Codegen {
+    fn codegen<B: Backend + Default + 'static>(&self, dir: &str) -> Result<Codegen, BuildError> {
         let elements = Elements::<B>::new(format!("{TESTS}/{}", self.manifest))
             .cache(Cache::new(format!("{TESTS}/fixtures/cache")));
         let elements = self
             .types
             .iter()
             .fold(elements, |elements, types| elements.types(format!("{TESTS}/{types}")));
-        let elements = self.only.iter().fold(elements, |elements, glob| elements.only([*glob]));
-        let elements =
-            self.rename.iter().fold(elements, |elements, (from, to)| elements.rename(*from, *to));
-        match self.layout {
+        let elements = self.only.iter().try_fold(elements, |elements, glob| {
+            glob.parse::<TagGlob>().map(|glob| elements.only([glob]))
+        })?;
+        let elements = self.rename.iter().try_fold(elements, |elements, rule| {
+            rule.parse::<RenameRule>().map(|rule| elements.rename([rule]))
+        })?;
+        Ok(match self.layout {
             Layout::File => Codegen::file(format!("{dir}/{}.rs", self.name), elements),
             Layout::Modules => Codegen::modules(format!("{dir}/{}", self.name), elements),
             Layout::Features => Codegen::features(format!("{dir}/{}", self.name), elements),
-        }
+        })
     }
 }
 
-fn plan<B: Backend + Default + 'static>(dir: &str, cases: &[Case]) -> Codegen {
+fn plan<B: Backend + Default + 'static>(dir: &str, cases: &[Case]) -> Result<Codegen, BuildError> {
     cases.iter().map(|case| case.codegen::<B>(dir)).collect()
 }
 
@@ -131,18 +141,22 @@ const HTML: &[Case] = &[
     Case::new("button", "fixtures/button.json"),
     Case::new("details_features", "fixtures/details.json").features(),
     Case::new("details_split", "fixtures/details.json").modules(),
+    Case::new("colliding_features", "fixtures/colliding-tags.json").features(),
+    Case::new("colliding_modules", "fixtures/colliding-tags.json").modules(),
     Case::new("css", "fixtures/css.json"),
     Case::new("deprecated", "fixtures/deprecated.json"),
     Case::new("escaping", "fixtures/escaping.json"),
     Case::new("events", "fixtures/events.json").types("fixtures/events"),
     Case::new("json", "fixtures/json.json"),
+    Case::new("keyword_features", "fixtures/keyword-tags.json").features(),
+    Case::new("keyword_modules", "fixtures/keyword-tags.json").modules(),
     Case::new("lion", "fixtures/lion-0.26.0.json").types("fixtures/lion/dist-types"),
     Case::new("material_web", "fixtures/material-web-2.5.0.json"),
     Case::new("names", "fixtures/names.json").types("fixtures/names"),
     Case::new("properties", "fixtures/properties.json"),
     Case::new("reserved", "fixtures/reserved.json"),
     Case::new("scripts_acme", "fixtures/scripts/shoelace/custom-elements.json")
-        .rename("sl-*", "acme-*"),
+        .rename("sl-*=acme-*"),
     Case::new("scripts_dialog", "fixtures/scripts/shoelace/custom-elements.json").only("sl-dialog"),
     Case::new("scripts_material", "fixtures/scripts/material/custom-elements.json"),
     Case::new("scripts_shoelace", "fixtures/scripts/shoelace/custom-elements.json"),
@@ -154,7 +168,7 @@ const HTML: &[Case] = &[
 #[cfg(feature = "maud")]
 const MAUD: &[Case] = &[
     Case::new("button", "fixtures/button.json"),
-    Case::new("button_acme", "fixtures/button.json").rename("sl-*", "acme-*"),
+    Case::new("button_acme", "fixtures/button.json").rename("sl-*=acme-*"),
     Case::new("deprecated", "fixtures/deprecated.json"),
     Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
     Case::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
@@ -162,10 +176,12 @@ const MAUD: &[Case] = &[
 
 #[cfg(feature = "leptos")]
 const LEPTOS: &[Case] = &[
+    Case::new("brace_names", "fixtures/brace-names.json"),
     Case::new("button", "fixtures/button.json"),
-    Case::new("button_acme", "fixtures/button.json").rename("sl-*", "acme-*"),
+    Case::new("button_acme", "fixtures/button.json").rename("sl-*=acme-*"),
     Case::new("clash", "fixtures/clash.json"),
     Case::new("details", "fixtures/details.json"),
+    Case::new("details_features", "fixtures/details.json").features(),
     Case::new("plain", "fixtures/plain.json"),
     Case::new("raw", "fixtures/raw.json"),
     Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
@@ -174,10 +190,12 @@ const LEPTOS: &[Case] = &[
 
 #[cfg(feature = "dioxus")]
 const DIOXUS: &[Case] = &[
+    Case::new("brace_names", "fixtures/brace-names.json"),
     Case::new("button", "fixtures/button.json"),
-    Case::new("button_acme", "fixtures/button.json").rename("sl-*", "acme-*"),
+    Case::new("button_acme", "fixtures/button.json").rename("sl-*=acme-*"),
     Case::new("clash", "fixtures/clash.json"),
     Case::new("details", "fixtures/details.json"),
+    Case::new("details_features", "fixtures/details.json").features(),
     Case::new("plain", "fixtures/plain.json"),
     Case::new("property", "fixtures/property.json"),
     Case::new("raw", "fixtures/raw.json"),
@@ -189,13 +207,13 @@ const DIOXUS: &[Case] = &[
 fn main() -> Result<(), BuildError> {
     extract_readme()?;
     [
-        plan::<Html>("for_html", HTML),
+        plan::<Html>("for_html", HTML)?,
         #[cfg(feature = "maud")]
-        plan::<sofi::maud::Maud>("for_maud", MAUD),
+        plan::<sofi::maud::Maud>("for_maud", MAUD)?,
         #[cfg(feature = "leptos")]
-        plan::<sofi::leptos::Leptos>("for_leptos", LEPTOS),
+        plan::<sofi::leptos::Leptos>("for_leptos", LEPTOS)?,
         #[cfg(feature = "dioxus")]
-        plan::<sofi::dioxus::Dioxus>("for_dioxus", DIOXUS),
+        plan::<sofi::dioxus::Dioxus>("for_dioxus", DIOXUS)?,
     ]
     .into_iter()
     .collect::<Codegen>()

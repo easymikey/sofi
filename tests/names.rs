@@ -31,17 +31,15 @@ mod tests {
     }
 
     fn renamed_fields_html() -> String {
-        XA {
-            r#type: Some("t".to_owned()),
-            self_: Some("s".to_owned()),
-            foo_bar_2: Some(2.0),
-            children_2: Some("c".to_owned()),
-            children: names::Html::Raw("<b></b>".to_owned()),
-            mode: Some(XAMode::Empty),
-            level: Some(Level::High),
-            ..XA::default()
-        }
-        .to_string()
+        XA::new()
+            .r#type("t")
+            .self_("s")
+            .foo_bar_2(2.0)
+            .children_2("c")
+            .children(names::Html::Raw("<b></b>".to_owned()))
+            .mode(XAMode::Empty)
+            .level(Level::High)
+            .to_string()
     }
 
     #[rstest]
@@ -60,8 +58,7 @@ mod tests {
     #[test]
     fn cyrillic_and_cjk_attribute_names_become_ascii_fields() {
         // given
-        let element =
-            XA { iolka: Some("c".to_owned()), zhong: Some("z".to_owned()), ..XA::default() };
+        let element = XA::new().iolka("c").zhong("z");
 
         // when
         let html = element.to_string();
@@ -84,7 +81,7 @@ mod tests {
     #[case(f64::NEG_INFINITY, "-Infinity")]
     fn numeric_attributes_print_like_js_string(#[case] number: f64, #[case] text: &str) {
         // given
-        let element = XA { foo_bar_2: Some(number), ..XA::default() };
+        let element = XA::new().foo_bar_2(number);
 
         // when
         let html = element.to_string();
@@ -101,8 +98,8 @@ mod tests {
 
     #[test]
     fn same_alias_name_with_different_definitions_stays_apart() {
-        assert_eq!(XAB::default().size.unwrap_or_default(), Size2::Tiny);
-        assert_eq!(XD::default().size.unwrap_or_default(), Size::Small);
+        assert!(XAB::new().size(Size2::Tiny).to_string().contains(" size=\"tiny\""));
+        assert!(XD::new().size(Size::Small).to_string().contains(" size=\"small\""));
     }
 
     /// Names of the structs and enums at the top level of `source`.

@@ -11,8 +11,8 @@ lit.rs is no longer generated; delete it if unused
 kit = { path = "p", version = "^1", output = "kit.rs" }
 
 [pins]
-kit = { version = "1.0.0", integrity = "sha512-aw==" }
-lit = { version = "3.0.0", integrity = "sha512-b2xk" }
+kit = { version = "1.0.0", integrity = "sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
+lit = { version = "3.0.0", integrity = "sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
 
 ---
 Success

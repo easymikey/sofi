@@ -247,6 +247,40 @@ mod tests {
         assert_eq!(registry.authorizations().len(), 3);
     }
 
+    #[rstest::rstest]
+    #[case::downloaded(&[&[KIT][..]], true)]
+    #[case::quiet(&[&[KIT, "-q"][..]], false)]
+    #[case::cached(&[&[KIT][..], &[KIT][..]], false)]
+    fn a_package_is_told_installed_only_when_it_is_downloaded(
+        #[case] runs: &[&[&str]],
+        #[case] told: bool,
+    ) {
+        let registry = MiniRegistry::start(None).unwrap();
+        let project = project(&format!("registry={}\n", registry.url), "").unwrap();
+
+        let last = runs
+            .iter()
+            .map(|args| sofi(project.path(), "add", args).unwrap())
+            .collect::<Vec<_>>()
+            .pop()
+            .unwrap();
+
+        assert_eq!(stderr(&last).contains("install"), told, "{}", stderr(&last));
+    }
+
+    #[test]
+    fn adding_an_entry_again_unchanged_writes_and_says_no_file() {
+        let registry = MiniRegistry::start(None).unwrap();
+        let project = project(&format!("registry={}\n", registry.url), "").unwrap();
+        let first = sofi(project.path(), "add", &[KIT]).unwrap();
+        assert!(first.status.success(), "{}", stderr(&first));
+
+        let again = sofi(project.path(), "add", &[KIT]).unwrap();
+
+        assert!(again.status.success(), "{}", stderr(&again));
+        assert!(!stderr(&again).contains("wrote "), "{}", stderr(&again));
+    }
+
     #[test]
     fn adding_a_library_directory_pins_its_dependencies_without_a_lock_file() {
         // given a project next to a library directory that depends on lit and has
@@ -265,7 +299,7 @@ mod tests {
         let added = sofi(&app, "add", &["../ui-kit"]).unwrap();
         let generated = sofi(&app, "gen", &[]).unwrap();
         let by_flag = Command::new(env!("CARGO_BIN_EXE_sofi"))
-            .arg("gen")
+            .args(["gen", "--manifest"])
             .arg(
                 Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("../../tests/fixtures/ui-kit/dist/custom-elements.json"),

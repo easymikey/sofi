@@ -37,7 +37,7 @@ pub(crate) fn declarations(
     );
     let missing = missing
         .into_iter()
-        .map(|Uncached { name, version }| Diagnostic::MissingDependency { name, version })
+        .map(|Uncached { name, version, .. }| Diagnostic::MissingDependency { name, version })
         .collect();
     (declarations, missing)
 }
@@ -110,7 +110,7 @@ fn resolve(from: &Path, specifier: &str, scope: &Scope<'_>) -> Resolution {
     match scope.locked(name) {
         Some(Ok(root)) => first_file(cached_candidates(from, specifier, &root)),
         Some(Err(uncached)) => Resolution::NotCached(uncached),
-        None => Resolution::Nowhere,
+        None => Resolution::Nowhere(None),
     }
 }
 
@@ -123,13 +123,15 @@ fn cached_candidates(from: &Path, specifier: &str, root: &Path) -> Vec<PathBuf> 
         .unwrap_or_default()
 }
 
-/// The first of `candidates` that is a file, with symlinks followed.
+/// The first of `candidates` that is a file, with symlinks followed; else
+/// nowhere, the best candidate being the one to watch.
 fn first_file(candidates: Vec<PathBuf>) -> Resolution {
+    let best = candidates.first().cloned();
     candidates
         .into_iter()
         .find_map(|path| std::fs::canonicalize(path).ok().filter(|real| real.is_file()))
         .map(Resolution::Found)
-        .unwrap_or(Resolution::Nowhere)
+        .unwrap_or(Resolution::Nowhere(best))
 }
 
 /// The library being read: its directory and its package.json.
@@ -152,14 +154,13 @@ impl Scope<'_> {
     /// when the cache lacks it; `None` when `name` is not pinned.
     fn locked(&self, name: &str) -> Option<Result<PathBuf, Uncached>> {
         let pin = self.pins?.get(name)?;
-        let dir = self
-            .cache
-            .map(|cache| cache.package(&pin.integrity))
-            .filter(|dir| dir.path().join("package.json").is_file())
-            .map(|dir| dir.path().to_path_buf());
-        Some(
-            dir.ok_or_else(|| Uncached { name: name.to_owned(), version: pin.version.to_string() }),
-        )
+        let dir = self.cache.map(|cache| cache.package(&pin.integrity).path().to_path_buf());
+        let held = dir.clone().filter(|dir| dir.join("package.json").is_file());
+        Some(held.ok_or_else(|| Uncached {
+            name: name.to_owned(),
+            version: pin.version.to_string(),
+            dir,
+        }))
     }
 }
 
@@ -361,11 +362,11 @@ fn condition_target(
 ///
 /// let dir = Path::new("/c/npm/sha512/010203");
 /// assert_eq!(
-///     sofi::package_file(dir, "./dist/cem.json"),
+///     sofi::__private::package_file(dir, "./dist/cem.json"),
 ///     Some(dir.join("dist/cem.json"))
 /// );
-/// assert_eq!(sofi::package_file(dir, "/etc/hosts"), None);
-/// assert_eq!(sofi::package_file(dir, "../040506/cem.json"), None);
+/// assert_eq!(sofi::__private::package_file(dir, "/etc/hosts"), None);
+/// assert_eq!(sofi::__private::package_file(dir, "../040506/cem.json"), None);
 /// ```
 #[doc(hidden)]
 #[must_use]
@@ -494,6 +495,7 @@ fn of_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::packages::store_package;
     use crate::test_support::integrity;
     use rstest::rstest;
     use sofi_types::pin::Pin;
@@ -526,16 +528,20 @@ mod tests {
         let cache = Cache::new(tmp.path());
         let package_json = |into: &Path| std::fs::write(into.join("package.json"), "{}");
         let real = integrity(b"lit 3.3.1");
-        cache.package(&integrity(b"evil")).store(package_json).unwrap();
+        store_package(&cache.package(&integrity(b"evil")), package_json).unwrap();
         let pin = Pin { version: "3.3.1".parse().unwrap(), integrity: real.clone() };
         let pins = Pins::from_iter([("lit".parse().unwrap(), pin)]);
         let scope = Scope { library: None, pins: Some(&pins), cache: Some(&cache) };
 
         // then it is missing, until it is under the lock's integrity
-        let uncached = Uncached { name: "lit".to_owned(), version: "3.3.1".to_owned() };
-        assert_eq!(scope.locked("lit"), Some(Err(uncached)));
         let dir = cache.package(&real);
-        dir.store(package_json).unwrap();
+        let uncached = Uncached {
+            name: "lit".to_owned(),
+            version: "3.3.1".to_owned(),
+            dir: Some(dir.path().to_path_buf()),
+        };
+        assert_eq!(scope.locked("lit"), Some(Err(uncached)));
+        store_package(&dir, package_json).unwrap();
         assert_eq!(scope.locked("lit"), Some(Ok(dir.path().to_path_buf())));
     }
 

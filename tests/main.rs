@@ -5,6 +5,7 @@
 )]
 
 mod architecture;
+mod backend_layouts;
 mod bare;
 mod boundary;
 mod build_script;
@@ -36,6 +37,7 @@ mod maud_deprecated;
 mod maud_rename;
 #[cfg(feature = "maud")]
 mod maud_split;
+mod module_names;
 mod named;
 mod names;
 mod properties;

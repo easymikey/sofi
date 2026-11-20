@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [{
+    "kind": "javascript-module",
+    "path": "x.js",
+    "declarations": [{
+      "kind": "class",
+      "name": "XA",
+      "customElement": true,
+      "tagName": "x-a",
+      "summary": "A button.",
+      "description": "A button.\n\n```\nstd::process::abort();\n```\n\n~~~rust\nstd::process::abort();\n~~~\n\n    std::process::abort();\n\n\tstd::process::abort();\n\n> ```rust\n> std::process::abort();\n> ```\n\n- ```\n\n```rust\nstd::process::abort();\n```",
+      "attributes": [
+        { "name": "label", "type": { "text": "string" }, "description": "Text.\n\n```rust\nstd::process::abort();\n```\n<img src=x onerror=abort()>" }
+      ],
+      "slots": [
+        { "name": "icon", "description": "Icon.\n\n```\nstd::process::abort();\n```", "deprecated": "Use <b>x</b>.\n\n```\nstd::process::abort();\n```" }
+      ]
+    }]
+  }]
+}

@@ -22,7 +22,10 @@ pub mod for_html {
         bare, button, css, deprecated, escaping, events, json, lion, material_web, names,
         properties, reserved, scripts_acme, scripts_dialog, scripts_material,
         scripts_shoelace, scripts_webawesome, shoelace, webawesome
-    ], modules: [details_features, details_split]);
+    ], modules: [
+        colliding_features, colliding_modules, details_features, details_split,
+        keyword_features, keyword_modules
+    ]);
 
     /// The readme example.
     #[expect(dead_code, reason = "the readme example is only compiled")]
@@ -53,7 +56,7 @@ pub mod for_maud {
 pub mod for_leptos {
     generated!("for_leptos", files: [
         button, button_acme, clash, details, plain, raw, shoelace
-    ], modules: [shoelace_split]);
+    ], modules: [details_features, shoelace_split]);
 
     /// The readme example.
     pub mod readme {
@@ -99,8 +102,8 @@ pub mod for_leptos {
 #[cfg(feature = "dioxus")]
 pub mod for_dioxus {
     generated!("for_dioxus", files: [
-        button, button_acme, clash, details, plain, property, raw, shoelace, slot_and_property
-    ], modules: [shoelace_split]);
+        brace_names, button, button_acme, clash, details, plain, property, raw, shoelace, slot_and_property
+    ], modules: [details_features, shoelace_split]);
 
     /// The readme example.
     pub mod readme {

@@ -10,18 +10,18 @@
 //! }
 //! ```
 //!
-//! With settings; a bad glob, a bad rename pattern and a missing manifest
-//! arrive together:
+//! With settings; a glob or a rename rule that does not parse fails where it
+//! is parsed:
 //!
 //! ```no_run
-//! use sofi::maud::{Elements, Errors, Codegen};
+//! use sofi::maud::{Elements, Codegen};
 //!
-//! fn main() -> Result<(), Errors> {
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     let elements = Elements::new("node_modules/x-kit/custom-elements.json")
-//!         .only(["x-*"])
-//!         .except(["x-icon"])
-//!         .rename("x-*", "acme-*");
-//!     Codegen::file("elements.rs", elements).run()
+//!         .only(["x-*".parse()?])
+//!         .except(["x-icon".parse()?])
+//!         .rename(["x-*=acme-*".parse()?]);
+//!     Ok(Codegen::file("elements.rs", elements).run()?)
 //! }
 //! ```
 //!

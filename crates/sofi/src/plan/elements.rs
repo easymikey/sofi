@@ -4,17 +4,18 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     iter::once,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
-use sofi_types::codegen::{GlobProblem, RenameRule, TagGlob};
+use sofi_types::codegen::{RenameRule, TagGlob};
 use wildmatch::WildMatch;
 
 use crate::{
-    Backend, Cache, Diagnostic, Error, Errors, Generated, ImportBase, Pins, Scripts, TagName,
+    Backend, Cache, Diagnostic, Error, Errors, Generated, ImportBase, Interop, Member, Pins,
+    Scripts, TagName,
     backend::Erased,
     codegen,
-    error::{all, both},
+    error::{all, check},
     files::read,
     model,
     packages::exports::Packages,
@@ -31,14 +32,16 @@ use crate::{
 /// order.
 ///
 /// ```no_run
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let generated =
 ///     sofi::html::Elements::new("node_modules/x-kit/custom-elements.json")
-///         .only(["x-*"])
-///         .except(["x-icon"])
-///         .rename("x-*", "acme-*")
+///         .only(["x-*".parse()?])
+///         .except(["x-icon".parse()?])
+///         .rename(["x-*=acme-*".parse()?])
 ///         .generate()?;
 /// println!("{generated}");
-/// # Ok::<(), sofi::Errors>(())
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Debug, Clone)]
 #[must_use]
@@ -97,28 +100,29 @@ impl<B: Backend + Default> Elements<B> {
     /// Keeps only the elements whose tag matches one of `globs` (`*` stands
     /// for any run of characters), besides those already asked for. Without
     /// any such call every element is kept, and no globs change nothing.
-    pub fn only(self, globs: impl IntoIterator<Item: Into<String>>) -> Self {
+    pub fn only(self, globs: impl IntoIterator<Item = TagGlob>) -> Self {
         Self { tags: self.tags.only(globs), ..self }
     }
 
     /// Drops the elements whose tag matches one of `globs`, besides those
     /// already dropped.
-    pub fn except(self, globs: impl IntoIterator<Item: Into<String>>) -> Self {
+    pub fn except(self, globs: impl IntoIterator<Item = TagGlob>) -> Self {
         Self { tags: self.tags.except(globs), ..self }
     }
 
-    /// Renames the tags that match the pattern `from` to `to`. Both hold the
-    /// same number of `*`, zero (one exact tag) or one (the rest of the tag):
-    /// `.rename("x-*", "acme-*")` swaps a prefix, `.rename("sl-*", "sl-*-v2")`
-    /// adds a suffix. Rules are tried in call order, the first that matches
-    /// renames the tag and a tag no rule matches keeps its name.
+    /// Renames the tags that match the `from` side of a rule to its `to`
+    /// side. Both sides hold the same number of `*`, zero (one exact tag) or
+    /// one (the rest of the tag): `"x-*=acme-*"` swaps a prefix,
+    /// `"sl-*=sl-*-v2"` adds a suffix. Rules are tried in call order, the
+    /// first that matches renames the tag and a tag no rule matches keeps its
+    /// name.
     ///
-    /// Rust struct names keep the original tag: after `.rename("sl-*",
-    /// "acme-*")`, `SlButton::new()` renders `<acme-button>`. `MODULE` and
-    /// `script_tags` still register the element under the old tag, so register
-    /// it under the new tag yourself.
-    pub fn rename(self, from: impl Into<String>, to: impl Into<String>) -> Self {
-        Self { rename: self.rename.rule(from.into(), to.into()), ..self }
+    /// Rust struct names keep the original tag: after `"sl-*=acme-*"`,
+    /// `SlButton::new()` renders `<acme-button>`. `MODULE` and `script_tags`
+    /// still register the element under the old tag, so register it under the
+    /// new tag yourself.
+    pub fn rename(self, rules: impl IntoIterator<Item = RenameRule>) -> Self {
+        Self { rename: self.rename.rules(rules), ..self }
     }
 
     /// The directory searched for `.d.ts` files; default: the directory of
@@ -143,7 +147,7 @@ impl<B: Backend + Default> Elements<B> {
     /// Every package of the library's tree, used when looking for the `.d.ts`
     /// files and import map entries of its dependencies. Default: the
     /// `[pins]` of the `sofi.toml` in `$CARGO_MANIFEST_DIR` (a build script
-    /// runs there), else in the current directory; no file, no pins.
+    /// runs there); without `CARGO_MANIFEST_DIR`, or without a file, no pins.
     pub fn pins(self, pins: Pins) -> Self {
         Self { pins: Some(pins), ..self }
     }
@@ -153,11 +157,9 @@ impl<B: Backend + Default> Elements<B> {
     ///
     /// # Errors
     ///
-    /// Every problem the settings and the inputs have together: a glob that
-    /// can match no tag, a `rename` whose patterns have different or too many
-    /// `*`, a tag that renaming makes invalid, an unreadable or malformed
-    /// manifest, a selection that keeps no element
-    /// ([`Error::NothingSelected`]).
+    /// Every problem the inputs have together: a tag that renaming makes
+    /// invalid, an unreadable or malformed manifest, a selection that keeps no
+    /// element ([`Error::NothingSelected`]).
     pub fn generate(&self) -> Result<Generated, Errors> {
         self.generate_unchecked()
             .and_then(|generated| generated.nonempty(&self.manifest.display().to_string()))
@@ -167,10 +169,8 @@ impl<B: Backend + Default> Elements<B> {
     /// kept.
     fn generate_unchecked(&self) -> Result<Generated, Errors> {
         let packages = Packages { cache: self.cache.as_ref(), pins: self.pins.as_ref() };
-        let settings =
-            |read| after_settings(both(self.tags.parse_among(&[]), self.rename.parse()), read);
         let inputs = read::read(&self.manifest, self.types.as_deref(), &self.imports, packages)
-            .map_err(settings)?;
+            .map_err(Errors::from)?;
         let source = self.manifest.display().to_string();
         let generation = Generation {
             source: &source,
@@ -182,53 +182,32 @@ impl<B: Backend + Default> Elements<B> {
     }
 }
 
-/// The error `read` of reading the inputs, after the errors of the
-/// `settings`, which are checked as well.
-fn after_settings<T>(settings: Result<T, Errors>, read: Error) -> Errors {
-    match settings {
-        Ok(_) => Errors::from(read),
-        Err(settings) => settings.combine(Errors::from(read)),
-    }
-}
-
-/// Which elements to keep, by tag glob. Globs are kept as given and parsed
-/// once by [`Elements::generate`], which reports all bad ones together.
+/// Which elements to keep, by tag glob.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Tags {
-    only: Vec<String>,
-    except: Vec<String>,
+    only: Vec<TagGlob>,
+    except: Vec<TagGlob>,
 }
 
 impl Tags {
     /// `globs` added to the ones that select.
-    fn only(self, globs: impl IntoIterator<Item: Into<String>>) -> Self {
-        Self {
-            only: self.only.into_iter().chain(globs.into_iter().map(Into::into)).collect(),
-            ..self
-        }
+    fn only(self, globs: impl IntoIterator<Item = TagGlob>) -> Self {
+        Self { only: self.only.into_iter().chain(globs).collect(), ..self }
     }
 
     /// `globs` added to the ones that drop.
-    fn except(self, globs: impl IntoIterator<Item: Into<String>>) -> Self {
-        Self {
-            except: self.except.into_iter().chain(globs.into_iter().map(Into::into)).collect(),
-            ..self
-        }
+    fn except(self, globs: impl IntoIterator<Item = TagGlob>) -> Self {
+        Self { except: self.except.into_iter().chain(globs).collect(), ..self }
     }
 
-    /// The globs parsed, or every bad one; a bad glob that is upper-case where
-    /// the lower-case glob matches one of `tags` suggests that glob.
-    pub(crate) fn parse_among(&self, tags: &[&str]) -> Result<Selection, Errors> {
-        both(parse_globs(&self.only, tags), parse_globs(&self.except, tags))
-            .map(|(only, except)| Selection { only, except })
+    /// The globs ready to match tags.
+    pub(crate) fn selection(&self) -> Selection {
+        let globs = |globs: &[TagGlob]| globs.iter().cloned().map(Glob::new).collect();
+        Selection { only: globs(&self.only), except: globs(&self.except) }
     }
 }
 
-fn parse_globs(globs: &[String], tags: &[&str]) -> Result<Vec<Glob>, Errors> {
-    all(globs.iter().map(|glob| Glob::parse(glob, tags)))
-}
-
-/// [`Tags`] with every glob parsed.
+/// [`Tags`] ready to match tags.
 pub(crate) struct Selection {
     only: Vec<Glob>,
     except: Vec<Glob>,
@@ -274,27 +253,8 @@ impl Glob {
         crate::lint::closest(&text, tags).and_then(|tag| tag.parse().ok())
     }
 
-    /// The lower-case `text` when it is a glob that matches one of `tags`.
-    fn lowered(text: &str, tags: &[&str]) -> Option<String> {
-        let lower = text.to_lowercase();
-        (lower != text)
-            .then(|| Self::parse(&lower, &[]).ok())
-            .flatten()
-            .filter(|glob| tags.iter().any(|tag| glob.matches(tag)))
-            .map(|_| lower)
-    }
-
-    /// The glob `text`. A bad one with an upper-case letter suggests the
-    /// lower-case glob when that matches one of `tags`: the suggestion needs
-    /// the manifest's tags, so the caller that has them passes them.
-    fn parse(text: &str, tags: &[&str]) -> Result<Self, Error> {
-        text.parse::<TagGlob>()
-            .map(|glob| Self { pattern: WildMatch::new(glob.as_str()), glob })
-            .map_err(|problem| Error::Glob {
-                glob: text.to_owned(),
-                problem,
-                suggestion: Self::lowered(text, tags),
-            })
+    fn new(glob: TagGlob) -> Self {
+        Self { pattern: WildMatch::new(glob.as_str()), glob }
     }
 
     /// Whether `text` matches.
@@ -303,28 +263,27 @@ impl Glob {
     }
 }
 
-/// How tags are renamed in the generated code: pattern pairs, as given,
-/// parsed once by [`Elements::generate`].
+/// How tags are renamed in the generated code: the rules, in call order.
 ///
 /// The default renames nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Rename {
-    rules: Vec<(String, String)>,
+    rules: Vec<RenameRule>,
 }
 
 impl Rename {
-    /// `from` and `to` added as the last rule.
-    fn rule(self, from: String, to: String) -> Self {
-        Self { rules: self.rules.into_iter().chain(once((from, to))).collect() }
+    /// `rules` added after the ones given so far.
+    fn rules(self, rules: impl IntoIterator<Item = RenameRule>) -> Self {
+        Self { rules: self.rules.into_iter().chain(rules).collect() }
     }
 
-    /// The rules parsed, or every bad one.
-    pub(crate) fn parse(&self) -> Result<Rules, Errors> {
-        all(self.rules.iter().map(|(from, to)| Rule::parse(from, to))).map(Rules)
+    /// The rules split around their `*`.
+    pub(crate) fn split(&self) -> Rules {
+        Rules(self.rules.iter().map(rule_of).collect())
     }
 }
 
-/// [`Rename`] with every pattern parsed.
+/// [`Rename`] ready to rename tags.
 #[derive(Default)]
 pub(crate) struct Rules(Vec<Rule>);
 
@@ -355,11 +314,6 @@ impl Affixes {
     }
 }
 
-/// The error of `text`, which is no tag glob because of `problem`.
-fn bad_glob(text: &str, problem: GlobProblem) -> Error {
-    Error::Glob { glob: text.to_owned(), problem, suggestion: None }
-}
-
 /// The rule that `rule` states: its patterns have the same number of `*`,
 /// none or one.
 fn rule_of(rule: &RenameRule) -> Rule {
@@ -372,14 +326,6 @@ fn rule_of(rule: &RenameRule) -> Rule {
 }
 
 impl Rule {
-    /// The rule `from` to `to`, as the builder was given them.
-    fn parse(from: &str, to: &str) -> Result<Self, Error> {
-        let glob = |text: &str| text.parse::<TagGlob>().map_err(|problem| bad_glob(text, problem));
-        RenameRule::new(glob(from)?, glob(to)?)
-            .map(|rule| rule_of(&rule))
-            .map_err(|problem| Error::Rename { from: from.to_owned(), to: to.to_owned(), problem })
-    }
-
     /// The part of `tag` that the `*` of `from` covers, `None` when `tag`
     /// does not match.
     fn captures<'tag>(&self, tag: &'tag str) -> Option<&'tag str> {
@@ -486,7 +432,7 @@ pub(crate) fn invalid_tags<'a>(
         })
         .filter_map(|tag| rules.rename(&tag).err().map(|error| (tag, error)))
         .collect();
-    Errors::check(invalid.into_values().collect())
+    check(invalid.into_values().collect())
 }
 
 /// The dependencies of `element` that the module names: with `scripts`
@@ -537,22 +483,16 @@ fn generate_core(inputs: read::Inputs, generation: &Generation<'_>) -> Result<Ge
         }
         Err(error) => (Err(Errors::from(error)), Vec::new(), Vec::new()),
     };
-    let rules = rename.parse();
-    let known: Vec<&str> =
-        all.as_ref().map(|all| all.iter().map(|e| e.tag.as_str()).collect()).unwrap_or_default();
-    let selection = tags.parse_among(&known);
-    // Without a selection nothing says what the module emits: check every tag.
-    let checked = match (&all, &selection, &rules) {
-        (Ok(all), Err(_), Ok(rules)) => invalid_tags(all.iter(), backend.scripts(), rules),
-        _ => Ok(()),
-    };
-    let (((all, selection), rules), ()) = both(both(both(all, selection), rules), checked)?;
+    let (rules, selection) = (rename.split(), tags.selection());
+    let all = all?;
     if all.is_empty() {
         return Err(Error::NoElements { manifest: PathBuf::from(source) }.into());
     }
     let (elements, dependencies, rename_diagnostics) =
         emitted(all, &selection, &rules, backend.scripts())?;
-    let unresolved: Vec<Diagnostic> = elements.iter().filter_map(unresolved).collect();
+    let interop = backend.interop();
+    let unresolved: Vec<Diagnostic> =
+        elements.iter().flat_map(|element| unresolved(element, interop)).collect();
     let (elements, dependencies, invalid_package_json) = match package_json {
         Some(read::PackageJson { value: Ok(value), .. }) => (
             model::with_specifiers(elements, value),
@@ -579,32 +519,41 @@ fn generate_core(inputs: read::Inputs, generation: &Generation<'_>) -> Result<Ge
     let imports = import_map(package_json, &elements, &dependencies);
     let origin = codegen::Origin { source, imports: &imports };
     let (printed, structs) =
-        codegen::file(&elements, &dependencies.iter().collect::<Vec<_>>(), backend, origin)?;
-    let generated =
-        Generated { diagnostics, read_files, parts: Parts::new(printed, elements, &structs) };
+        codegen::file(&elements, &dependencies.iter().collect::<Vec<_>>(), backend, origin)
+            .map_err(|error| crate::error::named(error, Path::new(source)))?;
+    let generated = Generated {
+        diagnostics,
+        inputs: read_files.into_iter().collect(),
+        parts: Parts::new(printed, elements, &structs),
+    };
     Ok(generated.also(missing).watching(read_package_json.map(|package| package.path)))
 }
 
-/// [`Diagnostic::Unresolved`] for the attributes and writable properties of
-/// `element` whose type is unknown, when there are any. Readonly properties
-/// are left out: markup cannot set them.
-fn unresolved(element: &model::Element) -> Option<Diagnostic> {
-    let names: Vec<String> = element
-        .attributes
+/// [`Diagnostic::Unresolved`] for each attribute and each writable property
+/// of `element` whose type is not modelled. Readonly properties are left out:
+/// markup cannot set them. So are all properties when `interop` is
+/// [`Interop::ServerOnly`]: the backend does not read them.
+fn unresolved(element: &model::Element, interop: Interop) -> impl Iterator<Item = Diagnostic> {
+    let diagnostic = |member, name: &str, ty: &str| Diagnostic::Unresolved {
+        tag: element.tag.clone(),
+        member,
+        name: name.to_owned(),
+        ty: ty.to_owned(),
+    };
+    let attributes = element.attributes.iter().filter_map(move |attribute| {
+        let ty = attribute.ty.kind.unmodelled()?;
+        Some(diagnostic(Member::Attribute, &attribute.name, ty))
+    });
+    let properties = element
+        .properties
         .iter()
-        .filter(|attribute| attribute.ty.kind.is_unknown())
-        .map(|attribute| attribute.name.clone())
-        .chain(
-            element
-                .properties
-                .iter()
-                .filter(|property| {
-                    property.access == model::Access::ReadWrite && property.kind.is_unknown()
-                })
-                .map(|property| property.name.clone()),
-        )
-        .collect();
-    (!names.is_empty()).then(|| Diagnostic::Unresolved { tag: element.tag.clone(), names })
+        .filter(|property| property.access == model::Access::ReadWrite)
+        .filter(move |_| interop == Interop::ClientReaders)
+        .filter_map(move |property| {
+            let ty = property.kind.unmodelled()?;
+            Some(diagnostic(Member::Property, &property.name, ty))
+        });
+    attributes.chain(properties)
 }
 
 /// The JSON import map of the library whose package.json is `package_json`:
@@ -651,6 +600,7 @@ fn emitted(
     };
     let tags = || kept.iter().chain(reached.iter().copied());
     invalid_tags(tags(), scripts, rules)?;
+    collisions(&kept, rules)?;
     let diagnostics: Vec<Diagnostic> = unused_globs
         .into_iter()
         .chain(rules.unused(tags().map(|element| element.tag.as_str())))
@@ -667,6 +617,39 @@ fn emitted(
     .map(|dependencies| first_by_tag(dependencies, |element| &element.tag))?;
     let elements = rename_all(kept, rules)?;
     Ok((elements, dependencies, diagnostics))
+}
+
+/// Every pair of `kept` elements that `rules` give one tag, the later element
+/// against the first with that tag. Tags that `rules` make invalid are left
+/// to [`invalid_tags`].
+fn collisions(kept: &[model::Element], rules: &Rules) -> Result<(), Errors> {
+    let renamed: Vec<(&TagName, TagName)> =
+        kept.iter().map(|element| (&element.tag, rules.rename_or_keep(&element.tag))).collect();
+    check(
+        renamed
+            .iter()
+            .enumerate()
+            .filter_map(|(at, (second, tag))| {
+                let first = renamed.iter().take(at).find(|(_, earlier)| earlier == tag)?.0;
+                collision(first, second, tag, rules)
+            })
+            .collect(),
+    )
+}
+
+/// [`Error::RenameCollision`] of the elements `first` and `second`, which
+/// `rules` both rename to `renamed`.
+fn collision(first: &TagName, second: &TagName, renamed: &TagName, rules: &Rules) -> Option<Error> {
+    let rule_of = |tag: &TagName| {
+        rules.first(tag.as_str()).map(|(_, rule, _)| (rule.pattern_text(), rule.target_text()))
+    };
+    rule_of(first).or_else(|| rule_of(second)).map(|(from, to)| Error::RenameCollision {
+        first: first.clone(),
+        second: second.clone(),
+        renamed: renamed.clone(),
+        from,
+        to,
+    })
 }
 
 /// `items` ordered by tag, the first of each equal tag only.
@@ -739,8 +722,12 @@ fn reachable(
 mod tests {
     use rstest::rstest;
 
-    use super::{Glob, Rename, Rules, Tags, first_by_tag};
-    use crate::{Diagnostic, TagName};
+    use super::{Rename, Rules, Tags, first_by_tag};
+    use crate::{Diagnostic, RenameRule, TagGlob, TagName};
+
+    fn globs<const N: usize>(texts: [&str; N]) -> [TagGlob; N] {
+        texts.map(|text| text.parse().unwrap())
+    }
 
     #[test]
     fn first_of_equal_tags_is_kept() {
@@ -754,7 +741,7 @@ mod tests {
     #[test]
     fn nothing_selected_by_a_typo_hints_the_closest_tag() {
         let text = crate::html::Elements::new("../../tests/fixtures/button.json")
-            .only(["sl-buton"])
+            .only(globs(["sl-buton"]))
             .generate()
             .map(|_| String::new())
             .map_err(|errors| errors.to_string());
@@ -768,22 +755,13 @@ mod tests {
     }
 
     #[rstest]
-    #[case::a_space("X Y", true)]
-    #[case::a_quote_and_star("x-\"*", true)]
-    #[case::empty("", true)]
-    #[case::a_star("*", false)]
-    fn glob_rejects_what_no_tag_has(#[case] pattern: &str, #[case] rejected: bool) {
-        assert_eq!(Glob::parse(pattern, &[]).is_err(), rejected);
-    }
-
-    #[rstest]
-    #[case::only_then_except_keeps(Tags::default().only(["sl-*"]).except(["sl-icon*"]), "sl-button", true)]
-    #[case::except_drops(Tags::default().only(["sl-*"]).except(["sl-icon*"]), "sl-icon-button", false)]
-    #[case::only_drops_the_rest(Tags::default().only(["sl-*"]).except(["sl-icon*"]), "md-button", false)]
-    #[case::an_empty_only_keeps_all(Tags::default().only(Vec::<String>::new()), "sl-button", true)]
+    #[case::only_then_except_keeps(Tags::default().only(globs(["sl-*"])).except(globs(["sl-icon*"])), "sl-button", true)]
+    #[case::except_drops(Tags::default().only(globs(["sl-*"])).except(globs(["sl-icon*"])), "sl-icon-button", false)]
+    #[case::only_drops_the_rest(Tags::default().only(globs(["sl-*"])).except(globs(["sl-icon*"])), "md-button", false)]
+    #[case::an_empty_only_keeps_all(Tags::default().only([]), "sl-button", true)]
     #[case::no_filter_keeps_all(Tags::default(), "sl-button", true)]
     fn tags_only_then_except(#[case] tags: Tags, #[case] tag: &str, #[case] kept: bool) {
-        assert_eq!(tags.parse_among(&[]).is_ok_and(|s| s.keeps(tag)), kept);
+        assert_eq!(tags.selection().keeps(tag), kept);
     }
 
     /// `tag` through `rules`: `None` when `tag` is no tag, else the result or
@@ -794,13 +772,8 @@ mod tests {
     }
 
     fn rules(pairs: &[(&str, &str)]) -> Rules {
-        pairs
-            .iter()
-            .map(|&(from, to)| (from.to_owned(), to.to_owned()))
-            .fold(Rename::default(), |rename, (from, to)| rename.rule(from, to))
-            .parse()
-            .ok()
-            .unwrap_or_default()
+        let rules = pairs.iter().map(|(from, to)| format!("{from}={to}").parse::<RenameRule>());
+        Rename::default().rules(rules.collect::<Result<Vec<_>, _>>().unwrap()).split()
     }
 
     #[rstest]
@@ -835,17 +808,17 @@ mod tests {
     }
 
     #[rstest]
-    #[case::equal_stars("a-*", "b-*", true)]
-    #[case::no_stars("a", "b", true)]
-    #[case::a_star_only_in_from("a-*", "b", false)]
-    #[case::a_star_only_in_to("a", "b-*", false)]
-    #[case::repeated_stars("a-*-*", "b-*-*", false)]
-    fn rename_accepts_equal_single_stars(
-        #[case] from: &str,
-        #[case] to: &str,
-        #[case] accepted: bool,
-    ) {
-        assert_eq!(Rename::default().rule(from.into(), to.into()).parse().is_ok(), accepted);
+    #[case::onto_a_kept_tag(
+        "x-a=x-b",
+        "<x-a> and <x-b> both become <x-b> by the rename \"x-a\" = \"x-b\""
+    )]
+    fn a_rename_onto_another_tag_fails(#[case] rule: &str, #[case] text: &str) {
+        let result = crate::html::Elements::new("../../tests/fixtures/dependent.json")
+            .rename(rule.parse::<RenameRule>())
+            .generate()
+            .map(|_| String::new())
+            .map_err(|errors| errors.to_string());
+        assert_eq!(result, Err(text.to_owned()));
     }
 
     #[test]

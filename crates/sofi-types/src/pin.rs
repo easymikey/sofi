@@ -12,7 +12,7 @@ use crate::{integrity::Integrity, package_name::PackageName, range::Version};
 /// ```
 /// # use sofi_types::{integrity::Integrity, pin::Pin, range::{ParseError, Version}};
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-/// let pin = Pin { version: Version::parse("1.2.0")?, integrity: "sha512-eA==".parse::<Integrity>()? };
+/// let pin = Pin { version: Version::parse("1.2.0")?, integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()? };
 /// assert_eq!(pin.version.to_string(), "1.2.0");
 /// # Ok(())
 /// # }
@@ -97,7 +97,7 @@ impl Pins {
     /// ```
     /// # use sofi_types::{integrity::Integrity, pin::{Pin, Pins}, package_name::PackageName, range::Version};
     /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-    /// let pin = Pin { version: Version::parse("1.2.0")?, integrity: "sha512-eA==".parse::<Integrity>()? };
+    /// let pin = Pin { version: Version::parse("1.2.0")?, integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()? };
     /// let old: Pins = [("lit".parse::<PackageName>()?, pin)].into_iter().collect();
     /// assert_eq!(old.diff(&old).count(), 0);
     /// assert_eq!(old.diff(&Pins::default()).count(), 1);
@@ -119,7 +119,7 @@ impl Pins {
 /// ```
 /// # use sofi_types::{integrity::Integrity, pin::{Pin, Pins}, package_name::PackageName, range::Version};
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-/// let pin = Pin { version: Version::parse("1.2.0")?, integrity: "sha512-eA==".parse::<Integrity>()? };
+/// let pin = Pin { version: Version::parse("1.2.0")?, integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()? };
 /// let new: Pins = [("lit".parse::<PackageName>()?, pin)].into_iter().collect();
 /// let lines: Vec<String> = Pins::default().diff(&new).map(|change| change.to_string()).collect();
 /// assert_eq!(lines, ["+ lit 1.2.0"]);
@@ -173,7 +173,7 @@ impl PinDiff {
     /// ```
     /// # use sofi_types::{integrity::Integrity, pin::{Pin, Pins}, package_name::PackageName, range::Version};
     /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-    /// let pin = Pin { version: Version::parse("1.2.0")?, integrity: "sha512-eA==".parse::<Integrity>()? };
+    /// let pin = Pin { version: Version::parse("1.2.0")?, integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()? };
     /// let new: Pins = [("lit".parse::<PackageName>()?, pin)].into_iter().collect();
     /// let added = Pins::default().diff(&new).next().ok_or("no change")?;
     /// assert_eq!(added.updated(), None);
@@ -195,7 +195,7 @@ impl PinDiff {
     /// ```
     /// # use sofi_types::{integrity::Integrity, pin::{Pin, Pins}, package_name::PackageName, range::Version};
     /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-    /// let pin = Pin { version: Version::parse("1.2.0")?, integrity: "sha512-eA==".parse::<Integrity>()? };
+    /// let pin = Pin { version: Version::parse("1.2.0")?, integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()? };
     /// let old: Pins = [("lit".parse::<PackageName>()?, pin)].into_iter().collect();
     /// let removed = old.diff(&Pins::default()).next().ok_or("no change")?;
     /// assert!(removed.is_removed());
@@ -240,18 +240,58 @@ mod tests {
     #[test]
     fn two_sets_of_pins_tell_what_was_added_removed_updated_and_repacked() {
         let old = pins(&[
-            ("a", "1.0.0", "sha512-YQ=="),
-            ("b", "1.0.0", "sha512-Yg=="),
-            ("c", "1.0.0", "sha512-Yw=="),
-            ("d", "1.0.0", "sha512-ZA=="),
-            ("e", "1.0.0", "sha512-ZQ=="),
+            (
+                "a",
+                "1.0.0",
+                "sha512-YQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            ),
+            (
+                "b",
+                "1.0.0",
+                "sha512-YgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            ),
+            (
+                "c",
+                "1.0.0",
+                "sha512-YwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            ),
+            (
+                "d",
+                "1.0.0",
+                "sha512-ZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            ),
+            (
+                "e",
+                "1.0.0",
+                "sha512-ZQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            ),
         ]);
         let new = pins(&[
-            ("b", "1.0.0", "sha512-Yg=="),
-            ("c", "2.0.0", "sha512-YzI="),
-            ("d", "1.0.0", "sha512-ZDI="),
-            ("e", "1.0.0", "sha512-ZQ=="),
-            ("f", "3.0.0", "sha512-Zg=="),
+            (
+                "b",
+                "1.0.0",
+                "sha512-YgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            ),
+            (
+                "c",
+                "2.0.0",
+                "sha512-YzIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            ),
+            (
+                "d",
+                "1.0.0",
+                "sha512-ZDIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            ),
+            (
+                "e",
+                "1.0.0",
+                "sha512-ZQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            ),
+            (
+                "f",
+                "3.0.0",
+                "sha512-ZgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            ),
         ]);
         let lines: Vec<String> = old.diff(&new).map(|change| change.to_string()).collect();
         assert_eq!(

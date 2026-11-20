@@ -12,13 +12,16 @@ use std::{
 };
 
 use proc_macro2::Ident;
-use sofi_types::codegen::{CodegenOutput, Input};
+use sofi_types::{
+    codegen::{CodegenOutput, Input},
+    paths::{normal, overlap},
+};
 
-use super::reconcile::reconcile;
+use super::reconcile::{Reconciled, reconcile};
 use crate::{
     Backend, Diagnostic, Elements, Error, Errors, Generated, PlacementProblem,
     codegen::{self, GENERATED_HEADER, Gating, Link},
-    error::{all, both},
+    error::{all, both, check},
     files::write,
     model,
 };
@@ -92,7 +95,7 @@ impl Codegen {
         path: impl Into<PathBuf>,
         elements: Elements<B>,
     ) -> Self {
-        Self::placed(path.into(), Layout::File, elements)
+        Self::placed(path, Layout::File, elements)
     }
 
     /// The module of `elements` as the directory `dir`: `mod.rs` for what
@@ -102,7 +105,7 @@ impl Codegen {
         dir: impl Into<PathBuf>,
         elements: Elements<B>,
     ) -> Self {
-        Self::placed(dir.into(), Layout::Modules, elements)
+        Self::placed(dir, Layout::Modules, elements)
     }
 
     /// As [`modules`](Self::modules), each element module behind the cargo
@@ -112,15 +115,22 @@ impl Codegen {
         dir: impl Into<PathBuf>,
         elements: Elements<B>,
     ) -> Self {
-        Self::placed(dir.into(), Layout::Features, elements)
+        Self::placed(dir, Layout::Features, elements)
     }
 
     fn placed<B: Backend + Default + 'static>(
-        path: PathBuf,
+        path: impl Into<PathBuf>,
         shape: Layout,
         elements: Elements<B>,
     ) -> Self {
-        Self { placements: vec![Placement { path, shape, elements: Arc::new(elements) }] }
+        let path: PathBuf = path.into();
+        Self {
+            placements: vec![Placement {
+                path: normal(&path),
+                shape,
+                elements: Arc::new(elements),
+            }],
+        }
     }
 
     /// For a build script: writes the plan into `OUT_DIR` and tells cargo
@@ -142,9 +152,10 @@ impl Codegen {
         )
     }
 
-    /// The files, `[features]` table, warnings and inputs of every placement
-    /// merged, reading no target and writing nothing; a path is relative to
-    /// the output root.
+    /// The files, `[features]` table, diagnostics and inputs of every placement
+    /// merged, reading no target and writing nothing, and generating each
+    /// placement once; a path is relative to the output root. A diagnostic
+    /// carries the manifest it is about.
     ///
     /// # Errors
     ///
@@ -240,9 +251,24 @@ impl Staged {
             .flatten()
             .filter(|placed| path_problem(&placed.path).is_none())
             .collect();
-        let earlier = both(Errors::check(self.placement), all(failed)).map(|_| ());
-        (earlier, placed)
+        let earlier = both(check(self.placement), all(failed)).map(|_| ());
+        (earlier, unrepeated(placed))
     }
+}
+
+/// Whether `diagnostic` is not an [`Diagnostic::Unresolved`] that `seen` holds.
+fn is_new(seen: &[&Diagnostic], diagnostic: &Diagnostic) -> bool {
+    !matches!(diagnostic, Diagnostic::Unresolved { .. }) || !seen.contains(&diagnostic)
+}
+
+/// `placed` with each [`Diagnostic::Unresolved`] kept only in the first
+/// placement of its manifest that has it, so several backends over one
+/// manifest warn once.
+fn unrepeated(placed: Vec<Placed>) -> Vec<Placed> {
+    placed.into_iter().fold(Vec::new(), |kept: Vec<Placed>, next| {
+        let next = next.without_repeats_of(&kept);
+        kept.into_iter().chain(once(next)).collect()
+    })
 }
 
 /// `root` and what the target under it holds at the files of `placed`, or the
@@ -251,7 +277,7 @@ impl Staged {
 fn read_target(root: &Path, placed: &[Placed]) -> Result<(PathBuf, OnDisk), Errors> {
     let disk = write::read_target(root, placed)?;
     let foreign = placed.iter().flat_map(|placed| not_generated(root, placed, &disk));
-    Errors::check(foreign.collect()).map(|()| (root.to_path_buf(), disk))
+    check(foreign.collect()).map(|()| (root.to_path_buf(), disk))
 }
 
 /// `disk` with its paths relative to `root`; a path outside it is dropped.
@@ -279,7 +305,7 @@ impl Resolved {
     fn new(root: PathBuf, placed: Vec<Placed>, disk: &OnDisk) -> Self {
         let relative = relative(&root, disk);
         let output = merged(placed.iter().map(Placed::output));
-        let (write, remove, _kept) = reconcile(&output, &relative);
+        let Reconciled { write, remove, .. } = reconcile(&output, &relative);
         Self { root, placed, output, write, remove }
     }
 
@@ -300,7 +326,7 @@ fn merged(outputs: impl Iterator<Item = CodegenOutput>) -> CodegenOutput {
     outputs.fold(CodegenOutput::default(), |all, one| CodegenOutput {
         files: all.files.into_iter().chain(one.files).collect(),
         features: all.features.into_iter().chain(one.features).collect(),
-        warnings: all.warnings.into_iter().chain(one.warnings).collect(),
+        diagnostics: all.diagnostics.into_iter().chain(one.diagnostics).collect(),
         inputs: all.inputs.into_iter().chain(one.inputs).collect(),
     })
 }
@@ -381,6 +407,24 @@ impl Placed {
         self.generated.diagnostics()
     }
 
+    /// This placement without the [`Diagnostic::Unresolved`] that `earlier`
+    /// placements of the same manifest already have.
+    fn without_repeats_of(self, earlier: &[Self]) -> Self {
+        let seen: Vec<&Diagnostic> = earlier
+            .iter()
+            .filter(|other| other.manifest == self.manifest)
+            .flat_map(Self::diagnostics)
+            .collect();
+        let diagnostics: Vec<Diagnostic> = self
+            .generated
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| is_new(&seen, diagnostic))
+            .cloned()
+            .collect();
+        Self { generated: Generated { diagnostics, ..self.generated }, ..self }
+    }
+
     /// Every file this placement writes with its text, relative to the root.
     fn files(&self) -> impl Iterator<Item = (&Path, &str)> {
         let (one, many) = match &self.files {
@@ -411,7 +455,7 @@ impl Placed {
             .package_json
             .iter()
             .map(|path| Input::Project { path: path.clone() })
-            .chain(self.generated.read_files.iter().cloned())
+            .chain(self.generated.inputs.iter().cloned())
     }
 
     /// What this placement wants: its files by path under the root, its
@@ -420,7 +464,10 @@ impl Placed {
         CodegenOutput {
             files: self.files().map(|(path, text)| (path.to_path_buf(), text.to_owned())).collect(),
             features: self.table().cloned().unwrap_or_default(),
-            warnings: self.diagnostics().cloned().collect(),
+            diagnostics: self
+                .diagnostics()
+                .map(|diagnostic| (self.manifest.clone(), diagnostic.clone()))
+                .collect(),
             inputs: once(Input::Project { path: self.manifest.clone() })
                 .chain(self.read())
                 .collect(),
@@ -438,19 +485,14 @@ pub(crate) type OnDisk = BTreeMap<PathBuf, String>;
 fn placement_errors(placements: &[Placement]) -> Vec<Error> {
     let checked: Vec<Checked<'_>> = placements
         .iter()
-        .map(|placement| Checked {
-            path: &placement.path,
-            key: normal(&placement.path),
-            problem: path_problem(&placement.path),
-        })
+        .map(|placement| Checked { path: &placement.path, problem: path_problem(&placement.path) })
         .collect();
     checked.iter().enumerate().flat_map(|(at, one)| errors_of(one, &checked, at)).collect()
 }
 
-/// A placement's path as given, its normal form and its problem.
+/// A placement's normal path and its problem.
 struct Checked<'a> {
     path: &'a Path,
-    key: PathBuf,
     problem: Option<PlacementProblem>,
 }
 
@@ -465,9 +507,7 @@ fn errors_of(one: &Checked<'_>, checked: &[Checked<'_>], at: usize) -> Vec<Error
         .iter()
         .take(at)
         .filter(|other| {
-            one.problem.is_none()
-                && other.problem.is_none()
-                && (one.key.starts_with(&other.key) || other.key.starts_with(&one.key))
+            one.problem.is_none() && other.problem.is_none() && overlap(one.path, other.path)
         })
         .map(|other| Error::Placement {
             path: one.path.to_path_buf(),
@@ -506,19 +546,13 @@ fn path_problem(path: &Path) -> Option<PlacementProblem> {
         })
 }
 
-/// The components of `path` joined by `/`, without its `.` components.
+/// The components of `path` joined by `/`.
 fn slashed(path: &Path) -> String {
-    normal(path)
-        .components()
+    path.components()
         // A non-UTF-8 component was already rejected by `path_problem`.
         .filter_map(|component| component.as_os_str().to_str())
         .collect::<Vec<_>>()
         .join("/")
-}
-
-/// `path` without its `.` components.
-fn normal(path: &Path) -> PathBuf {
-    path.components().filter(|component| matches!(component, Component::Normal(_))).collect()
 }
 
 /// The module of a [`Generated`] and what placing it needs.
@@ -619,4 +653,53 @@ fn closest_glob(diagnostic: &Diagnostic) -> Option<String> {
         return None;
     };
     closest.as_ref().map(ToString::to_string)
+}
+
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[cfg(test)]
+const BUTTON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/button.json");
+
+#[cfg(test)]
+#[derive(Debug)]
+struct Counting {
+    inner: Elements<crate::Html>,
+    produced: Arc<AtomicUsize>,
+}
+
+#[cfg(test)]
+impl Describe for Counting {
+    fn manifest_path(&self) -> &Path {
+        self.inner.manifest_path()
+    }
+
+    fn produce(&self) -> Result<Generated, Errors> {
+        self.produced.fetch_add(1, Ordering::SeqCst);
+        self.inner.produce()
+    }
+}
+
+#[cfg(test)]
+fn counted(path: &str, produced: &Arc<AtomicUsize>) -> Codegen {
+    let inner = Elements::new(BUTTON);
+    let elements = Arc::new(Counting { inner, produced: Arc::clone(produced) });
+    let placement = Placement { path: path.into(), shape: Layout::File, elements };
+    Codegen { placements: vec![placement] }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_output_generates_each_placement_once() {
+        let produced = Arc::new(AtomicUsize::new(0));
+        let plan: Codegen = ["a.rs", "b.rs"].map(|path| counted(path, &produced)).into();
+
+        let output = plan.output();
+
+        assert!(output.is_ok(), "{:?}", output.as_ref().err());
+        assert_eq!(produced.load(Ordering::SeqCst), 2);
+    }
 }

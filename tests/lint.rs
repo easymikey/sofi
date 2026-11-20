@@ -1,4 +1,7 @@
-use sofi::{Linter, MarkupError, Syntax, html::Elements};
+use sofi::{
+    __private::{Linter, MarkupError, Syntax},
+    html::Elements,
+};
 
 const MANIFEST: &str = "fixtures/button.json";
 
@@ -16,6 +19,7 @@ fn lines(source: &str, syntax: Syntax) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::support::parsed;
 
     #[test]
     fn html_errors() {
@@ -54,7 +58,7 @@ mod tests {
 
     #[test]
     fn renamed_tags_are_checked_under_the_new_name() {
-        let generated = Elements::new(MANIFEST).rename("sl-*", "x-*").generate().unwrap();
+        let generated = Elements::new(MANIFEST).rename(parsed(["sl-*=x-*"])).generate().unwrap();
         let errors = Linter::new(&generated)
             .check("<x-button varient></x-button><sl-button></sl-button>", Syntax::Html);
         assert_eq!(errors.len(), 1);

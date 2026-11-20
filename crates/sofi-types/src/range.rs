@@ -28,6 +28,24 @@ pub enum ParseError {
         /// The refused text.
         text: String,
     },
+    /// The digest of the hash is not as long as its algorithm makes it.
+    #[error("{text} has a {algorithm} digest of {found} bytes, not {}", algorithm.digest_len())]
+    IntegrityLength {
+        /// The refused hash.
+        text: String,
+        /// The algorithm of the hash.
+        algorithm: crate::integrity::Algorithm,
+        /// The bytes of the digest.
+        found: usize,
+    },
+    /// The text has two different digests of its strongest algorithm.
+    #[error("{text} has several {algorithm} digests, and a package has one")]
+    IntegrityAmbiguous {
+        /// The refused text.
+        text: String,
+        /// The strongest algorithm of the text.
+        algorithm: crate::integrity::Algorithm,
+    },
     /// The text is not a URL.
     #[error("{url} is not a URL")]
     Url {

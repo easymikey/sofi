@@ -4,24 +4,24 @@
 mod libraries;
 pub(crate) mod work;
 
+use alloc::sync::Arc;
 use std::path::{Path, PathBuf};
 
 pub(crate) use libraries::Error;
 use work::{CodegenChanges, CodegenRequest, CodegenResponse, Editor, Generations};
 
 use crate::{
-    codegen::{Backend, Diagnostic, Layout, RenameRule, TagGlob},
+    codegen::{Backend, Diagnostic, Errors, Layout, RenameRule, TagGlob},
     command::Command,
     plan::{Plan, Project, answer::Generated},
     report::{ExitStatus, Format, Report},
 };
 
 /// Writes the Rust modules of each job, and the editor custom data.
-// `-q` is the global flag of `cli::Cli`: here it would be a second `-q`.
 #[derive(Debug, Clone, clap::Args)]
 pub struct Generate {
-    /// Paths to custom-elements.json files; none generates every `[dependencies]` entry of the config file
-    #[arg(requires = "output")]
+    /// A custom-elements.json; repeatable [default: every `[dependencies]` entry of the config file]
+    #[arg(long = "manifest", value_name = "PATH", requires = "output")]
     pub manifests: Vec<PathBuf>,
     /// Output directory, or a `.rs` file when there is one manifest
     #[arg(short, long, help_heading = "Output")]
@@ -53,7 +53,7 @@ pub struct Generate {
     /// Write nothing; exit 1 with a diff for each output that differs from the generated code
     #[arg(long, help_heading = "Report")]
     pub check: bool,
-    /// How diagnostics and drift are printed on stderr: `text`, or `json` for one object per line
+    /// How diagnostics and drift are printed: `text` on stderr, or `json` for one object per line on stdout
     #[arg(long, value_enum, default_value_t = Format::Text, help_heading = "Report")]
     pub format: Format,
     /// Also write VS Code `html.customData` JSON for the elements to this file
@@ -65,18 +65,30 @@ pub struct Generate {
     /// The package cache to read dependency types from; for tests
     #[arg(long, hide = true)]
     pub cache: Option<PathBuf>,
-    /// The global `-q`, which `execute` copies in: it is no flag of this command.
-    #[arg(skip)]
-    pub quiet: bool,
 }
 
 /// What of the flags the report needs.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_core::{exchange::{CodegenChanges, Run}, report::Format};
+///
+/// let run = Run { check: false, features: true, format: Format::Text };
+/// let changes = CodegenChanges {
+///     features: [("a".to_owned(), Vec::new())].into(),
+///     ..CodegenChanges::default()
+/// };
+/// assert_eq!(run.report(&changes).lines, ["[features]\n\"a\" = []"]);
+/// ```
 #[derive(Debug, Clone, Copy)]
-struct Run {
-    check: bool,
-    quiet: bool,
-    features: bool,
-    format: Format,
+pub struct Run {
+    /// `--check`: nothing is written, the changes are drift.
+    pub check: bool,
+    /// `--print-features`: the `[features]` table goes to stdout.
+    pub features: bool,
+    /// How the lines are drawn.
+    pub format: Format,
 }
 
 /// The jobs, asked of the generator, and how to report what it says.
@@ -94,12 +106,7 @@ impl Generations for Planned {
 
 impl Command for Generate {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        let run = Run {
-            check: self.check,
-            quiet: self.quiet,
-            features: self.print_features,
-            format: self.format,
-        };
+        let run = Run { check: self.check, features: self.print_features, format: self.format };
         // Under `--check` nothing is written, editor data included.
         let editor = Editor {
             vscode: self.vscode_data.clone().filter(|_| !self.check),
@@ -125,7 +132,7 @@ impl Command for Generate {
 fn reported(generated: Generated<Planned>) -> Report {
     let (Planned { run, .. }, response) = generated.into_parts();
     match response {
-        Err(lines) => failed(lines),
+        Err(lines) => Report { stderr: lines, status: ExitStatus::Error, ..Report::default() },
         Ok(CodegenResponse { jobs, editor }) => {
             let editor = match editor {
                 Ok(files) => Report {
@@ -135,74 +142,91 @@ fn reported(generated: Generated<Planned>) -> Report {
                         .collect(),
                     ..Report::default()
                 },
-                Err(lines) => failed(lines),
+                Err(errors) => failed(errors),
             };
             let each = jobs.into_iter().map(|job| match job {
-                Ok(changes) => of_changes(run, &changes),
-                Err(lines) => failed(lines),
+                Ok(changes) => run.report(&changes),
+                Err(errors) => failed(errors),
             });
             each.chain([editor]).fold(Report::default(), joined)
         }
     }
 }
 
-/// A part that failed and said why.
-fn failed(lines: Vec<String>) -> Report {
-    Report { stderr: lines, status: ExitStatus::Error, ..Report::default() }
+/// A part that failed, for the shell to say why.
+fn failed(errors: Arc<Errors>) -> Report {
+    Report { errors: vec![errors], status: ExitStatus::Error, ..Report::default() }
 }
 
 /// Both reports in one: the second after the first, the status the worse.
 fn joined(first: Report, second: Report) -> Report {
     Report {
         files: first.files.into_iter().chain(second.files).collect(),
+        generated_under: [first.generated_under, second.generated_under].concat(),
         removed: [first.removed, second.removed].concat(),
         lines: [first.lines, second.lines].concat(),
         stderr: [first.stderr, second.stderr].concat(),
+        errors: [first.errors, second.errors].concat(),
         warnings: [first.warnings, second.warnings].concat(),
         status: first.status.max(second.status),
     }
 }
 
-/// What one job's `changes` write and say: under `--check` nothing is done and
-/// the changes are drift.
-fn of_changes(run: Run, changes: &CodegenChanges) -> Report {
-    let drift = !changes.write.is_empty() || !changes.remove.is_empty();
-    Report {
-        files: changes
-            .write
-            .iter()
-            .filter(|_| !run.check)
-            .map(|(path, (_, new))| (path.clone(), (new.clone().into_bytes(), None)))
-            .collect(),
-        removed: changes.remove.keys().filter(|_| !run.check).cloned().collect(),
-        lines: changes.features_table().filter(|_| run.features).into_iter().collect(),
-        stderr: told(run, changes),
-        status: if run.check && drift { ExitStatus::Failure } else { ExitStatus::Success },
-        ..Report::default()
+impl Run {
+    /// What one job's `changes` write and say: under `--check` nothing is done
+    /// and the changes are drift.
+    pub fn report(self, changes: &CodegenChanges) -> Report {
+        let drift = !changes.write.is_empty() || !changes.remove.is_empty();
+        let status = match (self.check, drift) {
+            (true, true) => ExitStatus::Failure,
+            (true, false) | (false, _) => ExitStatus::Success,
+        };
+        let table = changes.features_table().filter(|_| self.features).into_iter();
+        let told = told(self, changes);
+        let (lines, stderr) = match self.format {
+            Format::Json => (table.chain(told).collect(), Vec::new()),
+            Format::Text => (table.collect(), told),
+        };
+        Report {
+            files: changes
+                .write
+                .iter()
+                .filter(|_| !self.check)
+                .map(|(path, (_, new))| (path.clone(), (new.clone().into_bytes(), None)))
+                .collect(),
+            generated_under: vec![changes.root.clone()],
+            removed: changes.remove.keys().filter(|_| !self.check).cloned().collect(),
+            lines,
+            stderr,
+            status,
+            ..Report::default()
+        }
     }
 }
 
-/// The lines of stderr for `changes`: what was skipped unless `-q` hides it,
-/// under `--check` the diff of each change, after a write the files kept
-/// (unless `-q`).
+/// The lines about `changes`: what was skipped, the diff of each change under
+/// `--check`, the files kept. As JSON every effect is a line, written or due.
+/// The caller sends them to stdout as JSON, else to stderr.
 fn told(run: Run, changes: &CodegenChanges) -> Vec<String> {
+    let as_json = matches!(run.format, Format::Json);
     let warned = changes
-        .warnings
+        .diagnostics
         .iter()
-        .filter(|_| !run.quiet)
         .flat_map(|(manifest, diagnostic)| warned(run.format, manifest, diagnostic));
-    let written = changes.write.iter().filter(|_| run.check).flat_map(|(path, (old, new))| {
-        changed(run.format, path, old.as_deref().unwrap_or_default(), new)
-    });
-    let removed =
-        changes.remove.iter().filter(|_| run.check).flat_map(|(path, old)| match run.format {
+    let written =
+        changes.write.iter().filter(|_| run.check || as_json).flat_map(|(path, (old, new))| {
+            changed(run.format, path, old.as_deref().unwrap_or_default(), new)
+        });
+    let removed = changes.remove.iter().filter(|_| run.check || as_json).flat_map(|(path, old)| {
+        match run.format {
             Format::Json => json(&Line::Remove { path }),
             Format::Text => changed(Format::Text, path, old, ""),
-        });
+        }
+    });
     let kept = changes
-        .kept
+        .keep
         .iter()
-        .filter(|_| !run.quiet && !run.check)
+        .filter(|_| as_json || !run.check)
         .flat_map(|path| kept(run.format, path));
     warned.chain(written).chain(removed).chain(kept).collect()
 }
@@ -266,7 +290,7 @@ mod tests {
 
     use super::*;
 
-    const RUN: Run = Run { check: false, quiet: false, features: false, format: Format::Text };
+    const RUN: Run = Run { check: false, features: false, format: Format::Text };
 
     fn written() -> CodegenChanges {
         CodegenChanges {
@@ -287,23 +311,90 @@ mod tests {
             ..CodegenChanges::default()
         };
 
-        assert_eq!(of_changes(Run { features, ..RUN }, &changes).lines, lines);
+        assert_eq!(Run { features, ..RUN }.report(&changes).lines, lines);
     }
 
     #[test]
     fn a_failed_job_does_not_keep_the_others_from_being_written() {
-        let report = joined(failed(vec!["  x cannot place".into()]), of_changes(RUN, &written()));
+        let report = joined(
+            failed(Arc::new(Errors::from(crate::codegen::Error::OutDir))),
+            RUN.report(&written()),
+        );
 
-        assert_eq!(report.stderr, ["  x cannot place"]);
+        assert_eq!(report.errors.len(), 1);
         assert_eq!(report.files.len(), 1);
         assert_eq!(report.status, ExitStatus::Error);
     }
 
     #[test]
     fn a_new_file_under_check_is_diffed_against_nothing() {
-        let report = of_changes(Run { check: true, ..RUN }, &written());
+        let report = Run { check: true, ..RUN }.report(&written());
 
         assert_eq!(report.stderr, ["--- a.rs", "+++ generated", "@@ -0,0 +1 @@", "+new"]);
         assert_eq!(report.status, ExitStatus::Failure);
+    }
+
+    fn replaced() -> CodegenChanges {
+        CodegenChanges {
+            write: [("out/a.rs".into(), (Some("old\n".into()), "new\n".into()))].into(),
+            ..CodegenChanges::default()
+        }
+    }
+
+    fn stale() -> CodegenChanges {
+        CodegenChanges {
+            remove: [("out/b.rs".into(), "old\n".into())].into(),
+            ..CodegenChanges::default()
+        }
+    }
+
+    fn foreign() -> CodegenChanges {
+        CodegenChanges { keep: ["out/keep.rs".into()].into(), ..CodegenChanges::default() }
+    }
+
+    #[rstest]
+    #[case::json_write_due(
+        replaced(),
+        true,
+        &[r#"{"kind":"write","path":"out/a.rs","diff":"--- out/a.rs\n+++ generated\n@@ -1 +1 @@\n-old\n+new\n"}"#]
+    )]
+    #[case::json_write_done(
+        replaced(),
+        false,
+        &[r#"{"kind":"write","path":"out/a.rs","diff":"--- out/a.rs\n+++ generated\n@@ -1 +1 @@\n-old\n+new\n"}"#]
+    )]
+    #[case::json_remove_due(stale(), true, &[r#"{"kind":"remove","path":"out/b.rs"}"#])]
+    #[case::json_remove_done(stale(), false, &[r#"{"kind":"remove","path":"out/b.rs"}"#])]
+    #[case::json_keep(foreign(), false, &[r#"{"kind":"keep","path":"out/keep.rs"}"#])]
+    #[case::json_keep_under_check(foreign(), true, &[r#"{"kind":"keep","path":"out/keep.rs"}"#])]
+    fn json_lines_are_on_stdout_and_stderr_has_none(
+        #[case] changes: CodegenChanges,
+        #[case] check: bool,
+        #[case] lines: &[&str],
+    ) {
+        let report = Run { check, format: Format::Json, ..RUN }.report(&changes);
+
+        assert_eq!(
+            (report.lines, report.stderr),
+            (lines.iter().map(ToString::to_string).collect(), Vec::new())
+        );
+    }
+
+    #[rstest]
+    #[case::a_kept_file_is_a_warning(
+        foreign(),
+        false,
+        Format::Text,
+        &["  ⚠ out/keep.rs is not generated by sofi so it is kept"]
+    )]
+    #[case::a_kept_file_is_not_drift(foreign(), true, Format::Text, &[])]
+    #[case::a_write_says_nothing(replaced(), false, Format::Text, &[])]
+    fn text_lines_are_on_stderr(
+        #[case] changes: CodegenChanges,
+        #[case] check: bool,
+        #[case] format: Format,
+        #[case] lines: &[&str],
+    ) {
+        assert_eq!(Run { check, format, ..RUN }.report(&changes).stderr, lines);
     }
 }

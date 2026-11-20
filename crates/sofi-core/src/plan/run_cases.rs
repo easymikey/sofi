@@ -4,23 +4,25 @@
 use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::{Command, Plan, Project, answer::Read};
+use super::{Command, Plan, Project, Resolvable, answer::Read};
 use crate::{
-    cli::{failed, reported, requested, run},
+    cli::{failed, reported, requested, run, sofi_toml_only},
+    config::Config,
     event::Verbosity,
     exchange::{Registry, Request, Responses},
     file::{File, Paths},
+    npmrc::Registries,
     package_name::PackageName,
     registry_url::RegistryUrl,
     report::{Report, Write},
+    resolve::{Preferences, Requirements},
     secret::Text,
 };
 
 type TestResult = Result<(), Box<dyn core::error::Error>>;
 
 const CONFIG: &str = "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\" }\n";
-const LIT: &str =
-    r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eA=="}}}}"#;
+const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
 
 /// A report that says `lines` and writes `out.txt`.
 fn saying(lines: Vec<String>) -> Report {
@@ -37,7 +39,7 @@ fn lines_of(command: impl Command, responses: &Responses) -> Option<(Vec<String>
 /// The answers of a project whose `path` is `text`.
 fn file(path: &str, text: &str) -> Responses {
     let found = File::Found { path: path.into(), bytes: text.as_bytes().to_vec(), mode: None };
-    Responses { read: [(path.into(), Ok(found))].into_iter().collect(), ..app_npmrc() }
+    Responses { read: sofi_toml_only([(path.into(), Ok(found))]), ..app_npmrc() }
 }
 
 /// The answers of a project whose `app/.npmrc` is empty.
@@ -74,7 +76,7 @@ impl Command for Count {
     }
 }
 
-fn roots_of(config: &crate::config::Config) -> Report {
+fn roots_of(config: &Config) -> Report {
     saying(vec![config.requirements().len().to_string()])
 }
 
@@ -100,7 +102,24 @@ impl Command for Strict {
     }
 }
 
-fn pins_of(resolved: super::answer::Resolved<crate::config::Config>) -> Report {
+/// A config searched from its own entries.
+struct Roots(Config);
+
+impl Resolvable for Roots {
+    fn requirements(&self) -> Requirements {
+        self.0.requirements().to_vec()
+    }
+
+    fn kept_preferences(&self) -> Preferences {
+        self.0.pins().clone()
+    }
+
+    fn registries(&self) -> &Registries {
+        self.0.registries()
+    }
+}
+
+fn pins_of(resolved: super::answer::Resolved<Roots>) -> Report {
     let pins = crate::pin::Pins::from(&resolved.into_parts().1);
     saying(pins.into_iter().map(|(name, pin)| format!("{name} {}", pin.version)).collect())
 }
@@ -110,7 +129,7 @@ struct Pinned;
 
 impl Command for Pinned {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project.config(Path::new("app/sofi.toml")).resolve().map(pins_of).report()
+        project.config(Path::new("app/sofi.toml")).map(Roots).resolve().map(pins_of).report()
     }
 }
 
@@ -140,7 +159,7 @@ fn a_file_that_is_not_there_reads_as_empty() {
 #[test]
 fn a_config_that_is_not_there_is_empty_after_or_default_and_a_failure_without() {
     let missing = File::Missing { path: "app/sofi.toml".into() };
-    let read = [("app/sofi.toml".into(), Ok(missing))].into_iter().collect();
+    let read = sofi_toml_only([("app/sofi.toml".into(), Ok(missing))]);
     let responses = Responses { read, ..app_npmrc() };
     assert_eq!(lines_of(Counted, &responses), Some((vec!["0".to_owned()], 1)));
     let failure = failed(run(Strict, &responses, Verbosity::Normal));
@@ -159,7 +178,7 @@ fn a_config_that_is_there_is_read_for_its_roots() {
 fn a_search_asks_for_one_packument_at_a_time_and_ends_with_the_pins() -> TestResult {
     let routed = file("app/sofi.toml", CONFIG);
     let lit = "lit".parse::<PackageName>()?;
-    let registry = Registry { url: RegistryUrl::npmjs(), token: None };
+    let registry = Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
     let before = requested(run(Pinned, &routed, Verbosity::Normal));
     assert_eq!(
         before.map(|(request, _)| request),

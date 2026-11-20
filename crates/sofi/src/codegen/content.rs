@@ -1,6 +1,6 @@
 //! The children/slot content type and the HTML content enum.
 
-use super::{Content, Element, Equality, Ident, Slot, TokenStream, TypeNames, quote};
+use super::{Content, Element, Equality, Ident, Setters, Slot, TokenStream, TypeNames, quote};
 
 /// The type of children and slots in element structs, as [`Content`] and the
 /// content enum's name resolve it.
@@ -38,8 +38,14 @@ pub(super) fn html_name(
 }
 
 /// Element content for the non-maud backends: text escaped by default, raw
-/// markup only when asked for.
-pub(super) fn html_enum(name: &Ident, marker: &Ident, structs: &[Ident]) -> TokenStream {
+/// markup only when asked for; with `setters` the marker trait is out of the docs.
+pub(super) fn html_enum(
+    name: &Ident,
+    marker: &Ident,
+    structs: &[Ident],
+    setters: Setters,
+) -> TokenStream {
+    let hidden = setters.hidden();
     let marks = structs.iter().map(|item| quote! { impl #marker for #item {} });
     quote! {
         /// Element or slot content: `Text` is escaped on output, `Raw` is
@@ -79,6 +85,7 @@ pub(super) fn html_enum(name: &Ident, marker: &Ident, structs: &[Ident]) -> Toke
 
         /// Marks the element structs of this file; they convert into raw
         /// content, already escaped by their own `Display`.
+        #hidden
         pub trait #marker: core::fmt::Display {}
 
         #(#marks)*
@@ -109,26 +116,40 @@ pub(super) fn html_enum(name: &Ident, marker: &Ident, structs: &[Ident]) -> Toke
     }
 }
 
-/// The names of the generated enum a named slot holds and of the trait the
-/// element structs implement.
+/// The names of the generated enum a named slot holds, of the trait the
+/// element structs implement and of the trait a slot setter takes.
 pub(super) struct SlotTypes {
     pub(super) slotted: Ident,
     pub(super) element: Ident,
+    pub(super) into: Ident,
+    pub(super) setters: Setters,
 }
 
 /// The names for a file whose elements have named slots.
-pub(super) fn slot_types(elements: &[Element], taken: &mut TypeNames) -> Option<SlotTypes> {
+pub(super) fn slot_types(
+    elements: &[Element],
+    taken: &mut TypeNames,
+    setters: Setters,
+) -> Option<SlotTypes> {
     let named = elements
         .iter()
         .any(|element| element.slots.iter().any(|slot| matches!(slot, Slot::Named { .. })));
-    named.then(|| SlotTypes { slotted: taken.fresh("Slotted"), element: taken.fresh("Slottable") })
+    named.then(|| SlotTypes {
+        slotted: taken.fresh("Slotted"),
+        element: taken.fresh("Slottable"),
+        into: taken.fresh("IntoSlotted"),
+        setters,
+    })
 }
 
-/// The enum a named slot holds and the trait of the element structs.
-pub(super) fn slot_items(SlotTypes { slotted, element }: &SlotTypes) -> TokenStream {
+/// The enum a named slot holds, the trait of the element structs and the trait
+/// of what a slot setter takes; with `setters` they are out of the docs.
+pub(super) fn slot_items(SlotTypes { slotted, element, into, setters }: &SlotTypes) -> TokenStream {
+    let hidden = setters.hidden();
     quote! {
         /// What a named slot holds: a generated element, written with `slot`
         /// on its root tag, or free content inside a `<span>`.
+        #hidden
         #[derive(Debug, Clone, PartialEq)]
         pub enum #slotted<C> {
             /// The element's markup, `slot` already on its root tag.
@@ -139,9 +160,14 @@ pub(super) fn slot_items(SlotTypes { slotted, element }: &SlotTypes) -> TokenStr
 
         /// Implemented by the element structs of this file, which a named slot
         /// takes as itself.
+        #hidden
         pub trait #element: core::fmt::Display {
             /// Length of the start tag up to the end of its name, `<` included.
             const OPEN: usize;
+
+            /// Unsets the element's own `slot` attribute, which the slot it is
+            /// put in replaces.
+            fn clear_slot(&mut self);
 
             /// The element in the slot `slot`: its markup with `slot` after the
             /// tag name.
@@ -149,9 +175,49 @@ pub(super) fn slot_items(SlotTypes { slotted, element }: &SlotTypes) -> TokenStr
             where
                 Self: Sized,
             {
+                #slotted::Element(self.slot_html(slot))
+            }
+
+            /// The markup of [`Self::in_slot`].
+            fn slot_html(mut self, slot: &str) -> String
+            where
+                Self: Sized,
+            {
+                self.clear_slot();
                 let mut html = self.to_string();
                 html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
-                #slotted::Element(html)
+                html
+            }
+        }
+
+        /// What a named slot setter takes: one generated element, or an array
+        /// or a `Vec` of them. Each element carries the slot itself.
+        #hidden
+        pub trait #into {
+            /// The elements in the slot `slot`, in order; `None` when there are
+            /// none, which leaves the slot unset.
+            fn into_slotted<C>(self, slot: &str) -> Option<#slotted<C>>;
+        }
+
+        impl<E: #element> #into for E {
+            fn into_slotted<C>(self, slot: &str) -> Option<#slotted<C>> {
+                Some(self.in_slot(slot))
+            }
+        }
+
+        impl<E: #element, const N: usize> #into for [E; N] {
+            fn into_slotted<C>(self, slot: &str) -> Option<#slotted<C>> {
+                (N > 0).then(|| {
+                    #slotted::Element(self.into_iter().map(|element| element.slot_html(slot)).collect())
+                })
+            }
+        }
+
+        impl<E: #element> #into for Vec<E> {
+            fn into_slotted<C>(self, slot: &str) -> Option<#slotted<C>> {
+                (!self.is_empty()).then(|| {
+                    #slotted::Element(self.into_iter().map(|element| element.slot_html(slot)).collect())
+                })
             }
         }
     }

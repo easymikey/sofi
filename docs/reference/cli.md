@@ -31,8 +31,8 @@ Usage: sofi [OPTIONS] <COMMAND>
 
 **Options**
 
-- `-q, --quiet <QUIET>`: Print warnings and results only
-- `-v, --verbose <VERBOSE>`: Print every file read and every request made
+- `-q, --quiet`: Print warnings and results only
+- `-v, --verbose`: Print every file read and every request made
 
 ```text
 Examples:
@@ -49,21 +49,21 @@ Documentation: https://github.com/easymikey/sofi/tree/main/docs
 
 Put a library in the config file, and optionally write a build script
 
-Runs `sofi add` with the flags and defaults of init; it asks nothing, with a terminal or without one. The argument is a package from a registry or a library folder (a folder is checked like `sofi add` checks it) and is required: without it init fails and says to pass it. The backend is --backend, else html.
+Runs `sofi add` with the flags and defaults of init; it asks nothing, with a terminal or without one. The argument is a package from a registry or a library folder (a folder is checked like `sofi add` checks it). The backend is --backend, else html.
 
-The library is used through a committed file unless --build-rs says build.rs regenerates the code (only for a library folder: a registry package with --build-rs is an error that says to run `sofi init <name> --commit`). A committed file goes to --output, else the default of `sofi add`. --output and --build-rs exclude each other, as do --build-rs and --commit.
+The library is used through a committed file unless --build-rs says build.rs regenerates the code (only for a library folder: a registry package with --build-rs is an error that says to run `sofi init <name>`). A committed file goes to --output, else the default of `sofi add`. --output and --build-rs exclude each other.
 
 A package of a scope no .npmrc line routes needs --registry, and `sofi add` appends the line to .npmrc; when a token is missing it prints the .npmrc line with ${NPM_TOKEN} and stops. With --build-rs it writes build.rs when the project has none, else it prints the lines to add; both print the [build-dependencies] line for Cargo.toml and the `include!(concat!(env!("OUT_DIR"), "/elements.rs"))` line.
 
 Last it prints what `sofi add` printed, then the next steps: `sofi gen` to run for a committed file, a hint to add `importmap()` (maud: `importmap_markup()`) to the page head, and `sofi vendor <dir>` to run. init does not run `sofi gen` itself, so gen keeps its own flags and errors. An existing sofi.toml is added to.
 
 ```text
-Usage: sofi init [OPTIONS] [SPEC]
+Usage: sofi init [OPTIONS] <SPEC>
 ```
 
 **Arguments**
 
-- `[SPEC]`: `name`, `name@range` or a library folder; required
+- `<SPEC>`: `name`, `name@range` or a library folder
 
 **Options**
 
@@ -74,8 +74,7 @@ Usage: sofi init [OPTIONS] [SPEC]
   - `leptos`: A module of leptos components
 - `--output <PATH>`: A `.rs` file, or a directory [default: src/\<package name>.rs]
 - `--registry <URL>`: Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file
-- `--build-rs <BUILD_RS>`: Let build.rs regenerate the code
-- `--commit <COMMIT>`: Commit the generated file [default]
+- `--build-rs`: Let build.rs regenerate the code [default: commit the generated file]
 - `--config <PATH>`: The config file to write; created when missing Default: `sofi.toml`.
 
 ```text
@@ -114,7 +113,7 @@ Usage: sofi add [OPTIONS] <SPEC>
 - `--output <PATH>`: A `.rs` file, or a directory [default: the entry's, else src/\<package name>.rs]
 - `--registry <URL>`: Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file, never a token
 - `--config <PATH>`: The config file to write; created when missing Default: `sofi.toml`.
-- `--accept-tarball-change <ACCEPT_TARBALL_CHANGE>`: Pin the new integrity of a version whose tarball the registry changed, instead of stopping
+- `--accept-tarball-change`: Pin the new integrity of a version whose tarball the registry changed, instead of stopping
 
 ```text
 Examples:
@@ -161,7 +160,7 @@ Move the pinned versions to the newest the ranges allow
 
 `sofi update [<name>...]` resolves again within the ranges of [dependencies] and never rewrites a range, as `cargo update` does. The pins of the named packages and of everything their trees need are ignored, so those move to the newest versions the ranges allow; every other pin is held. With no name every pin is free. The packages that are new are fetched into the cache and [pins] is replaced.
 
-It prints `~ <name> <old> -> <new>` for each pin that moved (`+` for a new pin, `-` for a dropped one), then, for each dependency whose own version moved, the element changes between its old and new manifest of the cache, as `sofi diff` prints them (`breaking <ui-button> attribute ...`, `additive <ui-card> element added`). When no pin moves it prints `everything is current` and writes nothing. A name that is neither a [dependencies] key nor a [pins] key is an error. Resolution errors keep their .npmrc help line. A pinned version whose tarball the registry changed stops the update, as `sofi add` does, unless --accept-tarball-change is given.
+It prints `~ <name> <old> -> <new>` for each pin that moved (`+` for a new pin, `-` for a dropped one), then, for each dependency whose own version moved, the element changes between its old and new manifest of the cache, as `sofi diff` prints them (`major <ui-button> attribute ...`, `minor <ui-card> element added`). When no pin moves it prints `everything is current` and writes nothing. A name that is neither a [dependencies] key nor a [pins] key is an error. Resolution errors keep their .npmrc help line. A pinned version whose tarball the registry changed stops the update, as `sofi add` does, unless --accept-tarball-change is given.
 
 ```text
 Usage: sofi update [OPTIONS] [NAMES]...
@@ -174,7 +173,7 @@ Usage: sofi update [OPTIONS] [NAMES]...
 **Options**
 
 - `--config <PATH>`: The config file to write Default: `sofi.toml`.
-- `--accept-tarball-change <ACCEPT_TARBALL_CHANGE>`: Pin the new integrity of a version whose tarball the registry changed, instead of stopping
+- `--accept-tarball-change`: Pin the new integrity of a version whose tarball the registry changed, instead of stopping
 
 ```text
 Examples:
@@ -200,7 +199,7 @@ Usage: sofi fetch [OPTIONS]
 
 **Options**
 
-- `--manifest <MANIFEST>`: The library's custom-elements.json; the nearest package.json above it is resolved like a registry library's [default: the `[pins]` of the config file]
+- `--manifest <PATH>`: The library's custom-elements.json; the nearest package.json above it is resolved like a registry library's [default: the `[pins]` of the config file]
 - `--config <PATH>`: The config file read when there is no `--manifest` Default: `sofi.toml`.
 
 ```text
@@ -270,7 +269,7 @@ Exit status: 0 done, 2 error.
 
 Drop the pins no entry needs any more
 
-Resolves the entries of [dependencies] with every pin held and drops from [pins] each package the search did not pick, printing `- <name> <version>` for each (`{"kind":"pruned","name","version"}` with --format json). A pin that stays is written as it was. When every pin is needed it is an error and nothing is written. --dry-run says what would be written and writes nothing.
+Resolves the entries of [dependencies] with every pin held and drops from [pins] each package the search did not pick, printing `- <name> <version>` for each (`{"kind":"pruned","name","version"}` with --format json). A pin that stays is written as it was. When every pin is needed it prints `nothing to prune` (`{"kind":"nothing_to_prune"}` with --format json), writes nothing and succeeds. --dry-run says what would be written and writes nothing.
 
 ```text
 Usage: sofi prune [OPTIONS]
@@ -282,31 +281,31 @@ Usage: sofi prune [OPTIONS]
 - `--format <FORMAT>`: How the dropped pins are printed: `text`, or `json` for one object per line Default: `text`.
   - `text`: Human-readable lines
   - `json`: One JSON object per line
-- `--dry-run <DRY_RUN>`: Say what would be written and write nothing
+- `--dry-run`: Say what would be written and write nothing
 
 ```text
 Examples:
   $ sofi prune
   $ sofi prune --dry-run
 
-Exit status: 0 done, 2 error, also when every pin is needed.
+Exit status: 0 done, also when every pin is needed; 2 error.
 ```
 
 ## `sofi gen`
 
 Write Rust code for each custom-elements.json
 
-Name the manifests and an output, or name none and generate every entry of [dependencies] in sofi.toml. Files that are already up to date are left alone.
+Name the manifests with --manifest and an output, or name none and generate every entry of [dependencies] in sofi.toml. Files that are already up to date are left alone.
 
 A tag glob of --only and --except takes `*` for any run of characters and `?` for one character. A --rename pattern takes `*` only: `?` is an error there. Every key of a [dependencies] entry is listed at https://github.com/easymikey/sofi/blob/main/docs/reference/sofi-toml.md.
 
 ```text
-Usage: sofi gen [OPTIONS] [MANIFESTS]...
+Usage: sofi gen [OPTIONS]
 ```
 
-**Arguments**
+**Options**
 
-- `[MANIFESTS]...`: Paths to custom-elements.json files; none generates every `[dependencies]` entry of the config file
+- `--manifest <PATH>`: A custom-elements.json; repeatable [default: every `[dependencies]` entry of the config file]
 
 **Output**
 
@@ -320,7 +319,7 @@ Usage: sofi gen [OPTIONS] [MANIFESTS]...
   - `file`: A file per manifest
   - `modules`: A directory with `mod.rs` and a file per element
   - `features`: As `modules`, each module behind a cargo feature named after its tag
-- `--print-features <PRINT_FEATURES>`: With `--layout features`, print the `[features]` table for Cargo.toml
+- `--print-features`: With `--layout features`, print the `[features]` table for Cargo.toml
 - `--types <TYPES>`: Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
 
 **Select elements**
@@ -335,8 +334,8 @@ Usage: sofi gen [OPTIONS] [MANIFESTS]...
 
 **Report**
 
-- `--check <CHECK>`: Write nothing; exit 1 with a diff for each output that differs from the generated code
-- `--format <FORMAT>`: How diagnostics and drift are printed on stderr: `text`, or `json` for one object per line Default: `text`.
+- `--check`: Write nothing; exit 1 with a diff for each output that differs from the generated code
+- `--format <FORMAT>`: How diagnostics and drift are printed: `text` on stderr, or `json` for one object per line on stdout Default: `text`.
   - `text`: Human-readable lines
   - `json`: One JSON object per line
 
@@ -348,8 +347,8 @@ Usage: sofi gen [OPTIONS] [MANIFESTS]...
 ```text
 Examples:
   $ sofi gen
-  $ sofi gen custom-elements.json -o src/elements.rs
-  $ sofi gen a.json b.json -o src/generated/ --only 'sl-*' --rename 'sl-*=acme-*' --check
+  $ sofi gen --manifest custom-elements.json -o src/elements.rs
+  $ sofi gen --manifest a.json --manifest b.json -o src/generated/ --only 'sl-*' --rename 'sl-*=acme-*' --check
 
 Exit status: 0 clean, 1 drift under --check, 2 error.
 Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/errors.md#json-output
@@ -392,7 +391,7 @@ Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/error
 
 Copy the JavaScript of the libraries into a directory a server serves
 
-Copies what the generated import map points at: the built files of the libraries and their dependencies, from the cache into \<dir>/\<name>@\<version>/, so the web server can serve it under the import base (/vendor by default). Run `sofi fetch` first: a package the cache lacks, or holds with another integrity, is an error (`<name> <version> is not in the cache`, then `help: run sofi fetch`). Files that are already up to date are left alone.
+Copies what the generated import map points at: the built files of the libraries and their dependencies, from the cache into \<dir>/\<name>@\<version>/, so the web server can serve it under the import base (/vendor by default). Run `sofi fetch` first: a package the cache lacks, or holds with another integrity, is an error (`<name> <version> is not in the cache`, then `help: run sofi fetch`). Files that are already up to date are left alone. The paths an entry lists under `assets` in the config file (`"@acme/ui" = { version = "^2", assets = ["dist/assets"] }`) are copied too, whatever their files are, to the same place under the package; a path the package lacks is an error.
 
 ```text
 Usage: sofi vendor [OPTIONS] <DIR>
@@ -404,7 +403,7 @@ Usage: sofi vendor [OPTIONS] <DIR>
 
 **Options**
 
-- `--manifest <MANIFEST>`: The library's custom-elements.json; the nearest package.json above it is resolved like a registry library's [default: the path libraries and the `[pins]` of the config file]
+- `--manifest <PATH>`: The library's custom-elements.json; the nearest package.json above it is resolved like a registry library's [default: the path libraries and the `[pins]` of the config file]
 - `--config <PATH>`: The config file read when there is no `--manifest` Default: `sofi.toml`.
 
 ```text
@@ -422,7 +421,7 @@ Find unknown custom elements in HTML and maud files
 Checks HTML files and the maud `html!` blocks of `.rs` files against a manifest. Exits 1 when anything is found.
 
 ```text
-Usage: sofi lint [OPTIONS] --manifest <MANIFEST> <FILES>...
+Usage: sofi lint [OPTIONS] --manifest <PATH> <FILES>...
 ```
 
 **Arguments**
@@ -431,7 +430,7 @@ Usage: sofi lint [OPTIONS] --manifest <MANIFEST> <FILES>...
 
 **Options**
 
-- `--manifest <MANIFEST>`: The custom-elements.json the markup uses
+- `--manifest <PATH>`: The custom-elements.json the markup uses
 - `--types <TYPES>`: Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
 - `--rename <FROM=TO>`: Rename tags as `sofi gen --rename` does, for example `sl-*=acme-*`; repeatable, the first rule that matches renames the tag
 - `--format <FORMAT>`: How errors are printed on stdout: `text`, or `json` for one object per line Default: `text`.
@@ -538,6 +537,10 @@ Usage: sofi man [OPTIONS] [COMMAND]
 **Arguments**
 
 - `[COMMAND]`: The command to print the page of, for example `gen`; none prints the page of `sofi`
+
+**Options**
+
+- `--dir <DIR>`: Write the page of `sofi` and of every command into this directory, as `sofi.1` and `sofi-<command>.1`
 
 ```text
 Examples:

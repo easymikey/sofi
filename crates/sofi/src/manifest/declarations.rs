@@ -68,9 +68,18 @@ pub(crate) struct DeclarationFile {
     resolved: BTreeMap<String, PathBuf>,
     /// The locked packages a specifier led to that the cache lacks.
     missing: BTreeSet<Uncached>,
+    /// The paths a build script watches to learn that a specifier leads
+    /// somewhere: the cache directory of each missing package, the best
+    /// candidate of each specifier that led nowhere.
+    absent: BTreeSet<PathBuf>,
 }
 
 impl DeclarationFile {
+    /// The paths whose appearing may resolve a specifier of this file.
+    pub(crate) fn absent(&self) -> impl Iterator<Item = &PathBuf> {
+        self.absent.iter()
+    }
+
     /// The files this one imports from.
     pub(crate) fn links(&self) -> impl Iterator<Item = &PathBuf> {
         self.resolved.values()
@@ -88,8 +97,9 @@ pub(crate) enum Resolution {
     Found(PathBuf),
     /// A locked package the cache lacks.
     NotCached(Uncached),
-    /// Nowhere a `.d.ts` can be read.
-    Nowhere,
+    /// Nowhere a `.d.ts` can be read; the file that would be first to lead
+    /// there, if any.
+    Nowhere(Option<PathBuf>),
 }
 
 /// A package at the version the lock names, missing from the cache.
@@ -97,6 +107,8 @@ pub(crate) enum Resolution {
 pub(crate) struct Uncached {
     pub(crate) name: String,
     pub(crate) version: String,
+    /// The cache directory the package will be in; none without a cache.
+    pub(crate) dir: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -258,6 +270,12 @@ impl Declarations {
     pub(crate) fn read_files(&self) -> Vec<PathBuf> {
         self.modules.keys().cloned().collect()
     }
+
+    /// The paths that were looked for in vain, whose appearing may change the
+    /// types.
+    pub(crate) fn absent_files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.modules.values().flat_map(DeclarationFile::absent)
+    }
 }
 
 /// Whether `dir` is a package directory of `cache`: `<algorithm>/<hex>` in it.
@@ -363,17 +381,25 @@ pub(crate) fn parse(source: &str, resolve: impl Fn(&str) -> Resolution) -> Decla
         .iter()
         .filter_map(|(specifier, resolution)| match resolution {
             Resolution::Found(target) => Some((specifier.clone(), target.clone())),
-            Resolution::NotCached(_) | Resolution::Nowhere => None,
+            Resolution::NotCached(_) | Resolution::Nowhere(_) => None,
+        })
+        .collect();
+    let absent = resolutions
+        .iter()
+        .filter_map(|(_, resolution)| match resolution {
+            Resolution::NotCached(package) => package.dir.clone(),
+            Resolution::Nowhere(wanted) => wanted.clone(),
+            Resolution::Found(_) => None,
         })
         .collect();
     let missing = resolutions
         .into_iter()
         .filter_map(|(_, resolution)| match resolution {
             Resolution::NotCached(package) => Some(package),
-            Resolution::Found(_) | Resolution::Nowhere => None,
+            Resolution::Found(_) | Resolution::Nowhere(_) => None,
         })
         .collect();
-    DeclarationFile { names, declared: declared.collect(), stars, resolved, missing }
+    DeclarationFile { names, declared: declared.collect(), stars, resolved, missing, absent }
 }
 
 /// The names `item` defines: what it imports or re-exports by name, or the
@@ -625,10 +651,10 @@ mod tests {
     /// directory its digest names.
     fn lion_pins() -> Pins {
         [
-            ("awesome-phonenumber", "6.0.0", "sha512-AQ=="),
-            ("cycle-a", "1.0.0", "sha512-Ag=="),
-            ("cycle-b", "1.0.0", "sha512-Aw=="),
-            ("deeper-package", "1.0.0", "sha512-BA=="),
+            ("awesome-phonenumber", "6.0.0", "sha512-AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="),
+            ("cycle-a", "1.0.0", "sha512-AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="),
+            ("cycle-b", "1.0.0", "sha512-AwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="),
+            ("deeper-package", "1.0.0", "sha512-BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="),
         ]
         .into_iter()
         .map(|(name, version, integrity)| pin(name, version, integrity))
@@ -657,7 +683,10 @@ mod tests {
         let package = load(root, &["components/input-tel/src/LionInputTel.js"]);
         let tel = entry(Path::new(root), "components/input-tel/src/LionInputTel.js");
         assert!(lookup(&package, &tel, "RegionCode").is_some());
-        assert!(reaches(&package, "npm/sha512/01/index.d.ts"));
+        assert!(reaches(
+            &package,
+            "npm/sha512/01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/index.d.ts"
+        ));
     }
 
     /// Whether the first read file ending in `suffix` resolves `Deeper` or
@@ -672,7 +701,9 @@ mod tests {
     /// Two packages re-exporting each other end the lookup.
     #[test]
     fn package_cycle_terminates() {
-        let cycle = Path::new("../../tests/fixtures/cache/npm/sha512/02/index.d.ts");
+        let cycle = Path::new(
+            "../../tests/fixtures/cache/npm/sha512/02000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/index.d.ts",
+        );
         let (pins, cache) = (lion_pins(), Cache::new("../../tests/fixtures/cache"));
         let package = crate::packages::exports::declarations(
             Path::new("../../tests/fixtures/lion/dist-types"),

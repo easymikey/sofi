@@ -1,16 +1,31 @@
-use sofi::{Cache, Diagnostic, Pin, Pins, html::Elements};
+use sofi::{Cache, Diagnostic, PackageName, Pin, Pins, html::Elements};
 
 use sofi_compile_tests::for_html as generated;
-use sofi_types::package_name::PackageName;
 
 /// The pins of the packages of the cache fixture that the manifest `source`
 /// depends on, each with the digest that names its directory.
 fn pins(source: &str) -> Pins {
     let lion = [
-        ("awesome-phonenumber", "6.0.0", "sha512-AQ=="),
-        ("cycle-a", "1.0.0", "sha512-Ag=="),
-        ("cycle-b", "1.0.0", "sha512-Aw=="),
-        ("deeper-package", "1.0.0", "sha512-BA=="),
+        (
+            "awesome-phonenumber",
+            "6.0.0",
+            "sha512-AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        ),
+        (
+            "cycle-a",
+            "1.0.0",
+            "sha512-AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        ),
+        (
+            "cycle-b",
+            "1.0.0",
+            "sha512-AwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        ),
+        (
+            "deeper-package",
+            "1.0.0",
+            "sha512-BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        ),
     ];
     [lion]
         .into_iter()
@@ -90,20 +105,18 @@ mod tests {
     #[rstest]
     #[case::default(generated::shoelace::SlButton::default(), "<sl-button></sl-button>")]
     #[case::href_leaves_rel_to_the_element(
-        generated::shoelace::SlButton { href: Some("/a".to_owned()), ..Default::default() },
+        generated::shoelace::SlButton::new().href("/a"),
         r#"<sl-button href="/a"></sl-button>"#
     )]
     #[case::global_attributes_follow_own_ones(
-        generated::shoelace::SlButton {
-            href: Some("/a".to_owned()),
-            id: Some("go".to_owned()),
-            class: Some("big \"x\"".to_owned()),
-            hidden: true,
-            aria: vec![("label".to_owned(), "Go".to_owned())],
-            data: vec![("x".to_owned(), "1<2".to_owned())],
-            extra: vec![("hx-get".to_owned(), "/b".to_owned())],
-            ..Default::default()
-        },
+        generated::shoelace::SlButton::new()
+            .href("/a")
+            .id("go")
+            .class("big \"x\"")
+            .hidden(true)
+            .aria("label", "Go")
+            .data("x", "1<2")
+            .extra("hx-get", "/b"),
         r#"<sl-button href="/a" id="go" class="big &quot;x&quot;" hidden aria-label="Go" data-x="1&lt;2" hx-get="/b"></sl-button>"#
     )]
     fn button_renders(#[case] button: generated::shoelace::SlButton, #[case] expected: &str) {
@@ -132,10 +145,26 @@ mod tests {
         use generated::shoelace::{SlProgressBar, SlProgressBarStyle};
         let style = SlProgressBarStyle::new().track_color("red").height("8px");
         assert_eq!(style.to_string(), "--track-color: red; --height: 8px;");
-        let bar = SlProgressBar { style: style.into(), ..Default::default() };
+        let bar = SlProgressBar::new().style(style);
         assert_eq!(
             bar.to_string(),
             r#"<sl-progress-bar style="--track-color: red; --height: 8px;"></sl-progress-bar>"#
+        );
+    }
+
+    #[test]
+    fn style_builder_replaces_a_repeated_property() {
+        use generated::shoelace::SlProgressBarStyle;
+        let style = SlProgressBarStyle::new().height("1px").track_color("red").height("2px");
+        assert_eq!(style.to_string(), "--track-color: red; --height: 2px;");
+    }
+
+    #[test]
+    fn style_setter_takes_text_too() {
+        use generated::shoelace::SlProgressBar;
+        assert_eq!(
+            SlProgressBar::new().style("color: red").to_string(),
+            r#"<sl-progress-bar style="color: red"></sl-progress-bar>"#
         );
     }
 

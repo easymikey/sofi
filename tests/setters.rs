@@ -29,13 +29,6 @@ mod tests {
     }
 
     #[test]
-    fn fields_stay_public_for_an_option() {
-        let maybe_label = Some("Go".to_owned());
-        let button = SlButton { label: maybe_label, ..SlButton::new().disabled(true) };
-        assert_eq!(button.to_string(), r#"<sl-button label="Go" disabled></sl-button>"#);
-    }
-
-    #[test]
     fn pair_setters_append_and_slots_set() {
         let button = SlButton::new()
             .aria("label", "Save")
@@ -91,5 +84,11 @@ mod tests {
             .extra("x><img", "d")
             .data("id", "7");
         assert_eq!(button.to_string(), r#"<sl-button data-id="7"></sl-button>"#);
+    }
+
+    #[test]
+    fn braces_in_pair_names_are_written_as_plain_text() {
+        let button = SlButton::new().data("{1+1}", "{x}").extra("{y}", "z");
+        assert_eq!(button.to_string(), r#"<sl-button data-{1+1}="{x}" {y}="z"></sl-button>"#);
     }
 }

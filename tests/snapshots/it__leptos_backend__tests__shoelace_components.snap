@@ -1,6 +1,6 @@
 ---
 source: tests/leptos_backend.rs
-expression: "both.map_or_else(|error| error, |(one, _)| one.unwrap_or_default())"
+expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error| error)"
 ---
 
     use super::*;

@@ -33,7 +33,7 @@ mod tests {
         );
         assert_eq!(XEventsEvent::ChangeValue.as_str(), "change:value");
         assert_eq!(XEventsEvent::SlAfterShow.as_str(), "sl-after-show");
-        let element = XEvents { label: Some("a&b".to_owned()), ..Default::default() };
+        let element = XEvents::new().label("a&b");
         assert_eq!(element.to_string(), "<x-events label=\"a&amp;b\"></x-events>");
         let input = XEventsSlInputDetail { value: "v".to_owned(), checked: Some(true) };
         let change = ChangeDetail { value: "v".to_owned(), count: 1.0 };

@@ -3,7 +3,7 @@
 //!
 //! A build script depends on this crate under `[build-dependencies]` and names
 //! the backends it generates for:
-//! `sofi = { version = "0.1", default-features = false, features = ["maud"] }`.
+//! `sofi = { version = "0.1", features = ["maud"] }`.
 //!
 //! ```no_run
 //! // build.rs
@@ -17,6 +17,7 @@
 //! [`html::Elements`] selects the elements with or without a backend feature:
 //!
 //! ```no_run
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! use sofi::{Codegen, html};
 //!
 //! Codegen::file(
@@ -24,10 +25,11 @@
 //!     html::Elements::new(
 //!         "node_modules/@shoelace-style/shoelace/dist/custom-elements.json",
 //!     )
-//!     .only(["sl-*"]),
+//!     .only(["sl-*".parse()?]),
 //! )
 //! .run()?;
-//! # Ok::<(), sofi::Errors>(())
+//! # Ok(())
+//! # }
 //! ```
 //!
 //! [`Codegen::write_to`] writes under another directory and [`Codegen::output`]
@@ -56,27 +58,44 @@ mod plan;
 #[cfg(test)]
 mod test_support;
 
-pub use backend::{Backend, Content, Equality, Html, Interop, Scripts, Setters, obeys_name_law};
-pub use codegen::GENERATED_HEADER;
-pub use custom_data::{CustomDataData, CustomDataElement, CustomDataName, EditorAttribute};
+pub use backend::{Backend, Content, Equality, Html, Interop, Scripts, Setters};
 pub use error::{Error, Errors, PlacementProblem};
-pub use lint::Linter;
-#[doc(hidden)]
-pub use packages::exports::package_file;
 pub use packages::{Cache, PackageDir};
-pub use plan::diff::diff;
 pub use plan::elements::{Elements, html};
-pub use plan::import_map::ImportBase;
+pub use plan::import_map::{ImportBase, ImportBaseProblem};
 pub use plan::placement::Codegen;
-pub use plan::reconcile::reconcile;
+pub use plan::reconcile::{Reconciled, reconcile};
 pub use sofi_types::{
-    codegen::{CodegenOutput, Diagnostic, GlobProblem, Input, RenameProblem, Unsupported},
-    diff::{Change, Magnitude},
+    codegen::{
+        CodegenOutput, Diagnostic, GlobProblem, Input, Member, RenameProblem, RenameRule,
+        RuleError, TagGlob, Unsupported,
+    },
     element::{InvalidTagName, TagName},
-    lint::{MarkupError, Syntax},
-    package_name::PackageId,
-    pin::{Pin, Pins},
+    integrity::{Algorithm, Integrity},
+    package_name::{PackageId, PackageName},
+    pin::{Pin, PinDiff, Pins},
+    range::{ParseError, Version},
+    registry_url::Anonymous,
 };
+
+/// Not public API: what the `sofi` command and the tests use, free to change in any release.
+#[doc(hidden)]
+pub mod __private {
+    pub use sofi_types::{
+        diff::{Change, Magnitude},
+        lint::{MarkupError, Syntax},
+    };
+
+    pub use crate::{
+        backend::obeys_name_law,
+        codegen::GENERATED_HEADER,
+        custom_data::{CustomDataData, CustomDataElement, CustomDataName, EditorAttribute},
+        files::write::{link_under, replace_file, write_under},
+        lint::Linter,
+        packages::{exports::package_file, store_package},
+        plan::diff::diff,
+    };
+}
 
 /// Adds `key` to `set`; whether it was new.
 #[expect(
@@ -93,8 +112,8 @@ pub struct Generated {
     /// What went wrong without stopping generation.
     pub diagnostics: Vec<Diagnostic>,
     /// The `.d.ts` files read to resolve named types, the lock and the
-    /// cached package.json files of the import map, sorted.
-    pub read_files: Vec<Input>,
+    /// cached package.json files of the import map.
+    pub inputs: std::collections::BTreeSet<Input>,
     /// What a [`Codegen`] needs to place the module.
     parts: plan::placement::Parts,
 }

@@ -1,0 +1,11 @@
+---
+source: tests/docs.rs
+expression: emitted(description)
+---
+/// Go.
+///
+/// ```text
+/// run();
+/// ```
+///
+/// Done.

@@ -46,13 +46,25 @@ mod tests {
         assert_eq!(
             unresolved("fixtures/no-such-directory"),
             [
-                "<x-a> size, tone, shade, align, level, loop, missing, boxed, choice typed Unknown",
-                "<x-b> size typed Unknown",
+                "<x-a> attribute size: type \"Size\" is not modelled",
+                "<x-a> attribute tone: type \"Size | 'huge'\" is not modelled",
+                "<x-a> attribute shade: type \"Shade\" is not modelled",
+                "<x-a> attribute align: type \"Align\" is not modelled",
+                "<x-a> attribute level: type \"Level\" is not modelled",
+                "<x-a> attribute loop: type \"Loop\" is not modelled",
+                "<x-a> attribute missing: type \"Missing\" is not modelled",
+                "<x-a> attribute boxed: type \"Box<number>\" is not modelled",
+                "<x-a> attribute choice: type \"Choice<'x'>\" is not modelled",
+                "<x-b> attribute size: type \"Size\" is not modelled",
             ]
         );
         assert_eq!(
             unresolved(PACKAGE),
-            ["<x-a> loop, missing typed Unknown", "<x-b> pick typed Unknown"]
+            [
+                "<x-a> attribute loop: type \"Loop\" is not modelled",
+                "<x-a> attribute missing: type \"Missing\" is not modelled",
+                "<x-b> attribute pick: type \"Event | string\" is not modelled",
+            ]
         );
     }
 

@@ -7,6 +7,10 @@ fn code(name: &str) -> String {
     crate::support::fixture_code::<sofi::maud::Maud>(name)
 }
 
+fn button(id: &str) -> shoelace::SlButton {
+    shoelace::SlButton::new().id(id)
+}
+
 #[cfg(test)]
 mod tests {
     #![expect(clippy::disallowed_methods, reason = "maud::html! expands to String::push_str")]
@@ -41,12 +45,10 @@ mod tests {
     fn renders_inside_html_macro() {
         let markup = maud::html! {
             p { "a & b" }
-            (SlButton {
-                label: Some("Say \"hi\" & <go>".to_owned()),
-                variant: Some(SlButtonVariant::Danger),
-                children: maud::PreEscaped("<b>Go</b>".to_owned()),
-                ..Default::default()
-            })
+            (SlButton::new()
+                .label("Say \"hi\" & <go>")
+                .variant(SlButtonVariant::Danger)
+                .children(maud::PreEscaped("<b>Go</b>".to_owned())))
         };
         assert_eq!(
             markup.into_string(),
@@ -58,14 +60,13 @@ mod tests {
     #[test]
     fn setters_build_an_element_inside_html_macro() {
         let markup = maud::html! { form { (SlButton::new().variant(SlButtonVariant::Danger).children(maud::html! { "Delete" })) } };
-        let from_option =
-            SlButton { label: Some("Go".to_owned()), ..SlButton::new().disabled(true) };
+        let chained = SlButton::new().label("Go").disabled(true);
         assert_eq!(
             markup.into_string(),
             "<form><sl-button variant=\"danger\">Delete</sl-button></form>"
         );
         assert_eq!(
-            maud::html! { (from_option) }.into_string(),
+            maud::html! { (chained) }.into_string(),
             "<sl-button label=\"Go\" disabled></sl-button>"
         );
     }
@@ -82,10 +83,10 @@ mod tests {
 
     #[test]
     fn escapes_children_unless_pre_escaped() {
-        let text = maud::html! { (SlButton { children: maud::html! { "<script>" }, ..Default::default() }) };
+        let text = maud::html! { (SlButton::new().children(maud::html! { "<script>" })) };
         assert_eq!(text.into_string(), "<sl-button>&lt;script&gt;</sl-button>");
         let raw = maud::html! {
-            (SlButton { children: maud::PreEscaped("<b>Go</b>".to_owned()), ..Default::default() })
+            (SlButton::new().children(maud::PreEscaped("<b>Go</b>".to_owned())))
         };
         assert_eq!(raw.into_string(), "<sl-button><b>Go</b></sl-button>");
     }
@@ -109,8 +110,39 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::one("one", shoelace::SlCard::new().footer(button("a")))]
+    #[case::array("array", shoelace::SlCard::new().footer([button("a"), button("b")]))]
+    #[case::vec("vec", shoelace::SlCard::new().footer(vec![button("a"), button("b")]))]
+    #[case::last_call_wins("last_call_wins", shoelace::SlCard::new().footer([button("a")]).footer(button("b")))]
+    fn a_named_slot_takes_one_element_or_several(
+        #[case] name: &str,
+        #[case] card: shoelace::SlCard,
+    ) {
+        insta::assert_snapshot!(name, maud::html! { (card) }.into_string());
+    }
+
+    #[rstest]
+    #[case::vec(shoelace::SlCard::new().footer(Vec::<shoelace::SlButton>::new()))]
+    #[case::array(shoelace::SlCard::new().footer(<[shoelace::SlButton; 0]>::default()))]
+    fn no_elements_leave_the_named_slot_unset(#[case] card: shoelace::SlCard) {
+        assert_eq!(maud::html! { (card) }.into_string(), "<sl-card></sl-card>");
+    }
+
+    #[rstest]
+    #[case::one(shoelace::SlCard::new().footer(button("a").slot("x")))]
+    #[case::same_name(shoelace::SlCard::new().footer(button("a").slot("footer")))]
+    #[case::array(shoelace::SlCard::new().footer([button("a").slot("x")]))]
+    #[case::vec(shoelace::SlCard::new().footer(vec![button("a").slot("x")]))]
+    fn the_typed_slot_replaces_the_slot_an_element_already_has(#[case] card: shoelace::SlCard) {
+        assert_eq!(
+            maud::html! { (card) }.into_string(),
+            r#"<sl-card><sl-button slot="footer" id="a"></sl-button></sl-card>"#
+        );
+    }
+
     #[test]
     fn the_backend_name_obeys_the_law() {
-        assert!(sofi::obeys_name_law::<sofi::maud::Maud>());
+        assert!(sofi::__private::obeys_name_law::<sofi::maud::Maud>());
     }
 }

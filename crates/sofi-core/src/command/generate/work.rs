@@ -1,13 +1,19 @@
 //! What `sofi gen` asks of the generator and what it gets back. The generator
 //! lives in another crate, so the plan asks the shell for the jobs it planned,
-//! and what comes back is data: what each job would change, and the lines of
-//! what went wrong, as the shell draws them.
+//! and what comes back is data: what each job would change, and the errors of
+//! the generator, which the shell draws.
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 use std::path::PathBuf;
 
 pub use super::libraries::Library;
-use crate::{codegen::Diagnostic, report::Format};
+use crate::{
+    codegen::{Diagnostic, Errors},
+    report::Format,
+};
 
 /// The editor data files a run writes, each from the elements of every job.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -19,7 +25,8 @@ pub struct Editor {
 }
 
 /// The jobs of a config file, to be generated; the shell answers with a
-/// [`CodegenResponse`], or with the lines of what stops it.
+/// [`CodegenResponse`], or with the lines of what stops it, as the shell draws
+/// them: its problems with the jobs are not the generator's errors.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CodegenRequest {
     /// The config file the jobs come from.
@@ -42,15 +49,17 @@ pub struct CodegenRequest {
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CodegenChanges {
+    /// The target directory the paths below are under.
+    pub root: PathBuf,
     /// The files that are new or differ: what each holds now, if it exists,
     /// and what it should hold.
     pub write: BTreeMap<PathBuf, (Option<String>, String)>,
     /// The files sofi wrote and no longer generates, with what each holds.
     pub remove: BTreeMap<PathBuf, String>,
     /// The files of a module directory that sofi did not write.
-    pub kept: BTreeSet<PathBuf>,
+    pub keep: BTreeSet<PathBuf>,
     /// What the generator skipped, with the manifest it is about.
-    pub warnings: Vec<(PathBuf, Diagnostic)>,
+    pub diagnostics: Vec<(PathBuf, Diagnostic)>,
     /// The cargo `[features]` table of a `features` layout; empty for the others.
     pub features: BTreeMap<String, Vec<String>>,
 }
@@ -81,13 +90,14 @@ impl CodegenChanges {
 }
 
 /// What the generator planned for the jobs of a [`CodegenRequest`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct CodegenResponse {
-    /// Each job planned: what it changes, or the lines of what is wrong with it.
-    /// One per job, in order.
-    pub jobs: Vec<Result<CodegenChanges, Vec<String>>>,
-    /// The editor files with their text, or the lines of what is wrong.
-    pub editor: Result<Vec<(PathBuf, String)>, Vec<String>>,
+    /// Each job planned: what it changes, or what is wrong with it. One per
+    /// job, in order.
+    pub jobs: Vec<Result<CodegenChanges, Arc<Errors>>>,
+    /// The editor files with their text, or what is wrong. The errors are shared
+    /// because a plan reads its response again each round.
+    pub editor: Result<Vec<(PathBuf, String)>, Arc<Errors>>,
 }
 
 /// A value that can be followed by `.generate()`: it names the jobs to run.

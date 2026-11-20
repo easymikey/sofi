@@ -48,7 +48,7 @@ impl Advisory {
     /// # Examples
     ///
     /// ```
-    /// # use sofi_core::{registry::advisory::{Advisory, Error}, package_name::{PackageId, PackageName}, range::Version};
+    /// # use sofi_core::{advisory::{Advisory, Error}, package_name::{PackageId, PackageName}, range::Version};
     /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
     /// let package = PackageId { name: "lit".parse::<PackageName>()?, version: Version::parse("3.0.0")? };
     /// let advisories = Advisory::parse(&package, "GHSA-1 a bug\n")?;

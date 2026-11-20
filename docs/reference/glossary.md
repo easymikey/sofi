@@ -2,6 +2,10 @@
 
 sofi turns the Custom Elements Manifest of a web component library into Rust: typed element structs, enums for literal unions, event details and, per backend, framework components. This glossary is the vocabulary of the CLI, `sofi.toml`, the error messages, the docs and the public API of `sofi` and `sofi`.
 
+## API stability
+
+The public build-script API and the types named by its signatures are available through `sofi`. `sofi-types` is an implementation dependency pinned to the exact release version. Helpers in `sofi::__private` have no compatibility guarantee.
+
 ## Language
 
 ### The input
@@ -101,7 +105,7 @@ Where generated modules go: `Codegen::file`, `Codegen::modules` or `Codegen::fea
 One generation of `sofi gen`: the manifests of the flags or of one dependency, with their selection, rename, backend and output, ready to become a plan.
 
 **Placement**:
-The path of a plan under the output root; it must be non-empty, without `..`, and overlap no other.
+The path of a plan under the output root; it must be non-empty, without `..` after normalizing it (`./` dropped), and overlap no other; paths that differ only in case overlap.
 
 **Drift**:
 Under `gen --check`, an output whose current content differs from the generated code; exit 1.
@@ -111,10 +115,10 @@ The elements kept after `only` and `except`. Both take tag globs (`*` any run, `
 _Avoid_: filter
 
 **Rename**:
-A `FROM=TO` rule on tags with the same count of `*`; the first matching rule renames a tag. Rust names keep the original tag.
+A `FROM=TO` rule on tags with the same count of `*`; the first matching rule renames a tag, and two kept elements that end with one tag are an error. Rust names keep the original tag.
 
 **Diagnostic**:
-What went wrong without stopping generation: an unused glob, an unresolved type, an unknown element dependency. Printed as `sofi: warning:` lines or `warn` JSON lines.
+What went wrong without stopping generation: an unused glob, a type sofi does not model, an unknown element dependency. Printed as `⚠` lines or `warn` JSON lines.
 _Avoid_: warning (the printed form of a diagnostic, not a different thing)
 
 **Error**:
@@ -125,8 +129,9 @@ What stops a run: a bad glob, an invalid renamed tag, a malformed manifest, noth
 **Change**:
 One difference between two manifests as the generated Rust sees it, as `sofi diff` prints it.
 
-**Impact**:
-Whether a change is `breaking` (code against the old module may stop compiling) or `additive`.
+**Magnitude**:
+The size of a change: `major` (code using the old module may stop compiling or behave differently) or `minor` (new API only).
+_Avoid_: impact, breaking/additive as labels
 
 **Finding**:
 One mistake `sofi lint` reports in markup: an unknown element, an unknown attribute, a bad literal value or an unknown slot.
@@ -169,7 +174,7 @@ An entry of `[pins]` in `sofi.toml`: the exact version and tarball integrity of 
 _Avoid_: lock entry
 
 **Integrity**:
-The `sha512-...` hash of a package's tarball, kept in its pin; `sofi fetch` refuses a tarball that does not match.
+The `sha512-...` (or `sha256-`, `sha384-`) hash of a package's tarball, kept in its pin; `sofi fetch` refuses a tarball that does not match.
 _Avoid_: checksum
 
 **Cache**:
@@ -189,7 +194,7 @@ The `@scope` prefix of a package name; `@scope:registry=URL` in `.npmrc` routes 
 An `.npmrc` line that names the registry of packages: `registry=URL` for all, `@scope:registry=URL` for one scope. Routes are kept apart from tokens, which only the request to a registry sees.
 
 **Token**:
-The `_authToken` a registry needs, from `.npmrc` with `${VAR}` interpolation. sofi never writes or asks for a token.
+The `_authToken` a registry needs, from `.npmrc` with `${VAR}` interpolation. A request takes the token whose key is the longest prefix of its URL, as npm does, so a tarball served under another path of the registry's host gets the token of its own key; a host without a key gets none, and a redirect carries none. sofi never writes or asks for a token.
 
 **Origin**:
 Where `sofi init` finds the library: a package from a registry, or a library in a folder.
@@ -216,6 +221,5 @@ The `<script type="module">` tags for the modules a set of tags needs, element d
 
 - "dependency" names two things: a `[dependencies]` entry (`docs/reference/sofi-toml.md:4`) and a tag an element renders internally (`crates/sofi/src/model.rs:36`, `Element::dependencies`; `readme.md:47` "dependencies included"). The glossary uses "dependency" for the package and "element dependency" for the tag.
 - "module" names a JS module of the manifest (`crates/sofi/src/model.rs:50`) and the generated Rust module (`crates/sofi/src/lib.rs:23`, [the gen reference](cli.md#sofi-gen)). The glossary qualifies both.
-- "diagnostic" vs "warning": the API says diagnostic (`crates/sofi/src/error.rs:284`, `CodegenOutput::warnings`), the printed line says `sofi: warning:` (`crates/sofi/src/bin/sofi/report.rs:105`), and `--quiet` says "Print no diagnostics" ([the options of `sofi`](cli.md#sofi)). The glossary picks diagnostic and treats warning as its printed form.
 - "config file" vs `sofi.toml`: flags and help say config file ([the options of `sofi gen`](cli.md#sofi-gen), `crates/sofi/src/bin/sofi/init.rs:42`), the docs page is titled `sofi.toml` (`docs/reference/sofi-toml.md:1`). The glossary defines config file as `sofi.toml`.
 - "origin" and "use" (from `sofi init`) are glossary terms with no counterpart in the code or help text, which say "what to add" and "how the project uses it" ([`sofi init`](cli.md#sofi-init)). Kept as the earlier lane wrote them.

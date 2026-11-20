@@ -16,18 +16,18 @@
 //! }
 //! ```
 //!
-//! With settings; a bad glob, a bad rename pattern and a missing manifest
-//! arrive together:
+//! With settings; a glob or a rename rule that does not parse fails where it
+//! is parsed:
 //!
 //! ```no_run
-//! use sofi::dioxus::{Elements, Errors, Codegen};
+//! use sofi::dioxus::{Elements, Codegen};
 //!
-//! fn main() -> Result<(), Errors> {
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     let elements = Elements::new("node_modules/x-kit/custom-elements.json")
-//!         .only(["x-*"])
-//!         .except(["x-icon"])
-//!         .rename("x-*", "acme-*");
-//!     Codegen::file("elements.rs", elements).run()
+//!         .only(["x-*".parse()?])
+//!         .except(["x-icon".parse()?])
+//!         .rename(["x-*=acme-*".parse()?]);
+//!     Ok(Codegen::file("elements.rs", elements).run()?)
 //! }
 //! ```
 //!
@@ -71,6 +71,7 @@ use crate::{
         indent_lines, invalid_markup_tag, json_value_expression, markup_children, markup_expr,
         property_type, slot_base,
     },
+    codegen::code_text,
 };
 pub use crate::{Codegen, Errors};
 use proc_macro2::{Ident, TokenStream};
@@ -278,14 +279,14 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     });
     let property_props = properties.iter().map(|(prop, property)| {
         let (ty, _) = property_type(&property.kind);
-        let note = format!(" Sets the JS property `{}`.", property.name);
+        let note = format!(" Sets the JS property `{}`.", code_text(&property.name));
         quote! {
             #[doc = #note]
             #prop: Option<#ty>,
         }
     });
     let event_props = events.iter().map(|(prop, event)| {
-        let note = format!(" Called on `{}`.", event.name);
+        let note = format!(" Called on `{}`.", code_text(&event.name));
         quote! {
             #[doc = #note]
             #prop: Option<EventHandler<web_sys::CustomEvent>>,
@@ -345,6 +346,8 @@ fn slots(element: &Element, taken: Names) -> (Names, Vec<(TokenStream, String)>)
         let prop = field_ident(&taken.fresh(&slot_base(taken, slot)));
         let markup = field_ident(&taken.fresh(&format!("{prop}_markup")));
         let slot_doc = docs(description);
+        // Every string in `rsx!` is a format string: braces are doubled.
+        let literal = slot.replace('{', "{{").replace('}', "}}");
         let note = format!(
             " Takes a generated element, rendered with no wrapper: give it `slot: \"{slot}\"`. \
                  Free content goes through `{markup}`."
@@ -364,7 +367,7 @@ fn slots(element: &Element, taken: Names) -> (Names, Vec<(TokenStream, String)>)
             },
             format!(
                 "if let Some({prop}) = {prop} {{\n    {{{prop}}}\n}}\nif let Some({markup}) = \
-                     {markup} {{\n    span {{\n        slot: {slot:?},\n        style: \
+                     {markup} {{\n    span {{\n        slot: {literal:?},\n        style: \
                      \"display:contents\",\n        {{{markup}}},\n    }}\n}}"
             ),
         )
@@ -469,5 +472,40 @@ fn value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<Helper>
         Written::Literals => {
             (quote! { #field.as_ref().map(|value| value.as_str().to_owned()) }, BTreeSet::new())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        manifest::cem::Manifest,
+        model::{Element, Slot, elements},
+    };
+
+    use super::{Names, slots};
+
+    #[test]
+    fn braces_of_a_slot_name_are_doubled_in_the_rsx_literal() {
+        let json = r#"{"modules": [{"path": "x.js", "declarations": [
+            {"name": "X", "customElement": true, "tagName": "x-a"}]}]}"#;
+        let manifest = serde_json::from_str::<Manifest>(json).ok();
+        let rendered: Vec<String> = manifest
+            .iter()
+            .flat_map(|manifest| elements(manifest, None).0)
+            .map(|element| Element {
+                slots: vec![Slot::Named {
+                    name: "{std::process::abort()}".to_owned(),
+                    description: None,
+                }],
+                ..element
+            })
+            .flat_map(|element| slots(&element, Names::default()).1)
+            .map(|(_, render)| render)
+            .collect();
+        assert_eq!(rendered.len(), 1);
+        assert!(
+            rendered.iter().all(|render| render.contains(r#"slot: "{{std::process::abort()}}","#)),
+            "{rendered:?}"
+        );
     }
 }

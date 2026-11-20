@@ -538,7 +538,8 @@ mod tests {
                     .map(|&(package, range)| Ok((name(package)?, range.parse::<Range>())))
                     .collect::<Fallible<_>>()?,
                 tarball: TarballUrl::try_from(format!("https://r/{version}.tgz").as_str())?,
-                integrity: format!("sha512-{}", STANDARD.encode(version)).parse::<Integrity>()?,
+                integrity: format!("sha512-{}", STANDARD.encode(format!("{version:\0<64}")))
+                    .parse::<Integrity>()?,
             }),
         ))
     }

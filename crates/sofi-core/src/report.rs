@@ -1,10 +1,10 @@
 //! What a plan wants done and said. The last step of every command turns its
 //! value into a [`Report`]; the shell applies it.
 
-use alloc::collections::BTreeMap;
+use alloc::{collections::BTreeMap, sync::Arc};
 use std::path::{Path, PathBuf};
 
-use crate::{elements, package_name::PackageName};
+use crate::{codegen::Errors, elements, package_name::PackageName};
 
 /// Something a run says to the person that is not a failure; the shell draws
 /// it.
@@ -67,18 +67,23 @@ impl From<ExitStatus> for std::process::ExitCode {
 /// let report = Report { lines: vec!["done".to_owned()], ..Report::default() };
 /// assert_eq!(report.lines.len(), 1);
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 #[must_use = "a report is only data: the shell applies it"]
 pub struct Report {
     /// Each path to its new whole content, and the Unix mode to give it
     /// (`None`: what the platform gives a new file, or the mode it has).
     pub files: BTreeMap<PathBuf, (Vec<u8>, Option<u32>)>,
+    /// The output and vendor directories of the run: the shell refuses to write
+    /// a file of `files` below one of them through a symbolic link.
+    pub generated_under: Vec<PathBuf>,
     /// The files to delete.
     pub removed: Vec<PathBuf>,
     /// Lines for stdout.
     pub lines: Vec<String>,
     /// Lines for stderr.
     pub stderr: Vec<String>,
+    /// The generator's errors, which the shell draws on stderr after its lines.
+    pub errors: Vec<Arc<Errors>>,
     /// What the shell says after the lines, in its own way.
     pub warnings: Vec<Warning>,
     /// How the run ended.

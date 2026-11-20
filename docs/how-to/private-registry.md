@@ -26,6 +26,8 @@ You know the registry URL and have a token for it. sofi reads registries and tok
 
    sofi replaces `${NPM_TOKEN}` with the variable's value. When the token is missing, the error names the line to add.
 
+   As in npm, `${NAME}` in a project `.npmrc` is expanded from the environment for any `NAME`, so a project file can name any variable as the token for its own registry. Do not run `sofi fetch`, `add`, `update` or `audit` on an untrusted branch with secrets in the environment.
+
 3. Set `NPM_TOKEN` in the environment and run the command again if step 1 failed for lack of a token.
 
 4. On a fresh checkout or in CI, fetch the pinned packages into the cache before `sofi gen`:

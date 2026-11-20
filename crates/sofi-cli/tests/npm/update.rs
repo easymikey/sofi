@@ -82,19 +82,10 @@ mod tests {
         &["major <ui-button> attribute `tally` removed"],
         &[]
     )]
-    #[case::keeps_the_generators_text(
-        broken_manifest,
-        &["cannot generate from @acme/ui-kit@1.0.0: ", "cannot parse the manifest"],
-        &[]
-    )]
     #[case::old_version_gone_from_the_cache(
         removed,
-        &[
-            "~ @acme/ui-kit 1.0.0 -> 1.1.0",
-            "⚠ cannot compare the elements of @acme/ui-kit",
-            "@acme/ui-kit@1.0.0 is not in the cache",
-        ],
-        &["element added"]
+        &["~ @acme/ui-kit 1.0.0 -> 1.1.0"],
+        &["element added", "⚠", "is not in the cache", "cannot generate"]
     )]
     fn updating_a_kit_whose_cached_manifest_was_changed(
         #[case] tamper: fn(&Path),
@@ -122,6 +113,30 @@ mod tests {
         let unwanted =
             absent.iter().copied().filter(|needle| said.contains(needle)).collect::<Vec<_>>();
         assert_eq!((missing, unwanted), (vec![], vec![]), "{said}");
+    }
+
+    #[rstest]
+    #[case::keeps_the_generators_text(
+        broken_manifest,
+        &["cannot generate from @acme/ui-kit@1.0.0: ", "cannot parse the manifest"]
+    )]
+    #[case::old_version_gone_from_the_cache(
+        removed,
+        &["⚠ cannot compare the elements of @acme/ui-kit", "@acme/ui-kit@1.0.0 is not in the cache"]
+    )]
+    fn a_warning_of_an_update_goes_to_stderr(#[case] tamper: fn(&Path), #[case] present: &[&str]) {
+        let registry = MiniRegistry::start(None).unwrap();
+        let added = added(&registry, &["@acme/ui-kit@~1.0.0"]);
+        let dir = added.project.path();
+        loosen_ranges(dir).unwrap();
+        tamper(&cached_dir(dir, KIT).unwrap());
+
+        let updated = update(dir, &[]).unwrap();
+
+        let said = stderr(&updated);
+        let missing =
+            present.iter().copied().filter(|needle| !said.contains(needle)).collect::<Vec<_>>();
+        assert_eq!(missing, Vec::<&str>::new(), "{said}");
     }
 
     #[test]

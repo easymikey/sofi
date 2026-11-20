@@ -18,24 +18,22 @@ mod tests {
 
     #[test]
     fn renders_json_attributes() {
-        let data = XData {
-            tags: Some(vec!["a\"b".to_owned(), "<&>\\".to_owned()]),
-            pair: Some(("x".to_owned(), 2.0)),
-            point: Some(XDataPoint { x: f64::NAN, label: None }),
-            value: Some(XDataValue::Many(vec!["m".to_owned()])),
-            items: Some(vec![
+        let data = XData::new()
+            .tags(vec!["a\"b".to_owned(), "<&>\\".to_owned()])
+            .pair(("x".to_owned(), 2.0))
+            .point(XDataPoint { x: f64::NAN, label: None })
+            .value(XDataValue::Many(vec!["m".to_owned()]))
+            .items(vec![
                 XDataItems {
                     id: "1".to_owned(),
                     tags: Some(vec![XDataItemsTags::A, XDataItemsTags::B]),
                 },
                 XDataItems { id: "2".to_owned(), tags: None },
-            ]),
-            nodes: Some(String::new()),
-            range: Some((1.0, None, Some("z".to_owned()))),
-            list: Some(XDataList { first: "a".to_owned(), rest: vec![1.0, 2.0] }),
-            job: Some(XDataJob::default()),
-            ..Default::default()
-        };
+            ])
+            .nodes(String::new())
+            .range((1.0, None, Some("z".to_owned())))
+            .list(XDataList { first: "a".to_owned(), rest: vec![1.0, 2.0] })
+            .job(XDataJob { id: String::new() });
         assert_eq!(
             data.to_string(),
             "<x-data tags=\"[&quot;a\\&quot;b&quot;,&quot;&lt;&amp;&gt;\\\\&quot;]\" \
@@ -46,11 +44,9 @@ mod tests {
              list=\"[&quot;a&quot;,1,2]\" \
              job=\"{&quot;id&quot;:&quot;&quot;}\"></x-data>"
         );
-        let one = XData {
-            point: Some(XDataPoint { x: 1.5, label: Some("l".to_owned()) }),
-            value: Some(XDataValue::One("o".to_owned())),
-            ..XData::default()
-        };
+        let one = XData::new()
+            .point(XDataPoint { x: 1.5, label: Some("l".to_owned()) })
+            .value(XDataValue::One("o".to_owned()));
         assert!(!one.to_string().contains("range="));
         assert!(one.to_string().contains(
             "point=\"{&quot;x&quot;:1.5,&quot;label&quot;:&quot;l&quot;}\" value=\"&quot;o&quot;\""

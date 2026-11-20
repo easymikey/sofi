@@ -14,8 +14,8 @@ help: the following other types implement trait `IntoReport`
   |
  ::: src/command/audit.rs
   |
-  | impl IntoReport for Audited<Resolved<Config>> {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::plan::answer::Audited<sofi_core::plan::answer::Resolved<sofi_core::config::Config>>`
+  | impl IntoReport for Audited<Resolved<Sought<()>>> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::plan::answer::Audited<sofi_core::plan::answer::Resolved<command::Sought<()>>>`
   |
  ::: src/command/lint.rs
   |

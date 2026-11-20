@@ -1,12 +1,21 @@
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
-    use sofi::{Cache, Diagnostic, Pin, Pins, html::Elements};
+    use sofi::{Cache, Diagnostic, Member, Pin, Pins, html::Elements};
+
+    fn mode() -> Diagnostic {
+        Diagnostic::Unresolved {
+            tag: "x-a".parse().unwrap(),
+            member: Member::Attribute,
+            name: "mode".to_owned(),
+            ty: "Secret".to_owned(),
+        }
+    }
 
     /// The pin of `dep`, whose cache fixture holds this digest.
     fn dep() -> Pins {
         let pin =
-            Pin { version: "1.0.0".parse().unwrap(), integrity: "sha512-BQ==".parse().unwrap() };
+            Pin { version: "1.0.0".parse().unwrap(), integrity: "sha512-BQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse().unwrap() };
         Pins::from_iter(["dep".parse().unwrap()].into_iter().zip([pin]))
     }
 
@@ -28,13 +37,7 @@ mod tests {
     #[case::a_module_path_that_leaves_the_package("by-path")]
     #[case::a_package_json_types_that_leaves_the_package("by-package-json")]
     fn types_outside_the_package_are_not_read(#[case] dir: &str) {
-        assert_eq!(
-            diagnostics(dir),
-            [Diagnostic::Unresolved {
-                tag: "x-a".parse().unwrap(),
-                names: vec!["mode".to_owned()]
-            }]
-        );
+        assert_eq!(diagnostics(dir), [mode()]);
     }
 
     /// `mode` is typed `Mode` from `dep`, which the pins put in the cache.
@@ -99,12 +102,6 @@ mod tests {
             .diagnostics()
             .cloned()
             .collect();
-        assert_eq!(
-            found,
-            [Diagnostic::Unresolved {
-                tag: "x-a".parse().unwrap(),
-                names: vec!["mode".to_owned()]
-            }]
-        );
+        assert_eq!(found, [mode()]);
     }
 }

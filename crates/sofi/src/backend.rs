@@ -39,7 +39,7 @@ pub use crate::{
 ///     const NAME: &'static str = "plain";
 /// }
 ///
-/// assert!(sofi::obeys_name_law::<Plain>());
+/// assert!(sofi::__private::obeys_name_law::<Plain>());
 /// let generated = sofi::Elements::<Plain>::new("missing.json").generate();
 /// assert!(generated.is_err());
 /// ```
@@ -135,8 +135,8 @@ pub(crate) trait Erased: Sync {
 ///     const NAME: &'static str = "Shouting";
 /// }
 ///
-/// assert!(sofi::obeys_name_law::<sofi::Html>());
-/// assert!(!sofi::obeys_name_law::<Shouting>());
+/// assert!(sofi::__private::obeys_name_law::<sofi::Html>());
+/// assert!(!sofi::__private::obeys_name_law::<Shouting>());
 /// ```
 #[must_use]
 pub fn obeys_name_law<B: Backend>() -> bool {

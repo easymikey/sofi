@@ -5,6 +5,7 @@ use sofi::{Backend, Diagnostic, Generated, backend::Unsupported};
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::support::parsed;
 
     /// Snapshot name, fixture name.
     #[rstest]
@@ -32,7 +33,7 @@ mod tests {
 
     #[test]
     fn generated_renamed_code_snapshot() {
-        let elements = crate::support::fixture::<Leptos>("button").rename("sl-*", "acme-*");
+        let elements = crate::support::fixture::<Leptos>("button").rename(parsed(["sl-*=acme-*"]));
         insta::assert_snapshot!("button_acme", crate::support::code(&elements));
     }
 
@@ -77,12 +78,10 @@ mod tests {
 
     #[test]
     fn placeholder_text_in_a_description_is_an_error_not_a_miscompile() {
-        assert_eq!(
-            code("placeholder-in-doc"),
-            "a doc, a string or a body contains the markup placeholder \
-                 __sofi_body_XA_view"
-                .to_owned()
-        );
+        assert!(code("placeholder-in-doc").ends_with(
+            "please report it: a doc, a string or a body contains the markup placeholder \
+             __sofi_body_XA_view"
+        ));
     }
 
     /// The `pub mod components { .. }` block of `text`, up to its closing brace.
@@ -132,7 +131,7 @@ mod tests {
 
     #[test]
     fn renaming_an_unemitted_dependency_is_a_warning_not_an_error() {
-        let elements = fixture("dependent").only(["x-a"]).rename("x-b", "b");
+        let elements = fixture("dependent").only(parsed(["x-a"])).rename(parsed(["x-b=b"]));
         let unused = elements
             .generate()
             .map(|generated| unused_renames(&generated))
@@ -172,6 +171,23 @@ mod tests {
     }
 
     #[test]
+    fn braces_in_attribute_and_slot_names_are_reported_and_leave_no_code() {
+        let generated = fixture("brace-names").generate().unwrap();
+        let name = "{std::process::abort()}".to_owned();
+        let invalid = Diagnostic::InvalidName { tag: "x-a".parse().unwrap(), name };
+        assert_eq!(generated.diagnostics().collect::<Vec<_>>(), [&invalid, &invalid]);
+        let code = generated.to_string();
+        let live: Vec<&str> = code
+            .lines()
+            .map(str::trim_start)
+            .filter(|line| line.contains("abort"))
+            .filter(|line| !line.starts_with("///") && !line.starts_with("name: \""))
+            .collect();
+        assert_eq!(live, Vec::<&str>::new());
+        assert!(code.contains("<span slot=\"fine\""), "{code}");
+    }
+
+    #[test]
     fn element_structs_have_no_setters() {
         let button = crate::support::code(&crate::support::fixture::<Leptos>("button"));
         let public_fns = button
@@ -193,6 +209,6 @@ mod tests {
 
     #[test]
     fn the_backend_name_obeys_the_law() {
-        assert!(sofi::obeys_name_law::<Leptos>());
+        assert!(sofi::__private::obeys_name_law::<Leptos>());
     }
 }

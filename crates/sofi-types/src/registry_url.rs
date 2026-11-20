@@ -244,6 +244,23 @@ impl TarballUrl {
         self.0.authority()
     }
 
+    /// The `//host/path` key the `.npmrc` token for this URL is looked up by.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::{registry_url::TarballUrl, range::ParseError};
+    /// # fn main() -> Result<(), ParseError> {
+    /// let url = TarballUrl::try_from("https://npm.acme.dev/p/lit.tgz?x=1")?;
+    /// assert_eq!(url.token_key(), "//npm.acme.dev/p/lit.tgz");
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn token_key(&self) -> String {
+        format!("//{}{}", self.0.authority(), self.0.path())
+    }
+
     /// The URL as written.
     ///
     /// # Examples

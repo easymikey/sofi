@@ -31,7 +31,7 @@ sha2 = "0.10"
 similar = "2.7"
 sofi = { path = "crates/sofi", version = "0.1.0", default-features = false }
 sofi-core = { path = "crates/sofi-core", version = "0.1.0" }
-sofi-types = { path = "crates/sofi-types", version = "0.1.0" }
+sofi-types = { path = "crates/sofi-types", version = "=0.1.0" }
 strsim = "0.11"
 swc_common = { version = "27", default-features = false }
 swc_ecma_ast = "30"

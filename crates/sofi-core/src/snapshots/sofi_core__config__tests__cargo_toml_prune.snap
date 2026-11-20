@@ -12,7 +12,7 @@ local = { path = "../l", output = "src/l.rs" }
 lit = { version = "^3", output = "src/lit.rs" }
 
 [package.metadata.sofi.pins]
-lit = { version = "3.3.1", integrity = "sha512-eA==" }
+lit = { version = "3.3.1", integrity = "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
 
 [profile.release]
 lto = true

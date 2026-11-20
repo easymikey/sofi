@@ -4,9 +4,9 @@ use super::css::name_enum;
 use super::{
     Access, Attribute, AttributeKind, Children, Detail, Element, ElementCode, ElementContent, Emit,
     Erased, Event, FieldCode, Globals, Helper, Ident, Interop, Json, Names, RESERVED_METHODS,
-    Setters, Slot, SlotTypes, TokenStream, TypeNames, Types, deprecation, docs, element_docs,
-    field_base, field_ident, format_ident, from_event, globals, pascal, quote, slot_base, typed,
-    union_enum, write,
+    Setters, Slot, SlotTypes, TokenStream, TypeNames, Types, code_text, deprecation, docs,
+    element_docs, field_base, field_ident, format_ident, from_event, globals, pascal, prose_text,
+    quote, slot_base, typed, union_enum, write,
 };
 use crate::model::Written;
 
@@ -150,6 +150,8 @@ pub(super) fn element(
 ) -> (TokenStream, Built) {
     let doc = element_docs(element);
     let deprecated = deprecation(element.deprecated.as_ref());
+    let with_setters = backend.setters() == Setters::Included;
+    let vis = backend.setters().field_visibility();
     let children = if element.slots.iter().any(|slot| matches!(slot, Slot::Default)) {
         Children::Default
     } else {
@@ -171,7 +173,7 @@ pub(super) fn element(
         .zip(&field_names)
         .zip(enums)
         .map(|((attribute, field_name), id)| {
-            field(attribute, field_name, attribute_type(name, attribute, id.as_ref(), json))
+            field(attribute, field_name, attribute_type(name, attribute, id.as_ref(), json), &vis)
         })
         .unzip();
     let renders: Vec<TokenStream> = element
@@ -181,7 +183,7 @@ pub(super) fn element(
         .map(|(attribute, field_name)| render_attribute(attribute, field_name, json))
         .collect();
     let [children_field, children_render, children_setter] =
-        children_parts(children, &content.ty, &content.write);
+        children_parts(children, &content.ty, &content.write, &vis);
     let (taken, (slot_fields, slot_renders, slot_setters)) =
         slots_code(element, attribute_names.clone(), content, slotted);
     let attribute_setters = element
@@ -195,7 +197,8 @@ pub(super) fn element(
         renders: global_renders,
         setters: global_setters,
         helpers: global_helpers,
-    } = globals(element, name, taken);
+        slot: global_slot,
+    } = globals(element, name, taken, &vis);
     json.helpers = std::mem::take(&mut json.helpers).into_iter().chain(global_helpers).collect();
     let members = quote! { #(#fields)* #children_field #(#slot_fields)* #(#global_fields)* };
     let body = if members.is_empty() {
@@ -205,9 +208,7 @@ pub(super) fn element(
     };
     let partial_eq =
         (content.comparable || element.slots.is_empty()).then(|| quote! { , PartialEq });
-    let open = format!("<{}", element.tag);
-    let close = format!("</{}>", element.tag);
-    let with_setters = backend.setters() == Setters::Included;
+    let (open, close) = (format!("<{}", element.tag), format!("</{}>", element.tag));
     let must_use = with_setters.then(|| quote! { #[must_use] });
     let inherent = with_setters.then(|| {
         quote! {
@@ -223,7 +224,8 @@ pub(super) fn element(
         }
     });
     let global_setters = with_setters.then_some(global_setters);
-    let slottable = slotted.map(|kit| slottable(kit, name, open.len()));
+    let clear = clear_slot(element, &field_names, global_slot);
+    let slottable = slotted.map(|kit| slottable(kit, name, open.len(), clear.as_ref()));
     let item = quote! {
         #(#enum_items)*
 
@@ -258,11 +260,12 @@ fn children_parts(
     children: Children,
     content: &TokenStream,
     write: &TokenStream,
+    vis: &TokenStream,
 ) -> [Option<TokenStream>; 3] {
     match children {
         Children::Absent => [None, None, None],
         Children::Default => [
-            Some(quote! { pub children: #content, }),
+            Some(quote! { #vis children: #content, }),
             Some(quote! { { let value = &self.children; #write } }),
             Some(quote! {
                 /// Sets the default slot.
@@ -289,14 +292,37 @@ fn enum_items(element: &Element, enums: &[Option<Ident>], json: &mut Json) -> Ve
         .collect()
 }
 
+/// The statement that unsets the `slot` attribute of `element`: its own one
+/// (`fields` are the attribute fields) or else the global one in `global`.
+fn clear_slot(element: &Element, fields: &[Ident], global: Option<Ident>) -> Option<TokenStream> {
+    let own = element.attributes.iter().zip(fields).find(|(attribute, _)| attribute.name == "slot");
+    match (own, global) {
+        (Some((attribute, field)), _) if attribute.ty.kind == AttributeKind::Boolean => {
+            Some(quote! { self.#field = false; })
+        }
+        (Some((_, field)), _) => Some(quote! { self.#field = None; }),
+        (None, Some(field)) => Some(quote! { self.#field = None; }),
+        (None, None) => None,
+    }
+}
+
 /// `impl` of the slot trait for the struct `name` whose start tag up to its
-/// name is `open` bytes.
+/// name is `open` bytes; `clear` unsets the element's own `slot` attribute.
 fn slottable(
     SlotTypes { element: marker, .. }: &SlotTypes,
     name: &Ident,
     open: usize,
+    clear: Option<&TokenStream>,
 ) -> TokenStream {
-    quote! { impl #marker for #name { const OPEN: usize = #open; } }
+    quote! {
+        impl #marker for #name {
+            const OPEN: usize = #open;
+
+            fn clear_slot(&mut self) {
+                #clear
+            }
+        }
+    }
 }
 
 /// The fields, `Display` writes and setters of the named slots.
@@ -323,32 +349,34 @@ fn slots_code(
     (names, slotted_parts(&slots, &pairs, content, kit))
 }
 
-/// The fields, `Display` writes and setters of the named slots: each slot holds a generated
-/// element (setter `field`) or free content (setter `markup`).
+/// The fields, `Display` writes and setters of the named slots: each slot holds generated
+/// elements (setter `field`) or free content (setter `markup`).
 fn slotted_parts(
     slots: &[(&str, Option<&str>)],
     names: &[(String, String)],
     ElementContent { ty: content, write, .. }: &ElementContent,
-    SlotTypes { slotted, element }: &SlotTypes,
+    SlotTypes { slotted, into, setters: of_backend, .. }: &SlotTypes,
 ) -> SlotCode {
+    let vis = of_backend.field_visibility();
     let parts = slots.iter().zip(names).map(|((slot, description), (field, markup))| {
         let (field, markup) = (field_ident(field), field_ident(markup));
         let slot_doc = docs(*description);
         let span = format!("<span slot=\"{slot}\" style=\"display:contents\">");
         let field_note = format!(
-            " Holds a generated element, written with `slot=\"{slot}\"` on its root tag, or free \
+            " Holds generated elements, written with `slot=\"{slot}\"` on its root tag, or free \
              content inside `{span}`."
         );
         let element_note = format!(
-            " Takes a generated element, written with `slot=\"{slot}\"` on its root tag and no \
-             wrapper. Free content goes through `{markup}`."
+            " Takes a generated element, or an array or a `Vec` of them, each written with \
+             `slot=\"{slot}\"` on its root tag and no wrapper. An empty array or `Vec` leaves \
+             the slot unset. Free content goes through `{markup}`."
         );
         let markup_note = format!(
             " Takes free content, written inside `{span}`. A generated element goes through \
              `{field}` and carries the slot itself."
         );
         let slot_field =
-            quote! { #slot_doc #[doc = #field_note] pub #field: Option<#slotted<#content>>, };
+            quote! { #slot_doc #[doc = #field_note] #vis #field: Option<#slotted<#content>>, };
         let render = quote! {
             match &self.#field {
                 Some(#slotted::Element(html)) => f.write_str(html)?,
@@ -363,8 +391,8 @@ fn slotted_parts(
         let setters = quote! {
             #slot_doc
             #[doc = #element_note]
-            pub fn #field(self, #field: impl #element) -> Self {
-                Self { #field: Some(#field.in_slot(#slot)), ..self }
+            pub fn #field(self, #field: impl #into) -> Self {
+                Self { #field: #field.into_slotted(#slot), ..self }
             }
 
             #slot_doc
@@ -439,18 +467,19 @@ fn attribute_type(
     }
 }
 
-/// The field `name` for `attribute` of type `base` (without `Option`), and
-/// `base`.
+/// The field `name` for `attribute` of type `base` (without `Option`) with
+/// visibility `vis`, and `base`.
 pub(super) fn field(
     attribute: &Attribute,
     name: &Ident,
     base: TokenStream,
+    vis: &TokenStream,
 ) -> (TokenStream, TokenStream) {
     let doc = docs(attribute.description.as_deref());
     let deprecated = deprecation(attribute.deprecated.as_ref());
     let unknown = match &attribute.ty.kind {
         AttributeKind::JsOnly(text) | AttributeKind::Unknown(text) => {
-            let note = format!(" Manifest type: `{text}`.");
+            let note = format!(" Manifest type: `{}`.", code_text(text));
             Some(quote! { #[doc = #note] })
         }
         AttributeKind::String
@@ -472,15 +501,15 @@ pub(super) fn field(
             .and_then(|rest| rest.strip_suffix('\''))
             .map(|inner| format!("\"{inner}\""))
             .unwrap_or_else(|| text.to_owned());
-        let note = format!(" Default: {text}.");
+        let note = format!(" Default: {}.", prose_text(&text));
         let gap = attribute.description.is_some().then(|| quote! { #[doc = ""] });
         quote! { #gap #[doc = #note] }
     });
     let dropped = attribute.dropped.as_ref().map(|host| {
-        let note = format!(" Not rendered: `{host}` exists only in JS.");
+        let note = format!(" Not rendered: `{}` exists only in JS.", code_text(host));
         quote! { #[doc = #note] }
     });
-    (quote! { #doc #unknown #default #dropped #deprecated pub #name: #full, }, base)
+    (quote! { #doc #unknown #default #dropped #deprecated #vis #name: #full, }, base)
 }
 
 pub(super) fn render_attribute(

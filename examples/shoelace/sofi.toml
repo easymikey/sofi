@@ -1,5 +1,5 @@
 [dependencies]
-"@shoelace-style/shoelace" = { version = "^2", backend = "maud", output = "src/ui.rs", only = ["sl-badge", "sl-button", "sl-card", "sl-dialog","sl-input", "sl-option", "sl-select", "sl-switch", "sl-tab", "sl-tab-group", "sl-tab-panel"] }
+"@shoelace-style/shoelace" = { version = "^2", assets = ["dist/assets"], backend = "maud", output = "src/ui.rs", only = ["sl-badge", "sl-button", "sl-card", "sl-dialog","sl-input", "sl-option", "sl-select", "sl-switch", "sl-tab", "sl-tab-group", "sl-tab-panel"] }
 
 [pins]
 "@ctrl/tinycolor" = { version = "4.3.1", integrity = "sha512-miLzcPaPApfChfqxxDw7nsTA8hlU4M9GZnL3UVdaxgyRzewiYaI0lsmn72SOARHgVDlVSagTTh2zWt4OcxYmmg==" }

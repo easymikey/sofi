@@ -3,14 +3,12 @@
 //! the core's plans make.
 
 use std::{
-    ffi::{OsStr, OsString},
-    io::{self, ErrorKind, Read, Write as _},
+    io::{self, ErrorKind, Read},
     path::{Component, Path, PathBuf},
     time::Duration,
 };
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use sha2::{Digest as _, Sha512};
+use sha2::{Digest as _, Sha256, Sha384, Sha512};
 use sofi::{Cache, PackageDir};
 use sofi_core::{
     elements::{self, Check, FileMarkupError, Kept, Manifest, Module, Request, Selection},
@@ -22,9 +20,9 @@ use sofi_core::{
     secret::{Bearer, Text},
 };
 
-use crate::dependencies::package_field;
 use sofi_core::{
-    integrity::Integrity,
+    integrity::{Algorithm, Integrity},
+    package_json::PackageJson,
     package_name::{PackageId, PackageName},
     registry_url::TarballUrl,
 };
@@ -34,6 +32,9 @@ const MAX_TARBALL: u64 = 256 * 1024 * 1024;
 
 /// The most a tarball may unpack to, so a small gzip bomb cannot fill the disk.
 const MAX_UNPACKED: u64 = 2 * 1024 * 1024 * 1024;
+
+/// The most entries a tarball may have, so a small gzip of empty files cannot fill the inodes.
+const MAX_ENTRIES: usize = 100_000;
 
 /// The largest packument taken from a registry, so one response cannot fill memory.
 const MAX_PACKUMENT: u64 = 64 * 1024 * 1024;
@@ -50,7 +51,7 @@ pub(crate) fn described(
     let old = generated(cache, &request.since, &request.select)?;
     let new = generated(cache, &request.manifest, &request.select)?;
     let kept = old.as_ref().or(new.as_ref()).map(|_| Kept::Elements).unwrap_or(Kept::Nothing);
-    let changes = sofi::diff(old.as_ref(), new.as_ref());
+    let changes = sofi::__private::diff(old.as_ref(), new.as_ref());
     Ok(Module { manifest: request.manifest.clone(), changes, kept })
 }
 
@@ -74,10 +75,12 @@ fn manifest_path<'c>(
     };
     let package_json = library.join("package.json");
     let text = std::fs::read_to_string(&package_json).map_err(|error| {
-        unreadable(FileError::Read { path: package_json.clone(), cause: Cause(error.kind()) })
+        unreadable(FileError::Read { path: package_json.clone(), cause: Cause::from(&error) })
     })?;
-    let path = package_field(&text, "customElements")
-        .and_then(|field| sofi::package_file(&library, &field))
+    let path = serde_json::from_str::<PackageJson>(&text)
+        .ok()
+        .and_then(|package| package.custom_elements)
+        .and_then(|field| sofi::__private::package_file(&library, &field))
         .ok_or_else(|| elements::Error::NoElements { manifest: manifest.clone() })?;
     Ok((path, Some(cache)))
 }
@@ -90,7 +93,9 @@ fn generated(
     select: &Selection,
 ) -> Result<Option<sofi::Generated>, elements::Error> {
     let (path, cache) = manifest_path(cache, manifest)?;
-    let elements = sofi::html::Elements::new(&path).only(&select.only).except(&select.except);
+    let elements = sofi::html::Elements::new(&path)
+        .only(select.only.iter().cloned())
+        .except(select.except.iter().cloned());
     let elements = select.types.iter().fold(elements, sofi::Elements::types);
     let elements =
         cache.into_iter().fold(elements, |elements, cache| elements.cache(cache.clone()));
@@ -133,17 +138,14 @@ fn chained(error: &sofi::Error) -> String {
 /// The mistakes in the sources of `check`, under the tags the generator
 /// emits for its manifest.
 pub(crate) fn linted(check: &Check) -> Result<Vec<FileMarkupError>, elements::Error> {
-    let elements =
-        check.rename.iter().fold(sofi::html::Elements::new(&check.manifest), |elements, rule| {
-            elements.rename(rule.from(), rule.to())
-        });
+    let elements = sofi::html::Elements::new(&check.manifest).rename(check.rename.iter().cloned());
     let generated = check
         .types
         .iter()
         .fold(elements, sofi::Elements::types)
         .generate()
         .map_err(|errors| refused(&Manifest::File(check.manifest.clone()), errors))?;
-    let linter = sofi::Linter::new(&generated);
+    let linter = sofi::__private::Linter::new(&generated);
     Ok(check
         .sources
         .iter()
@@ -175,7 +177,8 @@ pub(crate) fn fetch(
     let (dir, fresh) = placed(cache.ok_or(wanted::Error::NoCache)?, package)?;
     let elements = std::fs::read_to_string(dir.path().join("package.json"))
         .ok()
-        .and_then(|json| package_field(&json, "customElements"));
+        .and_then(|json| serde_json::from_str::<PackageJson>(&json).ok())
+        .and_then(|manifest| manifest.custom_elements);
     let kind = elements.map(|_| wanted::Kind::Library).unwrap_or(wanted::Kind::Script);
     Ok(wanted::Unpacked { fresh, kind })
 }
@@ -185,28 +188,44 @@ fn failure(package: &wanted::Package, source: RegistryError) -> wanted::Error {
     wanted::Error::Download { id: package.id.clone(), source }
 }
 
-/// `package` could not be put into the cache: the world said `kind`.
-fn stalled(package: &wanted::Package, kind: ErrorKind) -> wanted::Error {
-    failure(
-        package,
-        RegistryError::NoAnswer {
-            name: package.id.name.clone(),
-            registry: package.registry.url.clone(),
-            cause: Cause(kind),
-        },
-    )
+/// `package` did not unpack into `path` of the cache: the world said `kind`;
+/// a stream that is not gzip or tar, or ends early, is the archive's fault,
+/// anything else the cache's.
+fn unstored(package: &wanted::Package, path: &Path, error: &io::Error) -> wanted::Error {
+    let (kind, cause) = (error.kind(), Cause::from(error));
+    let unreadable =
+        matches!(kind, ErrorKind::InvalidInput | ErrorKind::InvalidData | ErrorKind::UnexpectedEof);
+    // A one-field tuple: `match_bool` refuses a `bool` match, and `if` is a nested block.
+    match (unreadable,) {
+        (true,) => {
+            failure(package, RegistryError::Archive { name: package.id.name.clone(), cause })
+        }
+        (false,) => wanted::Error::Store { path: path.to_path_buf(), cause },
+    }
 }
 
 /// Where the tarball of `package` is served: the registry says.
 fn target(package: &wanted::Package) -> Result<TarballUrl, wanted::Error> {
+    let registry = &package.registry.url;
     let text =
         packument_text(&package.id.name, &package.registry).map_err(|e| failure(package, e))?;
-    let packument: Parsed = text.parse().map_err(|_| stalled(package, ErrorKind::InvalidData))?;
-    let release = packument
-        .releases
-        .get(&package.id.version)
-        .ok_or_else(|| stalled(package, ErrorKind::NotFound))?;
-    Ok(release.tarball.clone())
+    let packument: Parsed = text.parse().map_err(|_| {
+        failure(
+            package,
+            RegistryError::NotPackument {
+                name: package.id.name.clone(),
+                registry: registry.clone(),
+            },
+        )
+    })?;
+    packument.releases.get(&package.id.version).map(|release| release.tarball.clone()).ok_or_else(
+        || {
+            failure(
+                package,
+                RegistryError::NoVersion { id: package.id.clone(), registry: registry.clone() },
+            )
+        },
+    )
 }
 
 /// `package` in `cache` and its directory: left alone when it is there under
@@ -222,12 +241,12 @@ fn placed(
         return Ok((dir, wanted::Fresh::Cached));
     }
     let tarball = target(package)?;
-    let bytes = tarball_bytes(package, tarball.as_str()).map_err(|e| failure(package, e))?;
+    let bytes = tarball_bytes(package, &tarball).map_err(|e| failure(package, e))?;
     matches_integrity(&bytes, integrity)
         .then_some(())
         .ok_or_else(|| failure(package, RegistryError::Mismatch))?;
-    dir.store(|into| unpack(&bytes, into, MAX_UNPACKED))
-        .map_err(|error| stalled(package, error.kind()))?;
+    sofi::__private::store_package(&dir, |into| unpack(&bytes, into, MAX_UNPACKED, MAX_ENTRIES))
+        .map_err(|error| unstored(package, dir.path(), &error))?;
     Ok((dir, wanted::Fresh::Downloaded))
 }
 
@@ -236,12 +255,13 @@ fn no_answer(name: &PackageName, registry: &Registry, kind: ErrorKind) -> Regist
     RegistryError::NoAnswer {
         name: name.clone(),
         registry: registry.url.clone(),
-        cause: Cause(kind),
+        cause: Cause::from(kind),
     }
 }
 
 /// `request` with the registry's token and a limit of `seconds` for the whole call;
-/// a status of 400 or more is an answer, not an error.
+/// a status of 400 or more is an answer, not an error. A request to an https
+/// URL stays on https through every redirect.
 fn timed<B>(
     request: ureq::RequestBuilder<B>,
     token: Option<&Bearer>,
@@ -251,9 +271,11 @@ fn timed<B>(
         Some(token) => request.header("Authorization", token.expose()),
         None => request,
     };
+    let secure = request.uri_ref().and_then(|uri| uri.scheme_str()) == Some("https");
     request
         .config()
         .http_status_as_error(false)
+        .https_only(secure)
         .timeout_global(Some(Duration::from_secs(seconds)))
         .build()
 }
@@ -277,14 +299,16 @@ fn answered(
     }
 }
 
-/// The tarball at `url` of `package`; the registry's token goes only to the
-/// registry's own address.
-fn tarball_bytes(package: &wanted::Package, url: &str) -> Result<Vec<u8>, RegistryError> {
+/// The tarball at `tarball` of `package`; it gets the `.npmrc` token whose key
+/// is the longest prefix of its URL, so no host without a key sees a token.
+/// A redirect goes without the token: ureq drops `Authorization` when it follows one.
+fn tarball_bytes(
+    package: &wanted::Package,
+    tarball: &TarballUrl,
+) -> Result<Vec<u8>, RegistryError> {
     let (name, registry) = (&package.id.name, &package.registry);
-    let own = url.strip_prefix(registry.url.as_str()).is_some_and(|rest| rest.starts_with('/'));
-    let token = if own { registry.token.as_ref() } else { None };
     answered(
-        timed(ureq::get(url), token, 300).call(),
+        timed(ureq::get(tarball.as_str()), registry.tarball_token(tarball), 300).call(),
         name,
         registry,
         no_answer(name, registry, ErrorKind::NotFound),
@@ -300,18 +324,7 @@ fn tarball_bytes(package: &wanted::Package, url: &str) -> Result<Vec<u8>, Regist
 pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     // A symlinked file keeps its link: the file it points at is replaced.
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let temporary =
-        PathBuf::from([target.as_os_str(), OsStr::new(".tmp")].into_iter().collect::<OsString>());
-    let permissions = std::fs::metadata(&target).ok().map(|old| old.permissions());
-    std::fs::File::create(&temporary)
-        .and_then(|file| {
-            // Set before the text goes in, so a token in `.npmrc` is never readable by others.
-            permissions.map(|permissions| file.set_permissions(permissions)).unwrap_or(Ok(()))?;
-            (&file).write_all(bytes)?;
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&temporary, &target))
-        .inspect_err(|_| drop(std::fs::remove_file(&temporary)))
+    sofi::__private::replace_file(&target, bytes)
 }
 
 /// The file at `path` as the plan asks for it; a missing file is an answer,
@@ -322,7 +335,7 @@ pub(crate) fn found(path: &Path) -> Result<File, FileError> {
         Err(error) if error.kind() == ErrorKind::NotFound => {
             Ok(File::Missing { path: path.to_owned() })
         }
-        Err(error) => Err(FileError::Read { path: path.to_owned(), cause: Cause(error.kind()) }),
+        Err(error) => Err(FileError::Read { path: path.to_owned(), cause: Cause::from(&error) }),
     }
 }
 
@@ -367,7 +380,7 @@ pub(crate) fn listed(dir: &Path, out: Option<&Path>) -> Result<Vec<PathBuf>, Fil
 /// The files under `dir`, each with `dir` in front.
 fn walk(dir: &Path, out: Option<&Path>) -> Result<Vec<PathBuf>, FileError> {
     let unreadable =
-        |error: io::Error| FileError::Read { path: dir.to_owned(), cause: Cause(error.kind()) };
+        |error: io::Error| FileError::Read { path: dir.to_owned(), cause: Cause::from(&error) };
     std::fs::read_dir(dir)
         .map_err(unreadable)?
         .map(|entry| entry.map_err(unreadable).and_then(|entry| entry_files(&entry, out)))
@@ -396,7 +409,7 @@ fn npmrc_file(dir: &Path) -> Result<String, FileError> {
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(FileError::Read { path, cause: Cause(error.kind()) }),
+        Err(error) => Err(FileError::Read { path, cause: Cause::from(&error) }),
     }
 }
 
@@ -423,7 +436,7 @@ pub(crate) fn packument_text(
 ) -> Result<String, RegistryError> {
     let request = ureq::get(registry.url.packument(name).as_str()).header("Accept", ACCEPT);
     let missing = RegistryError::NotFound { name: name.clone(), registry: registry.url.clone() };
-    answered(timed(request, registry.token.as_ref(), 60).call(), name, registry, missing)?
+    answered(timed(request, registry.token(), 60).call(), name, registry, missing)?
         .with_config()
         .limit(MAX_PACKUMENT)
         .read_to_string()
@@ -437,7 +450,7 @@ pub(crate) fn advisory_text(id: &PackageId, registry: &Registry) -> Result<Strin
     let asked = serde_json::json!({ name.as_str(): [version.to_string()] }).to_string();
     let url = format!("{}/-/npm/v1/security/advisories/bulk", registry.url.as_str());
     let request = ureq::post(&url).header("Content-Type", "application/json");
-    let sent = timed(request, registry.token.as_ref(), 60).send(asked.as_str());
+    let sent = timed(request, registry.token(), 60).send(asked.as_str());
     answered(sent, name, registry, no_answer(name, registry, ErrorKind::NotFound))?
         .with_config()
         .limit(MAX_PACKUMENT)
@@ -478,23 +491,32 @@ fn kind_of(error: &ureq::Error) -> ErrorKind {
     }
 }
 
-/// Whether `bytes` has the sha512 digest `integrity` keeps.
+/// Whether `bytes` has the digest of `integrity`, hashed with its algorithm.
 fn matches_integrity(bytes: &[u8], integrity: &Integrity) -> bool {
-    integrity.to_string() == format!("sha512-{}", STANDARD.encode(Sha512::digest(bytes)))
+    let hashed = match integrity.algorithm() {
+        Algorithm::Sha256 => Sha256::digest(bytes).to_vec(),
+        Algorithm::Sha384 => Sha384::digest(bytes).to_vec(),
+        Algorithm::Sha512 => Sha512::digest(bytes).to_vec(),
+    };
+    integrity.digest() == hashed
 }
 
 /// Writes the files of the `.tgz` `bytes` into `into`, without their leading
 /// `package/`. Only regular files are written: no link can point out of `into`.
-/// A stream that unpacks to more than `limit` bytes is cut short and fails.
-fn unpack(bytes: &[u8], into: &Path, limit: u64) -> io::Result<()> {
-    std::fs::create_dir_all(into).and_then(|()| {
-        tar::Archive::new(flate2::read::GzDecoder::new(bytes).take(limit))
-            .entries()?
-            .try_for_each(|entry| extract(entry?, into))
-    })
+/// A stream that unpacks to more than `limit` bytes is cut short and fails, and
+/// so does one of more than `entries` entries.
+fn unpack(bytes: &[u8], into: &Path, limit: u64, entries: usize) -> io::Result<()> {
+    std::fs::create_dir_all(into)?;
+    tar::Archive::new(flate2::read::GzDecoder::new(bytes).take(limit))
+        .entries()?
+        .enumerate()
+        .try_for_each(|(at, entry)| {
+            extract((at < entries).then_some(entry).ok_or(ErrorKind::InvalidData)??, into)
+        })
 }
 
-/// Writes `entry` under `into` when it is a regular file with a safe path.
+/// Writes `entry` under `into` when it is a regular file with a safe path, as
+/// 0o755 when the entry has an execute bit and 0o644 otherwise, as npm does.
 // `mut` because tar's `unpack` takes `&mut self`.
 fn extract(mut entry: tar::Entry<'_, impl Read>, into: &Path) -> io::Result<()> {
     let path: PathBuf = entry.path()?.components().skip(1).collect();
@@ -502,11 +524,16 @@ fn extract(mut entry: tar::Entry<'_, impl Read>, into: &Path) -> io::Result<()> 
         && path.components().all(|part| matches!(part, Component::Normal(_)));
     let target = into.join(&path);
     if safe && entry.header().entry_type().is_file() {
+        let mode = match entry.header().mode()? & 0o111 {
+            0 => 0o644,
+            _ => 0o755,
+        };
         target
             .parent()
             .map(std::fs::create_dir_all)
             .unwrap_or(Ok(()))
             .and_then(|()| entry.unpack(&target).map(drop))
+            .and_then(|()| chmod(&target, mode))
     } else {
         Ok(())
     }
@@ -515,7 +542,16 @@ fn extract(mut entry: tar::Entry<'_, impl Read>, into: &Path) -> io::Result<()> 
 #[cfg(test)]
 #[expect(clippy::disallowed_methods, reason = "the tests check what the shell wrote on disk")]
 mod tests {
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        sync::mpsc,
+    };
+
     use rstest::rstest;
+    use sofi_core::npmrc::Registries;
+
+    use std::io::Write as _;
 
     use super::*;
 
@@ -535,6 +571,25 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "registry=https://h/\n");
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_rewrite_keeps_a_symlinked_file_and_a_tmp_file_of_the_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.toml");
+        let link = dir.path().join("sofi.toml");
+        std::fs::write(&real, "old").unwrap();
+        std::fs::write(dir.path().join("real.toml.tmp"), "mine").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        replace(&link, b"new").unwrap();
+        assert_eq!(
+            (
+                std::fs::read_to_string(&real).unwrap(),
+                std::fs::read_to_string(dir.path().join("real.toml.tmp")).unwrap(),
+                std::fs::symlink_metadata(&link).unwrap().is_symlink(),
+            ),
+            ("new".to_owned(), "mine".to_owned(), true)
+        );
     }
 
     #[test]
@@ -562,8 +617,9 @@ mod tests {
             .collect()
     }
 
+    #[cfg(unix)]
     #[test]
-    fn an_npmrc_that_cannot_be_read_names_its_path_then_the_kind_alone() {
+    fn an_npmrc_that_cannot_be_read_names_its_path_then_the_os_text() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join(".npmrc")).unwrap();
         let error = npmrc_file(dir.path()).err().ok_or("a directory was read").unwrap();
@@ -571,7 +627,7 @@ mod tests {
             chain(&error),
             [
                 format!("cannot read {}", dir.path().join(".npmrc").display()),
-                "is a directory".to_owned()
+                "Is a directory (os error 21)".to_owned()
             ]
         );
     }
@@ -580,7 +636,10 @@ mod tests {
     #[case::its_own_digest(TINY, TINY_INTEGRITY.to_owned(), true)]
     #[case::among_other_algorithms(TINY, format!("sha1-eA== {TINY_INTEGRITY}"), true)]
     #[case::other_bytes(&b"tampered"[..], TINY_INTEGRITY.to_owned(), false)]
-    fn a_tarball_matches_only_its_own_sha512_digest(
+    #[case::sha256(TINY, "sha256-BfbZfpKrqG/kKfU6oJJTtbOYP0vpd3bsWTUzFS+ZZMc=".to_owned(), true)]
+    #[case::sha384(TINY, "sha384-92TKRVyyrereR3vlo7F6rZ4iv9koNL1gcTLx4mGvICZKGDfJBPh5iG7WaVV1/dy2".to_owned(), true)]
+    #[case::sha384_of_other_bytes(&b"tampered"[..], "sha384-92TKRVyyrereR3vlo7F6rZ4iv9koNL1gcTLx4mGvICZKGDfJBPh5iG7WaVV1/dy2".to_owned(), false)]
+    fn a_tarball_matches_a_digest_of_its_algorithm(
         #[case] bytes: &[u8],
         #[case] integrity: String,
         #[case] matches: bool,
@@ -593,7 +652,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let integrity = TINY_INTEGRITY.parse::<Integrity>().unwrap();
         let tiny = Cache::new(tmp.path()).package(&integrity);
-        tiny.store(|into| unpack(TINY, into, MAX_UNPACKED)).unwrap();
+        sofi::__private::store_package(&tiny, |into| unpack(TINY, into, MAX_UNPACKED, MAX_ENTRIES))
+            .unwrap();
         let dir = tiny.path();
         assert_eq!(
             std::fs::read_to_string(dir.join("index.d.ts")).unwrap(),
@@ -626,9 +686,23 @@ mod tests {
 
     /// `builder` with the entry `raw` appended.
     // `mut` because tar's `append` takes `&mut self`.
-    fn appended(mut builder: Tgz, raw: Raw<'_>) -> io::Result<Tgz> {
+    fn appended(builder: Tgz, raw: Raw<'_>) -> io::Result<Tgz> {
         let header = raw_header(tar::Header::new_gnu(), raw)?;
-        builder.append(&header, raw.2).map(|()| builder)
+        appended_header(builder, &header, raw.2)
+    }
+
+    /// `builder` with the entry of `header` and `data` appended.
+    // `mut` because tar's `append` takes `&mut self`.
+    fn appended_header(mut builder: Tgz, header: &tar::Header, data: &[u8]) -> io::Result<Tgz> {
+        builder.append(header, data).map(|()| builder)
+    }
+
+    /// `header` with the permission bits `mode`.
+    // `mut` because tar's setters take `&mut self`.
+    fn moded(mut header: tar::Header, mode: u32) -> tar::Header {
+        header.set_mode(mode);
+        header.set_cksum();
+        header
     }
 
     /// A `.tgz` of `entries`.
@@ -657,7 +731,7 @@ mod tests {
         .unwrap();
 
         // when it is unpacked
-        unpack(&bytes, &into, MAX_UNPACKED).unwrap();
+        unpack(&bytes, &into, MAX_UNPACKED, MAX_ENTRIES).unwrap();
 
         // then only the plain file lands, and only inside the package
         assert!(!tmp.path().join("x.js").exists());
@@ -673,9 +747,196 @@ mod tests {
         let bytes = tarball(&[("package/big.js", None, &[b'x'; 4096])]).unwrap();
 
         // when it is unpacked with a limit below that size
-        let result = unpack(&bytes, &tmp.path().join("big@1.0.0"), 1024);
+        let result = unpack(&bytes, &tmp.path().join("big@1.0.0"), 1024, MAX_ENTRIES);
 
         // then it fails
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_tarball_of_more_entries_than_the_cap_fails_as_an_unreadable_archive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let package = tiny("");
+        let bytes = tarball(&[
+            ("package/a.js", None, b"a"),
+            ("package/b.js", None, b"b"),
+            ("package/c.js", None, b"c"),
+        ])
+        .unwrap();
+
+        let error = unpack(&bytes, &tmp.path().join("many@1.0.0"), MAX_UNPACKED, 2).unwrap_err();
+
+        assert!(matches!(
+            unstored(&package, tmp.path(), &error),
+            wanted::Error::Download { source: RegistryError::Archive { .. }, .. }
+        ));
+    }
+
+    #[test]
+    fn a_tarball_at_the_cap_unpacks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bytes = tarball(&[("package/a.js", None, b"a"), ("package/b.js", None, b"b")]).unwrap();
+
+        unpack(&bytes, &tmp.path().join("two@1.0.0"), MAX_UNPACKED, 2).unwrap();
+
+        assert!(tmp.path().join("two@1.0.0/b.js").is_file());
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::everyone(0o777, 0o755)]
+    #[case::nothing(0o000, 0o644)]
+    #[case::private(0o600, 0o644)]
+    #[case::group_writable(0o664, 0o644)]
+    #[case::owner_executes(0o100, 0o755)]
+    #[case::setuid(0o4755, 0o755)]
+    fn an_unpacked_file_is_0o644_or_0o755_when_the_entry_executes(
+        #[case] entry: u32,
+        #[case] kept: u32,
+    ) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let header = raw_header(tar::Header::new_gnu(), ("package/a.js", None, b"x")).unwrap();
+        let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let bytes = appended_header(tar::Builder::new(gzip), &moded(header, entry), b"x")
+            .unwrap()
+            .into_inner()
+            .unwrap()
+            .finish()
+            .unwrap();
+        let into = tmp.path().join("modes@1.0.0");
+
+        unpack(&bytes, &into, MAX_UNPACKED, MAX_ENTRIES).unwrap();
+
+        let mode = std::fs::metadata(into.join("a.js")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, kept);
+    }
+
+    /// `registry=…` and `tokens` of an `.npmrc` for the package `tiny`.
+    fn tiny(npmrc: &str) -> wanted::Package {
+        let name = "tiny".parse::<PackageName>().unwrap();
+        wanted::Package {
+            registry: Registries::read(&Text::new(npmrc.to_owned())).unwrap().of(&name),
+            id: PackageId { name, version: "1.0.0".parse().unwrap() },
+            integrity: TINY_INTEGRITY.parse().unwrap(),
+        }
+    }
+
+    const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+
+    fn redirect(to: &str) -> String {
+        format!(
+            "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+    }
+
+    /// A server on a free port that answers its first request with `answer` and
+    /// sends that request's head to the receiver.
+    fn answering_once(answer: String) -> io::Result<(u16, mpsc::Receiver<String>)> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        let (sent, head) = mpsc::channel();
+        std::thread::spawn(move || drop(answered_head(&listener, &answer, &sent)));
+        Ok((port, head))
+    }
+
+    /// Sends the head of the first request to `listener` to `sent`, lower-cased, and writes `answer`.
+    fn answered_head(
+        listener: &TcpListener,
+        answer: &str,
+        sent: &mpsc::Sender<String>,
+    ) -> io::Result<()> {
+        let (mut stream, _) = listener.accept()?;
+        let lines = BufReader::new(stream.try_clone()?)
+            .lines()
+            .map_while(Result::ok)
+            .take_while(|line| !line.is_empty())
+            .collect::<Vec<_>>();
+        drop(sent.send(lines.join("\n").to_lowercase()));
+        stream.write_all(answer.as_bytes())
+    }
+
+    #[test]
+    fn a_tarball_goes_with_the_token_of_the_key_that_prefixes_its_url() {
+        // given a registry at one path and a token key at another path of the same host
+        let (port, head) = answering_once(OK.to_owned()).unwrap();
+        let package = tiny(&format!(
+            "registry=http://127.0.0.1:{port}/api\n//127.0.0.1:{port}/projects/42/:_authToken=project\n"
+        ));
+        let url =
+            TarballUrl::try_from(format!("http://127.0.0.1:{port}/projects/42/tiny.tgz").as_str())
+                .unwrap();
+
+        // when the tarball is downloaded
+        let bytes = tarball_bytes(&package, &url).unwrap();
+
+        // then the server got the project token
+        assert_eq!(bytes, b"ok");
+        assert!(head.recv().unwrap().contains("authorization: bearer project"));
+    }
+
+    #[test]
+    fn a_redirect_to_another_host_does_not_carry_the_token() {
+        // given a registry with a token that redirects its tarball to another server
+        let (other, seen_by_other) = answering_once(OK.to_owned()).unwrap();
+        let (own, seen_by_own) =
+            answering_once(redirect(&format!("http://127.0.0.1:{other}/tiny.tgz"))).unwrap();
+        let package = tiny(&format!(
+            "registry=http://127.0.0.1:{own}\n//127.0.0.1:{own}/:_authToken=s3cret\n"
+        ));
+        let url =
+            TarballUrl::try_from(format!("http://127.0.0.1:{own}/tiny.tgz").as_str()).unwrap();
+
+        // when the tarball is downloaded
+        let bytes = tarball_bytes(&package, &url).unwrap();
+
+        // then the registry got the token and the other server did not
+        assert_eq!(bytes, b"ok");
+        assert!(seen_by_own.recv().unwrap().contains("bearer s3cret"));
+        assert!(!seen_by_other.recv().unwrap().contains("authorization"));
+    }
+
+    #[rstest]
+    #[case::not_gzip(
+        ErrorKind::InvalidInput,
+        &["cannot download tiny@1.0.0", "the tarball of tiny is not a readable archive"],
+    )]
+    #[case::bad_data(
+        ErrorKind::InvalidData,
+        &["cannot download tiny@1.0.0", "the tarball of tiny is not a readable archive"],
+    )]
+    #[case::cut_short(
+        ErrorKind::UnexpectedEof,
+        &["cannot download tiny@1.0.0", "the tarball of tiny is not a readable archive"],
+    )]
+    #[case::read_only(
+        ErrorKind::PermissionDenied,
+        &["cannot write /cache/tiny", "permission denied"],
+    )]
+    #[case::disk_full(ErrorKind::StorageFull, &["cannot write /cache/tiny", "no storage space"])]
+    fn an_unpack_failure_names_the_archive_or_the_cache_path(
+        #[case] kind: ErrorKind,
+        #[case] said: &[&str],
+    ) {
+        let error = unstored(&tiny(""), Path::new("/cache/tiny"), &io::Error::from(kind));
+        assert_eq!(chain(&error)[..2], *said);
+    }
+
+    #[test]
+    fn bytes_that_are_not_gzip_are_an_unreadable_archive() {
+        // given a cache and bytes that are no gzip
+        let tmp = tempfile::tempdir().unwrap();
+        let package = tiny("");
+        let dir = Cache::new(tmp.path()).package(&package.integrity);
+
+        // when they are unpacked into it
+        let unpacks = |into: &Path| unpack(b"not a tarball", into, MAX_UNPACKED, MAX_ENTRIES);
+        let error = sofi::__private::store_package(&dir, unpacks).unwrap_err();
+
+        // then the failure is the archive's, not the cache's
+        assert!(matches!(
+            unstored(&package, dir.path(), &error),
+            wanted::Error::Download { source: RegistryError::Archive { .. }, .. }
+        ));
     }
 }

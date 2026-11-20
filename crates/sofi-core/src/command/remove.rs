@@ -5,19 +5,17 @@ use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    command::{Command, add},
-    config::{Config, Problem, SofiTomlMut},
+    command::{Command, Libraries, Sought, add},
+    config::{Config, Problem, Section, SofiTomlMut},
     error,
     file::{self, Paths},
-    npmrc::Registries,
     package_name::PackageName,
     pin::{Pin, PinDiff, Pins},
     plan::{
-        Plan, Project, Resolvable, Unsearched,
+        Plan, Project, Unsearched,
         answer::{Read, Resolved},
     },
     report::Report,
-    resolve::{Preferences, Requirements},
 };
 
 /// Deletes a `[dependencies]` entry and the pins its tree no longer needs.
@@ -35,7 +33,9 @@ impl Command for Remove {
         project
             .ready(self) //                                           pure:   the flags
             .read() //                                                effect: sofi.toml
-            .try_map(Removal::of) //                                  pure:   text -> Removal
+            .try_map(Removal::of) //                                  pure:   text -> Removal, with the config left
+            .read() //                                                effect: the package.json of every path library left
+            .try_map(Sought::rooted) //                               pure:   every requirement the search starts from
             .try_resolve() //                                         effect: packuments of the entries left; a failure of the search is kept
             .map(pruned) //                                           pure:   the search, or its error -> Report
             .report() //                                              pure:   the report as it is
@@ -46,20 +46,24 @@ impl Command for Remove {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
     /// The config file has entries, and not this one.
-    #[error("{name} is not in [dependencies]")]
+    #[error("{name} is not in {} of {}", Section::Dependencies.in_file(path), path.display())]
     #[diagnostic(help("the entries are {}", .known.join(", ")))]
     NotAnEntry {
         /// The name asked for.
         name: String,
+        /// The config file.
+        path: PathBuf,
         /// The entries there are.
         known: Vec<String>,
     },
     /// The config file has no entry at all.
-    #[error("{name} is not in [dependencies]")]
+    #[error("{name} is not in {} of {}", Section::Dependencies.in_file(path), path.display())]
     #[diagnostic(help("run sofi add <package> to add a library"))]
     NoEntries {
         /// The name asked for.
         name: String,
+        /// The config file.
+        path: PathBuf,
     },
 }
 
@@ -86,15 +90,14 @@ struct Removal {
     stored: Pins,
     /// Said when the entry had an output file, which stays.
     note: Option<String>,
-    /// The entries that are left, to search from; empty when `unread` is not.
-    config: Config,
     /// What is wrong with the entries that are left: the pins stay.
     unread: Vec<Problem>,
 }
 
 impl Removal {
-    /// The file read: the entry must be in it.
-    fn of(read: Read<Remove>) -> Result<Self, error::Error> {
+    /// The file read: the entry must be in it. The entries that are left are
+    /// the search's; none when `unread` is not empty.
+    fn of(read: Read<Remove>) -> Result<Sought<Self>, error::Error> {
         let (Remove { config: asked, name }, files, registries) = read.into_registered();
         let missing = || file::Error::Missing { path: asked };
         let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
@@ -102,8 +105,8 @@ impl Removal {
         let known = doc.names();
         let absent = match (known.contains(&name), known.as_slice()) {
             (true, _) => None,
-            (false, []) => Some(Error::NoEntries { name: name.clone() }),
-            (false, _) => Some(Error::NotAnEntry { name: name.clone(), known }),
+            (false, []) => Some(Error::NoEntries { name: name.clone(), path: path.clone() }),
+            (false, _) => Some(Error::NotAnEntry { name: name.clone(), path: path.clone(), known }),
         };
         absent.map(|error| Err(error::Error::from(error))).unwrap_or(Ok(()))?;
         let note = doc
@@ -112,15 +115,17 @@ impl Removal {
         let stored = doc.pins();
         let doc = doc.without_dependency(&name).map_err(add::whole_file)?;
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let (config, unread) = Config::read(&path, &doc.text(), registries.clone())
-            .map(|rest| (rest, Vec::new()))
-            .unwrap_or_else(|problems| (Config::empty(dir, registries), problems));
-        Ok(Self { path, doc, stored, note, config, unread })
+        let (config, libraries, unread) = match Config::read(&path, &doc.text(), registries.clone())
+        {
+            Ok(rest) => (rest, Libraries::of(&doc)?, Vec::new()),
+            Err(problems) => (Config::empty(dir, registries), Libraries::default(), problems),
+        };
+        Ok(Sought::new(config, libraries, Self { path, doc, stored, note, unread }))
     }
 
     /// The config to write when the search found `found`, or why the pins stay.
     fn pruned(self, found: Result<Pins, Unsearched>) -> Report {
-        let Self { path, doc, stored, note, unread, .. } = self;
+        let Self { path, doc, stored, note, unread } = self;
         let (doc, lines) = match (unread.is_empty(), found) {
             (true, Ok(found)) => dropped(doc, &stored, found),
             (true, Err(error)) => (doc, warned([Unpruned::Search(error)])),
@@ -145,20 +150,6 @@ fn dropped(doc: SofiTomlMut, stored: &Pins, found: Pins) -> (SofiTomlMut, Vec<St
     let lines =
         stored.diff(&pins).filter(PinDiff::is_removed).map(|change| change.to_string()).collect();
     (doc.with_pins(&pins), lines)
-}
-
-impl Resolvable for Removal {
-    fn requirements(&self) -> Requirements {
-        self.config.requirements().to_vec()
-    }
-
-    fn kept_preferences(&self) -> Preferences {
-        self.config.pins().clone()
-    }
-
-    fn registries(&self) -> &Registries {
-        self.config.registries()
-    }
 }
 
 /// Why the pins stay as they were: a warning, as the run did not fail.
@@ -191,13 +182,13 @@ fn warned(warnings: impl IntoIterator<Item = Unpruned>) -> Vec<String> {
 
 /// The pins the search no longer found are dropped; a search that
 /// failed drops none.
-fn pruned(search: Result<Resolved<Removal>, (Removal, Unsearched)>) -> Report {
+fn pruned(search: Result<Resolved<Sought<Removal>>, (Sought<Removal>, Unsearched)>) -> Report {
     match search {
         Ok(resolved) => {
-            let (removal, resolution) = resolved.into_parts();
-            removal.pruned(Ok(Pins::from(&resolution)))
+            let (sought, resolution) = resolved.into_parts();
+            sought.carried.pruned(Ok(Pins::from(&resolution)))
         }
-        Err((removal, error)) => removal.pruned(Err(error)),
+        Err((sought, error)) => sought.carried.pruned(Err(error)),
     }
 }
 
@@ -207,7 +198,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        cli::{failed, reported, requested, run},
+        cli::{failed, reported, requested, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         file::File,
@@ -222,38 +213,52 @@ kit = { version = \"^1\", output = \"kit.rs\" }
 lit = { version = \"^3\", output = \"lit.rs\" }
 
 [pins]
-kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
-lit = { version = \"3.0.0\", integrity = \"sha512-b2xk\" }
+kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
+lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
 ";
     const BROKEN: &str = "[dependencies]
 kit = { path = \"p\", version = \"^1\", output = \"kit.rs\" }
 lit = { version = \"^3\", output = \"lit.rs\" }
 
 [pins]
-kit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }
-lit = { version = \"3.0.0\", integrity = \"sha512-b2xk\" }
+kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
+lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
 ";
-    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eA=="}}}}"#;
-    const LIT_2: &str = r#"{"versions":{"2.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eA=="}}}}"#;
+    const LIBRARY: &str = "[dependencies]
+kit = { version = \"^1\", output = \"kit.rs\" }
+ui = { path = \"ui\", output = \"ui.rs\" }
+
+[pins]
+kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
+lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
+";
+    const UI: &str = r#"{"dependencies":{"lit":"^3"}}"#;
+    const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
+    const LIT_2: &str = r#"{"versions":{"2.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
 
     fn remove(name: &str) -> Remove {
         Remove { name: name.to_owned(), config: "sofi.toml".into() }
     }
 
+    fn found(path: &str, text: &str) -> (PathBuf, Result<File, file::Error>) {
+        let file = File::Found { path: path.into(), bytes: text.as_bytes().to_vec(), mode: None };
+        (path.into(), Ok(file))
+    }
+
     /// The answers of a project whose config file is `config`, with an empty
-    /// `.npmrc` and, when given, what the registry says of `lit`.
+    /// `.npmrc`, a library folder `ui` that asks for `lit` and, when given, what
+    /// the registry says of `lit`.
     fn responses(
         config: &str,
         lit: Option<&str>,
     ) -> Result<Responses, Box<dyn core::error::Error>> {
-        let found =
-            File::Found { path: "sofi.toml".into(), bytes: config.as_bytes().to_vec(), mode: None };
-        let registry = Registry { url: RegistryUrl::npmjs(), token: None };
+        let registry =
+            Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
         let name = "lit".parse::<PackageName>()?;
         let packument =
             lit.map(|text| ((name, registry), Ok(text.to_owned()))).into_iter().collect();
         Ok(Responses {
-            read: [("sofi.toml".into(), Ok(found))].into_iter().collect(),
+            read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", UI)]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument,
             ..Responses::default()
@@ -313,14 +318,26 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xk\" }
         Ok(())
     }
 
+    #[test]
+    fn a_pin_only_a_path_library_needs_stays() -> Fallible {
+        let report = done(remove("kit"), &responses(LIBRARY, Some(LIT))?).ok_or("not done")?;
+
+        assert_eq!(
+            report.lines,
+            ["- kit 1.0.0", "kit.rs is no longer generated; delete it if unused"]
+        );
+        Ok(())
+    }
+
     #[rstest]
     #[case::an_entry_that_is_not_there_names_those_that_are(
         "nope",
         CONFIG,
-        &["cannot remove the library", "nope is not in [dependencies]"],
+        &["cannot remove the library", "nope is not in [dependencies] of sofi.toml"],
         (
             Error::NotAnEntry {
             name: "nope".to_owned(),
+            path: "sofi.toml".into(),
             known: vec!["kit".to_owned(), "lit".to_owned()],
             },
             "the entries are kit, lit"
@@ -329,8 +346,8 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xk\" }
     #[case::a_config_without_entries_says_to_add_one(
         "kit",
         "",
-        &["cannot remove the library", "kit is not in [dependencies]"],
-        (Error::NoEntries { name: "kit".to_owned() }, "run sofi add <package> to add a library")
+        &["cannot remove the library", "kit is not in [dependencies] of sofi.toml"],
+        (Error::NoEntries { name: "kit".to_owned(), path: "sofi.toml".into() }, "run sofi add <package> to add a library")
     )]
     fn a_missing_entry_fails_with_the_way_out(
         #[case] entry: &str,

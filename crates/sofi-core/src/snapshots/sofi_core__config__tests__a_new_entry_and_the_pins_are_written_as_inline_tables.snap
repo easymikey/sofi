@@ -8,4 +8,4 @@ local = { path = "../l", output = "src/l.rs" }
 "@acme/ui-kit" = { version = "^1.1.0", backend = "maud", output = "src/ui_kit.rs" }
 
 [pins]
-lit = { version = "3.3.1", integrity = "sha512-eA==" }
+lit = { version = "3.3.1", integrity = "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }

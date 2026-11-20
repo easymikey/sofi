@@ -48,7 +48,7 @@ fn has(object: &serde_json::Value, pointer: &str, expected: &str) -> bool {
 
 /// The stderr of `output`, one JSON object per line.
 fn json_lines(output: &Output) -> TestResult<Vec<serde_json::Value>> {
-    Ok(stderr(output).lines().map(serde_json::from_str).collect::<Result<_, _>>()?)
+    Ok(stdout(output).lines().map(serde_json::from_str).collect::<Result<_, _>>()?)
 }
 
 /// `sofi fetch` run in `dir`, whose `sofi.toml` it reads, with the cache beside it.
@@ -82,7 +82,9 @@ fn json_error(args: &[&str]) -> TestResult<(Option<i32>, String)> {
     Ok((output.status.code(), message.to_owned()))
 }
 
-const KIT_ONLY: &str = "[dependencies]\nkit = { version = \"^1\", output = \"kit.rs\" }\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-aw==\" }\n";
+const KIT_ONLY: &str = "[dependencies]\nkit = { version = \"^1\", output = \"kit.rs\" }\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
+
+const KIT_IN_METADATA: &str = "[package]\nname = \"app\"\n\n[package.metadata.sofi.dependencies]\nkit = { version = \"^1\", output = \"kit.rs\" }\n\n[package.metadata.sofi.pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
 
 /// The manifest declaration of a custom element class `name` with the tag `x-a`.
 fn class(name: &str) -> String {
@@ -109,7 +111,9 @@ mod tests {
 
     /// `sofi gen` of `input` into `out` fails with the two lines `head input` and a cause.
     fn assert_fails_with(out: &Path, input: &Path, head: &str) {
-        let output = sofi(&[input.as_os_str(), "-o".as_ref(), out.as_os_str()]).unwrap();
+        let output =
+            sofi(&["--manifest".as_ref(), input.as_os_str(), "-o".as_ref(), out.as_os_str()])
+                .unwrap();
         assert!(!output.status.success());
         let text = stderr(&output);
         let lines: Vec<&str> = text.lines().collect();
@@ -121,6 +125,7 @@ mod tests {
     /// The JSON diagnostics `sofi gen` of `manifest` prints for `backend`, writing into `dir`.
     fn diagnostics_by(manifest: &Path, dir: &Path, backend: &str) -> Vec<serde_json::Value> {
         let output = sofi(&[
+            "--manifest".as_ref(),
             manifest.as_os_str(),
             "-o".as_ref(),
             dir.join(format!("{backend}.rs")).as_os_str(),
@@ -138,6 +143,7 @@ mod tests {
     fn generated_by(out: &Path, backend: &str) -> String {
         let file = out.join(format!("{backend}.rs"));
         let output = sofi(&[
+            "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             "-o".as_ref(),
             file.as_os_str(),
@@ -153,16 +159,15 @@ mod tests {
     fn generated_with(out: &Path, flag: &str, value: &str) -> String {
         let file = out.join(format!("{}.rs", flag.trim_start_matches('-')));
         let output = sofi(&[
+            "--manifest".as_ref(),
             fixture("shoelace-2.20.1.json").as_os_str(),
             "-o".as_ref(),
             file.as_os_str(),
             flag.as_ref(),
             value.as_ref(),
-            "-q".as_ref(),
         ])
         .unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
-        assert_eq!(output.stderr, b"");
         std::fs::read_to_string(file).unwrap()
     }
 
@@ -171,7 +176,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
         let output = sofi(&[
+            "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
+            "--manifest".as_ref(),
             fixture("named.json").as_os_str(),
             "-o".as_ref(),
             out.as_os_str(),
@@ -187,7 +194,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
         let output = sofi(&[
+            "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
+            "--manifest".as_ref(),
             fixture("named.json").as_os_str(),
             "-o".as_ref(),
             out.join("x.rs").as_os_str(),
@@ -222,7 +231,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("button.rs");
         let button = fixture("button.json");
-        let base = [button.as_os_str(), "-o".as_ref(), file.as_os_str()];
+        let base = ["--manifest".as_ref(), button.as_os_str(), "-o".as_ref(), file.as_os_str()];
         let run = |extra: &[&OsStr]| sofi(&[base.as_slice(), extra].concat());
         let check = [OsStr::new("--check")];
         let missing = run(&check).unwrap();
@@ -266,11 +275,18 @@ mod tests {
         )
         .unwrap();
         copy_dir(&fixture("lion/dist-types"), &dir.join("dist-types")).unwrap();
-        let discovered =
-            sofi(&[manifest.as_os_str(), "-o".as_ref(), dir.as_os_str(), "-q".as_ref()]).unwrap();
+        let discovered = sofi(&[
+            "--manifest".as_ref(),
+            manifest.as_os_str(),
+            "-o".as_ref(),
+            dir.as_os_str(),
+            "-q".as_ref(),
+        ])
+        .unwrap();
         assert!(discovered.status.success(), "{}", stderr(&discovered));
         let explicit = dir.join("explicit.rs");
         let given = sofi(&[
+            "--manifest".as_ref(),
             manifest.as_os_str(),
             "-o".as_ref(),
             explicit.as_os_str(),
@@ -377,7 +393,7 @@ mod tests {
     }
 
     #[test]
-    fn warnings_one_line_each_unless_quiet() {
+    fn warnings_one_line_each_even_when_quiet() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let manifest = dir.join("custom-elements.json");
@@ -391,7 +407,9 @@ mod tests {
         ).unwrap();
         std::fs::write(dir.join("package.json"), "{ broken").unwrap();
         let out = dir.join("out");
-        let loud = sofi(&[manifest.as_os_str(), "-o".as_ref(), out.as_os_str()]).unwrap();
+        let loud =
+            sofi(&["--manifest".as_ref(), manifest.as_os_str(), "-o".as_ref(), out.as_os_str()])
+                .unwrap();
         assert!(loud.status.success(), "{}", stderr(&loud));
         let lines: Vec<String> = stderr(&loud).lines().map(str::to_owned).collect();
         assert_eq!(lines.len(), 2, "{lines:?}");
@@ -404,6 +422,7 @@ mod tests {
         );
         assert!(lines.iter().any(|line| line.contains("package.json")));
         let json = sofi(&[
+            "--manifest".as_ref(),
             manifest.as_os_str(),
             "-o".as_ref(),
             out.as_os_str(),
@@ -422,11 +441,16 @@ mod tests {
             "/diagnostic/kind",
             "invalid_package_json"
         ) && has(object, "/manifest", manifest_path)));
-        let quiet =
-            sofi(&[manifest.as_os_str(), "-o".as_ref(), out.as_os_str(), "--quiet".as_ref()])
-                .unwrap();
+        let quiet = sofi(&[
+            "--manifest".as_ref(),
+            manifest.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+            "--quiet".as_ref(),
+        ])
+        .unwrap();
         assert!(quiet.status.success());
-        assert!(quiet.stderr.is_empty(), "{}", stderr(&quiet));
+        assert_eq!(stderr(&quiet), stderr(&loud));
     }
 
     #[test]
@@ -511,6 +535,32 @@ mod tests {
         assert!(apart.status.success(), "{}", stderr(&apart));
     }
 
+    #[rstest::rstest]
+    #[case::leading_dot("src/ui.rs", "file", "./src/ui.rs")]
+    #[case::parent("src/ui.rs", "file", "out/../src/ui.rs")]
+    #[case::case("src/ui.rs", "file", "src/UI.rs")]
+    #[case::directory_in_other_spelling("src/kit", "modules", "./src/Kit/extra.rs")]
+    fn differently_spelled_outputs_overlap(
+        #[case] first: &str,
+        #[case] layout: &str,
+        #[case] second: &str,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        library(dir, "a", &fixture("button.json")).unwrap();
+        library(dir, "b", &fixture("named.json")).unwrap();
+        let output = gen_config(
+            dir,
+            &format!(
+                "a = {{ path = \"a\", output = \"{first}\", layout = \"{layout}\" }}\nb = {{ path = \"b\", output = \"{second}\" }}\n"
+            ),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert!(stderr(&output).contains("the entries a and b both write"), "{}", stderr(&output));
+    }
+
     #[test]
     fn editor_data_holds_every_config_entry() {
         let tmp = tempfile::tempdir().unwrap();
@@ -558,6 +608,7 @@ mod tests {
         let out = tmp.path();
         let (html, css) = (out.join("html.json"), out.join("css.json"));
         let output = sofi(&[
+            "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             "-o".as_ref(),
             out.join("button.rs").as_os_str(),
@@ -584,6 +635,7 @@ mod tests {
         let out = tmp.path();
         let html = out.join("html.json");
         let output = sofi(&[
+            "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             "-o".as_ref(),
             out.join("button.rs").as_os_str(),
@@ -677,6 +729,22 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_file_to_lint_is_said_as_the_os_says_it() {
+        let output = bin()
+            .arg("lint")
+            .arg("--manifest")
+            .arg(fixture("button.json"))
+            .arg("missing.html")
+            .output()
+            .unwrap();
+        assert_eq!(
+            stderr(&output),
+            "  × cannot read missing.html\n  ╰─▶ No such file or directory (os error 2)\n"
+        );
+    }
+
     #[test]
     fn lint_json_lines_are_errors_with_a_kind() {
         let page = fixture("lint/page.html");
@@ -713,6 +781,7 @@ mod tests {
         let out = tmp.path();
         let button = fixture("button.json");
         let base = [
+            "--manifest".as_ref(),
             button.as_os_str(),
             "-o".as_ref(),
             out.as_os_str(),
@@ -743,6 +812,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("button.rs");
         let output = sofi(&[
+            "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             "-o".as_ref(),
             file.as_os_str(),
@@ -760,10 +830,33 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_onto_another_tag_fails_naming_both_and_the_rule() {
+        let tmp = tempfile::tempdir().unwrap();
+        let output = sofi(&[
+            "--manifest".as_ref(),
+            fixture("dependent.json").as_os_str(),
+            "-o".as_ref(),
+            tmp.path().join("x.rs").as_os_str(),
+            "--rename".as_ref(),
+            "x-a=x-b".as_ref(),
+        ])
+        .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            stderr(&output)
+                .contains("<x-a> and <x-b> both become <x-b> by the rename \"x-a\" = \"x-b\""),
+            "{}",
+            stderr(&output)
+        );
+    }
+
+    #[test]
     fn bad_flags_are_reported_together() {
         let tmp = tempfile::tempdir().unwrap();
         let output = sofi(&[
+            "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
+            "--manifest".as_ref(),
             fixture("named.json").as_os_str(),
             "-o".as_ref(),
             tmp.path().join("x.rs").as_os_str(),
@@ -804,6 +897,7 @@ mod tests {
     fn print_features_prints_the_table_on_stdout() {
         let tmp = tempfile::tempdir().unwrap();
         let output = sofi(&[
+            "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             "-o".as_ref(),
             tmp.path().join("elements").as_os_str(),
@@ -819,10 +913,31 @@ mod tests {
     }
 
     #[test]
+    fn json_lines_of_a_run_are_the_files_written_on_stdout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("button.rs");
+        let output = sofi(&[
+            "--manifest".as_ref(),
+            fixture("button.json").as_os_str(),
+            "-o".as_ref(),
+            file.as_os_str(),
+            "--format".as_ref(),
+            "json".as_ref(),
+        ])
+        .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(stderr(&output), "");
+        let objects = json_lines(&output).unwrap();
+        assert_eq!(objects.iter().filter(|object| has(object, "/kind", "write")).count(), 1);
+        assert!(file.exists());
+    }
+
+    #[test]
     fn check_json_lines_are_the_effects() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("button.rs");
         let output = sofi(&[
+            "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             "-o".as_ref(),
             file.as_os_str(),
@@ -892,7 +1007,7 @@ mod tests {
         let headings = ["Commands:", "Options:", "Examples:", "Documentation:"];
         assert!(headings.iter().all(|heading| top.contains(heading)), "{top}");
         let generate = help(&["gen", "--help"]);
-        assert!(generate.contains("$ sofi gen custom-elements.json"), "{generate}");
+        assert!(generate.contains("$ sofi gen --manifest custom-elements.json"), "{generate}");
         assert!(generate.contains("`version`"), "{generate}");
         assert!(generate.contains("`?` one character"), "{generate}");
     }
@@ -900,14 +1015,14 @@ mod tests {
     #[rstest::rstest]
     #[case::diff_glob(
         &["diff", "a.json", "b.json", "--only", "X-Button"],
-        "error: invalid value 'X-Button' for '--only <GLOBS>': the glob has 'X', which a custom element name cannot have\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'X-Button' for '--only <GLOBS>': the glob has an upper-case letter, did you mean \"x-button\"?\n\nFor more information, try '--help'.\n"
     )]
     #[case::gen_glob(
-        &["gen", "missing.json", "--except", "x-*,X Y"],
+        &["gen", "--manifest", "missing.json", "--except", "x-*,X Y"],
         "error: invalid value 'X Y' for '--except <GLOBS>': the glob has 'X', which a custom element name cannot have\n\nFor more information, try '--help'.\n"
     )]
     #[case::rename_pattern(
-        &["gen", "button.json", "-o", "x.rs", "--rename", "sl-*=a-*-*"],
+        &["gen", "--manifest", "button.json", "-o", "x.rs", "--rename", "sl-*=a-*-*"],
         "error: invalid value 'sl-*=a-*-*' for '--rename <FROM=TO>': a pattern has more than one `*`\n\nFor more information, try '--help'.\n"
     )]
     #[case::lint_rename_without_to(
@@ -916,18 +1031,22 @@ mod tests {
     )]
     #[case::removed_watch_flag(
         &["gen", "--watch"],
-        "error: unexpected argument '--watch' found\n\n  tip: a similar argument exists: '--cache'\n\nUsage: sofi gen [OPTIONS] [MANIFESTS]...\n\nFor more information, try '--help'.\n"
+        "error: unexpected argument '--watch' found\n\n  tip: a similar argument exists: '--cache'\n\nUsage: sofi gen [OPTIONS]\n\nFor more information, try '--help'.\n"
+    )]
+    #[case::positional_manifest(
+        &["gen", "a.json", "-o", "x.rs"],
+        "error: unexpected argument 'a.json' found\n\nUsage: sofi gen [OPTIONS]\n\nFor more information, try '--help'.\n"
     )]
     #[case::backend_core(
-        &["gen", "button.json", "-o", "x.rs", "--backend", "core"],
+        &["gen", "--manifest", "button.json", "-o", "x.rs", "--backend", "core"],
         "error: invalid value 'core' for '--backend <BACKEND>'\n  [possible values: html, maud, dioxus, leptos]\n\nFor more information, try '--help'.\n"
     )]
     #[case::backend_react(
-        &["gen", "button.json", "-o", "x.rs", "--backend", "react"],
+        &["gen", "--manifest", "button.json", "-o", "x.rs", "--backend", "react"],
         "error: invalid value 'react' for '--backend <BACKEND>'\n  [possible values: html, maud, dioxus, leptos]\n\nFor more information, try '--help'.\n"
     )]
     #[case::print_features_without_the_layout(
-        &["gen", "missing.json", "-o", "x.rs", "--print-features"],
+        &["gen", "--manifest", "missing.json", "-o", "x.rs", "--print-features"],
         "  × cannot generate from the flags given\n  ╰─▶   × print-features needs the features layout, not file\n\n"
     )]
     fn a_bad_command_line_is_rejected_before_any_file_is_read(
@@ -949,7 +1068,7 @@ mod tests {
     )]
     #[case::unknown_key(
         "[dependencies]\nx = { path = \"x\", output = \"x\", colour = 1 }\n",
-        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 33\n        |\n      2 | x = { path = \"x\", output = \"x\", colour = 1 }\n        |                                 ^^^^^^\n      unknown field `colour`, expected one of `path`, `version`, `output`, `types`, `backend`, `layout`, `only`, `except`, `rename`\n\n"
+        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 33\n        |\n      2 | x = { path = \"x\", output = \"x\", colour = 1 }\n        |                                 ^^^^^^\n      unknown field `colour`, expected one of `path`, `version`, `assets`, `output`, `types`, `backend`, `layout`, `only`, `except`, `rename`\n\n"
     )]
     #[case::backend_core(
         "[dependencies]\nx = { path = \"x\", output = \"x.rs\", backend = \"core\" }\n",
@@ -967,7 +1086,7 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::generate(&["gen", "missing.json", "-o", "out", "--format", "json"], "cannot read missing.json")]
+    #[case::generate(&["gen", "--manifest", "missing.json", "-o", "out", "--format", "json"], "cannot read missing.json")]
     #[case::diff(
         &["diff", "missing.json", "new.json", "--format", "json"],
         "cannot generate from missing.json: cannot read missing.json: No such file or directory (os error 2)"
@@ -998,7 +1117,7 @@ mod tests {
                 Some(2),
                 String::new(),
                 format!(
-                    "  × cannot use the files of the project\n  ├─▶   × cannot read {}\n\n  ╰─▶ is a directory\n",
+                    "  × cannot use the files of the project\n  ├─▶   × cannot read {}\n\n  ╰─▶ Is a directory (os error 21)\n",
                     tmp.path().display()
                 )
             )
@@ -1065,11 +1184,21 @@ mod tests {
         assert!(!std::fs::read_to_string(&config).unwrap().contains("kit"));
     }
 
-    #[test]
-    fn removing_a_name_that_is_not_there_lists_the_entries_and_writes_nothing() {
+    #[rstest::rstest]
+    #[case::sofi_toml("sofi.toml", KIT_ONLY, "nope is not in [dependencies] of ")]
+    #[case::cargo_toml(
+        "Cargo.toml",
+        KIT_IN_METADATA,
+        "nope is not in [package.metadata.sofi.dependencies] of "
+    )]
+    fn removing_a_name_that_is_not_there_names_the_table_and_lists_the_entries(
+        #[case] file: &str,
+        #[case] text: &str,
+        #[case] head: &str,
+    ) {
         let tmp = tempfile::tempdir().unwrap();
-        let config = tmp.path().join("sofi.toml");
-        std::fs::write(&config, KIT_ONLY).unwrap();
+        let config = tmp.path().join(file);
+        std::fs::write(&config, text).unwrap();
         let output = bin()
             .args(["remove", "nope", "--config"])
             .arg(&config)
@@ -1078,9 +1207,23 @@ mod tests {
             .unwrap();
         let said = stderr(&output);
         assert_eq!(output.status.code(), Some(2), "{said}");
-        assert!(said.contains("nope is not in [dependencies]"), "{said}");
+        assert!(said.contains(&format!("{head}{}", config.display())), "{said}");
         assert!(said.contains("the entries are kit"), "{said}");
-        assert_eq!(std::fs::read_to_string(&config).unwrap(), KIT_ONLY);
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+    }
+
+    #[test]
+    fn a_generator_flag_without_manifests_points_to_the_entries_of_the_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("Cargo.toml"), KIT_IN_METADATA).unwrap();
+        let output =
+            bin().args(["gen", "--backend", "maud"]).current_dir(tmp.path()).output().unwrap();
+        let said = stderr(&output);
+        assert_eq!(output.status.code(), Some(2), "{said}");
+        assert!(
+            said.contains("set it per entry of the config file, or name the manifests"),
+            "{said}"
+        );
     }
 
     #[test]

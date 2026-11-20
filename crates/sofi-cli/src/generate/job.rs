@@ -1,6 +1,6 @@
 //! What `sofi gen` is asked to do: command-line flags and `sofi.toml` entries
 //! become [`Job`]s, and a job becomes a [`Codegen`]. Pure: reading files,
-//! writing and printing are `commands/generate.rs`.
+//! writing and printing are `generate.rs`.
 use std::path::{Path, PathBuf};
 
 use sofi::{Backend, Codegen, Elements};
@@ -106,6 +106,15 @@ impl Target {
     pub(crate) fn root(&self) -> &Path {
         match self {
             Self::File { root, .. } | Self::Each { root } | Self::Dir { root, .. } => root,
+        }
+    }
+
+    /// The module path of the placement that writes `file`, which is a path
+    /// under [`root`](Self::root): the module directory, or the file itself.
+    pub(crate) fn placement_of(&self, file: &Path) -> PathBuf {
+        match self {
+            Self::Dir { dir, .. } => dir.clone(),
+            Self::File { .. } | Self::Each { .. } => file.to_path_buf(),
         }
     }
 
@@ -232,17 +241,14 @@ impl Job {
     /// the job.
     fn described<B: Backend + Default>(&self, elements: Elements<B>) -> Elements<B> {
         let settings = &self.settings;
-        let elements = settings
-            .types
-            .iter()
-            .fold(elements.only(&settings.only).except(&settings.except), Elements::types);
+        let elements = settings.types.iter().fold(
+            elements.only(settings.only.iter().cloned()).except(settings.except.iter().cloned()),
+            Elements::types,
+        );
         let elements = self.cache.iter().cloned().fold(elements, Elements::cache);
         let elements =
             self.pins.iter().fold(elements, |elements, pins| elements.pins(pins.clone()));
-        settings
-            .rename
-            .iter()
-            .fold(elements, |elements, rule| elements.rename(rule.from(), rule.to()))
+        elements.rename(settings.rename.iter().cloned())
     }
 
     fn place<B: Backend + Default + 'static>(

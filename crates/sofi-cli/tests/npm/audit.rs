@@ -11,9 +11,9 @@ const KIT: &str = "[dependencies]
 \"@acme/ui-kit\" = { version = \"^1\", output = \"kit.rs\" }
 
 [pins]
-\"@acme/icons\" = { version = \"1.2.0\", integrity = \"sha512-aQ==\" }
-\"@acme/ui-kit\" = { version = \"1.1.0\", integrity = \"sha512-aw==\" }
-lit = { version = \"3.3.1\", integrity = \"sha512-bA==\" }
+\"@acme/icons\" = { version = \"1.2.0\", integrity = \"sha512-aQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
+\"@acme/ui-kit\" = { version = \"1.1.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
+lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
 ";
 
 /// The icons alone, which have no advisory.
@@ -21,7 +21,7 @@ const ICONS: &str = "[dependencies]
 \"@acme/icons\" = { version = \"^1\", output = \"icons.rs\" }
 
 [pins]
-\"@acme/icons\" = { version = \"1.2.0\", integrity = \"sha512-aQ==\" }
+\"@acme/icons\" = { version = \"1.2.0\", integrity = \"sha512-aQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
 ";
 
 /// A project with `config` as its `sofi.toml` and `registry` as its registry.

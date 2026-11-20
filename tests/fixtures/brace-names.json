@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [{
+    "kind": "javascript-module",
+    "path": "x.js",
+    "declarations": [{
+      "kind": "class",
+      "name": "XA",
+      "customElement": true,
+      "tagName": "x-a",
+      "attributes": [
+        { "name": "ok", "type": { "text": "string" } },
+        { "name": "{std::process::abort()}", "type": { "text": "string" } }
+      ],
+      "slots": [
+        { "name": "{std::process::abort()}" },
+        { "name": "fine" }
+      ]
+    }]
+  }]
+}

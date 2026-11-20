@@ -22,16 +22,13 @@ name = "it"
 path = "tests/main.rs"
 
 [dependencies]
-base64.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 clap_mangen.workspace = true
 flate2.workspace = true
 miette = { workspace = true, features = ["fancy-no-backtrace"] }
-serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 sha2.workspace = true
-similar.workspace = true
 sofi = { workspace = true, features = ["maud", "leptos", "dioxus"] }
 sofi-core.workspace = true
 tar.workspace = true
@@ -40,6 +37,7 @@ toml.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 rstest.workspace = true
 tempfile.workspace = true
 

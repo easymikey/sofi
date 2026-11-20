@@ -50,6 +50,7 @@ use core::{marker::PhantomData, ops::ControlFlow};
 use std::path::{Path, PathBuf};
 
 use crate::{
+    advisory::{self, Advisory},
     cli::{self, Round},
     command::{Command, generate::work::Generations},
     config::{self, Config},
@@ -57,16 +58,13 @@ use crate::{
     error,
     event::{Event, Verbosity},
     exchange::{CacheKeys, CodegenRequest, CodegenResponse, InCache, Registry, Request, Responses},
-    fetch::{Package, Packages, RegistryError, Tarball, Unpacked},
+    fetch::{Fresh, Package, Packages, RegistryError, Tarball, Unpacked},
     file::{self, Dir, Dirs, File, Paths},
     integrity::Integrity,
     npmrc::Registries,
     package_name::{PackageId, PackageName},
     pin::Pins,
-    registry::{
-        self, Packument,
-        advisory::{self, Advisory},
-    },
+    registry::{self, Packument},
     report::{Format, IntoReport, Report, Write},
     resolve::{self, Packuments, Preferences, Resolution},
     secret::Text,
@@ -82,14 +80,29 @@ use stage::{Settled, Stage, Unaudited, Undescribed, Unfetched, Unresolved, Unsta
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{config::Config, npmrc::Registries, plan::Resolvable};
-/// let config = Config::empty("app".into(), Registries::default());
-/// assert!(config.requirements().is_empty());
+/// # use sofi_core::{npmrc::Registries, plan::Resolvable, resolve::{Preferences, Requirements}};
+/// struct Nothing(Registries);
+///
+/// impl Resolvable for Nothing {
+///     fn requirements(&self) -> Requirements {
+///         Vec::new()
+///     }
+///
+///     fn kept_preferences(&self) -> Preferences {
+///         Preferences::new()
+///     }
+///
+///     fn registries(&self) -> &Registries {
+///         &self.0
+///     }
+/// }
+///
+/// assert!(Nothing(Registries::default()).requirements().is_empty());
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`resolve` needs requirements: `{Self}` holds no config to resolve",
     label = "this value has no entries to search from",
-    note = "resolve a `Config`, a `(Config, flags)` pair, or a struct of yours with `impl plan::Resolvable`"
+    note = "resolve a struct of yours with `impl plan::Resolvable`: the config and the path libraries it reads"
 )]
 pub trait Resolvable {
     /// The requirements the search starts from: the config's, plus any the
@@ -111,35 +124,6 @@ pub trait Resolvable {
         _known: &Packuments,
     ) -> ControlFlow<Result<Preferences, resolve::Error>, PackageName> {
         ControlFlow::Break(Ok(self.kept_preferences()))
-    }
-}
-
-impl Resolvable for Config {
-    fn requirements(&self) -> resolve::Requirements {
-        self.requirements().to_vec()
-    }
-
-    fn kept_preferences(&self) -> Preferences {
-        self.pins().clone()
-    }
-
-    fn registries(&self) -> &Registries {
-        Self::registries(self)
-    }
-}
-
-/// A config and what the command carries past the search: no struct needed.
-impl<T> Resolvable for (Config, T) {
-    fn requirements(&self) -> resolve::Requirements {
-        self.0.requirements().to_vec()
-    }
-
-    fn kept_preferences(&self) -> Preferences {
-        self.0.pins().clone()
-    }
-
-    fn registries(&self) -> &Registries {
-        self.0.registries()
     }
 }
 
@@ -181,17 +165,6 @@ impl From<Unsearched> for error::Error {
     }
 }
 
-/// The tests answer the config file alone: no `Cargo.toml` is beside it.
-#[cfg(test)]
-fn without_cargo_toml(stop: Stop) -> Result<Result<File, file::Error>, Stop> {
-    match stop {
-        Stop::Requests(Request::Read(path)) if path.ends_with("Cargo.toml") => {
-            Ok(Ok(File::Missing { path }))
-        }
-        other @ (Stop::Requests(_) | Stop::Failed(_) | Stop::Unconfigured { .. }) => Err(other),
-    }
-}
-
 /// What the effects of a plan look up, and what they have told so far.
 #[derive(Debug)]
 struct Shell<'w> {
@@ -222,10 +195,7 @@ impl Shell<'_> {
 
     fn read(&mut self, path: &Path) -> Result<File, Stop> {
         self.emit(Event::Reading(path.to_owned()));
-        let answer = self.lookup(|a| &a.read, path.to_owned(), Request::Read);
-        #[cfg(test)]
-        let answer = answer.or_else(without_cargo_toml);
-        Ok(answer??)
+        Ok(self.lookup(|a| &a.read, path.to_owned(), Request::Read)??)
     }
 
     /// The files at `paths`; those the shell has not read yet are asked in one request.
@@ -319,9 +289,9 @@ pub type Project<'w> = Plan<'w, (), stage::Start>;
 /// An effect out of order, or twice, is a type error with a sentence:
 ///
 /// ```
-/// use sofi_core::{Plan, Project, config::Config, plan::{answer::Resolved, stage}};
-/// fn in_order(project: Project<'_>, config: Config) -> Plan<'_, Resolved<Config>, stage::Resolved> {
-///     project.ready(config).resolve()
+/// use sofi_core::{Plan, Project, plan::{Resolvable, answer::Resolved, stage}};
+/// fn in_order<R: Resolvable>(project: Project<'_>, value: R) -> Plan<'_, Resolved<R>, stage::Resolved> {
+///     project.ready(value).resolve()
 /// }
 /// ```
 ///
@@ -705,11 +675,17 @@ fn linted(shell: &mut Shell<'_>, check: &Check) -> Result<Linted, Stop> {
 
 /// `package` in the cache, and what became of it.
 fn fetched(
-    shell: &Shell<'_>,
+    shell: &mut Shell<'_>,
     package: &Package,
     tarball: Tarball,
 ) -> Result<(PackageName, Unpacked), Stop> {
-    Ok((package.id.name.clone(), shell.fetch(package, tarball)?))
+    let unpacked = shell.fetch(package, tarball)?;
+    (unpacked.fresh == Fresh::Downloaded)
+        .then(|| package.id.clone())
+        .into_iter()
+        .map(Event::Installed)
+        .for_each(|event| shell.emit(event));
+    Ok((package.id.name.clone(), unpacked))
 }
 
 /// The module of the manifest `request` names, or why it has none.
@@ -786,6 +762,9 @@ fn hinted(error: RegistryError, registries: &Registries) -> RegistryError {
         }
         other @ (RegistryError::NotFoundUnrouted { .. }
         | RegistryError::Mismatch
+        | RegistryError::NotPackument { .. }
+        | RegistryError::NoVersion { .. }
+        | RegistryError::Archive { .. }
         | RegistryError::NoAnswer { .. }
         | RegistryError::Unauthorized { .. }) => other,
     }

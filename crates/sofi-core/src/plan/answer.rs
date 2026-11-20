@@ -11,13 +11,13 @@
 use std::path::PathBuf;
 
 use crate::{
+    advisory::Advisory,
     elements::{Error, FileMarkupError, Module},
     exchange::{CodegenResponse, InCache},
     fetch::Unpacked,
     file::{Dir, File},
     npmrc::Registries,
     package_name::PackageName,
-    registry::advisory::Advisory,
     resolve::Resolution,
 };
 
@@ -162,7 +162,7 @@ pub struct Described<T> {
 
 /// A value and what the generator planned for its jobs: what `.generate()`
 /// answered: the response, or the lines of what stopped the generator.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 #[must_use = "the generator's response does nothing until a pure step reports it"]
 pub struct Generated<T> {
     pub(super) value: T,

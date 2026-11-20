@@ -30,6 +30,13 @@ mod tests {
     }
 
     #[rstest::rstest]
+    #[case::flag_without_a_value("- `-q, --quiet`: ")]
+    #[case::flag_with_a_value("- `-o, --output <OUTPUT>`: ")]
+    fn the_cli_reference_names_a_value_only_where_there_is_one(#[case] item: &str) {
+        assert!(sofi_core::cli::reference().contains(item));
+    }
+
+    #[rstest::rstest]
     #[case::bash("bash", "_sofi")]
     #[case::zsh("zsh", "#compdef sofi")]
     #[case::fish("fish", "complete -c sofi")]
@@ -49,6 +56,34 @@ mod tests {
         let output = sofi(args);
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         assert!(stdout(&output).contains(title), "{}", stdout(&output));
+    }
+
+    #[test]
+    fn man_dir_writes_a_page_per_visible_command() {
+        use clap::CommandFactory as _;
+        let top = sofi_core::Cli::command();
+        let expected: std::collections::BTreeSet<String> = std::iter::once("sofi.1".to_owned())
+            .chain(
+                top.get_subcommands()
+                    .filter(|command| !command.is_hide_set())
+                    .map(|command| format!("sofi-{}.1", command.get_name())),
+            )
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        let output = sofi(&["man", "--dir", dir.path().to_str().unwrap()]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let written: std::collections::BTreeSet<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(written, expected);
+    }
+
+    #[test]
+    fn man_dir_conflicts_with_a_command() {
+        let output = sofi(&["man", "gen", "--dir", "somewhere"]);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(stderr(&output).contains("cannot be used with"), "{}", stderr(&output));
     }
 
     #[test]

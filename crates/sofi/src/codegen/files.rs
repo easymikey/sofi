@@ -1,13 +1,26 @@
 //! One file per element plus `mod.rs` for what several elements share.
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
-use heck::ToSnakeCase;
 use proc_macro2::{Ident, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident};
 use syn::parse_quote;
 
-use super::{Bodies, Printed};
-use crate::{Error, model::Element};
+use super::{Bodies, GENERATED_HEADER, Names, Printed, field_base, field_ident};
+use crate::{Error, error::Invalid, model::Element};
+
+/// The manifest the generated `text` names in its header; none when it has no
+/// such header.
+fn source_of(text: &str) -> PathBuf {
+    text.lines()
+        .next()
+        .and_then(|header| header.strip_prefix(GENERATED_HEADER)?.strip_prefix(" from "))
+        .and_then(|rest| rest.split_once(". Do not edit."))
+        .map(|(source, _)| PathBuf::from(source))
+        .unwrap_or_default()
+}
 
 /// The files of a split module.
 pub(crate) struct Split {
@@ -51,10 +64,11 @@ pub(crate) enum Link<'a> {
 
 impl Link<'_> {
     /// The declaration of the module `name`.
-    fn module(self, name: &Ident) -> TokenStream {
+    fn module(self, name: &str) -> TokenStream {
+        let ident = field_ident(name);
         match self {
-            Self::Mod => quote::quote!(pub mod #name;),
-            Self::Include(dir) => included(name, dir),
+            Self::Mod => quote::quote!(pub mod #ident;),
+            Self::Include(dir) => included(name, &ident, dir),
         }
     }
 
@@ -67,10 +81,18 @@ impl Link<'_> {
     }
 }
 
-/// The module `name` that includes its file from `dir` under `OUT_DIR`.
-fn included(name: &Ident, dir: &str) -> TokenStream {
+/// The module `name`, as the identifier `ident`, that includes its file from
+/// `dir` under `OUT_DIR`.
+fn included(name: &str, ident: &Ident, dir: &str) -> TokenStream {
     let file = format!("/{dir}/{name}.rs");
-    quote::quote!(pub mod #name { include!(concat!(env!("OUT_DIR"), #file)); })
+    quote::quote!(pub mod #ident { include!(concat!(env!("OUT_DIR"), #file)); })
+}
+
+/// The module name for the struct `name`: its field name, but never `mod`,
+/// whose file would be the `mod.rs` of the directory.
+fn module_base(name: &str) -> String {
+    let base = field_base(name);
+    if base == "mod" { "mod_".to_owned() } else { base }
 }
 
 /// The key of an item: an attached item whose own key names no type of the
@@ -95,7 +117,7 @@ fn gated(
     names: &BTreeSet<String>,
     roots: Option<&BTreeMap<String, usize>>,
     elements: &[Element],
-) -> Result<syn::Item, Error> {
+) -> Result<syn::Item, Invalid> {
     match roots {
         Some(roots) if names.iter().any(|name| roots.contains_key(name)) => {
             gate(item, roots, elements)
@@ -119,7 +141,9 @@ pub(crate) fn split_with(
     Wiring { link, gating }: Wiring<'_>,
 ) -> Result<Split, Error> {
     let header = printed.text.lines().next().unwrap_or_default();
-    let file = syn::parse_file(&printed.text)?;
+    let source = source_of(&printed.text);
+    let file = syn::parse_file(&printed.text)
+        .map_err(|error| Invalid::Emit(error).in_manifest(source.clone()))?;
     let roots: BTreeMap<String, usize> =
         structs.iter().enumerate().map(|(index, name)| (name.clone(), index)).collect();
     let gate_by = match gating {
@@ -172,19 +196,23 @@ pub(crate) fn split_with(
     let shared = rest
         .into_iter()
         .map(|((_, names, item), _)| gated(item, &names, gate_by, elements))
-        .collect::<Result<Vec<syn::Item>, Error>>()?;
-    let (files, decls): (Vec<(String, String)>, Vec<[syn::Item; 2]>) = structs
+        .collect::<Result<Vec<syn::Item>, Invalid>>()
+        .map_err(|invalid| invalid.in_manifest(source))?;
+    // Own scope, in the order of the structs: the file names stay unique too.
+    let (_, modules) =
+        Names::default().thread(structs, |names, name| names.fresh(&module_base(name)));
+    let (files, decls): (Vec<(String, String)>, Vec<[syn::Item; 2]>) = modules
         .iter()
         .zip(elements)
         .zip(parts)
         .enumerate()
-        .map(|(index, ((name, element), (part, exported, needed)))| {
-            let module = format_ident!("{}", name.to_snake_case());
+        .map(|(index, ((module, element), (part, exported, needed)))| {
             let tag = element.tag.as_str();
             let cfg = gate_by.map(|_| quote::quote!(#[cfg(feature = #tag)]));
-            let declaration = link.module(&module);
+            let declaration = link.module(module);
             let decl = parse_quote!(#cfg #declaration);
-            let export = parse_quote!(#cfg pub use #module::{#(#exported),*};);
+            let module_ident = field_ident(module);
+            let export = parse_quote!(#cfg pub use #module_ident::{#(#exported),*};);
             // `needed` is a set: already sorted.
             let imports = needed
                 .iter()
@@ -215,7 +243,8 @@ pub(crate) fn features(
     elements: &[Element],
     structs: &[String],
 ) -> Result<Vec<(String, Vec<String>)>, Error> {
-    let file = syn::parse_file(&printed.text)?;
+    let file = syn::parse_file(&printed.text)
+        .map_err(|error| Invalid::Emit(error).in_manifest(source_of(&printed.text)))?;
     let names: Vec<BTreeSet<String>> = structs
         .iter()
         .map(|name| {
@@ -342,13 +371,18 @@ fn grow<'a>(
 }
 
 /// Puts each entry of a shared array that names an element struct behind
-/// that element's feature; any other shared item naming one is an error.
+/// that element's feature, and each function of a shared module (the
+/// components) behind the feature of the element it is named after; any other
+/// shared item naming one is an error.
 fn gate(
     item: syn::Item,
     roots: &BTreeMap<String, usize>,
     elements: &[Element],
-) -> Result<syn::Item, Error> {
+) -> Result<syn::Item, Invalid> {
     let shown = key(&item).unwrap_or_else(|| "an item".to_owned());
+    if let syn::Item::Mod(module) = item {
+        return gate_module(module, roots, elements);
+    }
     if let syn::Item::Const(mut constant) = item
         && let syn::Expr::Reference(reference) = &mut *constant.expr
         && let syn::Expr::Array(array) = &mut *reference.expr
@@ -359,7 +393,44 @@ fn gate(
             .collect();
         return Ok(syn::Item::Const(constant));
     }
-    Err(Error::SharedNamesElement(shown))
+    Err(Invalid::SharedNamesElement(shown))
+}
+
+/// `module` with each member put behind a feature by [`gate_member`].
+fn gate_module(
+    module: syn::ItemMod,
+    roots: &BTreeMap<String, usize>,
+    elements: &[Element],
+) -> Result<syn::Item, Invalid> {
+    let Some((brace, members)) = module.content else {
+        return Err(Invalid::SharedNamesElement(module.ident.to_string()));
+    };
+    let members = members.into_iter().map(|member| gate_member(member, roots, elements)).collect();
+    Ok(syn::Item::Mod(syn::ItemMod { content: Some((brace, members)), ..module }))
+}
+
+/// A member of a shared module: a function named after an element struct goes
+/// behind that element's feature; any other member (an import, a helper)
+/// behind any feature, as with none on nothing uses it.
+fn gate_member(
+    member: syn::Item,
+    roots: &BTreeMap<String, usize>,
+    elements: &[Element],
+) -> syn::Item {
+    let owner = if let syn::Item::Fn(function) = &member {
+        roots.get(&function.sig.ident.to_string()).and_then(|&index| elements.get(index))
+    } else {
+        None
+    };
+    let tags = elements.iter().map(|each| each.tag.as_str());
+    let member = member.into_token_stream();
+    match owner {
+        Some(owner) => {
+            let tag = owner.tag.as_str();
+            parse_quote!(#[cfg(feature = #tag)] #member)
+        }
+        None => parse_quote!(#[cfg(any(#(feature = #tags),*))] #member),
+    }
 }
 
 /// The array `entry` behind the feature of the element struct it names, if
@@ -499,4 +570,21 @@ fn text(
 ) -> String {
     let file = syn::File { shebang: None, attrs, items };
     bodies.apply(format!("{header}\n\n{}", prettyplease::unparse(&file)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use rstest::rstest;
+
+    use super::source_of;
+
+    #[rstest]
+    #[case::plain("// Generated by sofi from a.json. Do not edit.\n\nfn f() {}", "a.json")]
+    #[case::with_note("// Generated by sofi from dir/a.json. Do not edit. Note.\n\n", "dir/a.json")]
+    #[case::no_header("fn f() {}", "")]
+    fn the_source_is_read_from_the_header(#[case] text: &str, #[case] source: &str) {
+        assert_eq!(source_of(text), PathBuf::from(source));
+    }
 }

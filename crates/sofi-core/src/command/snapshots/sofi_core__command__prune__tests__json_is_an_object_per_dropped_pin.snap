@@ -9,7 +9,7 @@ expression: shown(&report)
 kit = { version = "^1", output = "kit.rs" }
 
 [pins]
-kit = { version = "1.0.0", integrity = "sha512-aw==" }
+kit = { version = "1.0.0", integrity = "sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
 
 ---
 Success

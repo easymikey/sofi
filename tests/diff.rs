@@ -17,7 +17,7 @@ mod tests {
     }
 
     fn whats(old: &Generated, new: &Generated) -> Vec<String> {
-        sofi::diff(old, new).into_iter().map(|change| change.message).collect()
+        sofi::__private::diff(old, new).into_iter().map(|change| change.message).collect()
     }
 
     #[test]

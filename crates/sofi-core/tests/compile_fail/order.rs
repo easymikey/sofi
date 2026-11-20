@@ -1,11 +1,11 @@
-use sofi_core::{Command, Plan, Project, config::Config, fetch::Packages, file::{Dirs, Paths}, elements::Manifests, plan::{answer::Resolved, stage}};
+use sofi_core::{Command, Plan, Project, fetch::Packages, file::{Dirs, Paths}, elements::Manifests, plan::{Resolvable, answer::Resolved, stage}};
 
 fn config_twice(project: Project) {
     let _plan = project.config("sofi.toml".as_ref()).config("sofi.toml".as_ref());
 }
 
-fn config_late(project: Project) {
-    let _plan = project.config("sofi.toml".as_ref()).resolve().config("sofi.toml".as_ref());
+fn config_late<R: Resolvable>(project: Project, value: R) {
+    let _plan = project.ready(value).resolve().config("sofi.toml".as_ref());
 }
 
 fn or_default_unread(project: Project) {
@@ -20,7 +20,7 @@ fn or_default_late(project: Project) {
     let _plan = project.config("sofi.toml".as_ref()).map(|config| config).or_default();
 }
 
-fn resolve_twice(resolved: Plan<Resolved<Config>, stage::Resolved>) {
+fn resolve_twice<R: Resolvable>(resolved: Plan<Resolved<R>, stage::Resolved>) {
     let _plan = resolved.map(|resolved| resolved.into_parts().0).resolve();
 }
 
@@ -28,7 +28,7 @@ fn audit_early(project: Project) {
     let _plan = project.config("sofi.toml".as_ref()).audit();
 }
 
-fn audit_twice(resolved: Plan<Resolved<Config>, stage::Resolved>) {
+fn audit_twice<R: Resolvable>(resolved: Plan<Resolved<R>, stage::Resolved>) {
     let _plan = resolved.audit().map(|audited| audited.into_parts().0).audit();
 }
 

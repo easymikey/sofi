@@ -1,7 +1,7 @@
 //! The digest of a tarball.
 
 use core::{fmt, str::FromStr};
-use std::path::PathBuf;
+use std::{collections::BTreeSet, path::PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
@@ -9,10 +9,21 @@ use crate::range::ParseError;
 
 /// A hash algorithm of an SRI string, the weakest first so the strongest is the
 /// greatest.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_types::integrity::Algorithm;
+/// assert!(Algorithm::Sha256 < Algorithm::Sha512);
+/// assert_eq!(Algorithm::Sha384.to_string(), "sha384");
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Algorithm {
+pub enum Algorithm {
+    /// A digest of 32 bytes.
     Sha256,
+    /// A digest of 48 bytes.
     Sha384,
+    /// A digest of 64 bytes.
     Sha512,
 }
 
@@ -26,25 +37,48 @@ impl Algorithm {
         }
     }
 
-    const fn name(self) -> &'static str {
+    /// The bytes of a digest of this algorithm.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::integrity::Algorithm;
+    /// assert_eq!(Algorithm::Sha384.digest_len(), 48);
+    /// ```
+    #[must_use]
+    pub const fn digest_len(self) -> usize {
         match self {
-            Self::Sha256 => "sha256",
-            Self::Sha384 => "sha384",
-            Self::Sha512 => "sha512",
+            Self::Sha256 => 32,
+            Self::Sha384 => 48,
+            Self::Sha512 => 64,
         }
     }
 }
 
-/// The strongest sha256, sha384 or sha512 hash of an SRI string; weaker
-/// algorithms, such as sha1, are ignored.
+impl fmt::Display for Algorithm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Sha256 => "sha256",
+            Self::Sha384 => "sha384",
+            Self::Sha512 => "sha512",
+        })
+    }
+}
+
+/// The hash of the strongest sha256, sha384 or sha512 algorithm of an SRI
+/// string, which names the package in a store; weaker algorithms, such as sha1,
+/// are ignored, and two different digests of the strongest algorithm are
+/// refused, since a tarball matching either would be stored under the one
+/// directory of the other.
 ///
 /// # Examples
 ///
 /// ```
 /// # use sofi_types::{integrity::Integrity, range::ParseError};
 /// # fn main() -> Result<(), ParseError> {
-/// let integrity = "sha1-AQID sha512-AQID?opt".parse::<Integrity>()?;
-/// assert_eq!(integrity.to_string(), "sha512-AQID");
+/// let sha256 = "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=";
+/// let integrity = format!("sha1-AQID {sha256}").parse::<Integrity>()?;
+/// assert_eq!(integrity.to_string(), sha256);
 /// # Ok(())
 /// # }
 /// ```
@@ -67,25 +101,92 @@ impl FromStr for Integrity {
     type Err = ParseError;
 
     fn from_str(text: &str) -> Result<Self, ParseError> {
-        text.split_whitespace()
-            .filter_map(Self::hash)
-            .max()
-            .ok_or_else(|| ParseError::Integrity { text: text.to_owned() })
+        let hashes = (text.split_whitespace())
+            .filter_map(|token| Self::hash(token).transpose())
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::strongest(hashes, text)
     }
 }
 
+/// A hash of one SRI token: its algorithm and digest.
+type Hash = (Algorithm, Box<[u8]>);
+
 impl fmt::Display for Integrity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}-{}", self.algorithm.name(), STANDARD.encode(&self.digest))
+        write!(f, "{}-{}", self.algorithm, STANDARD.encode(&self.digest))
     }
 }
 
 impl Integrity {
-    /// The hash of one SRI token, `<algorithm>-<base64>` with optional `?options`.
-    fn hash(token: &str) -> Option<Self> {
+    /// The hash of one SRI token, `<algorithm>-<base64>` with optional `?options`;
+    /// none when the algorithm is unknown or weaker than sha256, or the base64
+    /// is not one.
+    fn hash(token: &str) -> Result<Option<Hash>, ParseError> {
+        Self::split(token)
+            .map(|(algorithm, digest)| Self::sized(token, algorithm, digest))
+            .transpose()
+    }
+
+    /// The hash of `token` when `digest` is as long as `algorithm` makes it.
+    fn sized(token: &str, algorithm: Algorithm, digest: Vec<u8>) -> Result<Hash, ParseError> {
+        let found = digest.len();
+        let wrong = ParseError::IntegrityLength { text: token.to_owned(), algorithm, found };
+        (algorithm.digest_len() == found).then(|| (algorithm, digest.into())).ok_or(wrong)
+    }
+
+    /// The algorithm and the decoded digest of one SRI token, of whatever length.
+    fn split(token: &str) -> Option<(Algorithm, Vec<u8>)> {
         let (name, base64) = token.split('?').next()?.split_once('-')?;
         let digest = STANDARD.decode(base64).ok().filter(|bytes| !bytes.is_empty())?;
-        Some(Self { algorithm: Algorithm::named(name)?, digest: digest.into() })
+        Some((Algorithm::named(name)?, digest))
+    }
+
+    /// The one hash of the strongest algorithm of `hashes`, the SRI string `text`;
+    /// an error without any hash or with two different ones of that algorithm.
+    fn strongest(hashes: Vec<Hash>, text: &str) -> Result<Self, ParseError> {
+        let algorithm = (hashes.iter().map(|(algorithm, _)| *algorithm).max())
+            .ok_or_else(|| ParseError::Integrity { text: text.to_owned() })?;
+        let digests = (hashes.into_iter())
+            .filter_map(|(found, digest)| (found == algorithm).then_some(digest))
+            .collect::<BTreeSet<_>>();
+        match <[_; 1]>::try_from(digests.into_iter().collect::<Vec<_>>()) {
+            Ok([digest]) => Ok(Self { algorithm, digest }),
+            Err(_) => Err(ParseError::IntegrityAmbiguous { text: text.to_owned(), algorithm }),
+        }
+    }
+
+    /// The algorithm of the hashes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::{integrity::{Algorithm, Integrity}, range::ParseError};
+    /// # fn main() -> Result<(), ParseError> {
+    /// let integrity = "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=".parse::<Integrity>()?;
+    /// assert_eq!(integrity.algorithm(), Algorithm::Sha256);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub const fn algorithm(&self) -> Algorithm {
+        self.algorithm
+    }
+
+    /// The digest a tarball must have.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::{integrity::Integrity, range::ParseError};
+    /// # fn main() -> Result<(), ParseError> {
+    /// let integrity = "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=".parse::<Integrity>()?;
+    /// assert_eq!(integrity.digest(), &[b'a'; 32][..]);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn digest(&self) -> &[u8] {
+        &self.digest
     }
 
     /// Where a store keeps the package of this hash: the algorithm, then the
@@ -96,8 +197,9 @@ impl Integrity {
     /// ```
     /// # use sofi_types::{integrity::Integrity, range::ParseError};
     /// # fn main() -> Result<(), ParseError> {
-    /// let path = "sha512-AQID".parse::<Integrity>()?.cache_path();
-    /// assert_eq!(path, std::path::Path::new("sha512").join("010203"));
+    /// let sri = "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=";
+    /// let path = sri.parse::<Integrity>()?.cache_path();
+    /// assert_eq!(path, std::path::Path::new("sha256").join("61".repeat(32)));
     /// # Ok(())
     /// # }
     /// ```
@@ -107,7 +209,7 @@ impl Integrity {
             .flat_map(|byte| [byte >> 4, byte & 15])
             .filter_map(|nibble| char::from_digit(u32::from(nibble), 16))
             .collect::<String>();
-        PathBuf::from(self.algorithm.name()).join(hex)
+        PathBuf::from(self.algorithm.to_string()).join(hex)
     }
 }
 
@@ -118,14 +220,41 @@ mod tests {
     use super::*;
 
     #[rstest]
-    #[case::sha512("sha512-YWJj", "sha512-YWJj")]
-    #[case::sha1_dropped("sha1-eA== sha512-YWJj", "sha512-YWJj")]
-    #[case::sha256("sha256-YWJj", "sha256-YWJj")]
-    #[case::strongest("sha1-eA== sha256-YWJj sha512-YWJk?opt sha384-YWJl", "sha512-YWJk")]
-    fn an_integrity_keeps_the_strongest_hash(#[case] text: &str, #[case] kept: &str) {
+    #[case::sha512(
+        "sha512-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYQ==",
+        "sha512-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYQ=="
+    )]
+    #[case::sha1_dropped(
+        "sha1-eA== sha384-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh",
+        "sha384-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh"
+    )]
+    #[case::sha256(
+        "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+        "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="
+    )]
+    #[case::strongest(
+        "sha1-eA== sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE= sha512-YmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYg==?opt sha384-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh",
+        "sha512-YmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYg=="
+    )]
+    #[case::the_same_digest_twice(
+        "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE= sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+        "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="
+    )]
+    fn an_integrity_keeps_the_strongest_hashes(#[case] text: &str, #[case] kept: &str) {
         let integrity = text.parse::<Integrity>().unwrap();
         assert_eq!(integrity.to_string(), kept);
         assert_eq!(integrity, kept.parse().unwrap());
+    }
+
+    #[test]
+    fn two_digests_of_the_strongest_algorithm_cannot_share_a_directory() {
+        let real = "sha512-3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==";
+        let hostile = "sha512-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYQ==";
+        let text = format!("{real} {hostile}");
+        assert_eq!(
+            text.parse::<Integrity>().unwrap_err(),
+            ParseError::IntegrityAmbiguous { text, algorithm: Algorithm::Sha512 }
+        );
     }
 
     #[rstest]
@@ -136,6 +265,21 @@ mod tests {
             text.parse::<Integrity>().unwrap_err().to_string(),
             format!("{text} has no sha256, sha384 or sha512 digest")
         );
+    }
+
+    #[rstest]
+    #[case::sha512("sha512-AQID", "sha512 digest of 3 bytes, not 64")]
+    #[case::sha384(
+        "sha384-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+        "sha384 digest of 32 bytes, not 48"
+    )]
+    #[case::beside_a_valid_hash(
+        "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE= sha256-AQID",
+        "sha256 digest of 3 bytes, not 32"
+    )]
+    fn a_digest_has_the_length_of_its_algorithm(#[case] text: &str, #[case] said: &str) {
+        let error = text.parse::<Integrity>().unwrap_err().to_string();
+        assert!(error.ends_with(&format!("has a {said}")), "{error}");
     }
 
     #[test]

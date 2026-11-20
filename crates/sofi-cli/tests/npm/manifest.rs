@@ -183,7 +183,7 @@ mod tests {
         // given a cache holding lit with an integrity the registry does not give
         let registry = MiniRegistry::start(None).unwrap();
         let tmp = library(&registry, r#""lit": "^3.0.0""#).unwrap();
-        cache_lit(tmp.path(), "sha512-ZXZpbA==").unwrap();
+        cache_lit(tmp.path(), "sha512-ZXZpbAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==").unwrap();
 
         // when vendor runs
         let output = vendor(tmp.path()).unwrap();

@@ -72,9 +72,10 @@ async fn page() -> Markup {
             }
             body {
                 h1 { "Account settings" }
-                (SlTabGroup::new().children(html! {
-                    (SlTab::new().slot("nav").panel("profile").active(true).children(html! { "Profile" }))
-                    (SlTab::new().slot("nav").panel("security").children(html! { "Security" }))
+                (SlTabGroup::new().nav([
+                    SlTab::new().panel("profile").active(true).children(html! { "Profile" }),
+                    SlTab::new().panel("security").children(html! { "Security" }),
+                ]).children(html! {
                     (SlTabPanel::new().name("profile").active(true).children(html! { (profile) }))
                     (SlTabPanel::new().name("security").children(html! {
                         p { "Closing the account removes your data." }

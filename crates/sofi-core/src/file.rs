@@ -5,10 +5,50 @@ use std::path::{Path, PathBuf};
 
 use crate::package_name::PackageId;
 
-/// The kind of an IO failure alone, so no `(os error 13)` reaches the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct Cause(pub std::io::ErrorKind);
+/// An IO failure as a value that can be compared: its kind, and the code of
+/// the operating system when it gave one. It prints as `std::io::Error` does,
+/// the system's text with `(os error N)` where there is a code.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::file::Cause;
+/// assert_eq!(Cause::from(std::io::ErrorKind::NotFound).to_string(), "entity not found");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cause {
+    kind: std::io::ErrorKind,
+    os: Option<i32>,
+}
+
+impl Cause {
+    /// A file that is not there, as the system says it: code 2 is `ENOENT` on
+    /// Unix and `ERROR_FILE_NOT_FOUND` on Windows.
+    pub const NOT_FOUND: Self = Self { kind: std::io::ErrorKind::NotFound, os: Some(2) };
+}
+
+impl From<&std::io::Error> for Cause {
+    fn from(error: &std::io::Error) -> Self {
+        Self { kind: error.kind(), os: error.raw_os_error() }
+    }
+}
+
+impl From<std::io::ErrorKind> for Cause {
+    fn from(kind: std::io::ErrorKind) -> Self {
+        Self { kind, os: None }
+    }
+}
+
+impl fmt::Display for Cause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.os {
+            Some(code) => write!(f, "{}", std::io::Error::from_raw_os_error(code)),
+            None => write!(f, "{}", self.kind),
+        }
+    }
+}
+
+impl core::error::Error for Cause {}
 
 /// Why a file or a directory could not be used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
@@ -30,6 +70,12 @@ pub enum Error {
         /// What the world said.
         #[source]
         cause: Cause,
+    },
+    /// A generated file is, or sits under, a symbolic link.
+    #[error("{} is a symbolic link; sofi does not write through it", link.display())]
+    Symlink {
+        /// The link.
+        link: PathBuf,
     },
     /// A file that has to be there is not.
     #[error("{} does not exist", path.display())]

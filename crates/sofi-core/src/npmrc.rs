@@ -64,18 +64,25 @@ impl Routes {
 }
 
 /// `//host/path/:_authToken=TOKEN` tokens, by `//host/path/`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Tokens(BTreeMap<String, Bearer>);
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::npmrc::Tokens;
+/// assert!(Tokens::default().for_key("//npm.acme.dev/lit.tgz").is_none());
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Tokens(BTreeMap<String, Bearer>);
 
 impl Tokens {
-    /// The token of the longest `//host/path/` key that is a prefix of the
-    /// registry's key ending at a `/` or `:`; a key names its host, so no other
-    /// host gets it, even when the key lacks its trailing `/`.
-    fn for_url(&self, registry: &RegistryUrl) -> Option<&Bearer> {
-        let request = registry.token_key();
+    /// The token of the longest `//host/path/` key that is a prefix of
+    /// `request` ending at a `/` or `:`, as npm picks it; a key names its
+    /// host, so no other host gets it, even when the key lacks its trailing `/`.
+    #[must_use]
+    pub fn for_key(&self, request: &str) -> Option<&Bearer> {
         self.0
             .iter()
-            .filter(|(key, _)| covers(key, &request))
+            .filter(|(key, _)| covers(key, request))
             .max_by_key(|(key, _)| key.len())
             .map(|(_, token)| token)
     }
@@ -91,8 +98,8 @@ impl Tokens {
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
 /// let text = Text::new("@acme:registry=https://npm.acme.dev\n//npm.acme.dev/:_authToken=s3cret\n".to_owned());
 /// let registries = Registries::read(&text)?;
-/// assert!(registries.of(&"@acme/ui".parse::<PackageName>()?).token.is_some());
-/// assert!(registries.of(&"lit".parse::<PackageName>()?).token.is_none());
+/// assert!(registries.of(&"@acme/ui".parse::<PackageName>()?).token().is_some());
+/// assert!(registries.of(&"lit".parse::<PackageName>()?).token().is_none());
 /// # Ok(())
 /// # }
 /// ```
@@ -127,12 +134,11 @@ impl Registries {
         self.routes.is_routed(name)
     }
 
-    /// Where to ask for `name`, and how: its registry and that registry's token.
+    /// Where to ask for `name`, and how: its registry and the tokens, from
+    /// which the request picks by the URL it sends to.
     #[must_use]
     pub fn of(&self, name: &PackageName) -> Registry {
-        let url = self.routes.registry_for(name);
-        let token = self.tokens.for_url(&url).cloned();
-        Registry { url, token }
+        Registry { url: self.routes.registry_for(name), tokens: self.tokens.clone() }
     }
 }
 
@@ -224,13 +230,20 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::registry_url::TarballUrl;
 
     type TestResult = Result<(), Box<dyn core::error::Error>>;
 
     /// The `Authorization` value `tokens` give a registry at `url`.
     fn bearer(tokens: &Tokens, url: &str) -> Result<Option<String>, ParseError> {
         let url = RegistryUrl::try_from(url)?;
-        Ok(tokens.for_url(&url).map(|token| token.expose().to_owned()))
+        Ok(tokens.for_key(&url.token_key()).map(|token| token.expose().to_owned()))
+    }
+
+    /// The `Authorization` value `tokens` give a tarball at `url`.
+    fn bearer_of_tarball(tokens: &Tokens, url: &str) -> Result<Option<String>, ParseError> {
+        let url = TarballUrl::try_from(url)?;
+        Ok(tokens.for_key(&url.token_key()).map(|token| token.expose().to_owned()))
     }
 
     fn registry_of(routes: &Routes, name: &str) -> Result<RegistryUrl, ParseError> {
@@ -333,6 +346,41 @@ mod tests {
     ) -> TestResult {
         let (_, tokens) = parse(text)?;
         assert_eq!(bearer(&tokens, url)?, expected.map(str::to_owned));
+        Ok(())
+    }
+
+    const GITLAB: &str = "registry=https://gitlab.example/api/v4/packages/npm/\n\
+         //gitlab.example/api/v4/projects/42/packages/npm/:_authToken=project\n";
+
+    #[rstest]
+    #[case::project_path_of_a_group_registry(
+        GITLAB,
+        "https://gitlab.example/api/v4/projects/42/packages/npm/lit/-/lit-1.0.0.tgz",
+        Some("Bearer project")
+    )]
+    #[case::other_project(
+        GITLAB,
+        "https://gitlab.example/api/v4/projects/43/packages/npm/lit/-/lit-1.0.0.tgz",
+        None
+    )]
+    #[case::other_host(
+        GITLAB,
+        "https://cdn.example/api/v4/projects/42/packages/npm/lit/-/lit-1.0.0.tgz",
+        None
+    )]
+    #[case::lookalike_host("//h/:_authToken=a\n", "https://h.evil.dev/lit.tgz", None)]
+    #[case::longest_key(
+        "//h/:_authToken=short\n//h/p/:_authToken=long\n",
+        "https://h/p/lit.tgz",
+        Some("Bearer long")
+    )]
+    fn a_tarball_gets_the_token_of_the_longest_key_that_prefixes_its_url(
+        #[case] text: &str,
+        #[case] url: &str,
+        #[case] expected: Option<&str>,
+    ) -> TestResult {
+        let (_, tokens) = parse(text)?;
+        assert_eq!(bearer_of_tarball(&tokens, url)?, expected.map(str::to_owned));
         Ok(())
     }
 }

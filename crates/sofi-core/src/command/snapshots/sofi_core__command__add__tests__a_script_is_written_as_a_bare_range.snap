@@ -12,7 +12,7 @@ lit has no customElements: pinned for vendoring, no Rust generated; run `sofi ve
 lit = "^3"
 
 [pins]
-lit = { version = "3.0.0", integrity = "sha512-eA==" }
+lit = { version = "3.0.0", integrity = "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
 
 ---
 Success

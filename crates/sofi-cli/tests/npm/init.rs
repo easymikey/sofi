@@ -47,8 +47,7 @@ mod tests {
 
         // when one runs sofi add and the other sofi init with the same flags
         let added = sofi(by_add.path(), "add", &flags).unwrap();
-        let initialised =
-            sofi(by_init.path(), "init", &[&flags[..], &["--commit"]].concat()).unwrap();
+        let initialised = sofi(by_init.path(), "init", &flags).unwrap();
 
         // then sofi.toml is the same, and init says what add says, then where the
         // import map comes from
@@ -78,7 +77,7 @@ mod tests {
         std::fs::write(project.path().join("Cargo.toml"), text).unwrap();
 
         // when sofi init adds the kit
-        let initialised = sofi(project.path(), "init", &[KIT, "--commit"]).unwrap();
+        let initialised = sofi(project.path(), "init", &[KIT]).unwrap();
 
         // then the entry is in the Cargo.toml, and no sofi.toml is beside it
         assert!(initialised.status.success(), "{}", stderr(&initialised));
@@ -91,14 +90,7 @@ mod tests {
     #[rstest]
     #[case::refuses_a_build_script_for_a_registry_package(
         &[KIT, "--build-rs"],
-        vec![format!("  × build.rs can only generate from a library folder\n  help: run sofi init {KIT} --commit\n")]
-    )]
-    #[case::without_a_package_says_what_to_pass(
-        &[],
-        vec![
-            "sofi init needs a package or a library folder to add".to_owned(),
-            "help: pass it as the argument: sofi init <SPEC>".to_owned(),
-        ]
+        vec![format!("  × build.rs can only generate from a library folder\n  help: run sofi init {KIT}\n")]
     )]
     fn init_that_fails_says_why_and_writes_nothing(
         #[case] args: &[&str],
@@ -143,7 +135,8 @@ mod tests {
                 format!("{library}/dist/custom-elements.json")
             )
         );
-        assert!(stdout(&output).contains("wrote build.rs"), "{}", stdout(&output));
+        let told = format!("{}{}", stdout(&output), stderr(&output));
+        assert_eq!(told.matches("wrote build.rs").count(), 1, "{told}");
         assert!(
             stdout(&output).contains(r#"include!(concat!(env!("OUT_DIR"), "/elements.rs"));"#),
             "{}",

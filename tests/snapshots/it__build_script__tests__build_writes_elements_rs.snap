@@ -53,6 +53,7 @@ impl core::fmt::Display for Html {
 }
 /// Marks the element structs of this file; they convert into raw
 /// content, already escaped by their own `Display`.
+#[doc(hidden)]
 pub trait Renders: core::fmt::Display {}
 impl Renders for XA {}
 impl Renders for XB {}
@@ -77,10 +78,9 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
         parts.into_iter().collect()
     }
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Size {
-    #[default]
     Small,
     Medium,
     Large,
@@ -99,10 +99,9 @@ impl Size {
         }
     }
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Shade {
-    #[default]
     Light,
     Dark,
     /// A value this version does not know, kept verbatim.
@@ -119,10 +118,9 @@ impl Shade {
         }
     }
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Align {
-    #[default]
     Start,
     End,
     /// A value this version does not know, kept verbatim.
@@ -139,10 +137,9 @@ impl Align {
         }
     }
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Level {
-    #[default]
     Low,
     High,
     /// A value this version does not know, kept verbatim.
@@ -159,10 +156,9 @@ impl Level {
         }
     }
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ChoiceX {
-    #[default]
     X,
     Auto,
     /// A value this version does not know, kept verbatim.
@@ -179,7 +175,7 @@ impl ChoiceX {
         }
     }
 }
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BoxNumber {
     pub value: f64,
     pub label: Option<String>,
@@ -211,10 +207,9 @@ impl BoxNumber {
         out.push('}');
     }
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum XATone {
-    #[default]
     Small,
     Medium,
     Large,
@@ -238,40 +233,40 @@ impl XATone {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct XA {
-    pub size: Option<Size>,
-    pub tone: Option<XATone>,
-    pub shade: Option<Shade>,
-    pub align: Option<Align>,
-    pub level: Option<Level>,
+    size: Option<Size>,
+    tone: Option<XATone>,
+    shade: Option<Shade>,
+    align: Option<Align>,
+    level: Option<Level>,
     /// Manifest type: `Loop`.
-    pub r#loop: Option<String>,
+    r#loop: Option<String>,
     /// Manifest type: `Missing`.
-    pub missing: Option<String>,
-    pub boxed: Option<BoxNumber>,
-    pub choice: Option<ChoiceX>,
-    pub children: Html,
+    missing: Option<String>,
+    boxed: Option<BoxNumber>,
+    choice: Option<ChoiceX>,
+    children: Html,
     /// The global `id` attribute.
-    pub id: Option<String>,
+    id: Option<String>,
     /// The global `class` attribute.
-    pub class: Option<String>,
+    class: Option<String>,
     /// The global `style` attribute.
-    pub style: Option<String>,
+    style: Option<String>,
     /// The global `slot` attribute.
-    pub slot: Option<String>,
+    slot: Option<String>,
     /// The global `role` attribute.
-    pub role: Option<String>,
+    role: Option<String>,
     /// The global `title` attribute.
-    pub title: Option<String>,
+    title: Option<String>,
     /// The global `hidden` attribute.
-    pub hidden: bool,
+    hidden: bool,
     /// The global `inert` attribute.
-    pub inert: bool,
+    inert: bool,
     /// `aria-*` attributes: names without the prefix.
-    pub aria: Vec<(String, String)>,
+    aria: Vec<(String, String)>,
     /// `data-*` attributes: names without the prefix.
-    pub data: Vec<(String, String)>,
+    data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
-    pub extra: Vec<(String, String)>,
+    extra: Vec<(String, String)>,
 }
 impl XA {
     /// An element with no attribute set; equals `Default`.
@@ -425,32 +420,32 @@ impl core::fmt::Display for XA {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct XB {
-    pub size: Option<Size>,
+    size: Option<Size>,
     /// Manifest type: `Event | string`.
-    pub pick: Option<String>,
-    pub children: Html,
+    pick: Option<String>,
+    children: Html,
     /// The global `id` attribute.
-    pub id: Option<String>,
+    id: Option<String>,
     /// The global `class` attribute.
-    pub class: Option<String>,
+    class: Option<String>,
     /// The global `style` attribute.
-    pub style: Option<String>,
+    style: Option<String>,
     /// The global `slot` attribute.
-    pub slot: Option<String>,
+    slot: Option<String>,
     /// The global `role` attribute.
-    pub role: Option<String>,
+    role: Option<String>,
     /// The global `title` attribute.
-    pub title: Option<String>,
+    title: Option<String>,
     /// The global `hidden` attribute.
-    pub hidden: bool,
+    hidden: bool,
     /// The global `inert` attribute.
-    pub inert: bool,
+    inert: bool,
     /// `aria-*` attributes: names without the prefix.
-    pub aria: Vec<(String, String)>,
+    aria: Vec<(String, String)>,
     /// `data-*` attributes: names without the prefix.
-    pub data: Vec<(String, String)>,
+    data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
-    pub extra: Vec<(String, String)>,
+    extra: Vec<(String, String)>,
 }
 impl XB {
     /// An element with no attribute set; equals `Default`.

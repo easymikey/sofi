@@ -1,0 +1,5 @@
+---
+source: tests/docs.rs
+expression: emitted(description)
+---
+/// &lt;script>alert(1)&lt;/script> &amp; more

@@ -28,7 +28,7 @@ The library is in `sofi.toml` and its packages are in the cache (`sofi fetch` on
 
    ```toml
    [build-dependencies]
-   sofi = { version = "0.1.0", default-features = false, features = ["maud"] }
+   sofi = { version = "0.1.0", features = ["maud"] }
    ```
 
 3. Include the generated file, which the build script writes to `$OUT_DIR/elements.rs`:
@@ -42,4 +42,4 @@ The library is in `sofi.toml` and its packages are in the cache (`sofi fetch` on
 
 ## Check
 
-`cargo build` succeeds. The build script prints `cargo::rerun-if-changed` for the manifest and the `package.json` and `.d.ts` files it read, so cargo reruns it when the library changes.
+`cargo build` succeeds. The build script prints `cargo::rerun-if-changed` for the manifest and the `package.json` and `.d.ts` files it read, so cargo reruns it when the library changes. It also watches the cache directory of a pinned package the cache lacks and the file a specifier that led nowhere would lead to, so it reruns after `sofi fetch` and when a missing `.d.ts` appears.

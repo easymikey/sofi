@@ -3,5 +3,5 @@ source: tests/build_script.rs
 expression: text
 ---
 2 errors:
-  cannot generate from fixtures/button.json
-  cannot generate from fixtures/css.json
+  cannot generate from fixtures/button.json: renaming <sl-button> with "sl-*" = "*" gives "button", which is not a custom element name
+  cannot generate from fixtures/css.json: nothing to generate, no element of "fixtures/css.json" is left after only and except

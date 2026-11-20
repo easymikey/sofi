@@ -24,23 +24,12 @@ fn chains(errors: Errors) -> Vec<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_uppercase_glob_suggests_the_lowercase_tag() {
-        let shown = button().only(["SL-BUTTON"]).generate().err().map(chains);
-        assert_eq!(
-            shown,
-            Some(vec![vec![
-                r#"tag glob "SL-BUTTON" cannot match a tag, did you mean "sl-button"?"#.to_owned(),
-                "the glob has 'S', which a custom element name cannot have".to_owned(),
-            ]])
-        );
-    }
+    use crate::support::parsed;
 
     #[test]
     fn a_selection_that_keeps_no_element_is_an_error() {
         assert_eq!(
-            error(&button().only(["nope-*"])),
+            error(&button().only(parsed(["nope-*"]))),
             r#"nothing to generate, no element of "fixtures/button.json" is left after only and except"#
         );
     }
@@ -56,7 +45,7 @@ mod tests {
     #[test]
     fn a_renamed_tag_error_names_the_tag_and_the_rule() {
         assert_eq!(
-            error(&button().rename("sl-*", "*")),
+            error(&button().rename(parsed(["sl-*=*"]))),
             r#"renaming <sl-button> with "sl-*" = "*" gives "button", which is not a custom element name"#
         );
     }

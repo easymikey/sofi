@@ -11,8 +11,8 @@ version = "0.1.0"
 lit = { version = "^3", output = "src/lit.rs" }
 
 [package.metadata.sofi.pins]
-lit = { version = "3.3.1", integrity = "sha512-eA==" }
-kit = { version = "1.0.0", integrity = "sha512-aw==" }
+lit = { version = "3.3.1", integrity = "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
+kit = { version = "1.0.0", integrity = "sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
 
 [profile.release]
 lto = true

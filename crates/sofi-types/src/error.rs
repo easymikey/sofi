@@ -1,0 +1,428 @@
+//! Errors that stop a run, and [`Errors`] that accumulate them.
+
+use std::{
+    fmt,
+    iter::{Chain, Once, once, successors},
+    path::PathBuf,
+};
+
+use crate::element::TagName;
+
+/// A foreign error kept as the source of an [`Error`] without naming its type.
+pub type Source = Box<dyn std::error::Error + Send + Sync>;
+
+/// Everything that can stop a `sofi gen` run.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The manifest or the `sofi.toml` could not be read.
+    #[error("cannot read {}", path.display())]
+    Read {
+        /// The path of the file.
+        path: PathBuf,
+        /// Why reading failed.
+        source: std::io::Error,
+    },
+    /// The `sofi.toml` the generator reads its pins from is not valid TOML
+    /// or has a pin that does not parse.
+    #[error("cannot read the pins of {}", path.display())]
+    Pins {
+        /// The `sofi.toml` path.
+        path: PathBuf,
+        /// What is wrong with it: a TOML error.
+        source: Source,
+    },
+    /// The config is in a `sofi.toml` and in the `[package.metadata.sofi]` of
+    /// a `Cargo.toml`.
+    #[error("the config is in both {} and {}", sofi_toml.display(), cargo_toml.display())]
+    BothConfigs {
+        /// The `sofi.toml` path.
+        sofi_toml: PathBuf,
+        /// The `Cargo.toml` path.
+        cargo_toml: PathBuf,
+    },
+    /// The output file could not be written.
+    #[error("cannot write {}", path.display())]
+    Write {
+        /// The output path.
+        path: PathBuf,
+        /// Why writing failed.
+        source: std::io::Error,
+    },
+    /// A generated file is, or sits under, a symbolic link, which sofi does not write through.
+    #[error("{} is a symbolic link; sofi does not write through it", link.display())]
+    Symlink {
+        /// The link.
+        link: PathBuf,
+    },
+    /// The build script output could not be printed.
+    #[error("cannot write to stdout")]
+    Stdout(#[source] std::io::Error),
+    /// The manifest is not valid JSON of the expected shape.
+    #[error("cannot parse the manifest {}", path.display())]
+    Json {
+        /// The manifest path, or a stand-in such as `<manifest>` when the
+        /// JSON came as text.
+        path: PathBuf,
+        /// What is wrong with it.
+        source: serde_json::Error,
+    },
+    /// An error of the placement of one manifest in a plan, with the manifest
+    /// it is about. [`Json`](Self::Json) and [`Read`](Self::Read) name their
+    /// path themselves and are not wrapped.
+    #[error("cannot generate from {}", manifest.display())]
+    In {
+        /// The manifest as given.
+        manifest: PathBuf,
+        /// What went wrong with it.
+        #[source]
+        error: Box<Error>,
+    },
+    /// `OUT_DIR` is not set: the build was not started by cargo's build script
+    /// runner.
+    #[error("OUT_DIR is not set, run from a build script")]
+    OutDir,
+    /// A module path of a plan cannot be placed under an output root.
+    #[error("cannot place {:?}", path.display().to_string())]
+    Placement {
+        /// The path as given.
+        path: PathBuf,
+        /// What is wrong with it.
+        #[source]
+        problem: PlacementProblem,
+    },
+    /// Renaming produced a tag that is not a valid custom element name.
+    #[error(
+        "renaming <{tag}> with {from:?} = {to:?} gives {renamed:?}, which is not a custom element name"
+    )]
+    RenamedTag {
+        /// The tag before `rename`.
+        tag: TagName,
+        /// The `from` pattern of the rule that renamed it, as given.
+        from: String,
+        /// The `to` pattern of the rule, as given.
+        to: String,
+        /// The invalid result.
+        renamed: String,
+    },
+    /// Renaming gave two kept elements one tag.
+    #[error("<{first}> and <{second}> both become <{renamed}> by the rename {from:?} = {to:?}")]
+    RenameCollision {
+        /// The element earlier in the manifest, as the manifest names it.
+        first: TagName,
+        /// The element later in the manifest, as the manifest names it.
+        second: TagName,
+        /// The tag both become.
+        renamed: TagName,
+        /// The `from` pattern of the rule that renamed one of them, as given.
+        from: String,
+        /// The `to` pattern of that rule, as given.
+        to: String,
+    },
+    /// The manifest declares no custom element at all.
+    #[error("nothing to generate, {:?} declares no custom element", manifest.display().to_string())]
+    NoElements {
+        /// The manifest as given.
+        manifest: PathBuf,
+    },
+    /// `only` and `except` leave no element to generate.
+    #[error(
+        "nothing to generate, no element of {:?} is left after only and except{}",
+        manifest.display().to_string(),
+        hint.as_ref().map(|tag| format!(", did you mean {tag:?}?")).unwrap_or_default()
+    )]
+    NothingSelected {
+        /// The manifest as given.
+        manifest: PathBuf,
+        /// The tag the first glob that matches no tag is closest to.
+        hint: Option<String>,
+    },
+    /// A check of sofi's own output failed: a bug of sofi, not of the input.
+    #[error("sofi generated invalid code for {}; please report it", manifest.display())]
+    Internal {
+        /// The manifest as given.
+        manifest: PathBuf,
+        /// Which check failed.
+        #[source]
+        source: Source,
+    },
+}
+
+/// What is wrong with a path of a plan.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum PlacementProblem {
+    /// The path is absolute; placements are relative to the output root.
+    #[error("the path is absolute, give a path relative to the output root")]
+    Absolute,
+    /// A component of the path is not valid UTF-8, so no generated text can name it.
+    #[error("the path is not valid UTF-8")]
+    NotUtf8,
+    /// The path has a `..` component, so it could leave the output root.
+    #[error("the path has a `..` component")]
+    Parent,
+    /// The path is empty, so it would be the output root itself.
+    #[error("the path is empty")]
+    Empty,
+    /// The path equals or contains another placement's path, or is contained
+    /// in it.
+    #[error("the path overlaps {}", .0.display())]
+    Overlaps(PathBuf),
+    /// A file the placement writes exists without the generated header, so
+    /// sofi did not write it and will not overwrite it.
+    #[error("{} exists and was not written by sofi; move it or pick another path", .0.display())]
+    NotGenerated(PathBuf),
+}
+
+/// One or more [`Error`]s, never none: what a run that can fail in several
+/// independent ways returns, so the user fixes them together.
+///
+/// `Display` writes one line per error with its causes joined by `: `, an
+/// identical line once. `Debug` shows the same text, so
+/// `fn main() -> Result<(), Errors>` prints readably.
+#[must_use]
+#[derive(thiserror::Error)]
+#[error("{}", list(.first, .rest))]
+pub struct Errors {
+    first: Error,
+    rest: Vec<Error>,
+}
+
+impl Errors {
+    /// The errors of `self`, then those of `other`.
+    ///
+    /// # Examples
+    ///
+    /// Import with `use sofi::{Error, Errors};`.
+    ///
+    /// ```
+    /// # use sofi_types::codegen::{Error, Errors};
+    ///
+    /// let both = Errors::from(Error::OutDir).combine(Errors::from(Error::OutDir));
+    /// assert_eq!(both.into_iter().count(), 2);
+    /// ```
+    pub fn combine(self, other: Self) -> Self {
+        Self { first: self.first, rest: self.rest.into_iter().chain(other).collect() }
+    }
+
+    /// The errors in order, borrowed.
+    ///
+    /// # Examples
+    ///
+    /// Import with `use sofi::{Error, Errors};`.
+    ///
+    /// ```
+    /// # use sofi_types::codegen::{Error, Errors};
+    ///
+    /// let errors = Errors::from(Error::OutDir).combine(Errors::from(Error::OutDir));
+    /// assert_eq!(errors.iter().count(), 2);
+    /// ```
+    pub fn iter(&self) -> impl Iterator<Item = &Error> {
+        once(&self.first).chain(&self.rest)
+    }
+
+    /// Each error replaced by `f` of it.
+    ///
+    /// # Examples
+    ///
+    /// Import with `use sofi::{Error, Errors};`.
+    ///
+    /// ```
+    /// # use sofi_types::codegen::{Error, Errors};
+    ///
+    /// let errors = Errors::from(Error::OutDir).map(|_| Error::NoElements { manifest: "a.json".into() });
+    /// assert_eq!(errors.to_string(), "nothing to generate, \"a.json\" declares no custom element");
+    /// ```
+    pub fn map(self, mut f: impl FnMut(Error) -> Error) -> Self {
+        Self { first: f(self.first), rest: self.rest.into_iter().map(f).collect() }
+    }
+}
+
+impl From<Error> for Errors {
+    fn from(error: Error) -> Self {
+        Self { first: error, rest: Vec::new() }
+    }
+}
+
+impl IntoIterator for Errors {
+    type Item = Error;
+    type IntoIter = Chain<Once<Error>, std::vec::IntoIter<Error>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        once(self.first).chain(self.rest)
+    }
+}
+
+/// `error` and its sources, joined by `: `.
+fn chain(error: &Error) -> String {
+    let first: &dyn std::error::Error = error;
+    successors(Some(first), |cause| cause.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
+}
+
+/// `lines` and `line`, unless `lines` has it already.
+fn distinct(lines: Vec<String>, line: String) -> Vec<String> {
+    if lines.contains(&line) {
+        return lines;
+    }
+    lines.into_iter().chain(once(line)).collect()
+}
+
+/// `first` and `rest` as one line for a single error, else as a count and an
+/// indented line per error; each line holds the error with its sources, and an
+/// identical line comes once.
+fn list(first: &Error, rest: &[Error]) -> String {
+    let lines = once(first).chain(rest).map(chain).fold(Vec::new(), distinct);
+    match lines.as_slice() {
+        [line] => line.clone(),
+        _ => lines
+            .iter()
+            .fold(format!("{} errors:", lines.len()), |text, line| format!("{text}\n  {line}")),
+    }
+}
+
+impl fmt::Debug for Errors {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+    use serde::de::Error as _;
+
+    use super::{Error, Errors, PlacementProblem};
+    use crate::element::TagName;
+
+    fn io() -> std::io::Error {
+        std::io::Error::other("x")
+    }
+
+    fn placement(problem: PlacementProblem) -> Error {
+        Error::Placement { path: "a/b".into(), problem }
+    }
+
+    #[rstest]
+    #[case::read(Error::Read { path: "a.json".into(), source: io() }, "cannot read a.json")]
+    #[case::pins(
+        Error::Pins { path: "sofi.toml".into(), source: "x".into() },
+        "cannot read the pins of sofi.toml"
+    )]
+    #[case::both_configs(
+        Error::BothConfigs { sofi_toml: "sofi.toml".into(), cargo_toml: "Cargo.toml".into() },
+        "the config is in both sofi.toml and Cargo.toml"
+    )]
+    #[case::write(Error::Write { path: "out.rs".into(), source: io() }, "cannot write out.rs")]
+    #[case::symlink(
+        Error::Symlink { link: "out/a".into() },
+        "out/a is a symbolic link; sofi does not write through it"
+    )]
+    #[case::stdout(Error::Stdout(io()), "cannot write to stdout")]
+    #[case::json(
+        Error::Json { path: "a.json".into(), source: serde_json::Error::custom("x") },
+        "cannot parse the manifest a.json"
+    )]
+    #[case::in_manifest(
+        Error::In { manifest: "a.json".into(), error: Box::new(Error::OutDir) },
+        "cannot generate from a.json"
+    )]
+    #[case::internal(
+        Error::Internal { manifest: "a.json".into(), source: "x".into() },
+        "sofi generated invalid code for a.json; please report it"
+    )]
+    #[case::out_dir(Error::OutDir, "OUT_DIR is not set, run from a build script")]
+    #[case::placement(placement(PlacementProblem::Empty), "cannot place \"a/b\"")]
+    #[case::rename_collision(
+        Error::RenameCollision {
+            first: "sl-button".parse().unwrap(),
+            second: "x-button".parse().unwrap(),
+            renamed: "x-button".parse().unwrap(),
+            from: "sl-*".to_owned(),
+            to: "x-*".to_owned(),
+        },
+        "<sl-button> and <x-button> both become <x-button> by the rename \"sl-*\" = \"x-*\""
+    )]
+    #[case::no_elements(
+        Error::NoElements { manifest: "a.json".into() },
+        "nothing to generate, \"a.json\" declares no custom element"
+    )]
+    #[case::nothing_selected(
+        Error::NothingSelected { manifest: "a.json".into(), hint: None },
+        "nothing to generate, no element of \"a.json\" is left after only and except"
+    )]
+    #[case::nothing_selected_with_hint(
+        Error::NothingSelected { manifest: "a.json".into(), hint: Some("x-a".into()) },
+        "nothing to generate, no element of \"a.json\" is left after only and except, did you mean \"x-a\"?"
+    )]
+    fn an_error_says_what_stopped_the_run(#[case] error: Error, #[case] text: &str) {
+        assert_eq!(error.to_string(), text);
+    }
+
+    fn renamed(tag: TagName) -> Error {
+        Error::RenamedTag {
+            tag,
+            from: "x-*".to_owned(),
+            to: "y-*".to_owned(),
+            renamed: "y".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_renamed_tag_says_which_rule_gave_it() {
+        let text = "x-a".parse::<TagName>().map(|tag| renamed(tag).to_string()).ok();
+        assert_eq!(
+            text.as_deref(),
+            Some(
+                "renaming <x-a> with \"x-*\" = \"y-*\" gives \"y\", which is not a custom element name"
+            )
+        );
+    }
+
+    #[rstest]
+    #[case::absolute(
+        PlacementProblem::Absolute,
+        "the path is absolute, give a path relative to the output root"
+    )]
+    #[case::not_utf8(PlacementProblem::NotUtf8, "the path is not valid UTF-8")]
+    #[case::parent(PlacementProblem::Parent, "the path has a `..` component")]
+    #[case::empty(PlacementProblem::Empty, "the path is empty")]
+    #[case::overlaps(PlacementProblem::Overlaps("a".into()), "the path overlaps a")]
+    #[case::not_generated(
+        PlacementProblem::NotGenerated("a.rs".into()),
+        "a.rs exists and was not written by sofi; move it or pick another path"
+    )]
+    fn a_placement_problem_says_what_is_wrong_with_the_path(
+        #[case] problem: PlacementProblem,
+        #[case] text: &str,
+    ) {
+        assert_eq!(problem.to_string(), text);
+    }
+
+    fn in_a(error: Error) -> Error {
+        Error::In { manifest: "a.json".into(), error: Box::new(error) }
+    }
+
+    #[rstest]
+    #[case::one(
+        Errors::from(in_a(Error::OutDir)),
+        "cannot generate from a.json: OUT_DIR is not set, run from a build script"
+    )]
+    #[case::read(
+        Errors::from(Error::Read { path: "a.json".into(), source: io() }),
+        "cannot read a.json: x"
+    )]
+    #[case::several(
+        Errors::from(in_a(Error::OutDir)).combine(Errors::from(Error::NoElements { manifest: "b.json".into() })),
+        "2 errors:\n  cannot generate from a.json: OUT_DIR is not set, run from a build script\n  nothing to generate, \"b.json\" declares no custom element"
+    )]
+    #[case::identical_ones_once(
+        Errors::from(Error::OutDir).combine(Errors::from(Error::OutDir)),
+        "OUT_DIR is not set, run from a build script"
+    )]
+    fn errors_show_a_line_each_with_the_reason(#[case] errors: Errors, #[case] text: &str) {
+        assert_eq!((errors.to_string(), format!("{errors:?}")), (text.to_owned(), text.to_owned()));
+    }
+}

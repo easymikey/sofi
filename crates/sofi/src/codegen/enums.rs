@@ -19,16 +19,13 @@ pub(super) fn union_enum(
     let variants = variants(members);
     let literals = members.iter().map(UnionMember::literal_text).collect::<Option<Vec<_>>>();
     if let Some(literals) = literals {
-        let first = variants.first().map(|v| quote! { #[default] #v, });
-        let rest = variants.iter().skip(1);
         let other = other_variant(&variants);
         return quote! {
             #doc
-            #[derive(Debug, Clone, Default, PartialEq, Eq)]
+            #[derive(Debug, Clone, PartialEq, Eq)]
             #[non_exhaustive]
             pub enum #name {
-                #first
-                #(#rest,)*
+                #(#variants,)*
                 /// A value this version does not know, kept verbatim.
                 #other(String),
             }
@@ -45,22 +42,8 @@ pub(super) fn union_enum(
             }
         };
     }
-    // `#[default]` marks a unit first variant; a data first variant gets a
-    // hand-written `Default`.
-    let default_value = match members.first() {
-        Some(UnionMember::String) => Some(quote! { String::new() }),
-        Some(UnionMember::Number) => Some(quote! { 0.0 }),
-        Some(UnionMember::Boolean) => Some(quote! { false }),
-        Some(UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. }) | None => None,
-    };
-    let derive_default = default_value.is_none().then(|| quote! { Default, });
-    let defs = members.iter().zip(&variants).enumerate().map(|(index, (member, v))| match member {
-        UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. } if index == 0 => {
-            quote! { #[default] #v }
-        }
-        UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. } => {
-            quote! { #v }
-        }
+    let defs = members.iter().zip(&variants).map(|(member, v)| match member {
+        UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. } => quote! { #v },
         UnionMember::String => quote! { #v(String) },
         UnionMember::Number => quote! { #v(f64) },
         UnionMember::Boolean => quote! { #v(bool) },
@@ -78,23 +61,12 @@ pub(super) fn union_enum(
         }
         UnionMember::Boolean => quote! { Self::#v(value) => write!(f, "{value}"), },
     });
-    let default = default_value.zip(variants.first()).map(|(value, v)| {
-        quote! {
-            impl Default for #name {
-                fn default() -> Self {
-                    Self::#v(#value)
-                }
-            }
-        }
-    });
     quote! {
         #doc
-        #[derive(Debug, Clone, #derive_default PartialEq)]
+        #[derive(Debug, Clone, PartialEq)]
         pub enum #name {
             #(#defs,)*
         }
-
-        #default
 
         /// Writes the raw attribute value; HTML output escapes it.
         impl core::fmt::Display for #name {

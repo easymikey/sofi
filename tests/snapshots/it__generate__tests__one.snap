@@ -1,0 +1,5 @@
+---
+source: tests/generate.rs
+expression: button.to_string()
+---
+<sl-button><sl-button slot="prefix" id="a"></sl-button></sl-button>

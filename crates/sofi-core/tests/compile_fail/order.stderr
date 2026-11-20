@@ -31,10 +31,10 @@ note: required by a bound in `Plan::<'w, T, S>::config`
   = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: already started: `config` and `ready` open a plan, and only one of them does
- --> tests/compile_fail/order.rs:8:64
+ --> tests/compile_fail/order.rs:8:48
   |
-8 |     let _plan = project.config("sofi.toml".as_ref()).resolve().config("sofi.toml".as_ref());
-  |                                                                ^^^^^^ this plan is at `sofi_core::plan::stage::Resolved`
+8 |     let _plan = project.ready(value).resolve().config("sofi.toml".as_ref());
+  |                                                ^^^^^^ this plan is at `sofi_core::plan::stage::Resolved`
   |
   = help: the trait `Unstarted` is not implemented for `sofi_core::plan::stage::Resolved`
   = note: a second file is a `.read()` of a value with `impl file::Paths`
@@ -295,14 +295,14 @@ error[E0277]: `read` needs paths: `sofi_core::plan::answer::Read<P>` names no fi
    = note: `.read()` goes on a value with `impl file::Paths`, at a value that holds one
    = help: the following other types implement trait `Paths`:
              sofi_core::cli::Add
+             sofi_core::cli::Audit
              sofi_core::cli::Fetch
              sofi_core::cli::Generate
              sofi_core::cli::Lint
              sofi_core::cli::Pins
              sofi_core::cli::Prune
              sofi_core::cli::Remove
-             sofi_core::cli::Update
-             sofi_core::cli::Why
+           and $N others
 note: required by a bound in `Plan::<'w, T, S>::read`
   --> src/plan.rs
    |
@@ -422,8 +422,8 @@ help: the following other types implement trait `IntoReport`
    |
   ::: src/command/audit.rs
    |
-   | impl IntoReport for Audited<Resolved<Config>> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::plan::answer::Audited<sofi_core::plan::answer::Resolved<sofi_core::config::Config>>`
+   | impl IntoReport for Audited<Resolved<Sought<()>>> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::plan::answer::Audited<sofi_core::plan::answer::Resolved<command::Sought<()>>>`
    |
   ::: src/command/lint.rs
    |

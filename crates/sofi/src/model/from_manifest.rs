@@ -174,11 +174,13 @@ fn candidate_element(
 }
 
 /// Whether `name` can sit in markup unescaped as an attribute or slot name:
-/// not empty, no whitespace or control character, none of `"'<>/=`. Generated
-/// `is_name` applies the same rule to the names of `data`/`aria`/`extra` pairs.
+/// not empty, no whitespace or control character, none of `"'<>/={}`: braces
+/// are format-string syntax in `rsx!`. Generated `is_name` applies the same
+/// rule, minus braces, to the names of `data`/`aria`/`extra` pairs: those are
+/// written by `Display` at run time, never put in an `rsx!`/`view!` literal.
 pub(crate) fn is_markup_name(name: &str) -> bool {
     !name.is_empty()
-        && !name.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c))
+        && !name.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'<>/={}".contains(c))
 }
 
 /// Attributes, properties, events, methods and slots collected along the

@@ -6,7 +6,7 @@ covers: `sofi init`, `sofi gen`, `sofi vendor`, the generated `importmap_markup(
 
 ## Before you start
 
-You need Rust 1.88 or newer and `sofi` (`cargo install sofi`). The library here is `ui-kit`, a small Lit library in a folder next to the project: `tests/fixtures/ui-kit` of the sofi repository. Any library that ships a `custom-elements.json` works the same way.
+You need Rust 1.88 or newer and `sofi` (`cargo install sofi-cli`). The library here is `ui-kit`, a small Lit library in a folder next to the project: `tests/fixtures/ui-kit` of the sofi repository. Any library that ships a `custom-elements.json` works the same way.
 
 ## Steps
 
@@ -24,11 +24,20 @@ You need Rust 1.88 or newer and `sofi` (`cargo install sofi`). The library here 
    sofi init ../ui-kit --backend maud
    ```
 
-   It asks where to put the code (`src/ui_kit.rs`) and how the project uses it (commit the generated file). Then it adds the library to `sofi.toml`, pins the packages the library needs (`lit` and its dependencies) and fetches them into the cache. The last line says where the import map goes:
+   It adds the library to `sofi.toml`, pins the packages the library needs (`lit` and its dependencies) and fetches them into the cache. The code goes to `src/ui_kit.rs`, committed with the project. It prints a line per package it looks up, installs and fetches, then the pins and three hints; the end of the output is:
 
    ```text
+   [pins]: 6 fetched, 0 already cached
+   + @lit-labs/ssr-dom-shim 1.6.0
+   + @lit/reactive-element 2.1.2
+   + @types/trusted-types 2.0.7
+   + lit 3.3.1
+   + lit-element 4.2.2
+   + lit-html 3.3.3
    + @sofi-fixtures/ui-kit (path ../ui-kit)
+   Run `sofi gen` to write src/ui_kit.rs.
    Put `importmap_markup()` in the page head, before the module scripts.
+   Run `sofi vendor <dir>` to copy the scripts it names where the server serves them.
    ```
 
 3. Generate the code:
@@ -37,7 +46,7 @@ You need Rust 1.88 or newer and `sofi` (`cargo install sofi`). The library here 
    sofi gen
    ```
 
-   `src/ui_kit.rs` now holds a struct per element (`UiButton`, `UiCard`, ...), an enum per literal union (`Variant`), the `Tag` enum and the import map helpers.
+   It warns `⚠ in ../ui-kit/dist/custom-elements.json, <ui-card> header typed Unknown` and writes the file anyway. `src/ui_kit.rs` now holds a struct per element (`UiButton`, `UiCard`, ...), an enum per literal union (`Variant`), the `Tag` enum and the import map helpers.
 
 4. Copy the JavaScript and CSS of the library and its dependencies into the directory your server serves:
 
@@ -45,7 +54,7 @@ You need Rust 1.88 or newer and `sofi` (`cargo install sofi`). The library here 
    sofi vendor static/vendor
    ```
 
-   Each package lands in `static/vendor/<name>@<version>/`. The generated import map points at `/vendor`, so serve `static/vendor` under that URL.
+   It prints one `wrote` line per file, then a summary per package, such as `lit@3.3.1: 78 files written to static/vendor`. Each package lands in `static/vendor/<name>@<version>/`. The generated import map points at `/vendor`, so serve `static/vendor` under that URL.
 
 5. Replace `src/main.rs` with a page that loads the import map and the button's module, then renders a button:
 
