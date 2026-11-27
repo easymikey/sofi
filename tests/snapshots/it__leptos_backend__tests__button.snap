@@ -429,76 +429,108 @@ pub mod components {
         use leptos::prelude::*;
         view! {
             <sl-button
-                attr:label=move || {
-                    label
-                        .map(|signal| {
-                            let value = signal.get();
-                            Some(value)
-                        })
-                }
-                attr:tab-index=move || {
-                    tab_index
-                        .map(|signal| {
-                            let value = signal.get();
-                            Some(js_number(value))
-                        })
-                }
-                attr:disabled=move || {
-                    disabled
-                        .map(|signal| {
-                            let value = signal.get();
-                            value.then(String::new)
-                        })
-                }
-                attr:variant=move || {
-                    variant
-                        .map(|signal| {
-                            let value = signal.get();
-                            Some(value.as_str().to_owned())
-                        })
-                }
-                attr:href=move || {
-                    href
-                        .map(|signal| {
-                            let value = signal.get();
-                            Some(value)
-                        })
-                }
-                attr:form=move || {
-                    form
-                        .map(|signal| {
-                            let value = signal.get();
-                            Some(value)
-                        })
-                }
-                attr:type=move || {
-                    r#type
-                        .map(|signal| {
-                            let value = signal.get();
-                            Some(value.as_str().to_owned())
-                        })
-                }
-                attr:target=move || {
-                    target
-                        .map(|signal| {
-                            let value = signal.get();
-                            Some(value.to_string())
-                        })
-                }
-                attr:size=move || {
-                    size
-                        .map(|signal| {
-                            let value = signal.get();
-                            Some(value.as_str().to_owned())
-                        })
-                }
-                attr:step=move || {
-                    step
-                        .map(|signal| {
-                            let value = signal.get();
-                            Some(value.to_string())
-                        })
-                }
+                {..(
+                    leptos::attr::custom::custom_attribute(
+                        "label",
+                        move || {
+                            label
+                                .map(|signal| {
+                                    let value = signal.get();
+                                    Some(value)
+                                })
+                        },
+                    ),
+                    leptos::attr::custom::custom_attribute(
+                        "tab-index",
+                        move || {
+                            tab_index
+                                .map(|signal| {
+                                    let value = signal.get();
+                                    Some(js_number(value))
+                                })
+                        },
+                    ),
+                    leptos::attr::custom::custom_attribute(
+                        "disabled",
+                        move || {
+                            disabled
+                                .map(|signal| {
+                                    let value = signal.get();
+                                    value.then(String::new)
+                                })
+                        },
+                    ),
+                    leptos::attr::custom::custom_attribute(
+                        "variant",
+                        move || {
+                            variant
+                                .map(|signal| {
+                                    let value = signal.get();
+                                    Some(value.as_str().to_owned())
+                                })
+                        },
+                    ),
+                    leptos::attr::custom::custom_attribute(
+                        "href",
+                        move || {
+                            href
+                                .map(|signal| {
+                                    let value = signal.get();
+                                    Some(value)
+                                })
+                        },
+                    ),
+                    leptos::attr::custom::custom_attribute(
+                        "form",
+                        move || {
+                            form
+                                .map(|signal| {
+                                    let value = signal.get();
+                                    Some(value)
+                                })
+                        },
+                    ),
+                    leptos::attr::custom::custom_attribute(
+                        "type",
+                        move || {
+                            r#type
+                                .map(|signal| {
+                                    let value = signal.get();
+                                    Some(value.as_str().to_owned())
+                                })
+                        },
+                    ),
+                    leptos::attr::custom::custom_attribute(
+                        "target",
+                        move || {
+                            target
+                                .map(|signal| {
+                                    let value = signal.get();
+                                    Some(value.to_string())
+                                })
+                        },
+                    ),
+                    leptos::attr::custom::custom_attribute(
+                        "size",
+                        move || {
+                            size
+                                .map(|signal| {
+                                    let value = signal.get();
+                                    Some(value.as_str().to_owned())
+                                })
+                        },
+                    ),
+                    leptos::attr::custom::custom_attribute(
+                        "step",
+                        move || {
+                            step
+                                .map(|signal| {
+                                    let value = signal.get();
+                                    Some(value.to_string())
+                                })
+                        },
+                    ),
+                )}
             >
                 {children.map(|children| children())}
                 {prefix.map(|content| content.run())}

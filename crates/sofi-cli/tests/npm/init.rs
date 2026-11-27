@@ -61,7 +61,7 @@ mod tests {
             stdout(&initialised),
             format!(
                 "{}Run `sofi gen` to write src/kit.rs.\n\
-                 Put `importmap_markup()` in the page head, before the module scripts.\n\
+                 Put `import_map_markup()` in the page head, before the module scripts.\n\
                  Run `sofi vendor <dir>` to copy the scripts it names where the server serves them.\n",
                 stdout(&added)
             )

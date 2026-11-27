@@ -68,20 +68,6 @@ fn gen_config(dir: &Path, entries: &str, args: &[&OsStr]) -> io::Result<Output> 
     sofi(&[&["--config".as_ref(), dir.join("sofi.toml").as_os_str()], args].concat())
 }
 
-/// The exit code and the `message` of the one JSON object `sofi` prints on
-/// stderr for `args`.
-fn json_error(args: &[&str]) -> TestResult<(Option<i32>, String)> {
-    let output = bin().args(args).output()?;
-    let object: serde_json::Value = serde_json::from_str(stderr(&output).trim())?;
-    let kind = object.pointer("/severity").and_then(serde_json::Value::as_str);
-    let message = object.pointer("/message").and_then(serde_json::Value::as_str);
-    let message = (kind == Some("error"))
-        .then_some(message)
-        .flatten()
-        .ok_or_else(|| format!("not an error object: {object}"))?;
-    Ok((output.status.code(), message.to_owned()))
-}
-
 const KIT_ONLY: &str = "[dependencies]\nkit = { version = \"^1\", output = \"kit.rs\" }\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
 
 const KIT_IN_METADATA: &str = "[package]\nname = \"app\"\n\n[package.metadata.sofi.dependencies]\nkit = { version = \"^1\", output = \"kit.rs\" }\n\n[package.metadata.sofi.pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
@@ -913,6 +899,28 @@ mod tests {
     }
 
     #[test]
+    fn print_features_in_json_reports_the_table_and_file_effects() {
+        let tmp = tempfile::tempdir().unwrap();
+        let output = sofi(&[
+            "--manifest".as_ref(),
+            fixture("button.json").as_os_str(),
+            "-o".as_ref(),
+            tmp.path().join("elements").as_os_str(),
+            "--layout".as_ref(),
+            "features".as_ref(),
+            "--print-features".as_ref(),
+            "--format".as_ref(),
+            "json".as_ref(),
+        ])
+        .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        let objects = json_lines(&output).unwrap();
+        let table = serde_json::json!({"kind": "features", "features": {"sl-button": []}});
+        assert!(objects.contains(&table), "{objects:?}");
+        assert!(objects.iter().any(|object| has(object, "/kind", "write")));
+    }
+
+    #[test]
     fn json_lines_of_a_run_are_the_files_written_on_stdout() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("button.rs");
@@ -1085,6 +1093,18 @@ mod tests {
         );
     }
 
+    /// Reads one compact error record from stderr and checks the output streams.
+    fn json_error(output: &Output) -> serde_json::Value {
+        let line = stderr(output);
+        let object: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(stdout(output), "");
+        assert_eq!(line, format!("{object}\n"));
+        assert_eq!(output.status.code(), Some(2));
+        assert!(has(&object, "/kind", "error"), "{object}");
+        assert!(has(&object, "/severity", "error"), "{object}");
+        object
+    }
+
     #[rstest::rstest]
     #[case::generate(&["gen", "--manifest", "missing.json", "-o", "out", "--format", "json"], "cannot read missing.json")]
     #[case::diff(
@@ -1096,7 +1116,35 @@ mod tests {
         "cannot read missing.html"
     )]
     fn json_errors_are_one_object_each(#[case] args: &[&str], #[case] message: &str) {
-        assert_eq!(json_error(args).unwrap(), (Some(2), message.to_owned()));
+        let output = bin().args(args).output().unwrap();
+        let object = json_error(&output);
+        assert!(has(&object, "/message", message), "{object}");
+    }
+
+    #[test]
+    fn why_json_error_includes_help_from_its_cause() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        library(dir, "my-ui", &fixture("button.json")).unwrap();
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[dependencies]\nmy-ui = { path = \"my-ui\", output = \"ui.rs\" }\n",
+        )
+        .unwrap();
+        let output =
+            bin().args(["why", "missing", "--format", "json"]).current_dir(dir).output().unwrap();
+        assert_eq!(
+            json_error(&output),
+            serde_json::json!({
+                "message": "cannot say why the package is there",
+                "severity": "error",
+                "causes": ["nothing in [dependencies] of sofi.toml needs missing"],
+                "labels": [],
+                "related": [],
+                "kind": "error",
+                "help": "the entries are my-ui",
+            })
+        );
     }
 
     #[rstest::rstest]

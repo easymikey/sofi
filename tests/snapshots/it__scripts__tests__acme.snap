@@ -696,7 +696,7 @@ impl SlAlert {
         },
     ];
 }
-/// Names of [`SlAlert`].
+/// CSS shadow parts of [`SlAlert`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAlertPart {
     Base,
@@ -969,7 +969,7 @@ impl SlAnimatedImage {
         },
     ];
 }
-/// Names of [`SlAnimatedImage`].
+/// CSS shadow parts of [`SlAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAnimatedImagePart {
     ControlBox,
@@ -990,13 +990,13 @@ impl SlAnimatedImagePart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlAnimatedImage`].
+/// CSS custom properties of [`SlAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlAnimatedImageCssVar {
+pub enum SlAnimatedImageCssProperty {
     ControlBoxSize,
     IconSize,
 }
-impl SlAnimatedImageCssVar {
+impl SlAnimatedImageCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -1672,7 +1672,7 @@ impl SlAvatar {
         },
     ];
 }
-/// Names of [`SlAvatar`].
+/// CSS shadow parts of [`SlAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlAvatarPart {
     Base,
@@ -1699,12 +1699,12 @@ impl SlAvatarPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlAvatar`].
+/// CSS custom properties of [`SlAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlAvatarCssVar {
+pub enum SlAvatarCssProperty {
     Size,
 }
-impl SlAvatarCssVar {
+impl SlAvatarCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -1934,7 +1934,7 @@ impl SlBadge {
         },
     ];
 }
-/// Names of [`SlBadge`].
+/// CSS shadow parts of [`SlBadge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlBadgePart {
     Base,
@@ -2129,7 +2129,7 @@ impl SlBreadcrumb {
         },
     ];
 }
-/// Names of [`SlBreadcrumb`].
+/// CSS shadow parts of [`SlBreadcrumb`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlBreadcrumbPart {
     Base,
@@ -2864,7 +2864,7 @@ impl SlButton {
         },
     ];
 }
-/// Names of [`SlButton`].
+/// CSS shadow parts of [`SlButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlButtonPart {
     Base,
@@ -3207,7 +3207,7 @@ impl SlBreadcrumbItem {
         },
     ];
 }
-/// Names of [`SlBreadcrumbItem`].
+/// CSS shadow parts of [`SlBreadcrumbItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlBreadcrumbItemPart {
     Base,
@@ -3377,7 +3377,7 @@ impl SlButtonGroup {
         },
     ];
 }
-/// Names of [`SlButtonGroup`].
+/// CSS shadow parts of [`SlButtonGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlButtonGroupPart {
     Base,
@@ -3659,7 +3659,7 @@ impl SlCard {
         },
     ];
 }
-/// Names of [`SlCard`].
+/// CSS shadow parts of [`SlCard`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCardPart {
     Base,
@@ -3688,15 +3688,15 @@ impl SlCardPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlCard`].
+/// CSS custom properties of [`SlCard`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlCardCssVar {
+pub enum SlCardCssProperty {
     BorderColor,
     BorderRadius,
     BorderWidth,
     Padding,
 }
-impl SlCardCssVar {
+impl SlCardCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -4246,7 +4246,7 @@ impl SlCarousel {
         },
     ];
 }
-/// Names of [`SlCarousel`].
+/// CSS shadow parts of [`SlCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCarouselPart {
     Base,
@@ -4283,14 +4283,14 @@ impl SlCarouselPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlCarousel`].
+/// CSS custom properties of [`SlCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlCarouselCssVar {
+pub enum SlCarouselCssProperty {
     SlideGap,
     AspectRatio,
     ScrollHint,
 }
-impl SlCarouselCssVar {
+impl SlCarouselCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -4504,12 +4504,12 @@ impl SlCarouselItem {
         },
     ];
 }
-/// Names of [`SlCarouselItem`].
+/// CSS custom properties of [`SlCarouselItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlCarouselItemCssVar {
+pub enum SlCarouselItemCssProperty {
     AspectRatio,
 }
-impl SlCarouselItemCssVar {
+impl SlCarouselItemCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -4948,7 +4948,7 @@ impl SlCheckbox {
         },
     ];
 }
-/// Names of [`SlCheckbox`].
+/// CSS shadow parts of [`SlCheckbox`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCheckboxPart {
     Base,
@@ -5602,7 +5602,7 @@ impl SlColorPicker {
         },
     ];
 }
-/// Names of [`SlColorPicker`].
+/// CSS shadow parts of [`SlColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlColorPickerPart {
     Base,
@@ -5673,9 +5673,9 @@ impl SlColorPickerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlColorPicker`].
+/// CSS custom properties of [`SlColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlColorPickerCssVar {
+pub enum SlColorPickerCssProperty {
     GridWidth,
     GridHeight,
     GridHandleSize,
@@ -5683,7 +5683,7 @@ pub enum SlColorPickerCssVar {
     SliderHandleSize,
     SwatchSize,
 }
-impl SlColorPickerCssVar {
+impl SlColorPickerCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -6307,7 +6307,7 @@ impl SlCopyButton {
         },
     ];
 }
-/// Names of [`SlCopyButton`].
+/// CSS shadow parts of [`SlCopyButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlCopyButtonPart {
     Button,
@@ -6342,13 +6342,13 @@ impl SlCopyButtonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlCopyButton`].
+/// CSS custom properties of [`SlCopyButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlCopyButtonCssVar {
+pub enum SlCopyButtonCssProperty {
     SuccessColor,
     ErrorColor,
 }
-impl SlCopyButtonCssVar {
+impl SlCopyButtonCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -6736,7 +6736,7 @@ impl SlDetails {
         },
     ];
 }
-/// Names of [`SlDetails`].
+/// CSS shadow parts of [`SlDetails`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDetailsPart {
     Base,
@@ -7137,7 +7137,7 @@ impl SlDialog {
         },
     ];
 }
-/// Names of [`SlDialog`].
+/// CSS shadow parts of [`SlDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDialogPart {
     Base,
@@ -7176,15 +7176,15 @@ impl SlDialogPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlDialog`].
+/// CSS custom properties of [`SlDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlDialogCssVar {
+pub enum SlDialogCssProperty {
     Width,
     HeaderSpacing,
     BodySpacing,
     FooterSpacing,
 }
-impl SlDialogCssVar {
+impl SlDialogCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -7436,14 +7436,14 @@ impl SlDivider {
         },
     ];
 }
-/// Names of [`SlDivider`].
+/// CSS custom properties of [`SlDivider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlDividerCssVar {
+pub enum SlDividerCssProperty {
     Color,
     Width,
     Spacing,
 }
-impl SlDividerCssVar {
+impl SlDividerCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -7971,7 +7971,7 @@ impl SlDrawer {
         },
     ];
 }
-/// Names of [`SlDrawer`].
+/// CSS shadow parts of [`SlDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDrawerPart {
     Base,
@@ -8010,15 +8010,15 @@ impl SlDrawerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlDrawer`].
+/// CSS custom properties of [`SlDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlDrawerCssVar {
+pub enum SlDrawerCssProperty {
     Size,
     HeaderSpacing,
     BodySpacing,
     FooterSpacing,
 }
-impl SlDrawerCssVar {
+impl SlDrawerCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -8526,7 +8526,7 @@ impl SlDropdown {
         },
     ];
 }
-/// Names of [`SlDropdown`].
+/// CSS shadow parts of [`SlDropdown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlDropdownPart {
     Base,
@@ -9663,7 +9663,7 @@ impl SlIcon {
         },
     ];
 }
-/// Names of [`SlIcon`].
+/// CSS shadow parts of [`SlIcon`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlIconPart {
     Svg,
@@ -10103,7 +10103,7 @@ impl SlIconButton {
         },
     ];
 }
-/// Names of [`SlIconButton`].
+/// CSS shadow parts of [`SlIconButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlIconButtonPart {
     Base,
@@ -10393,7 +10393,7 @@ impl SlImageComparer {
         },
     ];
 }
-/// Names of [`SlImageComparer`].
+/// CSS shadow parts of [`SlImageComparer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlImageComparerPart {
     Base,
@@ -10422,13 +10422,13 @@ impl SlImageComparerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlImageComparer`].
+/// CSS custom properties of [`SlImageComparer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlImageComparerCssVar {
+pub enum SlImageComparerCssProperty {
     DividerWidth,
     HandleSize,
 }
-impl SlImageComparerCssVar {
+impl SlImageComparerCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -11589,7 +11589,7 @@ impl SlInput {
         },
     ];
 }
-/// Names of [`SlInput`].
+/// CSS shadow parts of [`SlInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlInputPart {
     FormControl,
@@ -11847,7 +11847,7 @@ impl SlMenuLabel {
         },
     ];
 }
-/// Names of [`SlMenuLabel`].
+/// CSS shadow parts of [`SlMenuLabel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlMenuLabelPart {
     Base,
@@ -12411,7 +12411,7 @@ impl SlMenuItem {
         },
     ];
 }
-/// Names of [`SlMenuItem`].
+/// CSS shadow parts of [`SlMenuItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlMenuItemPart {
     Base,
@@ -12446,12 +12446,12 @@ impl SlMenuItemPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlMenuItem`].
+/// CSS custom properties of [`SlMenuItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlMenuItemCssVar {
+pub enum SlMenuItemCssProperty {
     SubmenuOffset,
 }
-impl SlMenuItemCssVar {
+impl SlMenuItemCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -12768,7 +12768,7 @@ impl SlOption {
         },
     ];
 }
-/// Names of [`SlOption`].
+/// CSS shadow parts of [`SlOption`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlOptionPart {
     CheckedIcon,
@@ -13530,7 +13530,7 @@ impl SlPopup {
         },
     ];
 }
-/// Names of [`SlPopup`].
+/// CSS shadow parts of [`SlPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlPopupPart {
     Arrow,
@@ -13555,15 +13555,15 @@ impl SlPopupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlPopup`].
+/// CSS custom properties of [`SlPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlPopupCssVar {
+pub enum SlPopupCssProperty {
     ArrowSize,
     ArrowColor,
     AutoSizeAvailableWidth,
     AutoSizeAvailableHeight,
 }
-impl SlPopupCssVar {
+impl SlPopupCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -13886,7 +13886,7 @@ impl SlProgressBar {
         },
     ];
 }
-/// Names of [`SlProgressBar`].
+/// CSS shadow parts of [`SlProgressBar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlProgressBarPart {
     Base,
@@ -13911,15 +13911,15 @@ impl SlProgressBarPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlProgressBar`].
+/// CSS custom properties of [`SlProgressBar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlProgressBarCssVar {
+pub enum SlProgressBarCssProperty {
     Height,
     TrackColor,
     IndicatorColor,
     LabelColor,
 }
-impl SlProgressBarCssVar {
+impl SlProgressBarCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -14251,7 +14251,7 @@ impl SlProgressRing {
         },
     ];
 }
-/// Names of [`SlProgressRing`].
+/// CSS shadow parts of [`SlProgressRing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlProgressRingPart {
     Base,
@@ -14274,9 +14274,9 @@ impl SlProgressRingPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlProgressRing`].
+/// CSS custom properties of [`SlProgressRing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlProgressRingCssVar {
+pub enum SlProgressRingCssProperty {
     Size,
     TrackWidth,
     TrackColor,
@@ -14284,7 +14284,7 @@ pub enum SlProgressRingCssVar {
     IndicatorColor,
     IndicatorTransitionDuration,
 }
-impl SlProgressRingCssVar {
+impl SlProgressRingCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -14669,7 +14669,7 @@ impl SlRadio {
         },
     ];
 }
-/// Names of [`SlRadio`].
+/// CSS shadow parts of [`SlRadio`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRadioPart {
     Base,
@@ -14948,7 +14948,7 @@ impl SlQrCode {
         },
     ];
 }
-/// Names of [`SlQrCode`].
+/// CSS shadow parts of [`SlQrCode`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlQrCodePart {
     Base,
@@ -15271,7 +15271,7 @@ impl SlRadioButton {
         },
     ];
 }
-/// Names of [`SlRadioButton`].
+/// CSS shadow parts of [`SlRadioButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRadioButtonPart {
     Base,
@@ -15682,7 +15682,7 @@ impl SlRadioGroup {
         },
     ];
 }
-/// Names of [`SlRadioGroup`].
+/// CSS shadow parts of [`SlRadioGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRadioGroupPart {
     FormControl,
@@ -16196,7 +16196,7 @@ impl SlRange {
         },
     ];
 }
-/// Names of [`SlRange`].
+/// CSS shadow parts of [`SlRange`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRangePart {
     FormControl,
@@ -16229,9 +16229,9 @@ impl SlRangePart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlRange`].
+/// CSS custom properties of [`SlRange`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlRangeCssVar {
+pub enum SlRangeCssProperty {
     ThumbSize,
     TooltipOffset,
     TrackColorActive,
@@ -16239,7 +16239,7 @@ pub enum SlRangeCssVar {
     TrackHeight,
     TrackActiveOffset,
 }
-impl SlRangeCssVar {
+impl SlRangeCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -16667,7 +16667,7 @@ impl SlRating {
         },
     ];
 }
-/// Names of [`SlRating`].
+/// CSS shadow parts of [`SlRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlRatingPart {
     Base,
@@ -16688,15 +16688,15 @@ impl SlRatingPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlRating`].
+/// CSS custom properties of [`SlRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlRatingCssVar {
+pub enum SlRatingCssProperty {
     SymbolColor,
     SymbolColorActive,
     SymbolSize,
     SymbolSpacing,
 }
-impl SlRatingCssVar {
+impl SlRatingCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -17294,7 +17294,7 @@ impl SlSkeleton {
         },
     ];
 }
-/// Names of [`SlSkeleton`].
+/// CSS shadow parts of [`SlSkeleton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSkeletonPart {
     Base,
@@ -17317,14 +17317,14 @@ impl SlSkeletonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlSkeleton`].
+/// CSS custom properties of [`SlSkeleton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlSkeletonCssVar {
+pub enum SlSkeletonCssProperty {
     BorderRadius,
     Color,
     SheenColor,
 }
-impl SlSkeletonCssVar {
+impl SlSkeletonCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -18208,7 +18208,7 @@ impl SlSelect {
         },
     ];
 }
-/// Names of [`SlSelect`].
+/// CSS shadow parts of [`SlSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSelectPart {
     FormControl,
@@ -18392,7 +18392,7 @@ impl SlSpinner {
         },
     ];
 }
-/// Names of [`SlSpinner`].
+/// CSS shadow parts of [`SlSpinner`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSpinnerPart {
     Base,
@@ -18413,15 +18413,15 @@ impl SlSpinnerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlSpinner`].
+/// CSS custom properties of [`SlSpinner`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlSpinnerCssVar {
+pub enum SlSpinnerCssProperty {
     TrackWidth,
     TrackColor,
     IndicatorColor,
     Speed,
 }
-impl SlSpinnerCssVar {
+impl SlSpinnerCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -18925,7 +18925,7 @@ impl SlSwitch {
         },
     ];
 }
-/// Names of [`SlSwitch`].
+/// CSS shadow parts of [`SlSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSwitchPart {
     Base,
@@ -18954,14 +18954,14 @@ impl SlSwitchPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlSwitch`].
+/// CSS custom properties of [`SlSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlSwitchCssVar {
+pub enum SlSwitchCssProperty {
     Width,
     Height,
     ThumbSize,
 }
-impl SlSwitchCssVar {
+impl SlSwitchCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -19449,7 +19449,7 @@ impl SlSplitPanel {
         },
     ];
 }
-/// Names of [`SlSplitPanel`].
+/// CSS shadow parts of [`SlSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlSplitPanelPart {
     Start,
@@ -19476,15 +19476,15 @@ impl SlSplitPanelPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlSplitPanel`].
+/// CSS custom properties of [`SlSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlSplitPanelCssVar {
+pub enum SlSplitPanelCssProperty {
     DividerWidth,
     DividerHitArea,
     Min,
     Max,
 }
-impl SlSplitPanelCssVar {
+impl SlSplitPanelCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -19964,7 +19964,7 @@ impl SlTabGroup {
         },
     ];
 }
-/// Names of [`SlTabGroup`].
+/// CSS shadow parts of [`SlTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabGroupPart {
     Base,
@@ -20001,14 +20001,14 @@ impl SlTabGroupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlTabGroup`].
+/// CSS custom properties of [`SlTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlTabGroupCssVar {
+pub enum SlTabGroupCssProperty {
     IndicatorColor,
     TrackColor,
     TrackWidth,
 }
-impl SlTabGroupCssVar {
+impl SlTabGroupCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -20296,7 +20296,7 @@ impl SlTab {
         },
     ];
 }
-/// Names of [`SlTab`].
+/// CSS shadow parts of [`SlTab`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabPart {
     Base,
@@ -20473,7 +20473,7 @@ impl SlTabPanel {
         },
     ];
 }
-/// Names of [`SlTabPanel`].
+/// CSS shadow parts of [`SlTabPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTabPanelPart {
     Base,
@@ -20494,12 +20494,12 @@ impl SlTabPanelPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlTabPanel`].
+/// CSS custom properties of [`SlTabPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlTabPanelCssVar {
+pub enum SlTabPanelCssProperty {
     Padding,
 }
-impl SlTabPanelCssVar {
+impl SlTabPanelCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -21255,7 +21255,7 @@ impl SlTextarea {
         },
     ];
 }
-/// Names of [`SlTextarea`].
+/// CSS shadow parts of [`SlTextarea`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTextareaPart {
     FormControl,
@@ -21517,7 +21517,7 @@ impl SlTag {
         },
     ];
 }
-/// Names of [`SlTag`].
+/// CSS shadow parts of [`SlTag`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTagPart {
     Base,
@@ -21926,7 +21926,7 @@ impl SlTooltip {
         },
     ];
 }
-/// Names of [`SlTooltip`].
+/// CSS shadow parts of [`SlTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTooltipPart {
     Base,
@@ -21953,14 +21953,14 @@ impl SlTooltipPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlTooltip`].
+/// CSS custom properties of [`SlTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlTooltipCssVar {
+pub enum SlTooltipCssProperty {
     MaxWidth,
     HideDelay,
     ShowDelay,
 }
-impl SlTooltipCssVar {
+impl SlTooltipCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -22347,7 +22347,7 @@ impl SlTree {
         },
     ];
 }
-/// Names of [`SlTree`].
+/// CSS shadow parts of [`SlTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTreePart {
     Base,
@@ -22368,16 +22368,16 @@ impl SlTreePart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`SlTree`].
+/// CSS custom properties of [`SlTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlTreeCssVar {
+pub enum SlTreeCssProperty {
     IndentSize,
     IndentGuideColor,
     IndentGuideOffset,
     IndentGuideStyle,
     IndentGuideWidth,
 }
-impl SlTreeCssVar {
+impl SlTreeCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -22915,7 +22915,7 @@ impl SlTreeItem {
         },
     ];
 }
-/// Names of [`SlTreeItem`].
+/// CSS shadow parts of [`SlTreeItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlTreeItemPart {
     Base,
@@ -25497,11 +25497,11 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
 /// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before
 /// any module script.
 #[must_use]
-pub fn importmap() -> String {
+pub fn import_map() -> String {
     ["<script type=\"importmap\">", IMPORT_MAP, "</script>"].concat()
 }
 /// One `<script type="module">import "{module}";</script>` per module
-/// of [`module_imports`]; the page's [`importmap`] resolves the
+/// of [`module_imports`]; the page's [`import_map`] resolves the
 /// specifier to the built file.
 #[must_use]
 pub fn script_tags(tags: &[Tag]) -> String {

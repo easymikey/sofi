@@ -14,7 +14,9 @@ mod ui {
     include!(concat!(env!("OUT_DIR"), "/elements.rs"));
 }
 
-use ui::{MyCard, MyCardEvent, MyCounter, MyCounterEvent, Tag, importmap_markup, script_markup};
+use ui::{
+    MyCard, MyCardEvent, MyCounter, MyCounterEvent, Tag, import_map_markup, script_tags_markup,
+};
 
 // the version `sofi add htmx.org` pinned in sofi.toml; `sofi vendor` copies it here
 const HTMX: &str = "/vendor/htmx.org@2.0.11/dist/htmx.min.js";
@@ -43,8 +45,8 @@ async fn page() -> Markup {
             head {
                 meta charset="utf-8";
                 title { "sofi, Lit and htmx" }
-                (importmap_markup())
-                (script_markup(&[Tag::MyCard, Tag::MyCounter]))
+                (import_map_markup())
+                (script_tags_markup(&[Tag::MyCard, Tag::MyCounter]))
                 script src=(HTMX) {}
                 style { "body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; }" }
             }

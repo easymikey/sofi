@@ -1,6 +1,5 @@
 //! Element codes, the element struct, its properties, events and setters.
 
-use super::css::name_enum;
 use super::{
     Access, Attribute, AttributeKind, Children, Detail, Element, ElementCode, ElementContent, Emit,
     Erased, Event, FieldCode, Globals, Helper, Ident, Interop, Json, Names, RESERVED_METHODS,
@@ -8,6 +7,7 @@ use super::{
     element_docs, field_base, field_ident, format_ident, from_event, globals, pascal, prose_text,
     quote, slot_base, typed, union_enum, write,
 };
+use super::{css::name_enum, json::detail_name_taken};
 use crate::model::Written;
 
 /// The element views ports build on: `fields` holds the field names and Rust
@@ -99,10 +99,11 @@ pub(super) fn events(
         quote! { #event { name: #event_name, ty: #ty, description: #description } }
     });
     let enum_name = json.taken.fresh(&format!("{name}Event"));
+    let prefix = element.tag.as_str().split_inclusive('-').next().unwrap_or_default();
     let items: Vec<_> = element
         .events
         .iter()
-        .map(|item| (item.name.as_str(), Some(detail_doc(item, name, json))))
+        .map(|item| (item.name.as_str(), Some(detail_doc(item, name, prefix, json))))
         .collect();
     let doc = format!(" Events of [`{name}`].");
     let enum_code = name_enum(&enum_name, &doc, " The event name as dispatched.", &items);
@@ -118,12 +119,20 @@ pub(super) fn events(
 
 /// The doc naming the detail type of `item`, an event of the struct `name`;
 /// the type and its reader go to `json`.
-fn detail_doc(item: &Event, name: &Ident, json: &mut Json) -> TokenStream {
+fn detail_doc(item: &Event, name: &Ident, prefix: &str, json: &mut Json) -> TokenStream {
     let Detail::Mapped(shape) = &item.detail else {
         return TokenStream::new();
     };
     let base = format!("{name}{}Detail", pascal(&item.name));
-    let (ty, read) = typed(&mut Types { json, emit: Emit::PlainType }, shape, &base);
+    let short = item
+        .name
+        .strip_prefix(prefix)
+        .map(|event| format!("{name}{}Detail", pascal(event)))
+        .filter(|name| {
+            !json.taken.0.taken.contains(name) && !detail_name_taken(&json.taken, shape, name)
+        });
+    let (ty, read) =
+        typed(&mut Types { json, emit: Emit::PlainType }, shape, short.as_deref().unwrap_or(&base));
     if json.interop == Interop::ClientReaders
         && crate::claim(&mut json.written, format!("{ty} from_event"))
     {

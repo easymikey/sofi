@@ -384,7 +384,7 @@ impl XOld {
         },
     ];
 }
-/// Names of [`XOld`].
+/// CSS shadow parts of [`XOld`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XOldPart {
     #[deprecated]
@@ -408,12 +408,12 @@ impl XOldPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`XOld`].
+/// CSS custom properties of [`XOld`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum XOldCssVar {
+pub enum XOldCssProperty {
     XOldColor,
 }
-impl XOldCssVar {
+impl XOldCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -669,7 +669,7 @@ impl XNew {
         },
     ];
 }
-/// Names of [`XNew`].
+/// CSS shadow parts of [`XNew`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XNewPart {
     Base,
@@ -827,11 +827,11 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
 /// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before
 /// any module script.
 #[must_use]
-pub fn importmap() -> String {
+pub fn import_map() -> String {
     ["<script type=\"importmap\">", IMPORT_MAP, "</script>"].concat()
 }
 /// One `<script type="module">import "{module}";</script>` per module
-/// of [`module_imports`]; the page's [`importmap`] resolves the
+/// of [`module_imports`]; the page's [`import_map`] resolves the
 /// specifier to the built file.
 #[must_use]
 pub fn script_tags(tags: &[Tag]) -> String {

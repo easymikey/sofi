@@ -10,7 +10,7 @@ mod ui {
 use ui::{
     LionButtonReset, LionButtonSubmit, LionCheckbox, LionForm, LionFormEvent, LionInput,
     LionInputEmail, LionProgressIndicator, LionSelect, LionSwitch, LionTextarea, Tag,
-    importmap_markup, script_markup,
+    import_map_markup, script_tags_markup,
 };
 
 const TAGS: &[Tag] = &[
@@ -57,8 +57,8 @@ async fn page() -> Markup {
             head {
                 meta charset="utf-8";
                 title { "sofi and Lion" }
-                (importmap_markup())
-                (script_markup(TAGS))
+                (import_map_markup())
+                (script_tags_markup(TAGS))
                 style { "body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; }" }
             }
             body {

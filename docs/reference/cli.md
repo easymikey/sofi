@@ -55,7 +55,7 @@ The library is used through a committed file unless --build-rs says build.rs reg
 
 A package of a scope no .npmrc line routes needs --registry, and `sofi add` appends the line to .npmrc; when a token is missing it prints the .npmrc line with ${NPM_TOKEN} and stops. With --build-rs it writes build.rs when the project has none, else it prints the lines to add; both print the [build-dependencies] line for Cargo.toml and the `include!(concat!(env!("OUT_DIR"), "/elements.rs"))` line.
 
-Last it prints what `sofi add` printed, then the next steps: `sofi gen` to run for a committed file, a hint to add `importmap()` (maud: `importmap_markup()`) to the page head, and `sofi vendor <dir>` to run. init does not run `sofi gen` itself, so gen keeps its own flags and errors. An existing sofi.toml is added to.
+Last it prints what `sofi add` printed, then the next steps: `sofi gen` to run for a committed file, a hint to add `import_map()` (maud: `import_map_markup()`) to the page head, and `sofi vendor <dir>` to run. init does not run `sofi gen` itself, so gen keeps its own flags and errors. An existing sofi.toml is added to.
 
 ```text
 Usage: sofi init [OPTIONS] <SPEC>
@@ -113,6 +113,9 @@ Usage: sofi add [OPTIONS] <SPEC>
 - `--output <PATH>`: A `.rs` file, or a directory [default: the entry's, else src/\<package name>.rs]
 - `--registry <URL>`: Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file, never a token
 - `--config <PATH>`: The config file to write; created when missing Default: `sofi.toml`.
+- `--format <FORMAT>`: How changed pins are printed: `text`, or `json` for one object per line Default: `text`.
+  - `text`: Human-readable lines
+  - `json`: One JSON object per line
 - `--accept-tarball-change`: Pin the new integrity of a version whose tarball the registry changed, instead of stopping
 
 ```text
@@ -121,8 +124,10 @@ Examples:
   $ sofi add @acme/ui-kit@^1 --backend maud --output src/ui.rs
   $ sofi add @acme/ui-kit --registry https://npm.acme.dev/
   $ sofi add ../ui-kit
+  $ sofi add lit --format json
 
 A line is printed for each pin that is new (`+ lit 3.2.1`) or changed (`~ lit 3.1.0 -> 3.2.1`), and `+ <name> (path <dir>)` for a path dependency.
+With --format json, stdout contains one object per changed pin. The kinds `added`, `repacked` and `pruned` have `name` and `version`. The kind `updated` has `name`, `from` and `to` with the old and new versions. When no pins change, stdout is empty. Progress and diagnostics go to stderr.
 Exit status: 0 done, 2 error.
 ```
 
@@ -145,12 +150,16 @@ Usage: sofi remove [OPTIONS] <NAME>
 **Options**
 
 - `--config <PATH>`: The config file to write Default: `sofi.toml`.
+- `--format <FORMAT>`: How the results are printed: `text`, or `json` for one object per line Default: `text`.
+  - `text`: Human-readable lines
+  - `json`: One JSON object per line
 
 ```text
 Examples:
   $ sofi remove @acme/ui-kit
+  $ sofi remove @acme/ui-kit --format json
 
-A line `- name version` is printed for each pin dropped.
+A line `- name version` is printed for each pin dropped. With --format json, stdout contains one `pruned` object with `name` and `version` per pin and an `unused_output` object with `path` when the entry had a generated file. Pruning warnings are JSON diagnostics on stderr with `kind` set to `warning`.
 Exit status: 0 done, 2 error.
 ```
 
@@ -173,13 +182,18 @@ Usage: sofi update [OPTIONS] [NAMES]...
 **Options**
 
 - `--config <PATH>`: The config file to write Default: `sofi.toml`.
+- `--format <FORMAT>`: How pin and element changes are printed: `text`, or `json` for one object per line Default: `text`.
+  - `text`: Human-readable lines
+  - `json`: One JSON object per line
 - `--accept-tarball-change`: Pin the new integrity of a version whose tarball the registry changed, instead of stopping
 
 ```text
 Examples:
   $ sofi update
   $ sofi update @acme/ui-kit
+  $ sofi update @acme/ui-kit --format json
 
+With --format json, stdout contains the same pin records as `add`, followed by element records with `kind` set to `change` and the fields `package`, `magnitude`, `tag` and `change`. When no pins change, stdout is empty. Progress and diagnostics go to stderr.
 Exit status: 0 done, 2 error.
 ```
 
@@ -215,7 +229,7 @@ Exit status: 0 done, 2 error.
 
 Show which entries pull a package in
 
-`sofi why <package>` resolves the tree of [dependencies] as `sofi update` does and prints, for each entry that reaches the package, the chain from the entry down to it: `@acme/ui-kit > lit`. A path library is an entry too, and the packages its package.json asks for start its chain. A package that no entry reaches is an error that lists the entries. With --format json it prints one `{"package": ..., "chain": [...]}` object per line.
+`sofi why <package>` resolves the tree of [dependencies] as `sofi update` does and prints, for each entry that reaches the package, the chain from the entry down to it: `@acme/ui-kit > lit`. A path library is an entry too, and the packages its package.json asks for start its chain. A package that no entry reaches is an error that lists the entries. With --format json it prints one `{"kind": "chain", "package": ..., "chain": [...]}` object per line.
 
 ```text
 Usage: sofi why [OPTIONS] <PACKAGE>

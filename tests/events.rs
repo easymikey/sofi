@@ -41,4 +41,37 @@ mod tests {
         assert_eq!(XEventsSlSizeDetail::Large.as_str(), "large");
         assert_eq!(XEventsSlPickDetail::Two.as_str(), "two");
     }
+
+    #[test]
+    fn shortens_detail_names_in_event_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("custom-elements.json");
+        std::fs::write(
+            &manifest,
+            r#"{"modules": [{"path": "ui-list.js", "declarations": [{
+                "name": "List", "customElement": true, "tagName": "ui-list", "events": [
+                    {"name": "select", "type": {"text": "CustomEvent<{ index: number }>"}},
+                    {"name": "ui-select", "type": {"text": "CustomEvent<{ value: string }>"}},
+                    {"name": "pick", "type": {"text": "CustomEvent<[{ index: number }, string]>"}},
+                    {"name": "ui-pick", "type": {"text": "CustomEvent<[{ value: string }, { checked: boolean }]>"}},
+                    {"name": "focus", "type": {"text": "CustomEvent<Record<string, { index: number }>>"}},
+                    {"name": "ui-focus", "type": {"text": "CustomEvent<Record<string, { value: string }>>"}},
+                    {"name": "ui-open", "type": {"text": "CustomEvent<{ modal: boolean }>"}}
+                ]
+            }]}]}"#,
+        )
+        .unwrap();
+
+        let generated = sofi::html::Elements::new(&manifest).generate().unwrap().to_string();
+        assert!(generated.contains("pub struct UiListSelectDetail {\n    pub index: f64,"));
+        assert!(generated.contains("pub struct UiListUiSelectDetail {\n    pub value: String,"));
+        assert!(generated.contains("pub struct UiListPickDetail1 {\n    pub index: f64,"));
+        assert!(generated.contains("pub struct UiListUiPickDetail1 {\n    pub value: String,"));
+        assert!(generated.contains("pub struct UiListUiPickDetail2 {\n    pub checked: bool,"));
+        assert!(generated.contains("pub struct UiListFocusDetailValue {\n    pub index: f64,"));
+        assert!(
+            generated.contains("pub struct UiListUiFocusDetailValue {\n    pub value: String,")
+        );
+        assert!(generated.contains("pub struct UiListOpenDetail {\n    pub modal: bool,"));
+    }
 }

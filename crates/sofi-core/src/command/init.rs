@@ -18,7 +18,7 @@ use crate::{
         stage::{Settled, Stage},
     },
     registry_url::RegistryUrl,
-    report::Report,
+    report::{Format, Report},
 };
 
 /// Adds what the arguments name with the flags' choices, or their defaults.
@@ -218,6 +218,7 @@ impl Backed {
             output: init.output,
             registry: init.registry,
             config: init.config,
+            format: Format::Text,
             accept_tarball_change: false,
             cache: init.cache,
             after,
@@ -316,8 +317,8 @@ fn to_add(path: &Path, snippet: &str) -> Vec<String> {
 /// The line about the import map of the backend.
 fn head(backend: Backend) -> String {
     let call = match backend {
-        Backend::Maud => "importmap_markup()",
-        Backend::Html | Backend::Dioxus | Backend::Leptos => "importmap()",
+        Backend::Maud => "import_map_markup()",
+        Backend::Html | Backend::Dioxus | Backend::Leptos => "import_map()",
     };
     format!("Put `{call}` in the page head, before the module scripts.")
 }
@@ -409,7 +410,7 @@ mod tests {
         Some("src/ui.rs"),
         [
             "Run `sofi gen` to write src/ui.rs.",
-            "Put `importmap_markup()` in the page head, before the module scripts.",
+            "Put `import_map_markup()` in the page head, before the module scripts.",
             VENDOR
         ]
     )]
@@ -418,7 +419,7 @@ mod tests {
         None,
         [
             "Run `sofi gen` to write src/lit.rs.",
-            "Put `importmap()` in the page head, before the module scripts.",
+            "Put `import_map()` in the page head, before the module scripts.",
             VENDOR
         ]
     )]

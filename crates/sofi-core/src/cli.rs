@@ -116,7 +116,7 @@ Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/error
             Runs `sofi add` with the flags and defaults of init; it asks nothing, with a terminal or without one. The argument is a package from a registry or a library folder (a folder is checked like `sofi add` checks it). The backend is --backend, else html.\n\n\
             The library is used through a committed file unless --build-rs says build.rs regenerates the code (only for a library folder: a registry package with --build-rs is an error that says to run `sofi init <name>`). A committed file goes to --output, else the default of `sofi add`. --output and --build-rs exclude each other.\n\n\
             A package of a scope no .npmrc line routes needs --registry, and `sofi add` appends the line to .npmrc; when a token is missing it prints the .npmrc line with ${NPM_TOKEN} and stops. With --build-rs it writes build.rs when the project has none, else it prints the lines to add; both print the [build-dependencies] line for Cargo.toml and the `include!(concat!(env!(\"OUT_DIR\"), \"/elements.rs\"))` line.\n\n\
-            Last it prints what `sofi add` printed, then the next steps: `sofi gen` to run for a committed file, a hint to add `importmap()` (maud: `importmap_markup()`) to the page head, and `sofi vendor <dir>` to run. init does not run `sofi gen` itself, so gen keeps its own flags and errors. An existing sofi.toml is added to.",
+            Last it prints what `sofi add` printed, then the next steps: `sofi gen` to run for a committed file, a hint to add `import_map()` (maud: `import_map_markup()`) to the page head, and `sofi vendor <dir>` to run. init does not run `sofi gen` itself, so gen keeps its own flags and errors. An existing sofi.toml is added to.",
         after_help = "Examples:
   $ sofi init @acme/ui-kit --backend maud --output src/ui.rs
   $ sofi init ../ui-kit --build-rs
@@ -194,8 +194,10 @@ Exit status: 0 done, 2 error."
   $ sofi add @acme/ui-kit@^1 --backend maud --output src/ui.rs
   $ sofi add @acme/ui-kit --registry https://npm.acme.dev/
   $ sofi add ../ui-kit
+  $ sofi add lit --format json
 
 A line is printed for each pin that is new (`+ lit 3.2.1`) or changed (`~ lit 3.1.0 -> 3.2.1`), and `+ <name> (path <dir>)` for a path dependency.
+With --format json, stdout contains one object per changed pin. The kinds `added`, `repacked` and `pruned` have `name` and `version`. The kind `updated` has `name`, `from` and `to` with the old and new versions. When no pins change, stdout is empty. Progress and diagnostics go to stderr.
 Exit status: 0 done, 2 error."
     )]
     Add(Add),
@@ -208,8 +210,9 @@ Exit status: 0 done, 2 error."
             When the registry cannot be reached, `sofi remove` still deletes the entry, keeps every pin with its stored integrity and prints the warning `cannot prune the pins` with the error as its cause and the help `run sofi update`.",
         after_help = "Examples:
   $ sofi remove @acme/ui-kit
+  $ sofi remove @acme/ui-kit --format json
 
-A line `- name version` is printed for each pin dropped.
+A line `- name version` is printed for each pin dropped. With --format json, stdout contains one `pruned` object with `name` and `version` per pin and an `unused_output` object with `path` when the entry had a generated file. Pruning warnings are JSON diagnostics on stderr with `kind` set to `warning`.
 Exit status: 0 done, 2 error."
     )]
     Remove(Remove),
@@ -223,7 +226,9 @@ Exit status: 0 done, 2 error."
         after_help = "Examples:
   $ sofi update
   $ sofi update @acme/ui-kit
+  $ sofi update @acme/ui-kit --format json
 
+With --format json, stdout contains the same pin records as `add`, followed by element records with `kind` set to `change` and the fields `package`, `magnitude`, `tag` and `change`. When no pins change, stdout is empty. Progress and diagnostics go to stderr.
 Exit status: 0 done, 2 error."
     )]
     Update(Update),
@@ -232,7 +237,7 @@ Exit status: 0 done, 2 error."
         display_order = 5,
         about = "Show which entries pull a package in",
         long_about = "Show which entries pull a package in\n\n\
-            `sofi why <package>` resolves the tree of [dependencies] as `sofi update` does and prints, for each entry that reaches the package, the chain from the entry down to it: `@acme/ui-kit > lit`. A path library is an entry too, and the packages its package.json asks for start its chain. A package that no entry reaches is an error that lists the entries. With --format json it prints one `{\"package\": ..., \"chain\": [...]}` object per line.",
+            `sofi why <package>` resolves the tree of [dependencies] as `sofi update` does and prints, for each entry that reaches the package, the chain from the entry down to it: `@acme/ui-kit > lit`. A path library is an entry too, and the packages its package.json asks for start its chain. A package that no entry reaches is an error that lists the entries. With --format json it prints one `{\"kind\": \"chain\", \"package\": ..., \"chain\": [...]}` object per line.",
         after_help = "Examples:
   $ sofi why lit
   $ sofi why @acme/icons --format json

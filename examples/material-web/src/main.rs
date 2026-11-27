@@ -10,7 +10,7 @@ mod ui {
 use ui::{
     MdChipSet, MdDialog, MdDialogEvent, MdDivider, MdFilledButton, MdFilterChip, MdOutlinedCard,
     MdOutlinedSelect, MdOutlinedTextField, MdSelectOption, MdSlider, MdSwitch, MdTextButton, Tag,
-    importmap_markup, script_markup,
+    import_map_markup, script_tags_markup,
 };
 
 const TAGS: &[Tag] = &[
@@ -43,8 +43,8 @@ async fn page() -> Markup {
             head {
                 meta charset="utf-8";
                 title { "sofi and Material Web" }
-                (importmap_markup())
-                (script_markup(TAGS))
+                (import_map_markup())
+                (script_tags_markup(TAGS))
                 style { "body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 2rem auto; } md-outlined-card { display: block; padding: 1rem; } .row { display: flex; gap: 1rem; align-items: center; margin: 1rem 0; } md-outlined-text-field, md-outlined-select { width: 100%; }" }
             }
             body {

@@ -271,19 +271,19 @@ pub struct State {
     pub description: &'static str,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct WaIncludeWaIncludeErrorDetail {
+pub struct WaIncludeIncludeErrorDetail {
     pub status: f64,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum WaRatingWaHoverDetailPhase {
+pub enum WaRatingHoverDetailPhase {
     Start,
     Move,
     End,
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-impl WaRatingWaHoverDetailPhase {
+impl WaRatingHoverDetailPhase {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -296,16 +296,16 @@ impl WaRatingWaHoverDetailPhase {
     }
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct WaRatingWaHoverDetail {
-    pub phase: WaRatingWaHoverDetailPhase,
+pub struct WaRatingHoverDetail {
+    pub phase: WaRatingHoverDetailPhase,
     pub value: f64,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct WaTabGroupWaTabShowDetail {
+pub struct WaTabGroupTabShowDetail {
     pub name: String,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct WaTabGroupWaTabHideDetail {
+pub struct WaTabGroupTabHideDetail {
     pub name: String,
 }
 /// Sets the icon canvas — the box the icon is centered within. Unset renders as `fixed` (1.25em × 1em); `auto` hugs the
@@ -1051,7 +1051,7 @@ impl WaIcon {
         },
     ];
 }
-/// Names of [`WaIcon`].
+/// CSS shadow parts of [`WaIcon`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaIconPart {
     Svg,
@@ -1074,9 +1074,9 @@ impl WaIconPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaIcon`].
+/// CSS custom properties of [`WaIcon`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaIconCssVar {
+pub enum WaIconCssProperty {
     AnimationDelay,
     AnimationDirection,
     AnimationDuration,
@@ -1118,7 +1118,7 @@ pub enum WaIconCssVar {
     SecondaryColor,
     SecondaryOpacity,
 }
-impl WaIconCssVar {
+impl WaIconCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -2397,7 +2397,7 @@ impl WaAccordionItem {
         },
     ];
 }
-/// Names of [`WaAccordionItem`].
+/// CSS shadow parts of [`WaAccordionItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAccordionItemPart {
     #[deprecated(
@@ -2437,15 +2437,15 @@ impl WaAccordionItemPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaAccordionItem`].
+/// CSS custom properties of [`WaAccordionItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaAccordionItemCssVar {
+pub enum WaAccordionItemCssProperty {
     Spacing,
     ShowDuration,
     HideDuration,
     Easing,
 }
-impl WaAccordionItemCssVar {
+impl WaAccordionItemCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -2786,7 +2786,7 @@ impl WaSpinner {
         },
     ];
 }
-/// Names of [`WaSpinner`].
+/// CSS shadow parts of [`WaSpinner`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSpinnerPart {
     #[deprecated(
@@ -2814,15 +2814,15 @@ impl WaSpinnerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaSpinner`].
+/// CSS custom properties of [`WaSpinner`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaSpinnerCssVar {
+pub enum WaSpinnerCssProperty {
     TrackWidth,
     TrackColor,
     IndicatorColor,
     Speed,
 }
-impl WaSpinnerCssVar {
+impl WaSpinnerCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -3433,7 +3433,7 @@ impl WaStep {
         },
     ];
 }
-/// Names of [`WaStep`].
+/// CSS shadow parts of [`WaStep`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaStepPart {
     Step,
@@ -3470,12 +3470,12 @@ impl WaStepPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaStep`].
+/// CSS custom properties of [`WaStep`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaStepCssVar {
+pub enum WaStepCssProperty {
     PulseColor,
 }
-impl WaStepCssVar {
+impl WaStepCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -4086,7 +4086,7 @@ impl WaCheckbox {
         },
     ];
 }
-/// Names of [`WaCheckbox`].
+/// CSS shadow parts of [`WaCheckbox`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCheckboxPart {
     #[deprecated(
@@ -4124,13 +4124,13 @@ impl WaCheckboxPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaCheckbox`].
+/// CSS custom properties of [`WaCheckbox`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaCheckboxCssVar {
+pub enum WaCheckboxCssProperty {
     CheckedIconColor,
     CheckedIconScale,
 }
-impl WaCheckboxCssVar {
+impl WaCheckboxCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -4713,7 +4713,7 @@ impl WaTreeItem {
         },
     ];
 }
-/// Names of [`WaTreeItem`].
+/// CSS shadow parts of [`WaTreeItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTreeItemPart {
     #[deprecated(
@@ -4767,13 +4767,13 @@ impl WaTreeItemPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaTreeItem`].
+/// CSS custom properties of [`WaTreeItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaTreeItemCssVar {
+pub enum WaTreeItemCssProperty {
     ShowDuration,
     HideDuration,
 }
-impl WaTreeItemCssVar {
+impl WaTreeItemCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -5045,12 +5045,12 @@ impl WaCarouselItem {
         },
     ];
 }
-/// Names of [`WaCarouselItem`].
+/// CSS custom properties of [`WaCarouselItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaCarouselItemCssVar {
+pub enum WaCarouselItemCssProperty {
     AspectRatio,
 }
-impl WaCarouselItemCssVar {
+impl WaCarouselItemCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -5704,7 +5704,7 @@ impl WaAnimatedImage {
         },
     ];
 }
-/// Names of [`WaAnimatedImage`].
+/// CSS shadow parts of [`WaAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAnimatedImagePart {
     ControlBox,
@@ -5725,13 +5725,13 @@ impl WaAnimatedImagePart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaAnimatedImage`].
+/// CSS custom properties of [`WaAnimatedImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaAnimatedImageCssVar {
+pub enum WaAnimatedImageCssProperty {
     ControlBoxSize,
     IconSize,
 }
-impl WaAnimatedImageCssVar {
+impl WaAnimatedImageCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -6501,7 +6501,7 @@ impl WaAvatar {
         },
     ];
 }
-/// Names of [`WaAvatar`].
+/// CSS shadow parts of [`WaAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaAvatarPart {
     Icon,
@@ -6526,12 +6526,12 @@ impl WaAvatarPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaAvatar`].
+/// CSS custom properties of [`WaAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaAvatarCssVar {
+pub enum WaAvatarCssProperty {
     Size,
 }
-impl WaAvatarCssVar {
+impl WaAvatarCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -6974,7 +6974,7 @@ impl WaBadge {
         },
     ];
 }
-/// Names of [`WaBadge`].
+/// CSS shadow parts of [`WaBadge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaBadgePart {
     #[deprecated(
@@ -7006,12 +7006,12 @@ impl WaBadgePart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaBadge`].
+/// CSS custom properties of [`WaBadge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaBadgeCssVar {
+pub enum WaBadgeCssProperty {
     PulseColor,
 }
-impl WaBadgeCssVar {
+impl WaBadgeCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -7423,7 +7423,7 @@ impl WaBreadcrumbItem {
         },
     ];
 }
-/// Names of [`WaBreadcrumbItem`].
+/// CSS shadow parts of [`WaBreadcrumbItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaBreadcrumbItemPart {
     Label,
@@ -7676,7 +7676,7 @@ impl WaBreadcrumb {
         },
     ];
 }
-/// Names of [`WaBreadcrumb`].
+/// CSS shadow parts of [`WaBreadcrumb`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaBreadcrumbPart {
     #[deprecated(
@@ -8602,7 +8602,7 @@ impl WaButton {
         },
     ];
 }
-/// Names of [`WaButton`].
+/// CSS shadow parts of [`WaButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaButtonPart {
     #[deprecated(
@@ -8896,7 +8896,7 @@ impl WaButtonGroup {
         },
     ];
 }
-/// Names of [`WaButtonGroup`].
+/// CSS shadow parts of [`WaButtonGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaButtonGroupPart {
     #[deprecated(
@@ -9254,7 +9254,7 @@ impl WaCallout {
         },
     ];
 }
-/// Names of [`WaCallout`].
+/// CSS shadow parts of [`WaCallout`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCalloutPart {
     Icon,
@@ -9821,7 +9821,7 @@ impl WaCard {
         },
     ];
 }
-/// Names of [`WaCard`].
+/// CSS shadow parts of [`WaCard`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCardPart {
     Media,
@@ -9850,12 +9850,12 @@ impl WaCardPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaCard`].
+/// CSS custom properties of [`WaCard`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaCardCssVar {
+pub enum WaCardCssProperty {
     Spacing,
 }
-impl WaCardCssVar {
+impl WaCardCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -10426,7 +10426,7 @@ impl WaCarousel {
         },
     ];
 }
-/// Names of [`WaCarousel`].
+/// CSS shadow parts of [`WaCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCarouselPart {
     #[deprecated(
@@ -10470,14 +10470,14 @@ impl WaCarouselPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaCarousel`].
+/// CSS custom properties of [`WaCarousel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaCarouselCssVar {
+pub enum WaCarouselCssProperty {
     AspectRatio,
     ScrollHint,
     SlideGap,
 }
-impl WaCarouselCssVar {
+impl WaCarouselCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -11001,7 +11001,7 @@ impl WaCheckboxGroup {
         },
     ];
 }
-/// Names of [`WaCheckboxGroup`].
+/// CSS shadow parts of [`WaCheckboxGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCheckboxGroupPart {
     FormControl,
@@ -11028,12 +11028,12 @@ impl WaCheckboxGroupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaCheckboxGroup`].
+/// CSS custom properties of [`WaCheckboxGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaCheckboxGroupCssVar {
+pub enum WaCheckboxGroupCssProperty {
     Gap,
 }
-impl WaCheckboxGroupCssVar {
+impl WaCheckboxGroupCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -12306,7 +12306,7 @@ impl WaInput {
         },
     ];
 }
-/// Names of [`WaInput`].
+/// CSS shadow parts of [`WaInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaInputPart {
     FormControlLabel,
@@ -13172,7 +13172,7 @@ impl WaPopup {
         },
     ];
 }
-/// Names of [`WaPopup`].
+/// CSS shadow parts of [`WaPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPopupPart {
     Arrow,
@@ -13197,9 +13197,9 @@ impl WaPopupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaPopup`].
+/// CSS custom properties of [`WaPopup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaPopupCssVar {
+pub enum WaPopupCssProperty {
     ArrowSize,
     PopupBorderWidth,
     ArrowColor,
@@ -13208,7 +13208,7 @@ pub enum WaPopupCssVar {
     ShowDuration,
     HideDuration,
 }
-impl WaPopupCssVar {
+impl WaPopupCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -14301,7 +14301,7 @@ impl WaColorPicker {
         },
     ];
 }
-/// Names of [`WaColorPicker`].
+/// CSS shadow parts of [`WaColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaColorPickerPart {
     #[deprecated(
@@ -14389,16 +14389,16 @@ impl WaColorPickerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaColorPicker`].
+/// CSS custom properties of [`WaColorPicker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaColorPickerCssVar {
+pub enum WaColorPickerCssProperty {
     GridWidth,
     GridHeight,
     GridHandleSize,
     SliderHeight,
     SliderHandleSize,
 }
-impl WaColorPickerCssVar {
+impl WaColorPickerCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -14867,7 +14867,7 @@ impl WaComparison {
         },
     ];
 }
-/// Names of [`WaComparison`].
+/// CSS shadow parts of [`WaComparison`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaComparisonPart {
     #[deprecated(
@@ -14903,13 +14903,13 @@ impl WaComparisonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaComparison`].
+/// CSS custom properties of [`WaComparison`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaComparisonCssVar {
+pub enum WaComparisonCssProperty {
     DividerWidth,
     HandleSize,
 }
-impl WaComparisonCssVar {
+impl WaComparisonCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -15426,7 +15426,7 @@ impl WaTooltip {
         },
     ];
 }
-/// Names of [`WaTooltip`].
+/// CSS shadow parts of [`WaTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTooltipPart {
     #[deprecated(
@@ -15460,12 +15460,12 @@ impl WaTooltipPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaTooltip`].
+/// CSS custom properties of [`WaTooltip`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaTooltipCssVar {
+pub enum WaTooltipCssProperty {
     MaxWidth,
 }
-impl WaTooltipCssVar {
+impl WaTooltipCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -16065,7 +16065,7 @@ impl WaCopyButton {
         },
     ];
 }
-/// Names of [`WaCopyButton`].
+/// CSS shadow parts of [`WaCopyButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaCopyButtonPart {
     Button,
@@ -16604,7 +16604,7 @@ impl WaDetails {
         },
     ];
 }
-/// Names of [`WaDetails`].
+/// CSS shadow parts of [`WaDetails`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDetailsPart {
     #[deprecated(
@@ -16640,14 +16640,14 @@ impl WaDetailsPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaDetails`].
+/// CSS custom properties of [`WaDetails`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaDetailsCssVar {
+pub enum WaDetailsCssProperty {
     Spacing,
     ShowDuration,
     HideDuration,
 }
-impl WaDetailsCssVar {
+impl WaDetailsCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -17206,7 +17206,7 @@ impl WaDialog {
         },
     ];
 }
-/// Names of [`WaDialog`].
+/// CSS shadow parts of [`WaDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDialogPart {
     Dialog,
@@ -17241,16 +17241,16 @@ impl WaDialogPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaDialog`].
+/// CSS custom properties of [`WaDialog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaDialogCssVar {
+pub enum WaDialogCssProperty {
     Spacing,
     Width,
     BackdropFilter,
     ShowDuration,
     HideDuration,
 }
-impl WaDialogCssVar {
+impl WaDialogCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -17697,7 +17697,7 @@ impl WaDivider {
         },
     ];
 }
-/// Names of [`WaDivider`].
+/// CSS shadow parts of [`WaDivider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDividerPart {
     Label,
@@ -17718,16 +17718,16 @@ impl WaDividerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaDivider`].
+/// CSS custom properties of [`WaDivider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaDividerCssVar {
+pub enum WaDividerCssProperty {
     Color,
     Width,
     Spacing,
     LabelSpacing,
     LabelOffset,
 }
-impl WaDividerCssVar {
+impl WaDividerCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -18350,7 +18350,7 @@ impl WaDrawer {
         },
     ];
 }
-/// Names of [`WaDrawer`].
+/// CSS shadow parts of [`WaDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDrawerPart {
     Dialog,
@@ -18385,16 +18385,16 @@ impl WaDrawerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaDrawer`].
+/// CSS custom properties of [`WaDrawer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaDrawerCssVar {
+pub enum WaDrawerCssProperty {
     Spacing,
     Size,
     BackdropFilter,
     ShowDuration,
     HideDuration,
 }
-impl WaDrawerCssVar {
+impl WaDrawerCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -19076,7 +19076,7 @@ impl WaDropdownItem {
         },
     ];
 }
-/// Names of [`WaDropdownItem`].
+/// CSS shadow parts of [`WaDropdownItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDropdownItemPart {
     Checkmark,
@@ -19523,7 +19523,7 @@ impl WaDropdown {
         },
     ];
 }
-/// Names of [`WaDropdown`].
+/// CSS shadow parts of [`WaDropdown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaDropdownPart {
     #[deprecated(
@@ -19551,13 +19551,13 @@ impl WaDropdownPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaDropdown`].
+/// CSS custom properties of [`WaDropdown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaDropdownCssVar {
+pub enum WaDropdownCssProperty {
     ShowDuration,
     HideDuration,
 }
-impl WaDropdownCssVar {
+impl WaDropdownCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -21894,7 +21894,7 @@ impl WaKnownDate {
         },
     ];
 }
-/// Names of [`WaKnownDate`].
+/// CSS shadow parts of [`WaKnownDate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaKnownDatePart {
     FormControl,
@@ -23314,7 +23314,7 @@ impl WaNumberInput {
         },
     ];
 }
-/// Names of [`WaNumberInput`].
+/// CSS shadow parts of [`WaNumberInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaNumberInputPart {
     FormControlLabel,
@@ -23721,7 +23721,7 @@ impl WaTag {
         },
     ];
 }
-/// Names of [`WaTag`].
+/// CSS shadow parts of [`WaTag`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTagPart {
     #[deprecated(
@@ -24705,7 +24705,7 @@ impl WaSelect {
         },
     ];
 }
-/// Names of [`WaSelect`].
+/// CSS shadow parts of [`WaSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSelectPart {
     FormControl,
@@ -24763,14 +24763,14 @@ impl WaSelectPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaSelect`].
+/// CSS custom properties of [`WaSelect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaSelectCssVar {
+pub enum WaSelectCssProperty {
     ShowDuration,
     HideDuration,
     TagMaxSize,
 }
-impl WaSelectCssVar {
+impl WaSelectCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -25254,7 +25254,7 @@ impl WaOption {
         },
     ];
 }
-/// Names of [`WaOption`].
+/// CSS shadow parts of [`WaOption`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaOptionPart {
     CheckedIcon,
@@ -25281,12 +25281,12 @@ impl WaOptionPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaOption`].
+/// CSS custom properties of [`WaOption`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaOptionCssVar {
+pub enum WaOptionCssProperty {
     CurrentTextColor,
 }
-impl WaOptionCssVar {
+impl WaOptionCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -26127,7 +26127,7 @@ impl WaOtpInput {
         },
     ];
 }
-/// Names of [`WaOtpInput`].
+/// CSS shadow parts of [`WaOtpInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaOtpInputPart {
     Label,
@@ -26156,15 +26156,15 @@ impl WaOtpInputPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaOtpInput`].
+/// CSS custom properties of [`WaOtpInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaOtpInputCssVar {
+pub enum WaOtpInputCssProperty {
     SegmentSize,
     SegmentGap,
     SegmentBorderRadius,
     MaskChar,
 }
-impl WaOtpInputCssVar {
+impl WaOtpInputCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -27332,7 +27332,7 @@ impl WaPage {
         },
     ];
 }
-/// Names of [`WaPage`].
+/// CSS shadow parts of [`WaPage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPagePart {
     #[deprecated(
@@ -27398,9 +27398,9 @@ impl WaPagePart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaPage`].
+/// CSS custom properties of [`WaPage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaPageCssVar {
+pub enum WaPageCssProperty {
     MenuWidth,
     MainWidth,
     AsideWidth,
@@ -27408,7 +27408,7 @@ pub enum WaPageCssVar {
     HeaderHeight,
     SubheaderHeight,
 }
-impl WaPageCssVar {
+impl WaPageCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -28200,7 +28200,7 @@ impl WaPagination {
         },
     ];
 }
-/// Names of [`WaPagination`].
+/// CSS shadow parts of [`WaPagination`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPaginationPart {
     #[deprecated(
@@ -28654,7 +28654,7 @@ impl WaPopover {
         },
     ];
 }
-/// Names of [`WaPopover`].
+/// CSS shadow parts of [`WaPopover`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaPopoverPart {
     Dialog,
@@ -28683,15 +28683,15 @@ impl WaPopoverPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaPopover`].
+/// CSS custom properties of [`WaPopover`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaPopoverCssVar {
+pub enum WaPopoverCssProperty {
     ArrowSize,
     MaxWidth,
     ShowDuration,
     HideDuration,
 }
-impl WaPopoverCssVar {
+impl WaPopoverCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -29089,7 +29089,7 @@ impl WaProgressBar {
         },
     ];
 }
-/// Names of [`WaProgressBar`].
+/// CSS shadow parts of [`WaProgressBar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaProgressBarPart {
     #[deprecated(
@@ -29121,14 +29121,14 @@ impl WaProgressBarPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaProgressBar`].
+/// CSS custom properties of [`WaProgressBar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaProgressBarCssVar {
+pub enum WaProgressBarCssProperty {
     TrackHeight,
     TrackColor,
     IndicatorColor,
 }
-impl WaProgressBarCssVar {
+impl WaProgressBarCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -29506,7 +29506,7 @@ impl WaProgressRing {
         },
     ];
 }
-/// Names of [`WaProgressRing`].
+/// CSS shadow parts of [`WaProgressRing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaProgressRingPart {
     #[deprecated(
@@ -29540,9 +29540,9 @@ impl WaProgressRingPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaProgressRing`].
+/// CSS custom properties of [`WaProgressRing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaProgressRingCssVar {
+pub enum WaProgressRingCssProperty {
     Size,
     TrackWidth,
     TrackColor,
@@ -29550,7 +29550,7 @@ pub enum WaProgressRingCssVar {
     IndicatorColor,
     IndicatorTransitionDuration,
 }
-impl WaProgressRingCssVar {
+impl WaProgressRingCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -30084,7 +30084,7 @@ impl WaQrCode {
         },
     ];
 }
-/// Names of [`WaQrCode`].
+/// CSS shadow parts of [`WaQrCode`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaQrCodePart {
     #[deprecated(
@@ -30545,7 +30545,7 @@ impl WaRadio {
         },
     ];
 }
-/// Names of [`WaRadio`].
+/// CSS shadow parts of [`WaRadio`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRadioPart {
     Control,
@@ -30570,13 +30570,13 @@ impl WaRadioPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaRadio`].
+/// CSS custom properties of [`WaRadio`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaRadioCssVar {
+pub enum WaRadioCssProperty {
     CheckedIconColor,
     CheckedIconScale,
 }
-impl WaRadioCssVar {
+impl WaRadioCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -31222,7 +31222,7 @@ impl WaRadioGroup {
         },
     ];
 }
-/// Names of [`WaRadioGroup`].
+/// CSS shadow parts of [`WaRadioGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRadioGroupPart {
     FormControl,
@@ -31560,14 +31560,14 @@ impl WaRandomContent {
         },
     ];
 }
-/// Names of [`WaRandomContent`].
+/// CSS custom properties of [`WaRandomContent`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaRandomContentCssVar {
+pub enum WaRandomContentCssProperty {
     AnimationDuration,
     AnimationEasing,
     AnimationTranslate,
 }
-impl WaRandomContentCssVar {
+impl WaRandomContentCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -32157,7 +32157,7 @@ impl WaRating {
         },
     ];
 }
-/// Names of [`WaRating`].
+/// CSS shadow parts of [`WaRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRatingPart {
     #[deprecated(
@@ -32185,14 +32185,14 @@ impl WaRatingPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaRating`].
+/// CSS custom properties of [`WaRating`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaRatingCssVar {
+pub enum WaRatingCssProperty {
     SymbolColor,
     SymbolColorActive,
     SymbolSpacing,
 }
-impl WaRatingCssVar {
+impl WaRatingCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -32963,7 +32963,7 @@ impl WaScroller {
         },
     ];
 }
-/// Names of [`WaScroller`].
+/// CSS shadow parts of [`WaScroller`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaScrollerPart {
     Content,
@@ -32988,13 +32988,13 @@ impl WaScrollerPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaScroller`].
+/// CSS custom properties of [`WaScroller`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaScrollerCssVar {
+pub enum WaScrollerCssProperty {
     ShadowColor,
     ShadowSize,
 }
-impl WaScrollerCssVar {
+impl WaScrollerCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -33285,7 +33285,7 @@ impl WaSkeleton {
         },
     ];
 }
-/// Names of [`WaSkeleton`].
+/// CSS shadow parts of [`WaSkeleton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSkeletonPart {
     Indicator,
@@ -33306,13 +33306,13 @@ impl WaSkeletonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaSkeleton`].
+/// CSS custom properties of [`WaSkeleton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaSkeletonCssVar {
+pub enum WaSkeletonCssProperty {
     Color,
     SheenColor,
 }
-impl WaSkeletonCssVar {
+impl WaSkeletonCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -34309,7 +34309,7 @@ impl WaSlider {
         },
     ];
 }
-/// Names of [`WaSlider`].
+/// CSS shadow parts of [`WaSlider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSliderPart {
     Label,
@@ -34358,16 +34358,16 @@ impl WaSliderPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaSlider`].
+/// CSS custom properties of [`WaSlider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaSliderCssVar {
+pub enum WaSliderCssProperty {
     TrackSize,
     MarkerWidth,
     MarkerHeight,
     ThumbWidth,
     ThumbHeight,
 }
-impl WaSliderCssVar {
+impl WaSliderCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -35009,7 +35009,7 @@ impl WaSplitPanel {
         },
     ];
 }
-/// Names of [`WaSplitPanel`].
+/// CSS shadow parts of [`WaSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSplitPanelPart {
     Start,
@@ -35036,15 +35036,15 @@ impl WaSplitPanelPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaSplitPanel`].
+/// CSS custom properties of [`WaSplitPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaSplitPanelCssVar {
+pub enum WaSplitPanelCssProperty {
     DividerWidth,
     DividerHitArea,
     Min,
     Max,
 }
-impl WaSplitPanelCssVar {
+impl WaSplitPanelCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -35541,7 +35541,7 @@ impl WaStepper {
         },
     ];
 }
-/// Names of [`WaStepper`].
+/// CSS shadow parts of [`WaStepper`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaStepperPart {
     Stepper,
@@ -35566,9 +35566,9 @@ impl WaStepperPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaStepper`].
+/// CSS custom properties of [`WaStepper`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaStepperCssVar {
+pub enum WaStepperCssProperty {
     Gap,
     MarkerSize,
     ConnectorColor,
@@ -35576,7 +35576,7 @@ pub enum WaStepperCssVar {
     ConnectorWidth,
     ConnectorGap,
 }
-impl WaStepperCssVar {
+impl WaStepperCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -36287,7 +36287,7 @@ impl WaSwitch {
         },
     ];
 }
-/// Names of [`WaSwitch`].
+/// CSS shadow parts of [`WaSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaSwitchPart {
     #[deprecated(
@@ -36323,14 +36323,14 @@ impl WaSwitchPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaSwitch`].
+/// CSS custom properties of [`WaSwitch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaSwitchCssVar {
+pub enum WaSwitchCssProperty {
     Width,
     Height,
     ThumbSize,
 }
-impl WaSwitchCssVar {
+impl WaSwitchCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -36645,7 +36645,7 @@ impl WaTabPanel {
         },
     ];
 }
-/// Names of [`WaTabPanel`].
+/// CSS shadow parts of [`WaTabPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTabPanelPart {
     #[deprecated(
@@ -36671,12 +36671,12 @@ impl WaTabPanelPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaTabPanel`].
+/// CSS custom properties of [`WaTabPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaTabPanelCssVar {
+pub enum WaTabPanelCssProperty {
     Padding,
 }
-impl WaTabPanelCssVar {
+impl WaTabPanelCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -36945,7 +36945,7 @@ impl WaTab {
         },
     ];
 }
-/// Names of [`WaTab`].
+/// CSS shadow parts of [`WaTab`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTabPart {
     #[deprecated(
@@ -37367,7 +37367,7 @@ impl WaTabGroup {
         },
     ];
 }
-/// Names of [`WaTabGroup`].
+/// CSS shadow parts of [`WaTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTabGroupPart {
     #[deprecated(
@@ -37409,14 +37409,14 @@ impl WaTabGroupPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaTabGroup`].
+/// CSS custom properties of [`WaTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaTabGroupCssVar {
+pub enum WaTabGroupCssProperty {
     IndicatorColor,
     TrackColor,
     TrackWidth,
 }
-impl WaTabGroupCssVar {
+impl WaTabGroupCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -38489,7 +38489,7 @@ impl WaTagInput {
         },
     ];
 }
-/// Names of [`WaTagInput`].
+/// CSS shadow parts of [`WaTagInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTagInputPart {
     FormControlLabel,
@@ -39442,7 +39442,7 @@ impl WaTextarea {
         },
     ];
 }
-/// Names of [`WaTextarea`].
+/// CSS shadow parts of [`WaTextarea`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTextareaPart {
     FormControlLabel,
@@ -40600,7 +40600,7 @@ impl WaTimeInput {
         },
     ];
 }
-/// Names of [`WaTimeInput`].
+/// CSS shadow parts of [`WaTimeInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTimeInputPart {
     FormControl,
@@ -40671,15 +40671,15 @@ impl WaTimeInputPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaTimeInput`].
+/// CSS custom properties of [`WaTimeInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaTimeInputCssVar {
+pub enum WaTimeInputCssProperty {
     ShowDuration,
     HideDuration,
     ColumnItemHeight,
     ColumnWidth,
 }
-impl WaTimeInputCssVar {
+impl WaTimeInputCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -41255,7 +41255,7 @@ impl WaToastItem {
         },
     ];
 }
-/// Names of [`WaToastItem`].
+/// CSS shadow parts of [`WaToastItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaToastItemPart {
     ToastItem,
@@ -41298,15 +41298,15 @@ impl WaToastItemPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaToastItem`].
+/// CSS custom properties of [`WaToastItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaToastItemCssVar {
+pub enum WaToastItemCssProperty {
     AccentWidth,
     Padding,
     ShowDuration,
     HideDuration,
 }
-impl WaToastItemCssVar {
+impl WaToastItemCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -41673,7 +41673,7 @@ impl WaToast {
         },
     ];
 }
-/// Names of [`WaToast`].
+/// CSS shadow parts of [`WaToast`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaToastPart {
     Stack,
@@ -41694,13 +41694,13 @@ impl WaToastPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaToast`].
+/// CSS custom properties of [`WaToast`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaToastCssVar {
+pub enum WaToastCssProperty {
     Gap,
     Width,
 }
-impl WaToastCssVar {
+impl WaToastCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -42170,7 +42170,7 @@ impl WaTree {
         },
     ];
 }
-/// Names of [`WaTree`].
+/// CSS shadow parts of [`WaTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTreePart {
     #[deprecated(
@@ -42198,16 +42198,16 @@ impl WaTreePart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`WaTree`].
+/// CSS custom properties of [`WaTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaTreeCssVar {
+pub enum WaTreeCssProperty {
     IndentSize,
     IndentGuideColor,
     IndentGuideOffset,
     IndentGuideStyle,
     IndentGuideWidth,
 }
-impl WaTreeCssVar {
+impl WaTreeCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -42834,7 +42834,7 @@ impl WaZoomableFrame {
         },
     ];
 }
-/// Names of [`WaZoomableFrame`].
+/// CSS shadow parts of [`WaZoomableFrame`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaZoomableFramePart {
     Iframe,
@@ -43704,7 +43704,7 @@ impl WaInclude {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaIncludeEvent {
     WaLoad,
-    /// Detail: [`WaIncludeWaIncludeErrorDetail`].
+    /// Detail: [`WaIncludeIncludeErrorDetail`].
     WaIncludeError,
 }
 impl WaIncludeEvent {
@@ -44246,7 +44246,7 @@ impl WaRating {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaRatingEvent {
     Change,
-    /// Detail: [`WaRatingWaHoverDetail`].
+    /// Detail: [`WaRatingHoverDetail`].
     WaHover,
     WaInvalid,
 }
@@ -44469,9 +44469,9 @@ impl WaTabGroup {
 /// Events of [`WaTabGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaTabGroupEvent {
-    /// Detail: [`WaTabGroupWaTabShowDetail`].
+    /// Detail: [`WaTabGroupTabShowDetail`].
     WaTabShow,
-    /// Detail: [`WaTabGroupWaTabHideDetail`].
+    /// Detail: [`WaTabGroupTabHideDetail`].
     WaTabHide,
 }
 impl WaTabGroupEvent {
@@ -46009,11 +46009,11 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
 /// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before
 /// any module script.
 #[must_use]
-pub fn importmap() -> String {
+pub fn import_map() -> String {
     ["<script type=\"importmap\">", IMPORT_MAP, "</script>"].concat()
 }
 /// One `<script type="module">import "{module}";</script>` per module
-/// of [`module_imports`]; the page's [`importmap`] resolves the
+/// of [`module_imports`]; the page's [`import_map`] resolves the
 /// specifier to the built file.
 #[must_use]
 pub fn script_tags(tags: &[Tag]) -> String {

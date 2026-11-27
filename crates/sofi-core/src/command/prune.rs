@@ -10,7 +10,7 @@ use crate::{
     error,
     file::{self, Paths},
     package_name::PackageName,
-    pin::{Pin, Pins},
+    pin::{Pin, PinDiff, Pins},
     plan::{
         Plan, Project,
         answer::{Read, Resolved},
@@ -108,39 +108,62 @@ impl Trimmed {
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Line<'a> {
+    /// A new pin.
+    Added { name: &'a str, version: &'a Version },
+    /// A pin at a different version.
+    Updated { name: &'a str, from: &'a Version, to: &'a Version },
+    /// A pin with changed integrity.
+    Repacked { name: &'a str, version: &'a Version },
     /// A pin dropped.
     Pruned { name: &'a str, version: &'a Version },
     /// Every pin is needed.
     NothingToPrune,
 }
 
-impl<'a> Line<'a> {
-    /// The line of a dropped pin.
-    fn pruned((name, pin): (&'a PackageName, &'a Pin)) -> Self {
-        Self::Pruned { name: name.as_str(), version: &pin.version }
+impl Line<'_> {
+    /// Serializes a line whose fields are all strings.
+    fn json(self) -> String {
+        serde_json::to_string(&self).into_iter().collect()
     }
 }
 
-/// `line` as a line of `format`.
-fn say(format: Format, line: &Line<'_>) -> String {
-    match (format, line) {
-        (Format::Text, Line::Pruned { name, version }) => format!("- {name} {version}"),
-        (Format::Text, Line::NothingToPrune) => "nothing to prune".to_owned(),
-        // A line of strings always serializes.
-        (Format::Json, line) => serde_json::to_string(line).into_iter().collect(),
+/// Renders a pin change as a JSON record.
+pub(super) fn pin_change_json(change: &PinDiff) -> String {
+    let line = match change {
+        PinDiff::Added(name, pin) => Line::Added { name: name.as_str(), version: &pin.version },
+        PinDiff::Removed(name, pin) => Line::Pruned { name: name.as_str(), version: &pin.version },
+        PinDiff::Updated { name, from, to } => {
+            Line::Updated { name: name.as_str(), from: &from.version, to: &to.version }
+        }
+        PinDiff::Repacked { name, to, .. } => {
+            Line::Repacked { name: name.as_str(), version: &to.version }
+        }
+    };
+    line.json()
+}
+
+/// Renders the same dropped pin result for `prune` and `remove`.
+pub(super) fn pruned_line(format: Format, (name, pin): (&PackageName, &Pin)) -> String {
+    match format {
+        Format::Text => format!("- {name} {}", pin.version),
+        Format::Json => Line::Pruned { name: name.as_str(), version: &pin.version }.json(),
     }
 }
 
 impl IntoReport for Trimmed {
     fn report(self, format: Format) -> Report {
         let dropped: Vec<String> =
-            self.dropped.iter().map(Line::pruned).map(|line| say(format, &line)).collect();
+            self.dropped.iter().map(|pin| pruned_line(format, pin)).collect();
         let files = BTreeMap::from([(self.path, (self.text.into_bytes(), None))])
             .into_iter()
             .filter(|_| !dropped.is_empty())
             .collect();
         let told = Some(dropped).filter(|dropped| !dropped.is_empty());
-        let lines = told.unwrap_or_else(|| vec![say(format, &Line::NothingToPrune)]);
+        let nothing = || match format {
+            Format::Text => "nothing to prune".to_owned(),
+            Format::Json => Line::NothingToPrune.json(),
+        };
+        let lines = told.unwrap_or_else(|| vec![nothing()]);
         Report { files, lines, ..Report::default() }
     }
 }

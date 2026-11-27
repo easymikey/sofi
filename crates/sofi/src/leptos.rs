@@ -7,6 +7,11 @@
 //! default. JS-only property types are `!Send`, so their signals use
 //! `LocalStorage`.
 //!
+//! The generator reserves the unhyphenated `on` prefix in attribute names,
+//! regardless of case, because browsers treat inline event attributes as code.
+//! This also skips ordinary names such as `once`. Manifest events still
+//! produce typed callback props.
+//!
 //! A build script needs `sofi` with the `leptos` feature as a build-dependency:
 //!
 //! ```no_run
@@ -138,14 +143,13 @@ fn components(module: &ModuleCode<'_>) -> BackendOutput {
     BackendOutput { tokens, ..items }
 }
 
-/// Names of `element` that [`component`] skips because [`markup_name`]
-/// rejects them.
+/// Names of `element` that [`component`] skips.
 fn skipped_names(element: &Element) -> impl Iterator<Item = &str> {
     let attributes = element
         .attributes
         .iter()
         .map(|attribute| attribute.name.as_str())
-        .filter(|name| !markup_name(name, '-'));
+        .filter(|name| !attribute_name(name));
     let properties = element
         .properties
         .iter()
@@ -160,22 +164,39 @@ fn skipped_names(element: &Element) -> impl Iterator<Item = &str> {
     attributes.chain(properties).chain(events)
 }
 
-/// Whether `name` can follow `attr:`, `prop:` or `on:` in `view!`.
+/// Whether `name` can be emitted as a Leptos attribute prop.
+fn attribute_name(name: &str) -> bool {
+    let inline_handler = !name.contains('-')
+        && name.get(..2).is_some_and(|prefix| prefix.eq_ignore_ascii_case("on"));
+    markup_name(name, '-') && !inline_handler
+}
+
+/// Whether the backend supports `name` in its generated props.
 fn markup_name(name: &str, extra: char) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphabetic())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == extra)
 }
 
-/// `<tag` with one `key=value` per line, `>`, the children, `</tag>`: a
-/// `view!` body.
-fn view_body(tag: &str, attributes: &[(String, TokenStream)], children: &[String]) -> String {
-    let attrs = attributes
-        .iter()
-        .map(|(key, value)| format!("\n    {key}={}", indent_lines(&markup_expr(value))))
-        .collect::<Vec<_>>()
-        .concat();
-    let close = if attributes.is_empty() { ">" } else { "\n>" };
-    format!("<{tag}{attrs}{close}{}\n</{tag}>", markup_children(children))
+/// Groups attribute expressions into tuples supported by Tachys.
+fn attribute_group(attributes: &[TokenStream]) -> TokenStream {
+    const TUPLE_LIMIT: usize = 26;
+    if attributes.len() <= TUPLE_LIMIT {
+        quote! { (#(#attributes,)*) }
+    } else {
+        let groups: Vec<_> = attributes.chunks(TUPLE_LIMIT).map(attribute_group).collect();
+        attribute_group(&groups)
+    }
+}
+
+/// Formats the host with one spread containing its grouped attributes.
+fn view_body(tag: &str, attributes: &[TokenStream], children: &[String]) -> String {
+    let spread = if attributes.is_empty() {
+        String::new()
+    } else {
+        let grouped = markup_expr(&attribute_group(attributes));
+        format!("\n    {{..{}}}\n", indent_lines(&grouped))
+    };
+    format!("<{tag}{spread}>{}\n</{tag}>", markup_children(children))
 }
 
 fn component(code: &ElementCode<'_>) -> BackendOutput {
@@ -183,32 +204,34 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     let has_children = code.children == Children::Default;
     let (taken, _) = Names::default().thread(has_children.then_some("children"), Names::fresh);
     let (taken, parts) = taken.thread(
-        code.fields.iter().filter(|field| markup_name(&field.attribute.name, '-')),
+        code.fields.iter().filter(|field| attribute_name(&field.attribute.name)),
         |taken, field| {
             let (attribute, ty) = (field.attribute, field.ty);
             let prop = field_ident(&taken.fresh(&field_base(&attribute.name)));
             let doc = docs(attribute.description.as_deref());
             let (value, called) = attribute_value(&attribute.ty.kind);
+            let key = &attribute.name;
             (
                 quote! {
                     #doc
                     #[prop(optional, into)]
                     #prop: Option<leptos::prelude::Signal<#ty>>,
                 },
-                (
-                    format!("attr:{}", attribute.name),
-                    quote! { move || #prop.map(|signal| { let value = signal.get(); #value }) },
-                ),
+                quote! {
+                    leptos::attr::custom::custom_attribute(
+                        #key, move || #prop.map(|signal| { let value = signal.get(); #value })
+                    )
+                },
                 called,
             )
         },
     );
     let helpers: BTreeSet<Helper> =
         parts.iter().flat_map(|(_, _, called)| called.iter().copied()).collect();
-    let (part_props, part_markup): (Vec<_>, Vec<_>) =
+    let (part_props, part_attributes): (Vec<_>, Vec<_>) =
         parts.into_iter().map(|(prop, entry, _)| (prop, entry)).unzip();
     let (taken, properties) = properties(element, taken);
-    let (property_props, property_markup): (Vec<_>, Vec<_>) = properties.into_iter().unzip();
+    let (property_props, property_attributes): (Vec<_>, Vec<_>) = properties.into_iter().unzip();
     let children = has_children.then(|| {
         (
             quote! {
@@ -221,7 +244,7 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     });
     let (taken, (slot_props, slot_texts)) = named_slots(element, taken);
     let (_, events) = events(element, taken);
-    let (event_props, event_markup): (Vec<_>, Vec<_>) = events.into_iter().unzip();
+    let (event_props, event_attributes): (Vec<_>, Vec<_>) = events.into_iter().unzip();
     let (children_prop, children_slot) = children.unzip();
     let props: Vec<TokenStream> = part_props
         .into_iter()
@@ -230,8 +253,8 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         .chain(slot_props)
         .chain(event_props)
         .collect();
-    let markup: Vec<(String, TokenStream)> =
-        part_markup.into_iter().chain(property_markup).chain(event_markup).collect();
+    let attributes: Vec<TokenStream> =
+        part_attributes.into_iter().chain(property_attributes).chain(event_attributes).collect();
     let slots: Vec<String> = children_slot.into_iter().chain(slot_texts).collect();
     let doc = docs(element.description.as_deref());
     let body = Bodies::placeholder(name, "view");
@@ -249,7 +272,7 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         bodies: Bodies::default().with(
             name,
             "view",
-            view_body(element.tag.as_ref(), &markup, &slots),
+            view_body(element.tag.as_ref(), &attributes, &slots),
         ),
         ..BackendOutput::default()
     }
@@ -291,7 +314,7 @@ fn named_slots(element: &Element, taken: Names) -> (Names, (Vec<TokenStream>, Ve
     (taken, slots.into_iter().unzip())
 }
 
-/// Props and markup for the read-write JS properties of `element`.
+/// Props and attribute expressions for the read-write JS properties of `element`.
 fn properties(element: &Element, taken: Names) -> (Names, Vec<Entry>) {
     taken.thread(
         element.properties.iter().filter(|property| {
@@ -306,14 +329,16 @@ fn properties(element: &Element, taken: Names) -> (Names, Vec<Entry>) {
             };
             let value = signal_value(&ty);
             let note = format!(" Sets the JS property `{}`.", code_text(&property.name));
-            let key = format!("prop:{}", property.name);
+            let key = &property.name;
             (
                 quote! {
                     #[doc = #note]
                     #[prop(optional, into)]
                     #prop: Option<leptos::prelude::Signal<#ty #storage>>,
                 },
-                (key, quote! { move || #prop.map(|signal| #value) }),
+                quote! {
+                    leptos::tachys::html::property::prop(#key, move || #prop.map(|signal| #value))
+                },
             )
         },
     )
@@ -328,8 +353,8 @@ fn signal_value(ty: &TokenStream) -> TokenStream {
     }
 }
 
-/// A prop and the markup entry that reads it.
-type Entry = (TokenStream, (String, TokenStream));
+/// A prop and the attribute expression that reads it.
+type Entry = (TokenStream, TokenStream);
 
 /// Callback props and listeners for the events of `element`.
 fn events(element: &Element, taken: Names) -> (Names, Vec<Entry>) {
@@ -338,23 +363,26 @@ fn events(element: &Element, taken: Names) -> (Names, Vec<Entry>) {
         |taken, event| {
             let prop = field_ident(&taken.fresh(&format!("on_{}", field_base(&event.name))));
             let note = format!(" Called on `{}`.", code_text(&event.name));
-            let key = format!("on:{}", event.name);
+            let descriptor = match event.name.as_str() {
+                "change" => quote! { leptos::ev::change },
+                name => quote! { leptos::ev::Custom::new(#name) },
+            };
             (
                 quote! {
                     #[doc = #note]
                     #[prop(optional, into)]
                     #prop: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
                 },
-                (
-                    key,
-                    quote! {
+                quote! {
+                    leptos::ev::on(
+                        #descriptor,
                         move |event: web_sys::Event| {
                             if let Some(callback) = #prop {
                                 callback.run(wasm_bindgen::JsCast::unchecked_into(event));
                             }
                         }
-                    },
-                ),
+                    )
+                },
             )
         },
     )

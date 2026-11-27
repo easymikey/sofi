@@ -230,7 +230,12 @@ impl IntoReport for Pulled {
         let package = &self.package;
         let line = |chain: Vec<String>| match format {
             Format::Text => chain.join(" > "),
-            Format::Json => serde_json::json!({ "package": package, "chain": chain }).to_string(),
+            Format::Json => serde_json::json!({
+                "kind": "chain",
+                "package": package,
+                "chain": chain,
+            })
+            .to_string(),
         };
         Report { lines: self.chains.iter().cloned().map(line).collect(), ..Report::default() }
     }
@@ -315,8 +320,8 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         "icons",
         Format::Json,
         &[
-            r#"{"package":"icons","chain":["kit","icons"]}"#,
-            r#"{"package":"icons","chain":["ui","icons"]}"#
+            r#"{"kind":"chain","package":"icons","chain":["kit","icons"]}"#,
+            r#"{"kind":"chain","package":"icons","chain":["ui","icons"]}"#
         ]
     )]
     fn a_package_is_traced_by_the_chain_from_each_entry(

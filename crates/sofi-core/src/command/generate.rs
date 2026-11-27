@@ -4,7 +4,7 @@
 mod libraries;
 pub(crate) mod work;
 
-use alloc::sync::Arc;
+use alloc::{collections::BTreeMap, sync::Arc};
 use std::path::{Path, PathBuf};
 
 pub(crate) use libraries::Error;
@@ -181,11 +181,16 @@ impl Run {
             (true, true) => ExitStatus::Failure,
             (true, false) | (false, _) => ExitStatus::Success,
         };
-        let table = changes.features_table().filter(|_| self.features).into_iter();
+        let features = &changes.features;
+        let table = match (self.features, self.format) {
+            (true, Format::Json) if !features.is_empty() => json(&Line::Features { features }),
+            (true, Format::Text) => changes.features_table().into_iter().collect(),
+            (false, _) | (true, Format::Json) => Vec::new(),
+        };
         let told = told(self, changes);
         let (lines, stderr) = match self.format {
-            Format::Json => (table.chain(told).collect(), Vec::new()),
-            Format::Text => (table.collect(), told),
+            Format::Json => (table.into_iter().chain(told).collect(), Vec::new()),
+            Format::Text => (table, told),
         };
         Report {
             files: changes
@@ -253,6 +258,8 @@ fn kept(format: Format, path: &Path) -> Vec<String> {
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Line<'a> {
+    /// Cargo feature names and their dependencies.
+    Features { features: &'a BTreeMap<String, Vec<String>> },
     /// What the generator skipped in a manifest.
     Warn { manifest: &'a Path, diagnostic: &'a Diagnostic },
     /// A file written, or due under `--check`, as a unified diff.

@@ -8,7 +8,7 @@ mod ui;
 use ui::{
     Tag, WaBadge, WaBadgeVariant, WaButton, WaButtonAppearance, WaButtonType, WaButtonVariant,
     WaCallout, WaCalloutVariant, WaCard, WaDialog, WaInput, WaInputType, WaOption, WaSelect,
-    WaSwitch, WaTab, WaTabGroup, WaTabPanel, importmap_markup, script_markup,
+    WaSwitch, WaTab, WaTabGroup, WaTabPanel, import_map_markup, script_tags_markup,
 };
 
 const STYLES: &str = "/vendor/@awesome.me/webawesome@3.15.0/dist/styles/webawesome.css";
@@ -55,8 +55,8 @@ async fn page() -> Markup {
                 meta charset="utf-8";
                 title { "sofi and Web Awesome" }
                 link rel="stylesheet" href=(STYLES);
-                (importmap_markup())
-                (script_markup(&[
+                (import_map_markup())
+                (script_tags_markup(&[
                     Tag::WaBadge, Tag::WaButton, Tag::WaCallout, Tag::WaCard, Tag::WaDialog,
                     Tag::WaInput, Tag::WaOption, Tag::WaSelect, Tag::WaSwitch, Tag::WaTab,
                     Tag::WaTabGroup, Tag::WaTabPanel,

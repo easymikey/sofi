@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     codegen::Backend,
-    command::{Command, Libraries},
+    command::{Command, Libraries, prune::pin_change_json},
     config::{self, Config, Edit, Problem, SofiTomlMut, Source, SourceEdit},
     error,
     fetch::{Fresh, Kind, Package, Packages, Tarball, Unpacked},
@@ -20,7 +20,7 @@ use crate::{
     },
     range::{ParseError, Range},
     registry_url::RegistryUrl,
-    report::Report,
+    report::{Format, IntoReport, Report},
     resolve::{self, Preferences, Requester, Requirement, Requirements},
 };
 
@@ -88,6 +88,9 @@ pub struct Add {
     /// The config file to write; created when missing
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
+    /// How changed pins are printed: `text`, or `json` for one object per line
+    #[arg(long, value_enum, default_value_t = Format::Text)]
+    pub format: Format,
     /// Pin the new integrity of a version whose tarball the registry changed, instead of stopping
     #[arg(long)]
     pub accept_tarball_change: bool,
@@ -145,8 +148,12 @@ impl Command for Add {
             .fetch() //                           effect: tarballs into the cache
             .try_map(Added::of) //                pure:   what the cache says -> the config text
             .read() //                            effect: .npmrc, when --registry adds a line
-            .try_map(Added::written) //           pure:   Read<Added> -> Report
-            .report() //                          pure:   Report -> Report
+            .try_map(Added::written) //           pure:   Read<Added> -> AddReport
+            .report() //                          pure:   AddReport -> Report
+    }
+
+    fn format(&self) -> Format {
+        self.format
     }
 }
 
@@ -552,8 +559,8 @@ struct Pinned {
     pins: Pins,
     source: SourceEdit,
     packages: Vec<Package>,
-    /// The pins that are new, moved or repacked, by name, then the path library.
-    lines: Vec<String>,
+    changes: Vec<PinDiff>,
+    path_note: Option<String>,
 }
 
 impl Pinned {
@@ -566,11 +573,9 @@ impl Pinned {
             .diff(&pins)
             .map(|change| entered.tarball.allow(change))
             .collect::<Result<_, _>>()?;
-        let (source, note) = entry_source(&entered.entry, &resolution)?;
+        let (source, path_note) = entry_source(&entered.entry, &resolution)?;
         let packages = packages(&pins, entered.config.registries());
-        let lines = changes.iter().filter(|change| !change.is_removed());
-        let lines = lines.map(ToString::to_string).chain(note).collect();
-        Ok(Self { entered, pins, source, packages, lines })
+        Ok(Self { entered, pins, source, packages, changes, path_note })
     }
 }
 
@@ -611,21 +616,17 @@ impl Packages for Pinned {
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct Added {
-    path: PathBuf,
-    text: String,
-    lines: Vec<String>,
     scope: Scope,
     npmrc: PathBuf,
-    /// A file the command that runs `add` writes along.
-    file: Option<(PathBuf, Vec<u8>)>,
+    report: AddReport,
 }
 
 impl Added {
     /// The packages are in the cache: what the added one is decides how its entry is written.
     fn of(fetched: Fetched<Pinned>) -> Result<Self, error::Error> {
-        let told = fetched_lines(&fetched, &fetched.value().pins);
+        let progress = fetched_lines(&fetched, &fetched.value().pins);
         let (kind, package) = kind_of(&fetched.value().entered.entry, fetched.unpacked());
-        let Pinned { entered, pins, source, lines, .. } = fetched.into_value();
+        let Pinned { entered, pins, source, changes, path_note, .. } = fetched.into_value();
         let Entered { path, doc, config, entry, scope, backend, output, after, .. } = entered;
         let name = entry.key();
         let requested = match after.code {
@@ -635,24 +636,28 @@ impl Added {
         let kind =
             entry_kind(kind, package.as_ref(), doc.output_of(name.as_str()).is_some(), requested)?;
         let script = matches!(kind, config::Kind::Script).then(|| format!("{name} has no customElements: pinned for vendoring, no Rust generated; run `sofi vendor <dir>` to copy it"));
-        let (said, file) = after.of(&kind);
+        let (hints, file) = after.of(&kind);
         let text = doc
             .with_dependency(&Edit { name, source, kind })
             .map_err(whole_file)?
             .with_pins(&pins)
             .text();
         Ok(Self {
-            path,
-            text,
-            lines: told.into_iter().chain(lines).chain(script).chain(said).collect(),
             scope,
             npmrc: config.dir().join(".npmrc"),
-            file,
+            report: AddReport {
+                config: (path, (text.into_bytes(), None)),
+                npmrc: None,
+                side_file: file.map(|(side_path, bytes)| (side_path, (bytes, None))),
+                progress,
+                changes,
+                notes: path_note.into_iter().chain(script).chain(hints).collect(),
+            },
         })
     }
 
     /// The config, and `.npmrc` with the scope's line at its end, unless it has the line.
-    fn written(read: Read<Self>) -> Result<Report, error::Error> {
+    fn written(read: Read<Self>) -> Result<AddReport, error::Error> {
         let (added, files) = read.into_parts();
         let npmrc = files
             .into_iter()
@@ -661,15 +666,49 @@ impl Added {
             .map(|(file, line)| appended(file, &line))
             .transpose()?
             .flatten();
-        let config = (added.path, (added.text.into_bytes(), None));
-        Ok(Report {
-            files: core::iter::once(config)
-                .chain(npmrc)
-                .chain(added.file.map(|(path, text)| (path, (text, None))))
-                .collect(),
-            lines: added.lines,
+        Ok(AddReport { npmrc, ..added.report })
+    }
+}
+
+/// The files and messages to report after adding a package.
+#[derive(Debug)]
+struct AddReport {
+    config: Written,
+    npmrc: Option<Written>,
+    side_file: Option<Written>,
+    progress: Vec<String>,
+    changes: Vec<PinDiff>,
+    notes: Vec<String>,
+}
+
+impl IntoReport for AddReport {
+    fn report(self, format: Format) -> Report {
+        let Self { config, npmrc, side_file, progress, changes, notes } = self;
+        let (lines, stderr) = match format {
+            Format::Text => (
+                progress
+                    .into_iter()
+                    .chain(
+                        changes
+                            .iter()
+                            .filter(|change| !change.is_removed())
+                            .map(ToString::to_string),
+                    )
+                    .chain(notes)
+                    .collect(),
+                Vec::new(),
+            ),
+            Format::Json => (
+                changes.iter().map(pin_change_json).collect(),
+                progress.into_iter().chain(notes).collect(),
+            ),
+        };
+        Report {
+            files: core::iter::once(config).chain(npmrc).chain(side_file).collect(),
+            lines,
+            stderr,
             ..Report::default()
-        })
+        }
     }
 }
 
@@ -799,6 +838,7 @@ mod tests {
             output: output.map(PathBuf::from),
             registry: None,
             config: "sofi.toml".into(),
+            format: Format::Text,
             accept_tarball_change: false,
             cache: None,
             after: After::default(),
@@ -852,6 +892,23 @@ mod tests {
 
         insta::assert_snapshot!(name, shown(&report));
         Ok(())
+    }
+
+    #[test]
+    fn json_output_separates_pin_changes_from_progress() {
+        let command = Add { format: Format::Json, ..add("lit@^3", None).unwrap() };
+        let round = run(command, &responses(Kind::Script).unwrap(), Verbosity::Normal);
+        let report = reported(round).unwrap();
+
+        assert_eq!(report.lines, [r#"{"kind":"added","name":"lit","version":"3.0.0"}"#]);
+        assert_eq!(
+            report.stderr,
+            [
+                "fetched lit 3.0.0",
+                "[pins]: 1 fetched, 0 already cached",
+                "lit has no customElements: pinned for vendoring, no Rust generated; run `sofi vendor <dir>` to copy it",
+            ]
+        );
     }
 
     #[test]

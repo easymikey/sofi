@@ -2,7 +2,7 @@
 mod tests {
     use sofi_compile_tests::for_html::css;
 
-    use css::{CssProperty, Part, Slot, State, XCss, XCssCssVar, XCssPart, XCssState};
+    use css::{CssProperty, Part, Slot, State, XCss, XCssCssProperty, XCssPart, XCssState};
 
     #[test]
     fn generated_code_snapshot() {
@@ -55,8 +55,8 @@ mod tests {
             ]
         );
         assert_eq!(XCssPart::BaseWrapper.as_str(), "base-wrapper");
-        assert_eq!(XCssCssVar::BorderRadius.as_str(), "--border-radius");
-        assert_eq!(XCssCssVar::SlInputHeightSmall.as_str(), "--sl-input-height-small");
+        assert_eq!(XCssCssProperty::BorderRadius.as_str(), "--border-radius");
+        assert_eq!(XCssCssProperty::SlInputHeightSmall.as_str(), "--sl-input-height-small");
         assert_eq!(XCssState::Loading.as_str(), "loading");
     }
 

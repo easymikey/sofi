@@ -2,7 +2,18 @@
 
 ## Unreleased
 
+Breaking: When constructing `sofi_core::cli::Update`, import `sofi_core::report::Format` and set `format` to `Format::Text` for the default output or `Format::Json` for JSON.
+
 ### Fixed
+- Leptos bindings delegate the native `change` event when the `delegation` feature is enabled, so `stopPropagation()` on an ancestor prevents the callback.
+- Leptos generation skips unhyphenated attribute names beginning with `on` regardless of case, including `once`. Manifest events still generate typed callbacks.
+- Use `url` 2.5.9 or later to address RUSTSEC-2026-0592.
+- Generated Leptos components mount with more than 26 bindings and set DOM attributes under the names declared in the manifest.
+- Browser import maps resolve explicit dependency subpaths such as `@floating-ui/utils/dom` to files declared in the vendored package's `exports`.
+- A collision between shortened event names in tuple or map payloads keeps the full event prefix for the affected payload.
+- CLI JSON diagnostics preserve causes, labels and related diagnostics when a message contains a control character.
+- CLI diagnostics in JSON mode are compact objects with a `kind`. A diagnostic without its own help uses the nearest cause with help, for example when `sofi why` finds no entry that needs the package.
+- `sofi why --format json` includes `"kind":"chain"` in each dependency-chain record.
 - The glossary and `sofi update` help call the size of a change its magnitude and use the output labels `major` and `minor`.
 - `installed <package>` is told as an `Event` (`Event::Installed`) only when a package is downloaded, under the usual verbosity: `-q` hides it and a cache hit does not say it. It was printed as `installing <package>` always.
 - The warnings of a report (`sofi update` not comparing the elements of a dependency) go to stderr, drawn in the chosen `--format` like errors, where they went to stdout as text.
@@ -19,6 +30,9 @@
 - The `#[deprecated(note = ..)]` text of a manifest is one line of inert markdown, like the doc text: lines are joined and `<`, `&` and `[` are escaped outside code spans.
 
 ### Added
+- `sofi update --format json` prints pin changes followed by element changes on stdout and sends progress and diagnostics to stderr.
+- `sofi add --format json` prints one record per pin change on stdout and sends progress and diagnostics to stderr.
+- `sofi remove --format json` prints the same dropped-pin records as `prune` and reports the former generated file as an `unused_output` record.
 - A named-slot setter of the generated structs takes one element, an array or a `Vec` of elements through the generated `IntoSlotted` trait, each with `slot` on its root tag: `SlTabGroup::new().nav([SlTab::new(), SlTab::new()])`. One element works as before and a second call replaces the slot. The `Slottable` trait gains `slot_html`.
 - The `assets` key of an entry lists paths of the package (`assets = ["dist/assets"]`) that `sofi vendor` copies as they are, whatever their files are, to the same place under the package's vendored directory; `sofi_core::config::AssetPath` holds one.
 - `sofi completions <shell>` prints the completion script of bash, zsh, fish, elvish or powershell, and `sofi man [command]` the man page of `sofi` or of one command. Both are built from the clap definitions; `just cli-docs` writes them under `target/dist/` for a release.
@@ -26,6 +40,9 @@
 - `sofi_types::codegen::CodegenOutput` (also `sofi::CodegenOutput`) holds the wanted state of a generation: files, `[features]`, warnings and inputs. `Codegen::output` returns it without reading the target or writing, and `sofi::reconcile` says which files to write, remove and keep on a disk. A module directory is the directory of a wanted `mod.rs`.
 
 ### Changed
+- Breaking: the generated `importmap()`, `importmap_markup()` and `script_markup()` helpers are now `import_map()`, `import_map_markup()` and `script_tags_markup()`.
+- Breaking: generated event-detail type names omit the prefix shared with the element tag. For example, `SlTabGroupSlTabShowDetail` is now `SlTabGroupTabShowDetail`. A shortened name that is already in use falls back to the full event name.
+- Breaking: update references to the generated `<Element>CssVar` enum to `<Element>CssProperty` (for example, `UiBadgeCssProperty`). The generated enum docs identify CSS custom properties and shadow parts.
 - Breaking: `sofi init --commit` is gone, as it was the default and did nothing; `sofi init <spec>` commits the generated file and `--build-rs` is the one flag for the other mode. The `SPEC` of `sofi init` is required by clap (`Usage: sofi init [OPTIONS] <SPEC>`), so `sofi init` with none is clap's missing-argument error. `Init::spec` is a `Spec`, `Init::commit` is gone and `init::Error::NoSpec` is gone.
 - Breaking: `sofi gen` takes its manifests as the repeatable flag `--manifest <PATH>`, as `fetch`, `vendor` and `lint` do, where it took them as positional arguments: `sofi gen a.json -o x.rs` is `sofi gen --manifest a.json -o x.rs`. Only `sofi diff`, which needs two, takes them positionally. The `value_name` of the flag is `PATH` in all four.
 - Breaking: `.style(..)` of the html and maud backends takes a generated `XStyle` directly (`From<XStyle> for String`): `.style(UiCardStyle::new().padding("2rem"))`; a string still works. A repeated custom-property setter of `XStyle` replaces its declaration (`.padding("1rem").padding("2rem")` writes `--padding: 2rem;`, last in call order) where it wrote both.

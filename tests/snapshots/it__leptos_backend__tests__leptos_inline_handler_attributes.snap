@@ -1,0 +1,66 @@
+---
+source: tests/leptos_backend.rs
+expression: "components(&generated.to_string()).unwrap().trim_matches('\\n')"
+---
+    #[leptos::component]
+    pub fn XSwitch(
+        #[prop(optional, into)]
+        on_state: Option<leptos::prelude::Signal<String>>,
+        #[prop(optional, into)]
+        title: Option<leptos::prelude::Signal<String>>,
+        /// The default slot.
+        #[prop(optional)]
+        children: Option<leptos::prelude::Children>,
+        /// Called on `click`.
+        #[prop(optional, into)]
+        on_click: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Called on `change`.
+        #[prop(optional, into)]
+        on_change: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+    ) -> impl leptos::prelude::IntoView {
+        use leptos::prelude::*;
+        view! {
+            <x-switch
+                {..(
+                    leptos::attr::custom::custom_attribute(
+                        "on-state",
+                        move || {
+                            on_state
+                                .map(|signal| {
+                                    let value = signal.get();
+                                    Some(value)
+                                })
+                        },
+                    ),
+                    leptos::attr::custom::custom_attribute(
+                        "title",
+                        move || {
+                            title
+                                .map(|signal| {
+                                    let value = signal.get();
+                                    Some(value)
+                                })
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("click"),
+                        move |event: web_sys::Event| {
+                            if let Some(callback) = on_click {
+                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                            }
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::change,
+                        move |event: web_sys::Event| {
+                            if let Some(callback) = on_change {
+                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                            }
+                        },
+                    ),
+                )}
+            >
+                {children.map(|children| children())}
+            </x-switch>
+        }
+    }

@@ -2,7 +2,7 @@
 
 Goal: load a library with its prebuilt bundle or autoloader instead of sofi's import map.
 
-covers: `sofi vendor`, `importmap_markup`, `script_markup`
+covers: `sofi vendor`, `import_map_markup`, `script_tags_markup`
 
 ## Before you start
 
@@ -10,7 +10,7 @@ You have generated the library's module and run `sofi vendor`, which copies the 
 
 ## Steps
 
-1. In the page head, leave out both `importmap_markup()` and `script_markup()`. `script_markup` without the import map fails in the browser with `Failed to resolve module specifier`, and loading both sofi's scripts and the loader loads the library twice.
+1. In the page head, leave out both `import_map_markup()` and `script_tags_markup()`. `script_tags_markup` without the import map fails in the browser with `Failed to resolve module specifier`, and loading both sofi's scripts and the loader loads the library twice.
 2. Add one module script that points at the vendored loader, for example `<script type="module" src="/vendor/@awesome.me/webawesome/dist-cdn/webawesome.loader.js"></script>`; the exact path is the one `sofi vendor` printed for the package.
 3. Render the elements as before (`WaButton::new().children(html! { "Save" })`); only the script loading changed.
 4. Serve the vendor directory with the right content types, in particular `text/css` for the library's stylesheets.

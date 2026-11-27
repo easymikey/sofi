@@ -8,6 +8,7 @@ use crate::{
     codegen::TagGlob,
     command::Command,
     elements::{self, Kept, Magnitude, Manifest, Manifests, Request, Selection},
+    package_name::PackageName,
     plan::answer::Described,
     plan::{Plan, Project},
     report::{ExitStatus, Format, IntoReport, Report},
@@ -106,25 +107,38 @@ impl Changes {
 }
 
 /// A change as `--format json` prints it.
-fn json(change: &elements::Change) -> String {
+/// The same element change record for `diff` and `update`.
+pub(super) fn change_json(change: &elements::Change, package: Option<&PackageName>) -> String {
+    #[derive(serde::Serialize)]
+    struct Line<'a> {
+        kind: &'static str,
+        magnitude: &'static str,
+        tag: &'a str,
+        change: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        package: Option<&'a PackageName>,
+    }
+
     let magnitude = match change.magnitude {
         Magnitude::Major => "major",
         Magnitude::Minor => "minor",
     };
-    serde_json::json!({
-        "kind": "change",
-        "magnitude": magnitude,
-        "tag": change.tag,
-        "change": change.message,
+    serde_json::to_string(&Line {
+        kind: "change",
+        magnitude,
+        tag: change.tag.as_str(),
+        change: &change.message,
+        package,
     })
-    .to_string()
+    .into_iter()
+    .collect()
 }
 
 impl IntoReport for Changes {
     fn report(self, format: Format) -> Report {
         let line = |change: &elements::Change| match format {
             Format::Text => change.to_string(),
-            Format::Json => json(change),
+            Format::Json => change_json(change, None),
         };
         let breaking = self.changes.iter().find(|change| change.magnitude == Magnitude::Major);
         let status = breaking.map(|_| ExitStatus::Failure).unwrap_or(ExitStatus::Success);

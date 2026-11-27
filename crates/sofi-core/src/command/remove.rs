@@ -5,17 +5,17 @@ use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    command::{Command, Libraries, Sought, add},
+    command::{Command, Libraries, Sought, add, prune::pruned_line},
     config::{Config, Problem, Section, SofiTomlMut},
     error,
     file::{self, Paths},
     package_name::PackageName,
-    pin::{Pin, PinDiff, Pins},
+    pin::{Pin, Pins},
     plan::{
         Plan, Project, Unsearched,
         answer::{Read, Resolved},
     },
-    report::Report,
+    report::{Format, Report},
 };
 
 /// Deletes a `[dependencies]` entry and the pins its tree no longer needs.
@@ -26,10 +26,14 @@ pub struct Remove {
     /// The config file to write
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
+    /// How the results are printed: `text`, or `json` for one object per line
+    #[arg(long, value_enum, default_value_t = Format::Text)]
+    pub format: Format,
 }
 
 impl Command for Remove {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
+        let format = self.format;
         project
             .ready(self) //                                           pure:   the flags
             .read() //                                                effect: sofi.toml
@@ -37,8 +41,12 @@ impl Command for Remove {
             .read() //                                                effect: the package.json of every path library left
             .try_map(Sought::rooted) //                               pure:   every requirement the search starts from
             .try_resolve() //                                         effect: packuments of the entries left; a failure of the search is kept
-            .map(pruned) //                                           pure:   the search, or its error -> Report
+            .map(move |search| pruned(search, format))
             .report() //                                              pure:   the report as it is
+    }
+
+    fn format(&self) -> Format {
+        self.format
     }
 }
 
@@ -88,8 +96,8 @@ struct Removal {
     path: PathBuf,
     doc: SofiTomlMut,
     stored: Pins,
-    /// Said when the entry had an output file, which stays.
-    note: Option<String>,
+    /// The output file of the removed entry.
+    output: Option<String>,
     /// What is wrong with the entries that are left: the pins stay.
     unread: Vec<Problem>,
 }
@@ -98,7 +106,7 @@ impl Removal {
     /// The file read: the entry must be in it. The entries that are left are
     /// the search's; none when `unread` is not empty.
     fn of(read: Read<Remove>) -> Result<Sought<Self>, error::Error> {
-        let (Remove { config: asked, name }, files, registries) = read.into_registered();
+        let (Remove { config: asked, name, .. }, files, registries) = read.into_registered();
         let missing = || file::Error::Missing { path: asked };
         let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
         let doc = SofiTomlMut::parse(&path, &text).map_err(add::whole_file)?;
@@ -109,9 +117,7 @@ impl Removal {
             (false, _) => Some(Error::NotAnEntry { name: name.clone(), path: path.clone(), known }),
         };
         absent.map(|error| Err(error::Error::from(error))).unwrap_or(Ok(()))?;
-        let note = doc
-            .output_of(&name)
-            .map(|output| format!("{output} is no longer generated; delete it if unused"));
+        let output = doc.output_of(&name);
         let stored = doc.pins();
         let doc = doc.without_dependency(&name).map_err(add::whole_file)?;
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -120,20 +126,27 @@ impl Removal {
             Ok(rest) => (rest, Libraries::of(&doc)?, Vec::new()),
             Err(problems) => (Config::empty(dir, registries), Libraries::default(), problems),
         };
-        Ok(Sought::new(config, libraries, Self { path, doc, stored, note, unread }))
+        Ok(Sought::new(config, libraries, Self { path, doc, stored, output, unread }))
     }
 
     /// The config to write when the search found `found`, or why the pins stay.
-    fn pruned(self, found: Result<Pins, Unsearched>) -> Report {
-        let Self { path, doc, stored, note, unread } = self;
-        let (doc, lines) = match (unread.is_empty(), found) {
-            (true, Ok(found)) => dropped(doc, &stored, found),
-            (true, Err(error)) => (doc, warned([Unpruned::Search(error)])),
-            (false, _) => (doc, warned(unread.into_iter().map(Unpruned::Entry))),
+    fn pruned(self, found: Result<Pins, Unsearched>, format: Format) -> Report {
+        let Self { path, doc, stored, output, unread } = self;
+        let ((doc, lines), warnings) = match (unread.is_empty(), found) {
+            (true, Ok(found)) => (dropped(doc, &stored, found, format), Vec::new()),
+            (true, Err(error)) => ((doc, Vec::new()), vec![Unpruned::Search(error)]),
+            (false, _) => ((doc, Vec::new()), unread.into_iter().map(Unpruned::Entry).collect()),
         };
+        let warnings = warnings.iter().flat_map(|warning| warning.lines(format)).collect();
+        let (stdout, stderr) = match format {
+            Format::Text => (warnings, Vec::new()),
+            Format::Json => (Vec::new(), warnings),
+        };
+        let unused = output.as_deref().and_then(|file| UnusedOutput { path: file }.line(format));
         Report {
             files: BTreeMap::from([(path, (doc.text().into_bytes(), None))]),
-            lines: lines.into_iter().chain(note).collect(),
+            lines: lines.into_iter().chain(stdout).chain(unused).collect(),
+            stderr,
             ..Report::default()
         }
     }
@@ -141,54 +154,87 @@ impl Removal {
 
 /// `doc` with the pins `found`, each with its stored integrity when the
 /// version is the same, and a line for each pin that is gone.
-fn dropped(doc: SofiTomlMut, stored: &Pins, found: Pins) -> (SofiTomlMut, Vec<String>) {
+fn dropped(
+    doc: SofiTomlMut,
+    stored: &Pins,
+    found: Pins,
+    format: Format,
+) -> (SofiTomlMut, Vec<String>) {
     let keep = |(name, pin): (PackageName, Pin)| {
         let was = stored.get(&name).filter(|was| was.version == pin.version);
         (name, was.cloned().unwrap_or(pin))
     };
     let pins: Pins = found.into_iter().map(keep).collect();
-    let lines =
-        stored.diff(&pins).filter(PinDiff::is_removed).map(|change| change.to_string()).collect();
+    let lines = stored
+        .iter()
+        .filter(|(name, _)| pins.get(*name).is_none())
+        .map(|pin| pruned_line(format, pin))
+        .collect();
     (doc.with_pins(&pins), lines)
 }
 
 /// Why the pins stay as they were: a warning, as the run did not fail.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 enum Unpruned {
     /// No version of a package fits, or a registry did not answer.
-    #[error("warning: cannot prune the pins: {0}")]
     Search(Unsearched),
     /// An entry of the config file is broken; `sofi update` fails on it too.
-    #[error("warning: cannot prune the pins: {0}")]
     Entry(Problem),
 }
 
 impl Unpruned {
-    const fn help(&self) -> &'static str {
-        match self {
-            Self::Search(_) => "run sofi update",
-            Self::Entry(_) => "fix the entry, then run sofi update",
+    fn lines(&self, format: Format) -> Vec<String> {
+        let message = "cannot prune the pins";
+        let (cause, help) = match self {
+            Self::Search(error) => (error.to_string(), "run sofi update"),
+            Self::Entry(problem) => (problem.to_string(), "fix the entry, then run sofi update"),
+        };
+        match format {
+            Format::Text => vec![format!("warning: {message}: {cause}"), format!("help: {help}")],
+            Format::Json => vec![
+                serde_json::json!({
+                    "kind": "warning",
+                    "message": message,
+                    "severity": "warning",
+                    "causes": [cause],
+                    "labels": [],
+                    "related": [],
+                    "help": help,
+                })
+                .to_string(),
+            ],
         }
     }
 }
 
-/// The lines of the warnings, a warning and its help each.
-fn warned(warnings: impl IntoIterator<Item = Unpruned>) -> Vec<String> {
-    warnings
-        .into_iter()
-        .flat_map(|warning| [warning.to_string(), format!("help: {}", warning.help())])
-        .collect()
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename = "unused_output")]
+struct UnusedOutput<'a> {
+    path: &'a str,
+}
+
+impl UnusedOutput<'_> {
+    fn line(&self, format: Format) -> Option<String> {
+        let Self { path } = self;
+        match format {
+            Format::Text => Some(format!("{path} is no longer generated; delete it if unused")),
+            Format::Json => serde_json::to_string(self).ok(),
+        }
+    }
 }
 
 /// The pins the search no longer found are dropped; a search that
 /// failed drops none.
-fn pruned(search: Result<Resolved<Sought<Removal>>, (Sought<Removal>, Unsearched)>) -> Report {
+fn pruned(
+    search: Result<Resolved<Sought<Removal>>, (Sought<Removal>, Unsearched)>,
+    format: Format,
+) -> Report {
     match search {
         Ok(resolved) => {
             let (sought, resolution) = resolved.into_parts();
-            sought.carried.pruned(Ok(Pins::from(&resolution)))
+            sought.carried.pruned(Ok(Pins::from(&resolution)), format)
         }
-        Err((sought, error)) => sought.carried.pruned(Err(error)),
+        Err((sought, error)) => sought.carried.pruned(Err(error), format),
     }
 }
 
@@ -237,7 +283,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     const LIT_2: &str = r#"{"versions":{"2.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
 
     fn remove(name: &str) -> Remove {
-        Remove { name: name.to_owned(), config: "sofi.toml".into() }
+        Remove { name: name.to_owned(), config: "sofi.toml".into(), format: Format::Text }
     }
 
     fn found(path: &str, text: &str) -> (PathBuf, Result<File, file::Error>) {

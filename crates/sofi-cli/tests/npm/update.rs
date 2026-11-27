@@ -139,6 +139,92 @@ mod tests {
         assert_eq!(missing, Vec::<&str>::new(), "{said}");
     }
 
+    fn json_records(text: &str) -> Vec<serde_json::Value> {
+        text.lines().map(serde_json::from_str).collect::<Result<_, _>>().unwrap()
+    }
+
+    #[rstest]
+    #[case::normal(&["--format", "json"], false)]
+    #[case::quiet(&["-q", "--format", "json"], true)]
+    fn update_json_reports_pin_and_element_changes_then_empty_stdout(
+        #[case] args: &[&str],
+        #[case] quiet: bool,
+    ) {
+        let registry = MiniRegistry::start(None).unwrap();
+        let added = added(&registry, &["@acme/ui-kit@~1.0.0"]);
+        let dir = added.project.path();
+        loosen_ranges(dir).unwrap();
+        renamed_attribute(&cached_dir(dir, KIT).unwrap());
+        let updated = update(dir, args).unwrap();
+
+        assert!(updated.status.success(), "{}", stderr(&updated));
+        let records = json_records(&stdout(&updated));
+        let (pin, elements) = records.split_first().unwrap();
+        assert_eq!(
+            pin,
+            &serde_json::json!({"kind": "updated", "name": KIT, "from": "1.0.0", "to": "1.1.0"})
+        );
+        assert!(
+            elements.iter().all(|change| change["kind"] == "change" && change["package"] == KIT)
+        );
+        assert!(
+            elements.contains(&serde_json::json!({
+                "kind": "change", "package": KIT, "magnitude": "major", "tag": "ui-button",
+                "change": "attribute `tally` removed"
+            })),
+            "{elements:?}"
+        );
+        assert_eq!(value(dir, "/pins/@acme~1ui-kit/version").unwrap().as_deref(), Some("1.1.0"));
+        assert_eq!(updated.stderr.is_empty(), quiet, "{}", stderr(&updated));
+        assert_eq!(stderr(&updated).contains("[pins]:"), !quiet);
+        let before = std::fs::read(dir.join("sofi.toml")).unwrap();
+
+        let unchanged = update(dir, args).unwrap();
+
+        assert!(unchanged.status.success(), "{}", stderr(&unchanged));
+        assert!(unchanged.stdout.is_empty(), "{}", stdout(&unchanged));
+        assert!(!stderr(&unchanged).contains("wrote "));
+        assert_eq!(unchanged.stderr.is_empty(), quiet, "{}", stderr(&unchanged));
+        assert_eq!(std::fs::read(dir.join("sofi.toml")).unwrap(), before);
+    }
+
+    #[test]
+    fn quiet_update_json_reports_a_comparison_warning_on_stderr() {
+        let registry = MiniRegistry::start(None).unwrap();
+        let added = added(&registry, &["@acme/ui-kit@~1.0.0"]);
+        let dir = added.project.path();
+        loosen_ranges(dir).unwrap();
+        removed(&cached_dir(dir, KIT).unwrap());
+
+        let updated = update(dir, &["--format", "json", "-q"]).unwrap();
+
+        assert!(updated.status.success(), "{}", stderr(&updated));
+        assert_eq!(
+            json_records(&stdout(&updated)),
+            [serde_json::json!({"kind": "updated", "name": KIT, "from": "1.0.0", "to": "1.1.0"})]
+        );
+        let reported = stderr(&updated);
+        let records = json_records(&reported);
+        assert_eq!(records.len(), 1, "{reported}");
+        assert_eq!(records[0]["kind"], "warning");
+        assert_eq!(records[0]["message"], "cannot compare the elements of @acme/ui-kit");
+    }
+
+    #[test]
+    fn quiet_update_json_reports_an_unknown_name_on_stderr() {
+        let registry = MiniRegistry::start(None).unwrap();
+        let project = added(&registry, &[KIT]);
+
+        let updated =
+            update(project.project.path(), &["@acme/nope", "-q", "--format", "json"]).unwrap();
+
+        assert_eq!(updated.status.code(), Some(2), "{}", stderr(&updated));
+        assert!(updated.stdout.is_empty(), "{}", stdout(&updated));
+        let error = serde_json::from_slice::<serde_json::Value>(&updated.stderr).unwrap();
+        assert_eq!(error["kind"], "error");
+        assert!(error["message"].as_str().unwrap().contains("@acme/nope"));
+    }
+
     #[test]
     fn updating_within_a_range_that_excludes_the_newer_version_changes_nothing() {
         // given the kit pinned at 1.0.0 under ~1.0.0

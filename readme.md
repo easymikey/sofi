@@ -53,7 +53,7 @@ sofi add @acme/ui-kit --registry https://npm.acme.dev/
 echo '//npm.acme.dev/:_authToken=${NPM_TOKEN}' >> .npmrc
 ```
 
-With `mod ui_kit;` in the crate root, a maud page puts `(importmap_markup())` and `(script_markup(&[Tag::UiButton]))` in its head and renders `(UiButton::new().children(html! { "Save" }))` in its body. The [tutorial](docs/tutorial/web-components-to-maud.md) walks through the whole path. A crate that uses only some elements gets `dead_code` warnings: see [Silence dead-code warnings](docs/how-to/silence-dead-code-warnings.md).
+With `mod ui_kit;` in the crate root, a maud page puts `(import_map_markup())` and `(script_tags_markup(&[Tag::UiButton]))` in its head and renders `(UiButton::new().children(html! { "Save" }))` in its body. The [tutorial](docs/tutorial/web-components-to-maud.md) walks through the whole path. A crate that uses only some elements gets `dead_code` warnings: see [Silence dead-code warnings](docs/how-to/silence-dead-code-warnings.md).
 
 With `sofi init --build-rs`, sofi writes a `build.rs` that calls `sofi::maud::build` with the manifest path, and the crate includes the code from `OUT_DIR`: see [Regenerate from build.rs](docs/how-to/regenerate-from-build-rs.md).
 
@@ -85,7 +85,7 @@ fn page_scripts() -> String {
 }
 ```
 
-The generated `Tag` enum has a variant per element and per tag the elements render internally. `script_tags(&[Tag::SlDialog])` writes one `<script type="module">import "…";</script>` per module those tags need, element dependencies included (`module_imports` returns the module paths). The page's import map resolves them: `importmap()` writes it, `sofi vendor` copies the files. `Tag::name` gives the tag as the page writes it. With `--types`, the manifest's `package.json` turns module paths into import specifiers such as `@shoelace-style/shoelace/dist/components/dialog/dialog.js`.
+The generated `Tag` enum has a variant per element and per tag the elements render internally. `script_tags(&[Tag::SlDialog])` writes one `<script type="module">import "…";</script>` per module those tags need, element dependencies included (`module_imports` returns the module paths). The page's import map resolves them: `import_map()` writes it, `sofi vendor` copies the files. `Tag::name` gives the tag as the page writes it. With `--types`, the manifest's `package.json` turns module paths into import specifiers such as `@shoelace-style/shoelace/dist/components/dialog/dialog.js`.
 
 ### maud
 
@@ -157,7 +157,7 @@ pub fn Alert() -> Element {
 /// A typed event detail.
 #[must_use]
 pub fn shown_tab(event: &web_sys::CustomEvent) -> Option<String> {
-    shoelace::SlTabGroupSlTabShowDetail::from_event(event).map(|detail| detail.name)
+    shoelace::SlTabGroupTabShowDetail::from_event(event).map(|detail| detail.name)
 }
 ```
 

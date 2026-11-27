@@ -1,5 +1,5 @@
 //! The maud backend of sofi: [`Maud`] adds `maud::Render` for each
-//! generated element and `script_markup`.
+//! generated element and `script_tags_markup`.
 //!
 //! A build script needs `sofi` with the `maud` feature as a build-dependency:
 //!
@@ -73,7 +73,7 @@ pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
     Codegen::file("elements.rs", Elements::new(manifest)).run()
 }
 
-/// `maud::Render` for each element, and `script_markup`.
+/// `maud::Render` for each element, and `script_tags_markup`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Maud;
 
@@ -110,14 +110,14 @@ impl Backend for Maud {
             tokens: quote! {
                 /// [`script_tags`] as maud markup.
                 #[must_use]
-                pub fn script_markup(tags: &[Tag]) -> maud::Markup {
+                pub fn script_tags_markup(tags: &[Tag]) -> maud::Markup {
                     maud::PreEscaped(script_tags(tags))
                 }
 
-                /// [`importmap`] as maud markup.
+                /// [`import_map`] as maud markup.
                 #[must_use]
-                pub fn importmap_markup() -> maud::Markup {
-                    maud::PreEscaped(importmap())
+                pub fn import_map_markup() -> maud::Markup {
+                    maud::PreEscaped(import_map())
                 }
             },
             ..backend::BackendOutput::default()

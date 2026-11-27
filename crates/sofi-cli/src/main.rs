@@ -180,14 +180,7 @@ fn round(
         }
         Some(Round::Done { result, format, events }) => {
             events.iter().skip(told).for_each(tell);
-            // `sofi gen` writes without a line per file, as it always has.
-            let verbosity = matches!(cli.command, Subcommand::Generate(_))
-                .then_some(Verbosity::Quiet)
-                .unwrap_or_else(|| Verbosity::from((cli.quiet, cli.verbose)));
-            ControlFlow::Break(ended(
-                result.map(|report| carry_out(report, verbosity, format)),
-                format,
-            ))
+            ControlFlow::Break(ended(result.map(|report| carry_out(report, cli, format)), format))
         }
     }
 }
@@ -296,11 +289,14 @@ fn tell(event: &Event) {
 
 /// `report` done: its files in path order, then its lines, then its warnings
 /// and errors drawn in `format` on stderr.
-fn carry_out(
-    report: Report,
-    verbosity: Verbosity,
-    format: Format,
-) -> Result<ExitStatus, file::Error> {
+fn carry_out(report: Report, cli: &Cli, format: Format) -> Result<ExitStatus, file::Error> {
+    // `sofi gen` writes without a line per file, as it always has.
+    let verbosity = matches!(cli.command, Subcommand::Generate(_))
+        .then_some(Verbosity::Quiet)
+        .unwrap_or_else(|| Verbosity::from((cli.quiet, cli.verbose)));
+    let quiet_pins = cli.quiet
+        && format == Format::Json
+        && matches!(cli.command, Subcommand::Add(_) | Subcommand::Update(_));
     let roots = report.generated_under;
     report.files.into_iter().try_for_each(|(path, file)| {
         let root = roots.iter().find(|root| path.starts_with(root));
@@ -314,8 +310,8 @@ fn carry_out(
     report.lines.iter().for_each(|line| drop(writeln!(std::io::stdout(), "{line}")));
     report
         .stderr
-        .iter()
-        .cloned()
+        .into_iter()
+        .filter(|_| !quiet_pins)
         .chain(report.warnings.iter().flat_map(|warning| render::render(warning, format)))
         .chain(
             report

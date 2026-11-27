@@ -158,13 +158,18 @@ pub mod components {
         use leptos::prelude::*;
         view! {
             <x-a
-                attr:mode=move || {
-                    mode
-                        .map(|signal| {
-                            let value = signal.get();
-                            Some(value.as_str().to_owned())
-                        })
-                }
+                {..(
+                    leptos::attr::custom::custom_attribute(
+                        "mode",
+                        move || {
+                            mode
+                                .map(|signal| {
+                                    let value = signal.get();
+                                    Some(value.as_str().to_owned())
+                                })
+                        },
+                    ),
+                )}
             >
                 {children.map(|children| children())}
             </x-a>

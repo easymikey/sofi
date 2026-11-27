@@ -463,23 +463,28 @@ mod tests {
         assert!(!report.contains("lit"), "{report}");
     }
 
-    #[test]
-    fn adding_a_package_moves_only_the_pins_that_must_move() {
+    fn project_with_pinned_dependencies(registry: &MiniRegistry) -> tempfile::TempDir {
         // given lit pinned at 3.0.0 and the icons at 1.0.0, under ranges that
         // newer versions also satisfy
-        let registry = MiniRegistry::start(None).unwrap();
         let project = project(&format!("registry={}\n", registry.url), "").unwrap();
         let lit = sofi(project.path(), "add", &["lit@~3.0.0"]).unwrap();
         let icons = sofi(project.path(), "add", &["@acme/icons@~1.0.0"]).unwrap();
+        assert!(lit.status.success(), "{}", stderr(&lit));
+        assert!(icons.status.success(), "{}", stderr(&icons));
         let config = std::fs::read_to_string(project.path().join("sofi.toml")).unwrap();
         std::fs::write(project.path().join("sofi.toml"), config.replace('~', "^")).unwrap();
+        project
+    }
+
+    #[test]
+    fn adding_a_package_moves_only_the_pins_that_must_move() {
+        let registry = MiniRegistry::start(None).unwrap();
+        let project = project_with_pinned_dependencies(&registry);
 
         // when the kit, which needs lit ^3.1.0, is added
         let added = sofi(project.path(), "add", &[KIT]).unwrap();
 
         // then lit moves, the icons stay, and the output says only that
-        assert!(lit.status.success(), "{}", stderr(&lit));
-        assert!(icons.status.success(), "{}", stderr(&icons));
         assert!(added.status.success(), "{}", stderr(&added));
         assert_eq!(value(project.path(), "/pins/lit/version").unwrap().as_deref(), Some("3.3.1"));
         assert_eq!(
@@ -490,5 +495,77 @@ mod tests {
         assert!(report.contains("~ lit 3.0.0 -> 3.3.1"), "{report}");
         assert!(report.contains("+ @acme/ui-kit 1.1.0"), "{report}");
         assert!(!report.contains("icons"), "{report}");
+    }
+
+    #[test]
+    fn quiet_add_json_reports_only_the_pin_for_a_package_without_elements() {
+        let registry = MiniRegistry::start(None).unwrap();
+        let project = project(&format!("registry={}\n", registry.url), "").unwrap();
+        let args = ["lit", "-q", "--format", "json"];
+
+        let added = sofi(project.path(), "add", &args).unwrap();
+
+        assert!(added.status.success(), "{}", stderr(&added));
+        assert!(added.stderr.is_empty(), "{}", stderr(&added));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&added.stdout).unwrap(),
+            serde_json::json!({"kind": "added", "name": "lit", "version": "3.3.1"})
+        );
+
+        let unchanged = sofi(project.path(), "add", &args).unwrap();
+
+        assert!(unchanged.status.success(), "{}", stderr(&unchanged));
+        assert!(unchanged.stdout.is_empty(), "{}", stdout(&unchanged));
+        assert!(unchanged.stderr.is_empty(), "{}", stderr(&unchanged));
+    }
+
+    #[test]
+    fn add_json_reports_only_the_pins_that_change() {
+        let registry = MiniRegistry::start(None).unwrap();
+        let project = project_with_pinned_dependencies(&registry);
+        let args = [KIT, "--format", "json"];
+
+        let added = sofi(project.path(), "add", &args).unwrap();
+
+        assert!(added.status.success(), "{}", stderr(&added));
+        let records = stdout(&added)
+            .lines()
+            .map(serde_json::from_str::<serde_json::Value>)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            records,
+            [
+                serde_json::json!({"kind": "added", "name": KIT, "version": "1.1.0"}),
+                serde_json::json!({"kind": "updated", "name": "lit", "from": "3.0.0", "to": "3.3.1"}),
+            ]
+        );
+        assert_eq!(value(project.path(), "/pins/lit/version").unwrap().as_deref(), Some("3.3.1"));
+        assert_eq!(
+            value(project.path(), "/pins/@acme~1ui-kit/version").unwrap().as_deref(),
+            Some("1.1.0")
+        );
+        assert_eq!(
+            value(project.path(), "/pins/@acme~1icons/version").unwrap().as_deref(),
+            Some("1.0.0")
+        );
+        assert!(stderr(&added).contains("[pins]:"), "{}", stderr(&added));
+
+        let unchanged = sofi(project.path(), "add", &args).unwrap();
+
+        assert!(unchanged.status.success(), "{}", stderr(&unchanged));
+        assert!(unchanged.stdout.is_empty(), "{}", stdout(&unchanged));
+        assert!(!stderr(&unchanged).contains("wrote "), "{}", stderr(&unchanged));
+    }
+
+    #[test]
+    fn add_rejects_duplicate_formats() {
+        let project = project("", "").unwrap();
+        let output =
+            sofi(project.path(), "add", &[KIT, "--format", "json", "--format", "text"]).unwrap();
+
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert!(stderr(&output).contains("--format"), "{}", stderr(&output));
+        assert!(!project.path().join("sofi.toml").exists());
     }
 }

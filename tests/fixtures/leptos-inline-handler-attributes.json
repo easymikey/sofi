@@ -1,0 +1,11 @@
+{"modules": [{"path": "x.js", "declarations": [
+    {"name": "XSwitch", "customElement": true, "tagName": "x-switch",
+     "attributes": [
+        {"name": "onclick", "type": {"text": "string"}},
+        {"name": "oNLoad", "type": {"text": "string"}},
+        {"name": "once", "type": {"text": "string"}},
+        {"name": "on-state", "type": {"text": "string"}},
+        {"name": "title", "type": {"text": "string"}}
+     ],
+     "events": [{"name": "click"}, {"name": "change"}]}
+]}]}

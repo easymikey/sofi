@@ -8,7 +8,7 @@ mod ui;
 use ui::{
     SlBadge, SlBadgeVariant, SlButton, SlButtonType, SlButtonVariant, SlCard, SlDialog,
     SlDialogEvent, SlInput, SlInputType, SlOption, SlSelect, SlSelectValue, SlSwitch, SlTab,
-    SlTabGroup, SlTabPanel, Tag, importmap_markup, script_markup,
+    SlTabGroup, SlTabPanel, Tag, import_map_markup, script_tags_markup,
 };
 
 const THEME: &str = "/vendor/@shoelace-style/shoelace@2.20.1/dist/themes/light.css";
@@ -62,8 +62,8 @@ async fn page() -> Markup {
                 meta charset="utf-8";
                 title { "sofi and Shoelace" }
                 link rel="stylesheet" href=(THEME);
-                (importmap_markup())
-                (script_markup(&[
+                (import_map_markup())
+                (script_tags_markup(&[
                     Tag::SlBadge, Tag::SlButton, Tag::SlCard, Tag::SlDialog, Tag::SlInput,
                     Tag::SlOption, Tag::SlSelect, Tag::SlSwitch, Tag::SlTab, Tag::SlTabGroup,
                     Tag::SlTabPanel,

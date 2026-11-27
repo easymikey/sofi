@@ -87,7 +87,7 @@ pub trait Backend: Send + Sync + fmt::Debug {
     }
 
     /// Items once per module, after every element's (leptos and dioxus:
-    /// `pub mod components`; maud: `script_markup`).
+    /// `pub mod components`; maud: `script_tags_markup`).
     fn module_items(&self, _module: &ModuleCode<'_>) -> BackendOutput {
         BackendOutput::default()
     }

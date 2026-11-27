@@ -6,7 +6,7 @@ use core::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    command::{Command, Libraries, add},
+    command::{Command, Libraries, add, diff, prune::pin_change_json},
     config::{Config, Section, SofiTomlMut},
     elements::{Manifest, Manifests, Request},
     error,
@@ -19,7 +19,7 @@ use crate::{
         Plan, Project, Resolvable,
         answer::{Described, Fetched, Read, Resolved},
     },
-    report::{Report, Warning},
+    report::{Format, IntoReport, Report, Warning},
     resolve::{self, Packuments, Preferences, Requirements, tree_of},
 };
 
@@ -31,6 +31,9 @@ pub struct Update {
     /// The config file to write
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
+    /// How pin and element changes are printed: `text`, or `json` for one object per line
+    #[arg(long, value_enum, default_value_t = Format::Text)]
+    pub format: Format,
     /// Pin the new integrity of a version whose tarball the registry changed, instead of stopping
     #[arg(long)]
     pub accept_tarball_change: bool,
@@ -52,8 +55,11 @@ impl Command for Update {
             .fetch() //                            effect: tarballs into the cache
             .map(Moved::installed) //              pure:   Fetched<Moved> -> Moved
             .describe() //                         effect: old and new elements of the entries that moved
-            .map(updated) //                       pure:   Described<Moved> -> Report
-            .report() //                           pure:   the report as it is
+            .report() //                           pure:   Described<Moved> -> Report
+    }
+
+    fn format(&self) -> Format {
+        self.format
     }
 }
 
@@ -207,8 +213,8 @@ struct Moved {
     packages: Vec<Package>,
     /// The entries whose version moved, with the old and the new pin.
     libraries: Vec<(PackageName, Pin, Pin)>,
-    /// What is said of the pins.
-    lines: Vec<String>,
+    changes: Vec<PinDiff>,
+    progress: Vec<String>,
     tarball: Tarball,
 }
 
@@ -220,7 +226,6 @@ impl Moved {
         let Loosened { path, doc, stored, tarball, .. } = loosened;
         let changes: Vec<PinDiff> =
             stored.diff(&pins).map(|change| tarball.allow(change)).collect::<Result<_, _>>()?;
-        let said: Vec<String> = changes.iter().map(ToString::to_string).collect();
         let packages = add::packages(&pins, loosened.config.registries());
         // No pin changed: no version moved either, and nothing is written.
         let entries = doc.names();
@@ -230,19 +235,14 @@ impl Moved {
             .filter(|(name, ..)| entries.iter().any(|entry| entry == name.as_str()))
             .map(|(name, from, to)| (name.clone(), from.clone(), to.clone()))
             .collect();
-        let write = (!said.is_empty()).then(|| (path, doc.with_pins(&pins).text()));
-        let lines = Some(said)
-            .filter(|said| !said.is_empty())
-            .unwrap_or_else(|| vec!["everything is current".to_owned()]);
-        Ok(Self { write, pins, packages, libraries, lines, tarball })
+        let write = (!changes.is_empty()).then(|| (path, doc.with_pins(&pins).text()));
+        Ok(Self { write, pins, packages, libraries, changes, progress: Vec::new(), tarball })
     }
 
     /// The packages are in the cache: what was downloaded is said first.
     fn installed(fetched: Fetched<Self>) -> Self {
-        let told = add::fetched_lines(&fetched, &fetched.value().pins);
-        let moved = fetched.into_value();
-        let lines = told.into_iter().chain(moved.lines.iter().cloned()).collect();
-        Self { lines, ..moved }
+        let progress = add::fetched_lines(&fetched, &fetched.value().pins);
+        Self { progress, ..fetched.into_value() }
     }
 }
 
@@ -271,22 +271,42 @@ impl Manifests for Moved {
     }
 }
 
-/// The element changes of each entry that moved, after the lines of the pins.
-fn updated(described: Described<Moved>) -> Report {
-    let (Moved { write, lines, libraries, .. }, modules) = described.into_parts();
-    let compared = || modules.iter().zip(&libraries);
-    let changes = compared()
-        .filter_map(|(module, _)| module.as_ref().ok())
-        .flat_map(|module| module.changes.iter().map(ToString::to_string));
-    let warnings = compared().filter_map(|(module, (name, ..))| {
-        let why = module.as_ref().err()?;
-        Some(Warning::NotCompared { name: name.clone(), why: why.clone() })
-    });
-    Report {
-        files: write.into_iter().map(|(path, text)| (path, (text.into_bytes(), None))).collect(),
-        lines: lines.into_iter().chain(changes).collect(),
-        warnings: warnings.collect(),
-        ..Report::default()
+impl IntoReport for Described<Moved> {
+    fn report(self, format: Format) -> Report {
+        let (Moved { write, changes, progress, libraries, .. }, modules) = self.into_parts();
+        let (pins, stderr) = match format {
+            Format::Text => (
+                progress
+                    .into_iter()
+                    .chain(changes.iter().map(ToString::to_string))
+                    .chain(changes.is_empty().then(|| "everything is current".to_owned()))
+                    .collect::<Vec<_>>(),
+                Vec::new(),
+            ),
+            Format::Json => (changes.iter().map(pin_change_json).collect(), progress),
+        };
+        let compared = modules.iter().zip(&libraries);
+        let elements = compared
+            .clone()
+            .filter_map(|(module, (name, ..))| Some((name, module.as_ref().ok()?)))
+            .flat_map(|(name, module)| module.changes.iter().zip(core::iter::repeat(name)))
+            .map(|(change, name)| match format {
+                Format::Text => change.to_string(),
+                Format::Json => diff::change_json(change, Some(name)),
+            });
+        let warnings = compared
+            .filter_map(|(module, (name, ..))| Some((name, module.as_ref().err()?)))
+            .map(|(name, why)| Warning::NotCompared { name: name.clone(), why: why.clone() });
+        Report {
+            files: write
+                .into_iter()
+                .map(|(path, text)| (path, (text.into_bytes(), None)))
+                .collect(),
+            lines: pins.into_iter().chain(elements).collect(),
+            stderr,
+            warnings: warnings.collect(),
+            ..Report::default()
+        }
     }
 }
 
@@ -318,6 +338,7 @@ mod tests {
         Update {
             names: names.iter().map(|name| (*name).to_owned()).collect(),
             config: "sofi.toml".into(),
+            format: Format::Text,
             accept_tarball_change: false,
             cache: None,
         }

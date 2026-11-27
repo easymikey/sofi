@@ -2,7 +2,7 @@
 
 Goal: render a web component from a maud page that loads the library's JavaScript from your own server.
 
-covers: `sofi init`, `sofi gen`, `sofi vendor`, the generated `importmap_markup()` and `script_markup()`
+covers: `sofi init`, `sofi gen`, `sofi vendor`, the generated `import_map_markup()` and `script_tags_markup()`
 
 ## Before you start
 
@@ -36,7 +36,7 @@ You need Rust 1.88 or newer and `sofi` (`cargo install sofi-cli`). The library h
    + lit-html 3.3.3
    + @sofi-fixtures/ui-kit (path ../ui-kit)
    Run `sofi gen` to write src/ui_kit.rs.
-   Put `importmap_markup()` in the page head, before the module scripts.
+   Put `import_map_markup()` in the page head, before the module scripts.
    Run `sofi vendor <dir>` to copy the scripts it names where the server serves them.
    ```
 
@@ -63,15 +63,15 @@ You need Rust 1.88 or newer and `sofi` (`cargo install sofi-cli`). The library h
    mod ui_kit;
 
    use maud::{DOCTYPE, Markup, html};
-   use ui_kit::{Tag, UiButton, Variant, importmap_markup, script_markup};
+   use ui_kit::{Tag, UiButton, Variant, import_map_markup, script_tags_markup};
 
    fn page() -> Markup {
        html! {
            (DOCTYPE)
            html {
                head {
-                   (importmap_markup())
-                   (script_markup(&[Tag::UiButton]))
+                   (import_map_markup())
+                   (script_tags_markup(&[Tag::UiButton]))
                }
                body {
                    (UiButton::new().variant(Variant::Danger).children(html! { "Delete" }))
@@ -87,7 +87,7 @@ You need Rust 1.88 or newer and `sofi` (`cargo install sofi-cli`). The library h
 
    `#[allow(dead_code)]` keeps the elements the page does not use quiet.
 
-   A library with a stylesheet, such as Web Awesome, adds `<link rel="stylesheet" href="/vendor/<package>@<version>/<path to the .css file>">` to the head, next to `importmap_markup()`.
+   A library with a stylesheet, such as Web Awesome, adds `<link rel="stylesheet" href="/vendor/<package>@<version>/<path to the .css file>">` to the head, next to `import_map_markup()`.
 
 6. Run it:
 

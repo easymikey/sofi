@@ -11098,11 +11098,11 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
 /// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before
 /// any module script.
 #[must_use]
-pub fn importmap() -> String {
+pub fn import_map() -> String {
     ["<script type=\"importmap\">", IMPORT_MAP, "</script>"].concat()
 }
 /// One `<script type="module">import "{module}";</script>` per module
-/// of [`module_imports`]; the page's [`importmap`] resolves the
+/// of [`module_imports`]; the page's [`import_map`] resolves the
 /// specifier to the built file.
 #[must_use]
 pub fn script_tags(tags: &[Tag]) -> String {

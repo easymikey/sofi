@@ -69,11 +69,11 @@ pub struct Event {
     pub description: &'static str,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct XDetailsXNestedDetailItem {
+pub struct XDetailsNestedDetailItem {
     pub id: String,
     pub size: Option<f64>,
 }
-impl XDetailsXNestedDetailItem {
+impl XDetailsNestedDetailItem {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
     pub fn from_js(value: &wasm_bindgen::JsValue) -> Option<Self> {
@@ -105,12 +105,12 @@ impl XDetailsXNestedDetailItem {
     }
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct XDetailsXNestedDetail {
-    pub item: XDetailsXNestedDetailItem,
+pub struct XDetailsNestedDetail {
+    pub item: XDetailsNestedDetailItem,
     pub tags: Vec<String>,
     pub done: Option<bool>,
 }
-impl XDetailsXNestedDetail {
+impl XDetailsNestedDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
     pub fn from_js(value: &wasm_bindgen::JsValue) -> Option<Self> {
@@ -124,7 +124,7 @@ impl XDetailsXNestedDetail {
                         &wasm_bindgen::JsValue::from_str("item"),
                     )
                     .ok()?;
-                XDetailsXNestedDetailItem::from_js(value)?
+                XDetailsNestedDetailItem::from_js(value)?
             },
             tags: {
                 let value = &js_sys::Reflect::get(
@@ -155,10 +155,10 @@ impl XDetailsXNestedDetail {
         })
     }
 }
-impl XDetailsXNestedDetail {
+impl XDetailsNestedDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
-    /// `let detail = XDetailsXNestedDetail::from_event(&event);`
+    /// `let detail = XDetailsNestedDetail::from_event(&event);`
     #[must_use]
     pub fn from_event(event: &web_sys::CustomEvent) -> Option<Self> {
         Self::from_js(&event.detail())
@@ -166,13 +166,13 @@ impl XDetailsXNestedDetail {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum XDetailsXModeDetailMode {
+pub enum XDetailsModeDetailMode {
     On,
     Off,
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-impl XDetailsXModeDetailMode {
+impl XDetailsModeDetailMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -183,7 +183,7 @@ impl XDetailsXModeDetailMode {
         }
     }
 }
-impl XDetailsXModeDetailMode {
+impl XDetailsModeDetailMode {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
     pub fn from_js(value: &wasm_bindgen::JsValue) -> Option<Self> {
@@ -201,13 +201,13 @@ impl XDetailsXModeDetailMode {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum XDetailsXModeDetailLevel {
+pub enum XDetailsModeDetailLevel {
     V1,
     V2_5,
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
-impl XDetailsXModeDetailLevel {
+impl XDetailsModeDetailLevel {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -218,7 +218,7 @@ impl XDetailsXModeDetailLevel {
         }
     }
 }
-impl XDetailsXModeDetailLevel {
+impl XDetailsModeDetailLevel {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
     pub fn from_js(value: &wasm_bindgen::JsValue) -> Option<Self> {
@@ -235,11 +235,11 @@ impl XDetailsXModeDetailLevel {
     }
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct XDetailsXModeDetail {
-    pub mode: XDetailsXModeDetailMode,
-    pub level: XDetailsXModeDetailLevel,
+pub struct XDetailsModeDetail {
+    pub mode: XDetailsModeDetailMode,
+    pub level: XDetailsModeDetailLevel,
 }
-impl XDetailsXModeDetail {
+impl XDetailsModeDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
     pub fn from_js(value: &wasm_bindgen::JsValue) -> Option<Self> {
@@ -253,7 +253,7 @@ impl XDetailsXModeDetail {
                         &wasm_bindgen::JsValue::from_str("mode"),
                     )
                     .ok()?;
-                XDetailsXModeDetailMode::from_js(value)?
+                XDetailsModeDetailMode::from_js(value)?
             },
             level: {
                 let value = &js_sys::Reflect::get(
@@ -261,25 +261,25 @@ impl XDetailsXModeDetail {
                         &wasm_bindgen::JsValue::from_str("level"),
                     )
                     .ok()?;
-                XDetailsXModeDetailLevel::from_js(value)?
+                XDetailsModeDetailLevel::from_js(value)?
             },
         })
     }
 }
-impl XDetailsXModeDetail {
+impl XDetailsModeDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
-    /// `let detail = XDetailsXModeDetail::from_event(&event);`
+    /// `let detail = XDetailsModeDetail::from_event(&event);`
     #[must_use]
     pub fn from_event(event: &web_sys::CustomEvent) -> Option<Self> {
         Self::from_js(&event.detail())
     }
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct XDetailsXRecordDetail {
+pub struct XDetailsRecordDetail {
     pub counts: std::collections::BTreeMap<String, f64>,
 }
-impl XDetailsXRecordDetail {
+impl XDetailsRecordDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
     pub fn from_js(value: &wasm_bindgen::JsValue) -> Option<Self> {
@@ -309,10 +309,10 @@ impl XDetailsXRecordDetail {
         })
     }
 }
-impl XDetailsXRecordDetail {
+impl XDetailsRecordDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
-    /// `let detail = XDetailsXRecordDetail::from_event(&event);`
+    /// `let detail = XDetailsRecordDetail::from_event(&event);`
     #[must_use]
     pub fn from_event(event: &web_sys::CustomEvent) -> Option<Self> {
         Self::from_js(&event.detail())
@@ -339,10 +339,10 @@ pub fn x_details_x_number_detail_from_event(
     value.as_f64()
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct XDetailsXListDetail {
+pub struct XDetailsListDetail {
     pub id: String,
 }
-impl XDetailsXListDetail {
+impl XDetailsListDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
     pub fn from_js(value: &wasm_bindgen::JsValue) -> Option<Self> {
@@ -367,13 +367,13 @@ impl XDetailsXListDetail {
 #[must_use]
 pub fn x_details_x_list_detail_from_event(
     event: &web_sys::CustomEvent,
-) -> Option<Vec<XDetailsXListDetail>> {
+) -> Option<Vec<XDetailsListDetail>> {
     let value = &event.detail();
     wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?
         .iter()
         .map(|value| {
             let value = &value;
-            XDetailsXListDetail::from_js(value)
+            XDetailsListDetail::from_js(value)
         })
         .collect::<Option<Vec<_>>>()
 }
@@ -403,7 +403,7 @@ pub fn x_details_x_pair_detail_from_event(
         )
     })
 }
-impl XDetailsXPickDetail {
+impl XDetailsPickDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
     pub fn from_js(value: &wasm_bindgen::JsValue) -> Option<Self> {
@@ -424,27 +424,27 @@ impl XDetailsXPickDetail {
     }
 }
 #[derive(Debug, Clone, PartialEq)]
-pub enum XDetailsXPickDetail {
+pub enum XDetailsPickDetail {
     One(String),
     Many(Vec<String>),
 }
-impl XDetailsXPickDetail {
+impl XDetailsPickDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
-    /// `let detail = XDetailsXPickDetail::from_event(&event);`
+    /// `let detail = XDetailsPickDetail::from_event(&event);`
     #[must_use]
     pub fn from_event(event: &web_sys::CustomEvent) -> Option<Self> {
         Self::from_js(&event.detail())
     }
 }
 #[derive(Debug, Clone, PartialEq)]
-pub enum XDetailsXChoiceDetail {
+pub enum XDetailsChoiceDetail {
     A,
     B,
     Number(f64),
 }
 /// Writes the raw attribute value; HTML output escapes it.
-impl core::fmt::Display for XDetailsXChoiceDetail {
+impl core::fmt::Display for XDetailsChoiceDetail {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::A => f.write_str("a"),
@@ -453,7 +453,7 @@ impl core::fmt::Display for XDetailsXChoiceDetail {
         }
     }
 }
-impl XDetailsXChoiceDetail {
+impl XDetailsChoiceDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
     pub fn from_js(value: &wasm_bindgen::JsValue) -> Option<Self> {
@@ -469,20 +469,20 @@ impl XDetailsXChoiceDetail {
         None
     }
 }
-impl XDetailsXChoiceDetail {
+impl XDetailsChoiceDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
-    /// `let detail = XDetailsXChoiceDetail::from_event(&event);`
+    /// `let detail = XDetailsChoiceDetail::from_event(&event);`
     #[must_use]
     pub fn from_event(event: &web_sys::CustomEvent) -> Option<Self> {
         Self::from_js(&event.detail())
     }
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct XDetailsXMapDetailValue {
+pub struct XDetailsMapDetailValue {
     pub on: bool,
 }
-impl XDetailsXMapDetailValue {
+impl XDetailsMapDetailValue {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
     pub fn from_js(value: &wasm_bindgen::JsValue) -> Option<Self> {
@@ -507,14 +507,14 @@ impl XDetailsXMapDetailValue {
 #[must_use]
 pub fn x_details_x_map_detail_from_event(
     event: &web_sys::CustomEvent,
-) -> Option<std::collections::BTreeMap<String, XDetailsXMapDetailValue>> {
+) -> Option<std::collections::BTreeMap<String, XDetailsMapDetailValue>> {
     let value = &event.detail();
     js_sys::Object::entries(wasm_bindgen::JsCast::dyn_ref::<js_sys::Object>(value)?)
         .iter()
         .map(|entry| {
             let entry: js_sys::Array = wasm_bindgen::JsCast::unchecked_into(entry);
             let value = &entry.get(1);
-            Some((entry.get(0).as_string()?, XDetailsXMapDetailValue::from_js(value)?))
+            Some((entry.get(0).as_string()?, XDetailsMapDetailValue::from_js(value)?))
         })
         .collect::<Option<std::collections::BTreeMap<_, _>>>()
 }
@@ -651,25 +651,25 @@ impl XDetails {
 /// Events of [`XDetails`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XDetailsEvent {
-    /// Detail: [`XDetailsXNestedDetail`].
+    /// Detail: [`XDetailsNestedDetail`].
     XNested,
-    /// Detail: [`XDetailsXModeDetail`].
+    /// Detail: [`XDetailsModeDetail`].
     XMode,
-    /// Detail: [`XDetailsXRecordDetail`].
+    /// Detail: [`XDetailsRecordDetail`].
     XRecord,
     /// Detail: [`String`].
     XText,
     /// Detail: [`f64`].
     XNumber,
-    /// Detail: [`Vec<XDetailsXListDetail>`].
+    /// Detail: [`Vec<XDetailsListDetail>`].
     XList,
     /// Detail: [`(String,Option<f64>,)`].
     XPair,
-    /// Detail: [`XDetailsXPickDetail`].
+    /// Detail: [`XDetailsPickDetail`].
     XPick,
-    /// Detail: [`XDetailsXChoiceDetail`].
+    /// Detail: [`XDetailsChoiceDetail`].
     XChoice,
-    /// Detail: [`std::collections::BTreeMap<String,XDetailsXMapDetailValue>`].
+    /// Detail: [`std::collections::BTreeMap<String,XDetailsMapDetailValue>`].
     XMap,
 }
 impl XDetailsEvent {
@@ -736,63 +736,98 @@ pub mod components {
         use leptos::prelude::*;
         view! {
             <x-details
-                attr:label=move || {
-                    label
-                        .map(|signal| {
-                            let value = signal.get();
-                            Some(value)
-                        })
-                }
-                on:x-nested=move |event: web_sys::Event| {
-                    if let Some(callback) = on_x_nested {
-                        callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                    }
-                }
-                on:x-mode=move |event: web_sys::Event| {
-                    if let Some(callback) = on_x_mode {
-                        callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                    }
-                }
-                on:x-record=move |event: web_sys::Event| {
-                    if let Some(callback) = on_x_record {
-                        callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                    }
-                }
-                on:x-text=move |event: web_sys::Event| {
-                    if let Some(callback) = on_x_text {
-                        callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                    }
-                }
-                on:x-number=move |event: web_sys::Event| {
-                    if let Some(callback) = on_x_number {
-                        callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                    }
-                }
-                on:x-list=move |event: web_sys::Event| {
-                    if let Some(callback) = on_x_list {
-                        callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                    }
-                }
-                on:x-pair=move |event: web_sys::Event| {
-                    if let Some(callback) = on_x_pair {
-                        callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                    }
-                }
-                on:x-pick=move |event: web_sys::Event| {
-                    if let Some(callback) = on_x_pick {
-                        callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                    }
-                }
-                on:x-choice=move |event: web_sys::Event| {
-                    if let Some(callback) = on_x_choice {
-                        callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                    }
-                }
-                on:x-map=move |event: web_sys::Event| {
-                    if let Some(callback) = on_x_map {
-                        callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                    }
-                }
+                {..(
+                    leptos::attr::custom::custom_attribute(
+                        "label",
+                        move || {
+                            label
+                                .map(|signal| {
+                                    let value = signal.get();
+                                    Some(value)
+                                })
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("x-nested"),
+                        move |event: web_sys::Event| {
+                            if let Some(callback) = on_x_nested {
+                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                            }
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("x-mode"),
+                        move |event: web_sys::Event| {
+                            if let Some(callback) = on_x_mode {
+                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                            }
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("x-record"),
+                        move |event: web_sys::Event| {
+                            if let Some(callback) = on_x_record {
+                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                            }
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("x-text"),
+                        move |event: web_sys::Event| {
+                            if let Some(callback) = on_x_text {
+                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                            }
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("x-number"),
+                        move |event: web_sys::Event| {
+                            if let Some(callback) = on_x_number {
+                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                            }
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("x-list"),
+                        move |event: web_sys::Event| {
+                            if let Some(callback) = on_x_list {
+                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                            }
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("x-pair"),
+                        move |event: web_sys::Event| {
+                            if let Some(callback) = on_x_pair {
+                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                            }
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("x-pick"),
+                        move |event: web_sys::Event| {
+                            if let Some(callback) = on_x_pick {
+                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                            }
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("x-choice"),
+                        move |event: web_sys::Event| {
+                            if let Some(callback) = on_x_choice {
+                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                            }
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("x-map"),
+                        move |event: web_sys::Event| {
+                            if let Some(callback) = on_x_map {
+                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                            }
+                        },
+                    ),
+                )}
             >
                 {children.map(|children| children())}
             </x-details>

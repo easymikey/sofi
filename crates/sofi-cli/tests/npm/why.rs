@@ -26,7 +26,7 @@ mod tests {
     #[case::text(&["lit"], "@acme/ui-kit > lit\n")]
     #[case::json(
         &["lit", "--format", "json"],
-        "{\"package\":\"lit\",\"chain\":[\"@acme/ui-kit\",\"lit\"]}\n"
+        "{\"kind\":\"chain\",\"package\":\"lit\",\"chain\":[\"@acme/ui-kit\",\"lit\"]}\n"
     )]
     fn a_package_of_the_tree_is_explained_by_the_chain_from_its_entry(
         #[case] args: &[&str],

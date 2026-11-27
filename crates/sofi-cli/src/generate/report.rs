@@ -67,7 +67,7 @@ mod tests {
         assert_eq!(
             rendered([CoreError(&Error::OutDir)], Format::Json).stderr,
             [
-                r#"{"message": "OUT_DIR is not set, run from a build script","severity": "error","causes": [],"labels": [],"related": []}"#
+                r#"{"message":"OUT_DIR is not set, run from a build script","severity":"error","causes":[],"labels":[],"related":[],"kind":"error"}"#
             ]
         );
     }

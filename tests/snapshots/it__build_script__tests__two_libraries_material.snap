@@ -401,7 +401,7 @@ impl XCss {
         },
     ];
 }
-/// Names of [`XCss`].
+/// CSS shadow parts of [`XCss`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XCssPart {
     Base,
@@ -426,13 +426,13 @@ impl XCssPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`XCss`].
+/// CSS custom properties of [`XCss`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum XCssCssVar {
+pub enum XCssCssProperty {
     BorderRadius,
     SlInputHeightSmall,
 }
-impl XCssCssVar {
+impl XCssCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -609,11 +609,11 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
 /// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before
 /// any module script.
 #[must_use]
-pub fn importmap() -> String {
+pub fn import_map() -> String {
     ["<script type=\"importmap\">", IMPORT_MAP, "</script>"].concat()
 }
 /// One `<script type="module">import "{module}";</script>` per module
-/// of [`module_imports`]; the page's [`importmap`] resolves the
+/// of [`module_imports`]; the page's [`import_map`] resolves the
 /// specifier to the built file.
 #[must_use]
 pub fn script_tags(tags: &[Tag]) -> String {

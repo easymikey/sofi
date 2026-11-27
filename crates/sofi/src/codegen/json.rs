@@ -178,6 +178,36 @@ pub(super) fn alias(json: &mut Json, name: &str, definition: &Alias) -> (Ident, 
     (id, true)
 }
 
+/// Checks the names that would change if an event used its full base.
+pub(super) fn detail_name_taken(taken: &TypeNames, shape: &JsonShape, base: &str) -> bool {
+    let base_taken = || taken.0.taken.contains(base);
+    let child_taken = |inner: &JsonShape, suffix: &str| {
+        detail_name_taken(taken, inner, &format!("{base}{suffix}"))
+    };
+    let field_taken =
+        |field: &Field| detail_name_taken(taken, &field.shape, &object_field_base(base, field));
+    match shape {
+        JsonShape::String
+        | JsonShape::Number
+        | JsonShape::Boolean
+        | JsonShape::Union { name: Some(_), .. }
+        | JsonShape::Object { name: Some(_), .. } => false,
+        JsonShape::Array(inner) => detail_name_taken(taken, inner, base),
+        JsonShape::Tuple(items) => items.iter().enumerate().any(|(index, (inner, _))| {
+            detail_name_taken(taken, inner, &tuple_item_base(base, index))
+        }),
+        JsonShape::Rest { first, rest } => {
+            base_taken() || child_taken(first, "First") || child_taken(rest, "Rest")
+        }
+        JsonShape::Union { name: None, .. } => base_taken(),
+        JsonShape::Object { name: None, fields, .. } => {
+            base_taken() || fields.iter().any(field_taken)
+        }
+        JsonShape::Map(inner) => child_taken(inner, "Value"),
+        JsonShape::OneOrMany(inner) => base_taken() || child_taken(inner, "Item"),
+    }
+}
+
 /// The Rust type for `shape`, as [`Json::ty`], and an expression reading
 /// it from the `&JsValue` `value`, valid in a body returning `Option`
 /// (`?` gives up on another shape).
@@ -293,6 +323,10 @@ fn new_object(
     (quote! { #id }, read_own(id))
 }
 
+fn tuple_item_base(base: &str, index: usize) -> String {
+    format!("{base}{}", index + 1)
+}
+
 fn tuple_type(
     types: &mut Types<'_>,
     items: &[(JsonShape, Presence)],
@@ -302,7 +336,7 @@ fn tuple_type(
         .iter()
         .enumerate()
         .map(|(index, (item, presence))| {
-            let (ty, read) = typed(types, item, &format!("{base}{}", index + 1));
+            let (ty, read) = typed(types, item, &tuple_item_base(base, index));
             let at = proc_macro2::Literal::u32_unsuffixed(u32::try_from(index).unwrap_or(u32::MAX));
             let source = quote! { array.get(#at) };
             let read = read_at(&source, &read, *presence);
@@ -489,6 +523,10 @@ fn object(types: &mut Types<'_>, id: &Ident, fields: &[Field], dropped: &[String
     }
 }
 
+fn object_field_base(base: impl std::fmt::Display, field: &Field) -> String {
+    format!("{base}{}", pascal(&field.name))
+}
+
 /// The read, the declaration and the `write_json` entry of `field` of the
 /// object `id`, under the field name `name`.
 fn object_field(
@@ -497,7 +535,7 @@ fn object_field(
     field: &Field,
     name: &Ident,
 ) -> (TokenStream, TokenStream, Option<TokenStream>) {
-    let (ty, read) = typed(types, &field.shape, &format!("{id}{}", pascal(&field.name)));
+    let (ty, read) = typed(types, &field.shape, &object_field_base(id, field));
     let raw = &field.name;
     let source = quote! {
         js_sys::Reflect::get(value, &wasm_bindgen::JsValue::from_str(#raw)).ok()?

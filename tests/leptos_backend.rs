@@ -155,6 +155,23 @@ mod tests {
     }
 
     #[test]
+    fn skips_inline_handler_attributes_and_preserves_callbacks() {
+        let generated = fixture("leptos-inline-handler-attributes").generate().unwrap();
+        assert_eq!(
+            messages(&generated),
+            [
+                "<x-switch> \"onclick\" is not a leptos markup name, no prop",
+                "<x-switch> \"oNLoad\" is not a leptos markup name, no prop",
+                "<x-switch> \"once\" is not a leptos markup name, no prop",
+            ]
+        );
+        insta::assert_snapshot!(
+            "leptos_inline_handler_attributes",
+            components(&generated.to_string()).unwrap().trim_matches('\n')
+        );
+    }
+
+    #[test]
     fn tags_that_splice_code_are_invalid_and_get_no_component() {
         let generated = fixture("injected-tag").generate().map_err(|errors| errors.to_string());
         let invalid =

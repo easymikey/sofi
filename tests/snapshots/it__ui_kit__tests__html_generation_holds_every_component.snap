@@ -273,7 +273,7 @@ pub struct PressDetail {
     pub shift: bool,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct UiListUiSelectDetail {
+pub struct UiListSelectDetail {
     pub index: f64,
 }
 /// A badge.
@@ -422,7 +422,7 @@ impl UiBadge {
         },
     ];
 }
-/// Names of [`UiBadge`].
+/// CSS shadow parts of [`UiBadge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiBadgePart {
     Label,
@@ -443,12 +443,12 @@ impl UiBadgePart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`UiBadge`].
+/// CSS custom properties of [`UiBadge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UiBadgeCssVar {
+pub enum UiBadgeCssProperty {
     UiBadgeBackground,
 }
-impl UiBadgeCssVar {
+impl UiBadgeCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -768,7 +768,7 @@ impl UiButton {
         },
     ];
 }
-/// Names of [`UiButton`].
+/// CSS shadow parts of [`UiButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiButtonPart {
     Base,
@@ -789,12 +789,12 @@ impl UiButtonPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`UiButton`].
+/// CSS custom properties of [`UiButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UiButtonCssVar {
+pub enum UiButtonCssProperty {
     UiButtonColor,
 }
-impl UiButtonCssVar {
+impl UiButtonCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -1046,7 +1046,7 @@ impl UiCard {
         },
     ];
 }
-/// Names of [`UiCard`].
+/// CSS shadow parts of [`UiCard`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiCardPart {
     Body,
@@ -1069,12 +1069,12 @@ impl UiCardPart {
         format!("{host}::part({})", self.as_str())
     }
 }
-/// Names of [`UiCard`].
+/// CSS custom properties of [`UiCard`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UiCardCssVar {
+pub enum UiCardCssProperty {
     UiCardPadding,
 }
-impl UiCardCssVar {
+impl UiCardCssProperty {
     /// The name as CSS spells it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -1308,7 +1308,7 @@ impl UiList {
         },
     ];
 }
-/// Names of [`UiList`].
+/// CSS shadow parts of [`UiList`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiListPart {
     Item,
@@ -1367,7 +1367,7 @@ impl UiList {
 /// Events of [`UiList`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiListEvent {
-    /// Detail: [`UiListUiSelectDetail`].
+    /// Detail: [`UiListSelectDetail`].
     UiSelect,
 }
 impl UiListEvent {
@@ -1478,11 +1478,11 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
 /// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before
 /// any module script.
 #[must_use]
-pub fn importmap() -> String {
+pub fn import_map() -> String {
     ["<script type=\"importmap\">", IMPORT_MAP, "</script>"].concat()
 }
 /// One `<script type="module">import "{module}";</script>` per module
-/// of [`module_imports`]; the page's [`importmap`] resolves the
+/// of [`module_imports`]; the page's [`import_map`] resolves the
 /// specifier to the built file.
 #[must_use]
 pub fn script_tags(tags: &[Tag]) -> String {

@@ -192,17 +192,29 @@ fn named_entries(id: Option<&Ident>, list: &[Named]) -> TokenStream {
     quote! { &[#(#entries),*] }
 }
 
-/// The name enum `<name><suffix>` of `names` and its `selector`, if any.
+#[derive(Clone, Copy)]
+enum StyleNameKind {
+    Part,
+    CssProperty,
+    State,
+}
+
+/// The name enum of `names` and its `selector`, if any.
 fn style_enums(
     name: &Ident,
-    suffix: &str,
+    kind: StyleNameKind,
     names: &[(&str, Option<&Deprecated>)],
     taken: &mut TypeNames,
 ) -> Vec<TokenStream> {
+    let (suffix, what) = match kind {
+        StyleNameKind::Part => ("Part", "CSS shadow parts"),
+        StyleNameKind::CssProperty => ("CssProperty", "CSS custom properties"),
+        StyleNameKind::State => ("State", "Names"),
+    };
     let enum_name = taken.fresh(&format!("{name}{suffix}"));
     let items: Vec<_> =
         names.iter().map(|(item, deprecated)| (*item, deprecation(*deprecated))).collect();
-    let doc = format!(" Names of [`{name}`].");
+    let doc = format!(" {what} of [`{name}`].");
     std::iter::once(name_enum(&enum_name, &doc, " The name as CSS spells it.", &items))
         .chain(selector(&enum_name, suffix))
         .collect()
@@ -245,7 +257,7 @@ pub(super) fn style(
                 named_entries(types.part.as_ref(), &style.parts),
                 "PARTS",
                 " CSS shadow parts, own and inherited.",
-                Some(("Part", names(&style.parts))),
+                Some((StyleNameKind::Part, names(&style.parts))),
             )
         }),
         (!style.css_properties.is_empty()).then_some((
@@ -253,7 +265,7 @@ pub(super) fn style(
             css_entries,
             "CSS_PROPERTIES",
             " CSS custom properties, own and inherited.",
-            Some(("CssVar", property_names)),
+            Some((StyleNameKind::CssProperty, property_names)),
         )),
         (!style.states.is_empty()).then(|| {
             (
@@ -261,7 +273,7 @@ pub(super) fn style(
                 named_entries(types.state.as_ref(), &style.states),
                 "STATES",
                 " CSS custom states, own and inherited.",
-                Some(("State", names(&style.states))),
+                Some((StyleNameKind::State, names(&style.states))),
             )
         }),
     ]
@@ -273,14 +285,14 @@ pub(super) fn style(
             _,
             &str,
             &str,
-            Option<(&str, StyleNames<'_>)>,
+            Option<(StyleNameKind, StyleNames<'_>)>,
         )| {
             let id = id?;
             let constant = format_ident!("{constant}");
             let item = quote! { #[doc = #doc] pub const #constant: &[#id] = #entries; };
             let enums: Vec<TokenStream> = variant
                 .into_iter()
-                .flat_map(|(suffix, names)| style_enums(name, suffix, &names, taken))
+                .flat_map(|(kind, names)| style_enums(name, kind, &names, taken))
                 .collect();
             Some((item, enums))
         },

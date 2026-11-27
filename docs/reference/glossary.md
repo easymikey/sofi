@@ -209,7 +209,7 @@ Copying the JavaScript of the library and its dependencies from the cache into a
 _Avoid_: bundling, publishing
 
 **Import map**:
-The `importmap` script a page needs so the browser turns bare specifiers into URLs of the vendored files; the generated module exposes it (`importmap()`, maud `importmap_markup()`).
+The `importmap` script a page needs so the browser turns bare specifiers into URLs of the vendored files; the generated module exposes it (`import_map()`, maud `import_map_markup()`).
 
 **Import base**:
 The URL prefix the import map serves packages from, `/vendor` by default.

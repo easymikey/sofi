@@ -7,7 +7,9 @@ mod ui {
     include!(concat!(env!("OUT_DIR"), "/elements.rs"));
 }
 
-use ui::{MyCard, MyCardStyle, MyCounter, MyCounterEvent, Tag, importmap_markup, script_markup};
+use ui::{
+    MyCard, MyCardStyle, MyCounter, MyCounterEvent, Tag, import_map_markup, script_tags_markup,
+};
 
 async fn page() -> Markup {
     // the typed event name, so a rename in the manifest breaks the build here
@@ -22,8 +24,8 @@ async fn page() -> Markup {
             head {
                 meta charset="utf-8";
                 title { "sofi and Lit" }
-                (importmap_markup())
-                (script_markup(&[Tag::MyCard, Tag::MyCounter]))
+                (import_map_markup())
+                (script_tags_markup(&[Tag::MyCard, Tag::MyCounter]))
                 style { "body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; }" }
             }
             body {

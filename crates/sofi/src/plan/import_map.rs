@@ -181,9 +181,9 @@ pub(crate) struct Installed {
 }
 
 /// The path of the package.json of `name` at `version` when it was `found`,
-/// and the package's entries: its bare name at its entry when that file is
-/// there, and its `name/` prefix. A package with nothing a browser loads gets
-/// none, as `sofi vendor` copies none of it.
+/// and the package's entries: its bare name, concrete browser exports, and
+/// its `name/` prefix. A package with nothing a browser loads gets none,
+/// as `sofi vendor` copies none of it.
 fn package_entries(
     base: &ImportBase,
     found: Option<Installed>,
@@ -200,6 +200,7 @@ fn package_entries(
             .filter(|target| listed_in(shipped, target))
             .map(|target| (name.to_string(), format!("{package}/{target}")))
             .into_iter()
+            .chain(found.iter().flat_map(|found| dependency_exports(name, &package, found)))
             .chain([(format!("{name}/"), format!("{package}/"))])
             .collect(),
     };
@@ -210,6 +211,30 @@ fn package_entries(
 /// has none listed, and its entry is trusted.
 fn listed_in(shipped: Option<&[PathBuf]>, target: &str) -> bool {
     shipped.is_none_or(|files| files.iter().any(|file| file == Path::new(target)))
+}
+
+/// The exact dependency subpaths that resolve to files the vendor command serves.
+fn dependency_exports<'a>(
+    name: &'a PackageName,
+    package: &'a str,
+    found: &'a Installed,
+) -> impl Iterator<Item = (String, String)> + 'a {
+    let exports = found.json.get("exports");
+    exports.and_then(Value::as_object).into_iter().flat_map(serde_json::Map::keys).filter_map(
+        move |key| {
+            let subpath = key.strip_prefix("./")?;
+            let exact = !subpath.is_empty() && !subpath.ends_with('/') && !subpath.contains('*');
+            let target = export_target(exports.filter(|_| exact)?, key, BROWSER)?;
+            let file = target.strip_prefix("./").filter(|file| *file != subpath)?;
+            let url_path = file.split('/').all(|segment| !segment.is_empty())
+                && !file.contains(['\\', '?', '#', '%'])
+                && !file.contains(char::is_control);
+            (url_path
+                && package_json::served(Path::new(file))
+                && listed_in(Some(&found.files), file))
+            .then(|| (format!("{name}/{subpath}"), format!("{package}/{file}")))
+        },
+    )
 }
 
 /// The entries of the library `name` at `version`: each of `specifiers`
@@ -349,6 +374,56 @@ mod tests {
                 ("lit", "/vendor/lit@3.3.1/index.js"),
                 ("lit/", "/vendor/lit@3.3.1/"),
                 ("missing/", "/vendor/missing@2.0.0/"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_dependency_maps_exact_browser_exports_to_served_files() {
+        let name = "@floating-ui/utils";
+        let lock = pins(&[(name, "0.2.12")]);
+        let json = json!({
+            "exports": {
+                ".": "./dist/index.mjs",
+                "./dom": {
+                    "types": "./dist/dom.d.ts",
+                    "require": "./dist/dom.cjs",
+                    "import": { "default": "./dist/dom.mjs" }
+                },
+                "./platform/client": { "browser": "./dist/client.js" },
+                "./dist/client.js": "./dist/client.js",
+                "./missing": "./dist/missing.js",
+                "./declaration": "./dist/dom.d.ts",
+                "./wild/*": "./dist/client.js",
+                "./folder/": "./dist/client.js",
+                "./outside": "./%2e%2e/client.js",
+                "./directory": "./dist/client.js/",
+                "./fragment": "./dist/client#.js"
+            }
+        });
+        let files = [
+            "dist/index.mjs",
+            "dist/dom.mjs",
+            "dist/dom.cjs",
+            "dist/dom.d.ts",
+            "dist/client.js",
+            "%2e%2e/client.js",
+            "dist/client#.js",
+        ];
+        let read = |_: &PackageName, _: &Pin| Ok(Some(installed((name, json.clone(), &files))));
+
+        let imports = Imports::of_pins(&lock, read, ImportBase::default()).unwrap();
+
+        assert_eq!(
+            pairs(&imports.dependencies.0),
+            [
+                ("@floating-ui/utils", "/vendor/@floating-ui/utils@0.2.12/dist/index.mjs"),
+                ("@floating-ui/utils/", "/vendor/@floating-ui/utils@0.2.12/"),
+                ("@floating-ui/utils/dom", "/vendor/@floating-ui/utils@0.2.12/dist/dom.mjs"),
+                (
+                    "@floating-ui/utils/platform/client",
+                    "/vendor/@floating-ui/utils@0.2.12/dist/client.js"
+                ),
             ]
         );
     }

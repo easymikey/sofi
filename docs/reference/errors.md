@@ -4,17 +4,21 @@ An error ends the command with exit status 2. It prints as a [miette](https://do
 
 ## JSON output
 
-With `--format json` every result line is one JSON object with a `kind` on stdout; an error is miette's JSON object instead, on stderr.
+With `--format json`, each result on stdout and each diagnostic on stderr is one compact JSON object with a `kind`.
 
 | Command | Line |
 | --- | --- |
 | `gen` | `{"kind":"write","path","diff"}`, `{"kind":"remove","path"}`, `{"kind":"keep","path"}`: one per file written, removed and kept, or with `--check` due to be written or removed |
 | `gen` | `{"kind":"warn","manifest","diagnostic":{..}}` |
-| any | on an error, `{"message","severity","causes":[..],"labels":[],"related":[..]}` and `"help"` when there is one, as miette's JSON report prints it |
+| any | Diagnostic fields include `kind`, `message`, `severity`, `causes`, `labels`, and `related`. The `kind` matches `severity` and is `error`, `warning`, or `advice`. The optional `help` comes from the diagnostic or its nearest cause with help. |
 | `diff` | `{"kind":"change","magnitude":"major"\|"minor","tag","change"}` |
 | `lint` | `{"kind":"finding","file","line","tag","message"}` |
 
-`prune` prints `{"kind":"pruned","name","version"}` per dropped pin, or `{"kind":"nothing_to_prune"}`. `outdated`, `audit`, `pins` and `why` print the objects named in `sofi <command> --help`.
+`sofi add --format json` prints one record per changed pin on stdout. The kinds `added`, `repacked`, and `pruned` have `name` and `version` fields. The kind `updated` has `name`, `from`, and `to` fields, with the old and new versions. When no pins change, stdout is empty. Progress messages and diagnostics go to stderr.
+
+`sofi update --format json` prints the same pin records as `add`, then one `change` record per element change. Each element record has `package`, `magnitude` (`major` or `minor`), `tag`, and `change` fields. When no pins change, stdout is empty. Progress messages and diagnostics, including warnings when a package's elements cannot be compared, go to stderr.
+
+`remove` and `prune` print `{"kind":"pruned","name","version"}` per dropped pin. `remove` also prints `{"kind":"unused_output","path"}` when its former generated file remains. `prune` prints `{"kind":"nothing_to_prune"}` when it drops no pins. `outdated`, `audit`, `pins` and `why` print the objects named in `sofi <command> --help`.
 
 ## Registry and `.npmrc`
 
