@@ -143,6 +143,7 @@ mod tests {
                 only: Vec::new(),
                 except: Vec::new(),
                 rename: Vec::new(),
+                strip_prefix: None,
             },
             pins: None,
         })

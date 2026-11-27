@@ -199,6 +199,7 @@ impl Generate {
             && self.only.is_empty()
             && self.except.is_empty()
             && self.rename.is_empty()
+            && self.strip_prefix.is_none()
             && self.layout.is_none()
             && self.backend.is_none()
     }
@@ -241,17 +242,15 @@ struct Pending<P> {
 struct Slot<P> {
     name: String,
     library: crate::config::Library,
-    /// A problem of the entry that does not stop its other checks.
-    misfit: Option<Problem>,
     state: Result<P, Problem>,
 }
 
 impl<P> Slot<P> {
     /// The entry after `step`, unless it was stopped before.
     fn then<Q>(self, step: impl FnOnce(&str, P) -> Result<Q, Problem>) -> Slot<Q> {
-        let Self { name, library, misfit, state } = self;
+        let Self { name, library, state } = self;
         let state = state.and_then(|reached| step(&name, reached));
-        Slot { name, library, misfit, state }
+        Slot { name, library, state }
     }
 }
 
@@ -455,12 +454,12 @@ impl Pending<Seed> {
         let (dir, file) = read_file(&path, &text)
             .map_err(|problems| error::Error::from(Error::Config { problems }))?;
         let shared = Shared { config: path, dir, pins: file.pins };
-        let slots = file
+        let entries = file
             .dependencies
             .into_iter()
             .filter_map(|(name, dependency)| Some((name, dependency.into_library()?)))
-            .map(|(name, library)| Slot::of(name.to_string(), library, &shared, print_features))
-            .collect();
+            .map(|(name, library)| seed_slot(name.to_string(), library, &shared, print_features));
+        let slots = together(entries).map_err(|problems| Error::Entries { problems })?;
         Ok(Self { shared, slots })
     }
 
@@ -478,24 +477,27 @@ impl Pending<Seed> {
     }
 }
 
-impl Slot<Seed> {
-    /// The entry `name`: a path dependency's folder, or a registry
-    /// dependency's pin; `print_features` asks for the `features` layout.
-    fn of(
-        name: String,
-        library: crate::config::Library,
-        shared: &Shared,
-        print_features: bool,
-    ) -> Self {
-        let layout = library.settings.layout;
-        let misfit = (print_features && layout != Layout::Features)
-            .then(|| Problem::PrintFeatures { layout: layout.name() });
-        let state = match &library.source {
-            Source::Path(path) => Ok(Seed::Folder(shared.dir.join(path))),
-            Source::Registry(range) => within(&name, range, shared).map(Seed::Registry),
-        };
-        Self { name, library, misfit, state }
+/// The entry `name`: a path dependency's folder, or a registry
+/// dependency's pin; `print_features` asks for the `features` layout.
+fn seed_slot(
+    name: String,
+    library: crate::config::Library,
+    shared: &Shared,
+    print_features: bool,
+) -> Result<Slot<Seed>, Vec<Entry>> {
+    let layout = library.settings.layout;
+    if print_features && layout != Layout::Features {
+        return Err(vec![Entry {
+            path: shared.config.clone(),
+            name,
+            problem: Problem::PrintFeatures { layout: layout.name() },
+        }]);
     }
+    let state = match &library.source {
+        Source::Path(path) => Ok(Seed::Folder(shared.dir.join(path))),
+        Source::Registry(range) => within(&name, range, shared).map(Seed::Registry),
+    };
+    Ok(Slot { name, library, state })
 }
 
 impl CacheKeys for Pending<Seed> {
@@ -559,37 +561,32 @@ impl Pending<Depends> {
 }
 
 impl Slot<Depends> {
-    /// The job of the entry, or its problems: the misfit first.
+    /// The job of the entry once its package and output have been checked.
     fn job(
         self,
         shared: &Shared,
         held: &BTreeMap<Integrity, InCache>,
     ) -> Result<Library, Vec<Entry>> {
-        let Self { name, library, misfit, state } = self;
+        let Self { name, library, state } = self;
         let output = shared.dir.join(&library.settings.output);
         let placed = |located| match misplaced(&output, library.settings.layout) {
             Some(misplaced) => Err(misplaced),
             None => Ok(located),
         };
-        let located = state.and_then(|depends| depends.checked(held)).and_then(placed);
-        match (misfit, located) {
-            (None, Ok(located)) => Ok(Library {
-                name,
-                dir: located.library,
-                custom_elements: located.custom_elements,
-                settings: CodegenSettings {
-                    output,
-                    types: library.settings.types.map(|types| shared.dir.join(types)),
-                    ..library.settings
-                },
-                pins: shared.pins.clone(),
-            }),
-            (misfit, located) => Err(misfit
-                .into_iter()
-                .chain(located.err())
-                .map(|problem| Entry { path: shared.config.clone(), name: name.clone(), problem })
-                .collect()),
-        }
+        let located = state.and_then(|depends| depends.checked(held)).and_then(placed).map_err(
+            |problem| vec![Entry { path: shared.config.clone(), name: name.clone(), problem }],
+        )?;
+        Ok(Library {
+            name,
+            dir: located.library,
+            custom_elements: located.custom_elements,
+            settings: CodegenSettings {
+                output,
+                types: library.settings.types.map(|types| shared.dir.join(types)),
+                ..library.settings
+            },
+            pins: shared.pins.clone(),
+        })
     }
 }
 
@@ -644,6 +641,7 @@ mod tests {
             only: Vec::new(),
             except: Vec::new(),
             rename: Vec::new(),
+            strip_prefix: None,
             config: "app/sofi.toml".into(),
             check: false,
             format: Format::Text,
@@ -680,6 +678,7 @@ mod tests {
                 only: Vec::new(),
                 except: Vec::new(),
                 rename: Vec::new(),
+                strip_prefix: None,
             },
             pins: Pins::from_iter([("lit".parse::<PackageName>()?, pin)]),
         })
@@ -840,7 +839,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
         said("lit", &["lit has no pin in [pins]"], Some("run sofi update"))
     )]
     #[case::print_features_needs_features_layout(
-        responses(PATH, &[("app/a/package.json", A_JSON)]),
+        responses(PATH, &[]),
         InCache::Dir(LIT_DIR.into()),
         true,
         said("a", &["print-features needs the features layout, not file"], None)
@@ -852,6 +851,24 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
         #[case] expected: Said,
     ) -> Fallible {
         assert_eq!(problems(&cache_holds(answers, held)?, print_features)?, [expected]);
+        Ok(())
+    }
+
+    #[test]
+    fn print_features_reports_all_incompatible_layouts_before_reading_libraries() -> Fallible {
+        let entries = r#"[dependencies]
+a = { path = "a", output = "a.rs" }
+b = { path = "b", output = "b", layout = "modules" }"#;
+        let config = REGISTRY
+            .replace("[dependencies]", entries)
+            .replace(r#"output = "lit.rs""#, r#"output = "lit", layout = "features""#);
+        assert_eq!(
+            problems(&responses(&config, &[]), true)?,
+            [
+                said("a", &["print-features needs the features layout, not file"], None),
+                said("b", &["print-features needs the features layout, not modules"], None),
+            ]
+        );
         Ok(())
     }
 

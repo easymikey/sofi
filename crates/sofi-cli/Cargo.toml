@@ -11,7 +11,7 @@ keywords = ["custom-elements", "web-components", "codegen", "cli"]
 categories = ["development-tools", "command-line-utilities"]
 description = "The sofi command: Rust types from a Custom Elements Manifest"
 autotests = false
-include = ["src/**/*.rs", "Cargo.toml"]
+include = ["src/**/*.rs", "src/manifest-completion.bash", "Cargo.toml"]
 
 [[bin]]
 name = "sofi"

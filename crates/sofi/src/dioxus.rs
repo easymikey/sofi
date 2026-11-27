@@ -63,17 +63,16 @@
 
 use std::{collections::BTreeSet, path::PathBuf};
 
+pub use crate::{Codegen, Errors};
 use crate::{
-    Backend, Interop, Scripts, Setters,
     backend::{
-        Access, Attribute, BackendOutput, Bodies, Children, Element, ElementCode, Helper,
-        ModuleCode, Names, Unsupported, Written, doc_attributes as docs, field_base, field_ident,
-        indent_lines, invalid_markup_tag, json_value_expression, markup_children, markup_expr,
-        property_type, slot_base,
+        Access, Attribute, BackendOutput, Bodies, Children, Element, ElementCode, Generator,
+        Helper, Interop, ModuleCode, Names, Scripts, Setters, Unsupported, Written,
+        doc_attributes as docs, field_base, field_ident, indent_lines, invalid_markup_tag,
+        json_value_expression, markup_children, markup_expr, property_type, slot_base,
     },
     codegen::code_text,
 };
-pub use crate::{Codegen, Errors};
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
@@ -104,7 +103,7 @@ pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Dioxus;
 
-impl Backend for Dioxus {
+impl Generator for Dioxus {
     const NAME: &'static str = "dioxus";
     const NOTE: &'static str = NOTE;
     const INTEROP: Interop = Interop::ClientReaders;
@@ -338,23 +337,24 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     }
 }
 
-/// The props and `rsx!` children of each named slot of `element`: a prop
-/// rendered as it is, whose element carries `slot` itself, and a `_markup`
-/// prop in a `<span>`. A prop named like another one gets `_slot`.
+/// A span assigns a slot to opaque component output, fragments and text alike.
 fn slots(element: &Element, taken: Names) -> (Names, Vec<(TokenStream, String)>) {
+    let render = |field: &Ident, literal: &str| {
+        format!(
+            "if let Some(content) = {field} {{\n    span {{\n        slot: {literal:?},\n        \
+             style: \"display:contents\",\n        {{content}},\n    }}\n}}"
+        )
+    };
     taken.thread(element.named_slots(), |taken, (slot, description)| {
-        let prop = field_ident(&taken.fresh(&slot_base(taken, slot)));
+        let prop = taken.fresh(&slot_base(taken, slot));
         let markup = field_ident(&taken.fresh(&format!("{prop}_markup")));
+        let prop = field_ident(&prop);
         let slot_doc = docs(description);
         // Every string in `rsx!` is a format string: braces are doubled.
         let literal = slot.replace('{', "{{").replace('}', "}}");
         let note = format!(
-            " Takes a generated element, rendered with no wrapper: give it `slot: \"{slot}\"`. \
-                 Free content goes through `{markup}`."
-        );
-        let markup_note = format!(
-            " Takes free content, rendered inside `<span slot=\"{slot}\" \
-                 style=\"display:contents\">`. A generated element goes through `{prop}`."
+            " Wraps the content in a `<span slot={:?} style=\"display:contents\">`.",
+            code_text(slot)
         );
         (
             quote! {
@@ -362,14 +362,10 @@ fn slots(element: &Element, taken: Names) -> (Names, Vec<(TokenStream, String)>)
                 #[doc = #note]
                 #prop: Option<Element>,
                 #slot_doc
-                #[doc = #markup_note]
+                #[doc = #note]
                 #markup: Option<Element>,
             },
-            format!(
-                "if let Some({prop}) = {prop} {{\n    {{{prop}}}\n}}\nif let Some({markup}) = \
-                     {markup} {{\n    span {{\n        slot: {literal:?},\n        style: \
-                     \"display:contents\",\n        {{{markup}}},\n    }}\n}}"
-            ),
+            [render(&prop, &literal), render(&markup, &literal)].join("\n"),
         )
     })
 }

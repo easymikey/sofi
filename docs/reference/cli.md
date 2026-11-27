@@ -319,7 +319,7 @@ Usage: sofi gen [OPTIONS]
 
 **Options**
 
-- `--manifest <PATH>`: A custom-elements.json; repeatable [default: every `[dependencies]` entry of the config file]
+- `--manifest <PATH>`: One or more custom-elements.json paths [default: every `[dependencies]` entry of the config file]
 
 **Output**
 
@@ -333,18 +333,19 @@ Usage: sofi gen [OPTIONS]
   - `file`: A file per manifest
   - `modules`: A directory with `mod.rs` and a file per element
   - `features`: As `modules`, each module behind a cargo feature named after its tag
-- `--print-features`: With `--layout features`, print the `[features]` table for Cargo.toml
+- `--print-features`: With the features layout, print the `[features]` table for Cargo.toml in text mode or a `features` record with `--format json`
 - `--types <TYPES>`: Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
 
 **Select elements**
 
-- `--only <GLOBS>`: Only elements whose tag matches one of these comma-separated globs (`*` any text, `?` one character)
-- `--except <GLOBS>`: Skip elements whose tag matches one of these comma-separated globs (`*` any text, `?` one character)
-- `--rename <FROM=TO>`: Rename tags, for example `sl-*=acme-*`; patterns have the same number of `*`, none (one exact tag) or one (the rest of the tag). Repeatable, the first rule that matches renames the tag; Rust names keep the original tag
+- `--only <GLOBS>`: Only elements whose tag matches one of these globs (separated by spaces or commas) (`*` any text, `?` one character)
+- `--except <GLOBS>`: Skip elements whose tag matches one of these globs (separated by spaces or commas) (`*` any text, `?` one character)
+- `--rename <FROM=TO>`: Rename tags, for example `sl-*=acme-*`; patterns have the same number of `*`, none (one exact tag) or one (the rest of the tag). The first rule that matches renames the tag; Rust names keep the original tag
+- `--strip-prefix <PREFIX>`: Omit a literal tag prefix from generated Rust names, for example `sl-` for `sl-button`
 
 **Config**
 
-- `--config <PATH>`: The config file read when no manifests are given. Each `[dependencies]` entry is keyed by its npm package name and takes the keys `path` (the library folder) or `version` (an npm range, for a registry package), `output` (required), `types`, `backend`, `layout` (as the flags), `only` and `except` (lists of globs) and `rename` (a list of `FROM=TO`) Default: `sofi.toml`.
+- `--config <PATH>`: The config file read when no manifests are given. Each `[dependencies]` entry is keyed by its npm package name and takes the keys `path` (the library folder) or `version` (an npm range, for a registry package), `output` (required), `types`, `backend`, `layout`, `strip-prefix` (as the flags), `only` and `except` (lists of globs) and `rename` (a list of `FROM=TO`) Default: `sofi.toml`.
 
 **Report**
 
@@ -362,7 +363,7 @@ Usage: sofi gen [OPTIONS]
 Examples:
   $ sofi gen
   $ sofi gen --manifest custom-elements.json -o src/elements.rs
-  $ sofi gen --manifest a.json --manifest b.json -o src/generated/ --only 'sl-*' --rename 'sl-*=acme-*' --check
+  $ sofi gen --manifest a.json b.json -o src/generated/ --only 'sl-*' --rename 'sl-*=acme-*' --check
 
 Exit status: 0 clean, 1 drift under --check, 2 error.
 Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/errors.md#json-output

@@ -15,7 +15,6 @@ mod shell;
 
 use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
 use clap_complete::Shell;
-use generate::Generate;
 use sofi::Cache;
 use sofi_core::{
     Cli, Request, Responses, Round, Subcommand,
@@ -29,8 +28,13 @@ use sofi_core::{
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match &cli.command {
-        Subcommand::Generate(args) if args.runs_in_core() => ExitCode::from(run(&cli)),
-        Subcommand::Generate(args) => generate_command(args),
+        Subcommand::Generate(args) => match generate::explicit(args) {
+            Some(generated) => {
+                print(&generated.report);
+                ExitCode::from(generated.status)
+            }
+            None => ExitCode::from(run(&cli)),
+        },
         Subcommand::Completions(args) => write_out(Ok(completion_script(args.shell))),
         Subcommand::Man(args) => write_out(match &args.dir {
             Some(dir) => man_pages(dir),
@@ -50,13 +54,6 @@ fn main() -> ExitCode {
         | Subcommand::Prune(_)
         | Subcommand::Lint(_) => ExitCode::from(run(&cli)),
     }
-}
-
-/// Runs `sofi gen`.
-fn generate_command(args: &Generate) -> ExitCode {
-    let run = generate::run(args);
-    print(&run.report);
-    ExitCode::from(run.status)
 }
 
 /// Writes a generated page to stdout, or prints why there is none.
@@ -85,7 +82,11 @@ fn print(report: &generate::report::Report) {
 fn completion_script(shell: Shell) -> Vec<u8> {
     let mut script = Vec::new(); // mut: clap_complete writes through `&mut`
     clap_complete::generate(shell, &mut Cli::command(), "sofi", &mut script);
-    script
+    if shell == Shell::Bash {
+        [script.as_slice(), include_bytes!("manifest-completion.bash")].concat()
+    } else {
+        script
+    }
 }
 
 /// The roff page of the command `name` (a name or an alias), or of `sofi` when

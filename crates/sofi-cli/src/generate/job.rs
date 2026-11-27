@@ -246,6 +246,7 @@ impl Job {
             Elements::types,
         );
         let elements = self.cache.iter().cloned().fold(elements, Elements::cache);
+        let elements = settings.strip_prefix.iter().fold(elements, Elements::strip_prefix);
         let elements =
             self.pins.iter().fold(elements, |elements, pins| elements.pins(pins.clone()));
         elements.rename(settings.rename.iter().cloned())
@@ -266,7 +267,6 @@ mod tests {
     use std::{collections::BTreeSet, fmt::Debug};
 
     use clap::ValueEnum as _;
-    use sofi::Backend;
 
     use super::{CodegenSettings, Entry, Error as JobError, Job, Layout, Split, Target, codegen};
 
@@ -288,29 +288,23 @@ mod tests {
                 only: Vec::new(),
                 except: Vec::new(),
                 rename: Vec::new(),
+                strip_prefix: None,
             },
             pins: None,
         }
     }
 
     #[test]
-    fn port_names_are_the_backend_values() {
-        let ports = [
-            (codegen::Backend::Html, <sofi::Html as Backend>::NAME),
-            (codegen::Backend::Maud, <sofi::maud::Maud as Backend>::NAME),
-            (codegen::Backend::Dioxus, <sofi::dioxus::Dioxus as Backend>::NAME),
-            (codegen::Backend::Leptos, <sofi::leptos::Leptos as Backend>::NAME),
-        ];
-        assert_eq!(ports.len(), codegen::Backend::value_variants().len());
-        let cli: Vec<String> = ports
+    fn backend_names_are_the_cli_values() {
+        let choices = codegen::Backend::value_variants();
+        let cli: Vec<String> = choices
             .iter()
-            .filter_map(|(choice, _)| choice.to_possible_value())
+            .filter_map(clap::ValueEnum::to_possible_value)
             .map(|value| value.get_name().to_owned())
             .collect();
-        let names: Vec<&str> = ports.iter().map(|(choice, _)| choice.name()).collect();
-        let backends: Vec<&str> = ports.iter().map(|&(_, port)| port).collect();
-        assert_eq!(cli, backends);
-        assert_eq!(names, backends);
+        let names: Vec<&str> = choices.iter().map(|choice| choice.name()).collect();
+        assert_eq!(cli, ["html", "maud", "dioxus", "leptos"]);
+        assert_eq!(names, cli);
     }
 
     /// The module the one-file plan of `backend` writes for the button, or

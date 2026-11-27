@@ -9,7 +9,7 @@ pub(crate) mod declarations;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 #[non_exhaustive]
-pub enum Deprecated {
+pub(crate) enum Deprecated {
     /// `deprecated: true`.
     Flag(bool),
     /// `deprecated: "reason"`.

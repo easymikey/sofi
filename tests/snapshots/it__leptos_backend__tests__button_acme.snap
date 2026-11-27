@@ -418,11 +418,11 @@ pub mod components {
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
         /// Icon before the label.
-        /// Takes a generated element, rendered with no wrapper: give it `attr:slot="prefix"`. Free content goes through `prefix_markup`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         #[prop(optional, into)]
         prefix: Option<leptos::prelude::ViewFn>,
         /// Icon before the label.
-        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         #[prop(optional, into)]
         prefix_markup: Option<leptos::prelude::ViewFn>,
     ) -> impl leptos::prelude::IntoView {
@@ -533,7 +533,9 @@ pub mod components {
                 )}
             >
                 {children.map(|children| children())}
-                {prefix.map(|content| content.run())}
+                {prefix.map(|content| view! {
+                    <span slot="prefix" style="display:contents">{content.run()}</span>
+                })}
                 {prefix_markup.map(|content| view! {
                     <span slot="prefix" style="display:contents">{content.run()}</span>
                 })}

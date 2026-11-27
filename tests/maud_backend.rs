@@ -31,17 +31,6 @@ mod tests {
     }
 
     #[test]
-    fn names_itself_maud() {
-        assert_eq!(<sofi::maud::Maud as sofi::Backend>::NAME, "maud");
-        let diagnostic = sofi::Diagnostic::Unsupported {
-            backend: <sofi::maud::Maud as sofi::Backend>::NAME,
-            tag: "x-0b2".parse().unwrap(),
-            what: sofi::backend::Unsupported::Tag,
-        };
-        assert!(diagnostic.to_string().contains("Maud"), "{diagnostic}");
-    }
-
-    #[test]
     fn renders_inside_html_macro() {
         let markup = maud::html! {
             p { "a & b" }
@@ -139,10 +128,5 @@ mod tests {
             maud::html! { (card) }.into_string(),
             r#"<sl-card><sl-button slot="footer" id="a"></sl-button></sl-card>"#
         );
-    }
-
-    #[test]
-    fn the_backend_name_obeys_the_law() {
-        assert!(sofi::__private::obeys_name_law::<sofi::maud::Maud>());
     }
 }

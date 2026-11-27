@@ -59,6 +59,81 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
         parts.into_iter().collect()
     }
 }
+/// What a named slot holds: a generated element, written with `slot`
+/// on its root tag, or free content inside a `<span>`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Slotted<C> {
+    /// The element's markup, `slot` already on its root tag.
+    Element(String),
+    /// Free content, written inside `<span slot style="display:contents">`.
+    Markup(C),
+}
+/// Implemented by the element structs of this file, which a named slot
+/// takes as itself.
+pub trait Slottable: core::fmt::Display {
+    /// Length of the start tag up to the end of its name, `<` included.
+    const OPEN: usize;
+    /// Unsets the element's own `slot` attribute, which the slot it is
+    /// put in replaces.
+    fn clear_slot(&mut self);
+    /// The element in the slot `slot`: its markup with `slot` after the
+    /// tag name.
+    fn in_slot<C>(self, slot: &str) -> Slotted<C>
+    where
+        Self: Sized,
+    {
+        Slotted::Element(self.slot_html(slot))
+    }
+    /// The markup of [`Self::in_slot`].
+    fn slot_html(mut self, slot: &str) -> String
+    where
+        Self: Sized,
+    {
+        self.clear_slot();
+        let mut html = self.to_string();
+        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        html
+    }
+}
+/// What a named slot setter takes: one generated element, or an array
+/// or a `Vec` of them. Each element carries the slot itself.
+pub trait IntoSlotted {
+    /// The elements in the slot `slot`, in order; `None` when there are
+    /// none, which leaves the slot unset.
+    fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>>;
+}
+impl<E: Slottable> IntoSlotted for E {
+    fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
+        Some(self.in_slot(slot))
+    }
+}
+impl<E: Slottable, const N: usize> IntoSlotted for [E; N] {
+    fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
+        (N > 0)
+            .then(|| {
+                Slotted::Element(
+                    self.into_iter().map(|element| element.slot_html(slot)).collect(),
+                )
+            })
+    }
+}
+impl<E: Slottable> IntoSlotted for Vec<E> {
+    fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
+        (!self.is_empty())
+            .then(|| {
+                Slotted::Element(
+                    self.into_iter().map(|element| element.slot_html(slot)).collect(),
+                )
+            })
+    }
+}
+/// A slot; `""` is the default one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Slot {
+    pub name: &'static str,
+    /// The first line of the description, empty when absent.
+    pub description: &'static str,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum XAMode {
@@ -78,10 +153,17 @@ impl XAMode {
         }
     }
 }
+/// # Slots
+///
+/// - `type`
+/// - `type\markup`
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct XA {
     pub mode: Option<XAMode>,
-    pub children: Html,
+    /// Holds generated elements, written with `slot="type"` on its root tag, or free content inside `<span slot="type" style="display:contents">`.
+    pub r#type: Option<Slotted<Html>>,
+    /// Holds generated elements, written with `slot="type\markup"` on its root tag, or free content inside `<span slot="type\markup" style="display:contents">`.
+    pub type_markup: Option<Slotted<Html>>,
     /// The global `id` attribute.
     pub id: Option<String>,
     /// The global `class` attribute.
@@ -104,6 +186,12 @@ pub struct XA {
     pub data: Vec<(String, String)>,
     /// Other attributes, written as given after all the rest.
     pub extra: Vec<(String, String)>,
+}
+impl Slottable for XA {
+    const OPEN: usize = 4usize;
+    fn clear_slot(&mut self) {
+        self.slot = None;
+    }
 }
 impl core::fmt::Display for XA {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -134,12 +222,39 @@ impl core::fmt::Display for XA {
         write_pairs(f, " data-", &self.data)?;
         write_pairs(f, " ", &self.extra)?;
         f.write_str(">")?;
-        {
-            let value = &self.children;
-            core::fmt::Display::fmt(value, f)?;
+        match &self.r#type {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"type\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
+        }
+        match &self.type_markup {
+            Some(Slotted::Element(html)) => f.write_str(html)?,
+            Some(Slotted::Markup(value)) => {
+                f.write_str("<span slot=\"type\\markup\" style=\"display:contents\">")?;
+                core::fmt::Display::fmt(value, f)?;
+                f.write_str("</span>")?;
+            }
+            None => {}
         }
         f.write_str("</x-a>")
     }
+}
+impl XA {
+    /// Slots, own and inherited.
+    pub const SLOTS: &[Slot] = &[
+        Slot {
+            name: "type",
+            description: "",
+        },
+        Slot {
+            name: "type\\markup",
+            description: "",
+        },
+    ];
 }
 /// The import map that loads the library's modules and the packages
 /// they import, as JSON; `sofi vendor` vendors the files it names.
@@ -154,13 +269,47 @@ pub mod components {
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
         slot: Option<String>,
-        children: Element,
+        /// Wraps the content in a `<span slot="type" style="display:contents">`.
+        r#type: Option<Element>,
+        /// Wraps the content in a `<span slot="type" style="display:contents">`.
+        type_markup: Option<Element>,
+        /// Wraps the content in a `<span slot="type\\markup" style="display:contents">`.
+        type_markup_slot: Option<Element>,
+        /// Wraps the content in a `<span slot="type\\markup" style="display:contents">`.
+        type_markup_slot_markup: Option<Element>,
     ) -> Element {
         rsx! {
             x-a {
                 "mode": mode.as_ref().map(|value| value.as_str().to_owned()),
                 slot: slot,
-                {children}
+                if let Some(content) = r#type {
+                    span {
+                        slot: "type",
+                        style: "display:contents",
+                        {content},
+                    }
+                }
+                if let Some(content) = type_markup {
+                    span {
+                        slot: "type",
+                        style: "display:contents",
+                        {content},
+                    }
+                }
+                if let Some(content) = type_markup_slot {
+                    span {
+                        slot: "type\\markup",
+                        style: "display:contents",
+                        {content},
+                    }
+                }
+                if let Some(content) = type_markup_slot_markup {
+                    span {
+                        slot: "type\\markup",
+                        style: "display:contents",
+                        {content},
+                    }
+                }
             }
         }
     }

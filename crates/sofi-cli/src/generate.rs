@@ -22,7 +22,7 @@ use sofi_core::{
 use crate::render::CoreError;
 use sofi_core::package_json::PackageJson;
 
-pub(crate) use sofi_core::cli::Generate;
+use sofi_core::cli::Generate;
 
 /// What a run of `sofi gen` produced.
 pub(crate) struct Run {
@@ -31,33 +31,78 @@ pub(crate) struct Run {
     pub(crate) status: ExitStatus,
 }
 
-/// Every job of the flags or the config file, each planned, written or
-/// checked, with what it says.
-pub(crate) fn run(args: &Generate) -> Run {
-    let told = Told { check: args.check, features: args.print_features, format: args.format };
-    match jobs(args) {
-        Err(problems) => {
-            Run { report: report::rendered(problems, told.format), status: ExitStatus::Error }
-        }
-        Ok(jobs) => run_jobs(&jobs, args, told),
-    }
+/// Checked generation inputs. Config entries get their layouts when the plan reads them.
+enum Input<'a> {
+    Config,
+    Explicit(Explicit<'a>),
 }
 
-/// Every job written or checked, then, when all were written, the editor
-/// custom data of all of them.
-fn run_jobs(jobs: &[Job], args: &Generate, told: Told) -> Run {
-    let runs: Vec<Run> = jobs.iter().map(|job| run_job(job, told)).collect();
-    let status = runs.iter().map(|run| run.status).max().unwrap_or(ExitStatus::Success);
-    let editor = if !told.check && status != ExitStatus::Error {
-        write_editor_data(args, jobs)
-    } else {
-        Ok(())
+struct Explicit<'a> {
+    first: &'a PathBuf,
+    rest: &'a [PathBuf],
+    output: &'a Path,
+    layout: ExplicitLayout,
+}
+
+#[derive(Clone, Copy)]
+enum ExplicitLayout {
+    File,
+    Modules,
+    Features { print: bool },
+}
+
+fn checked_input(args: &Generate) -> Result<Input<'_>, Vec<JobError>> {
+    if args.runs_in_core() {
+        return Ok(Input::Config);
+    }
+    let (first, rest) =
+        args.manifests.split_first().ok_or_else(|| flags_without_manifests(args))?;
+    let output = args.output.as_deref().ok_or_else(|| vec![JobError::MissingOutput])?;
+    let layout = match (args.layout.unwrap_or(Layout::File), args.print_features) {
+        (Layout::File, false) => ExplicitLayout::File,
+        (Layout::Modules, false) => ExplicitLayout::Modules,
+        (Layout::Features, print) => ExplicitLayout::Features { print },
+        (layout, true) => {
+            let problem = Nested(Box::new(JobError::PrintFeatures { layout: layout.name() }));
+            return Err(vec![JobError::Flags { problem }]);
+        }
     };
-    let failure =
-        editor.err().map(|errors| report::rendered(errors.iter().map(CoreError), told.format));
-    Run {
-        status: failure.as_ref().map(|_| ExitStatus::Error).unwrap_or(status),
-        report: runs.into_iter().map(|run| run.report).chain(failure).collect(),
+    Ok(Input::Explicit(Explicit { first, rest, output, layout }))
+}
+
+/// Runs explicit generation. Config generation goes through the core's plan.
+pub(crate) fn explicit(args: &Generate) -> Option<Run> {
+    let result = match checked_input(args) {
+        Ok(Input::Config) => return None,
+        Ok(Input::Explicit(input)) => flag_job(&input, args).map(|job| {
+            let told = Told {
+                check: args.check,
+                features: matches!(input.layout, ExplicitLayout::Features { print: true }),
+                format: args.format,
+            };
+            run_explicit(&job, args, told)
+        }),
+        Err(problems) => Err(problems),
+    };
+    Some(result.unwrap_or_else(|problems| Run {
+        report: report::rendered(problems, args.format),
+        status: ExitStatus::Error,
+    }))
+}
+
+fn run_explicit(job: &Job, args: &Generate, told: Told) -> Run {
+    let run = run_job(job, told);
+    if told.check || run.status == ExitStatus::Error {
+        return run;
+    }
+    match write_editor_data(args, std::slice::from_ref(job)) {
+        Ok(()) => run,
+        Err(errors) => Run {
+            report: [run.report, report::rendered(errors.iter().map(CoreError), told.format)]
+                .into_iter()
+                .collect(),
+            status: ExitStatus::Error,
+        },
     }
 }
 
@@ -95,19 +140,6 @@ fn overlaps_of<'a>(
         .collect()
 }
 
-/// The job the flags give; a run without one is the core's, so what is left is
-/// a flag that only the entries of the config file set.
-fn jobs(args: &Generate) -> Result<Vec<Job>, Vec<JobError>> {
-    args.output
-        .as_ref()
-        .filter(|_| !args.manifests.is_empty())
-        .map(|output| flag_job(args, output))
-        .unwrap_or_else(|| Err(flags_without_manifests(args)))
-        .map(|jobs| {
-            jobs.into_iter().map(|job| job.cache(args.cache.clone().map(Cache::new))).collect()
-        })
-}
-
 /// A generation flag, which only the entries of the config file set, is a
 /// problem.
 fn flags_without_manifests(args: &Generate) -> Vec<JobError> {
@@ -117,6 +149,7 @@ fn flags_without_manifests(args: &Generate) -> Vec<JobError> {
         ("--only", !args.only.is_empty()),
         ("--except", !args.except.is_empty()),
         ("--rename", !args.rename.is_empty()),
+        ("--strip-prefix", args.strip_prefix.is_some()),
         ("--layout", args.layout.is_some()),
         ("--backend", args.backend.is_some()),
     ]
@@ -126,27 +159,27 @@ fn flags_without_manifests(args: &Generate) -> Vec<JobError> {
     .collect()
 }
 
-/// The one job the flags give, writing to `output`.
-fn flag_job(args: &Generate, output: &Path) -> Result<Vec<Job>, Vec<JobError>> {
-    let layout = args.layout.unwrap_or(Layout::File);
-    if args.print_features && layout != Layout::Features {
-        let problem = Nested(Box::new(JobError::PrintFeatures { layout: layout.name() }));
-        return Err(vec![JobError::Flags { problem }]);
-    }
+fn flag_job(input: &Explicit<'_>, args: &Generate) -> Result<Job, Vec<JobError>> {
+    let layout = match input.layout {
+        ExplicitLayout::File => Layout::File,
+        ExplicitLayout::Modules => Layout::Modules,
+        ExplicitLayout::Features { .. } => Layout::Features,
+    };
     Job::try_from(Entry {
-        manifests: args.manifests.clone(),
+        manifests: std::iter::once(input.first).chain(input.rest).cloned().collect(),
         settings: codegen::CodegenSettings {
-            output: output.to_path_buf(),
+            output: input.output.to_path_buf(),
             types: args.types.clone(),
             backend: args.backend.unwrap_or(codegen::Backend::Html),
             layout,
             only: args.only.clone(),
             except: args.except.clone(),
             rename: args.rename.clone(),
+            strip_prefix: args.strip_prefix.clone(),
         },
         pins: None,
     })
-    .map(|job| vec![job])
+    .map(|job| job.cache(args.cache.clone().map(Cache::new)))
     .map_err(|problems| {
         problems
             .into_iter()

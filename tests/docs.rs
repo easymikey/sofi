@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
-    use sofi::backend::doc_attributes;
 
     #[test]
     fn documents_sections_and_deprecations() {
@@ -23,12 +22,27 @@ mod tests {
         assert!(!code.contains("#[deprecated]\n    mode"));
     }
 
-    /// The doc lines `docs` emits for `description`, as rustdoc reads them.
+    /// The generated element's doc lines, as rustdoc reads them.
     fn emitted(description: &str) -> String {
-        let attributes = doc_attributes(Some(description)).unwrap_or_default();
-        let item = syn::parse2::<syn::ItemStruct>(quote::quote! { #attributes struct S; });
-        let lines = item.iter().flat_map(|item| &item.attrs).filter_map(doc_line);
-        lines.collect::<Vec<_>>().join("\n")
+        let manifest = serde_json::json!({
+            "schemaVersion": "1.0.0",
+            "modules": [{"kind": "javascript-module", "path": "element.js", "declarations": [{
+                "kind": "class", "name": "XDoc", "customElement": true,
+                "tagName": "x-doc", "description": description
+            }]}]
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom-elements.json");
+        std::fs::write(&path, manifest.to_string()).unwrap();
+        let code = sofi::Elements::<sofi::Html>::new(path).generate().unwrap().to_string();
+        let file = syn::parse_file(&code).unwrap();
+        let element = file
+            .items
+            .iter()
+            .filter_map(|item| syn::parse2::<syn::ItemStruct>(quote::quote!(#item)).ok())
+            .find(|item| item.ident == "XDoc")
+            .unwrap();
+        element.attrs.iter().filter_map(doc_line).collect::<Vec<_>>().join("\n")
     }
 
     /// `/// text` for the `#[doc = "text"]` attribute.
@@ -75,6 +89,7 @@ mod tests {
     }
 
     /// The doc lines of `code` that open a `rust` fence.
+    #[cfg(all(feature = "maud", feature = "leptos", feature = "dioxus"))]
     fn rust_fences(code: &str) -> usize {
         code.lines().filter(|line| line.trim_start().starts_with("/// ```rust")).count()
     }

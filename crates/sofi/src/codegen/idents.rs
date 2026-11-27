@@ -5,7 +5,7 @@ use super::{Ident, Span, ToSnakeCase, ToUpperCamelCase, deunicode_with_tofu, for
 /// The field name base for a slot: `<name>_slot` when an attribute or
 /// `children` already took `<name>`.
 #[must_use]
-pub fn slot_base(taken: &Names, slot: &str) -> String {
+pub(crate) fn slot_base(taken: &Names, slot: &str) -> String {
     let base = field_base(slot);
     if taken.taken.contains(&base) { format!("{base}_slot") } else { base }
 }
@@ -13,7 +13,7 @@ pub fn slot_base(taken: &Names, slot: &str) -> String {
 /// Names taken in one scope; repeats get `2`, `3` (`_2` after a digit or in
 /// `snake_case`).
 #[derive(Debug, Default, Clone)]
-pub struct Names {
+pub(crate) struct Names {
     pub(super) taken: std::collections::BTreeSet<String>,
     /// The last count handed out per base, so repeats do not recount.
     pub(super) counts: std::collections::BTreeMap<String, usize>,
@@ -27,16 +27,7 @@ impl Names {
 
     /// Runs `each` over `items` in order with these names carried through;
     /// returns the names and the results.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use sofi::backend::Names;
-    ///
-    /// let (_, given) = Names::default().thread(["a", "a"], |names, base| names.fresh(base));
-    /// assert_eq!(given, ["a", "a_2"]);
-    /// ```
-    pub fn thread<T, R>(
+    pub(crate) fn thread<T, R>(
         mut self,
         items: impl IntoIterator<Item = T>,
         mut each: impl FnMut(&mut Self, T) -> R,
@@ -47,7 +38,7 @@ impl Names {
 
     /// `base`, or `base2`/`base_2`, … when taken; returns the name and takes
     /// it.
-    pub fn fresh(&mut self, base: &str) -> String {
+    pub(crate) fn fresh(&mut self, base: &str) -> String {
         let separator = count_separator(base);
         let start = self.counts.get(base).copied().unwrap_or(1);
         let (count, name) = std::iter::once((start, base.to_owned()))
@@ -92,7 +83,7 @@ pub(super) const KEYWORDS: [&str; 48] = [
 /// no leading `_`, `v` before a leading digit, `empty` for nothing, `_` after
 /// words `r#` cannot take.
 #[must_use]
-pub fn field_base(raw: &str) -> String {
+pub(crate) fn field_base(raw: &str) -> String {
     let ascii = deunicode_with_tofu(raw, " ");
     let snake: String =
         ascii.to_snake_case().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
@@ -107,7 +98,7 @@ pub fn field_base(raw: &str) -> String {
 
 /// The identifier for a [`field_base`] name; keywords become raw.
 #[must_use]
-pub fn field_ident(name: &str) -> Ident {
+pub(crate) fn field_ident(name: &str) -> Ident {
     if KEYWORDS.contains(&name) {
         Ident::new_raw(name, Span::call_site())
     } else {
@@ -126,5 +117,16 @@ pub(super) fn pascal(raw: &str) -> String {
         Some(c) if c.is_ascii_digit() => format!("V{camel}"),
         Some(_) if camel == "Self" => "SelfValue".to_owned(),
         Some(_) => camel,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Names;
+
+    #[test]
+    fn thread_allocates_distinct_names_for_repeated_bases() {
+        let (_, given) = Names::default().thread(["a", "a"], Names::fresh);
+        assert_eq!(given, ["a", "a_2"]);
     }
 }

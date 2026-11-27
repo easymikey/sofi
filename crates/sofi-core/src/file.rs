@@ -15,7 +15,8 @@ use crate::package_name::PackageId;
 /// # use sofi_core::file::Cause;
 /// assert_eq!(Cause::from(std::io::ErrorKind::NotFound).to_string(), "entity not found");
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("{}", os.map(std::io::Error::from_raw_os_error).unwrap_or_else(|| (*kind).into()))]
 pub struct Cause {
     kind: std::io::ErrorKind,
     os: Option<i32>,
@@ -38,17 +39,6 @@ impl From<std::io::ErrorKind> for Cause {
         Self { kind, os: None }
     }
 }
-
-impl fmt::Display for Cause {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.os {
-            Some(code) => write!(f, "{}", std::io::Error::from_raw_os_error(code)),
-            None => write!(f, "{}", self.kind),
-        }
-    }
-}
-
-impl core::error::Error for Cause {}
 
 /// Why a file or a directory could not be used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
@@ -230,4 +220,26 @@ pub trait Paths {
 pub trait Dirs {
     /// The directories to list.
     fn dirs(&self) -> Vec<Dir>;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as _;
+    use std::io;
+
+    use rstest::rstest;
+
+    use super::{Cause, Error};
+
+    #[rstest]
+    #[case::os(io::Error::from_raw_os_error(2))]
+    #[case::kind(io::ErrorKind::InvalidData.into())]
+    fn read_error_preserves_the_typed_cause_and_its_message(#[case] io: io::Error) {
+        let cause = Cause::from(&io);
+        let error = Error::Read { path: "input".into(), cause };
+        let source = error.source().unwrap();
+        assert_eq!(source.downcast_ref::<Cause>(), Some(&cause));
+        assert_eq!(source.to_string(), io.to_string());
+        assert!(source.source().is_none());
+    }
 }

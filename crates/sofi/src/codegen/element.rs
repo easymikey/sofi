@@ -8,7 +8,8 @@ use super::{
     quote, slot_base, typed, union_enum, write,
 };
 use super::{css::name_enum, json::detail_name_taken};
-use crate::model::Written;
+use crate::{Diagnostic, model::Written};
+use std::collections::BTreeMap;
 
 /// The element views ports build on: `fields` holds the field names and Rust
 /// types of each element's attributes, `built` what [`element`] left of it.
@@ -556,12 +557,85 @@ pub(super) fn struct_names(
     elements: &[Element],
     backend: &dyn Erased,
     taken: &mut TypeNames,
-) -> Vec<Ident> {
+    prefix: Option<&str>,
+) -> (Vec<Ident>, Vec<Diagnostic>) {
     elements
         .iter()
         .flat_map(|element| backend.reserved_type_names(&pascal(element.manifest_tag.as_str())))
         .for_each(|reserved| {
             taken.fresh(&reserved);
         });
-    elements.iter().map(|element| taken.fresh(&pascal(element.manifest_tag.as_str()))).collect()
+    let full: Vec<_> =
+        elements.iter().map(|el| taken.fresh(&pascal(el.manifest_tag.as_str()))).collect();
+    let Some(prefix) = prefix.filter(|prefix| !prefix.is_empty()) else {
+        return (full, Vec::new());
+    };
+    let short: Vec<_> = elements
+        .iter()
+        .map(|el| el.manifest_tag.as_str().strip_prefix(prefix).map(short_name))
+        .collect();
+    // Count every candidate first so normalized spellings collide independent of manifest order.
+    let counts = short
+        .iter()
+        .flatten()
+        .flat_map(|name| std::iter::once(name.clone()).chain(backend.reserved_type_names(name)))
+        .fold(BTreeMap::new(), |mut counts, name| {
+            *counts.entry(name).or_insert(0_usize) += 1;
+            counts
+        });
+    let scope = &mut PrefixNames { counts, taken, backend };
+    let (names, diagnostics): (Vec<_>, Vec<_>) = full
+        .into_iter()
+        .zip(short)
+        .zip(elements)
+        .map(|((full, short), element)| allocate(scope, element, full, short))
+        .unzip();
+    (names, diagnostics.into_iter().flatten().collect())
+}
+
+/// The short names requested by this manifest and the types already in scope.
+struct PrefixNames<'a> {
+    counts: BTreeMap<String, usize>,
+    taken: &'a mut TypeNames,
+    backend: &'a dyn Erased,
+}
+
+fn allocate(
+    scope: &mut PrefixNames<'_>,
+    element: &Element,
+    full: Ident,
+    short: Option<String>,
+) -> (Ident, Option<Diagnostic>) {
+    let Some(short) = short else { return (full, None) };
+    let helpers = scope.backend.reserved_type_names(&short);
+    let unavailable = reserved_short(&short, scope.backend)
+        || std::iter::once(&short)
+            .chain(&helpers)
+            .any(|name| scope.counts.get(name) != Some(&1) || scope.taken.0.taken.contains(name));
+    if unavailable {
+        let diagnostic = Diagnostic::PrefixConflict {
+            tag: element.manifest_tag.clone(),
+            short,
+            kept: full.to_string(),
+        };
+        return (full, Some(diagnostic));
+    }
+    let ident = scope.taken.fresh(&short);
+    scope.taken.0 = std::mem::take(&mut scope.taken.0)
+        .thread(helpers.iter().map(String::as_str), Names::fresh)
+        .0;
+    (ident, None)
+}
+
+fn short_name(suffix: &str) -> String {
+    match suffix {
+        "" => String::new(),
+        _ if field_base(suffix) == "self_" => "Self".to_owned(),
+        _ => pascal(suffix),
+    }
+}
+
+fn reserved_short(name: &str, backend: &dyn Erased) -> bool {
+    matches!(name, "" | "Self" | "From" | "Into" | "FromIterator" | "IntoIterator" | "ToString")
+        || backend.name() == "dioxus" && matches!(name, "Element" | "EventHandler" | "Signal")
 }

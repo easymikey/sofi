@@ -281,9 +281,9 @@ pub mod components {
         slot: Option<String>,
         /// Sets the JS property `trigger`.
         trigger: Option<String>,
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "trigger"`. Free content goes through `trigger_slot_markup`.
+        /// Wraps the content in a `<span slot="trigger" style="display:contents">`.
         trigger_slot: Option<Element>,
-        /// Takes free content, rendered inside `<span slot="trigger" style="display:contents">`. A generated element goes through `trigger_slot`.
+        /// Wraps the content in a `<span slot="trigger" style="display:contents">`.
         trigger_slot_markup: Option<Element>,
     ) -> Element {
         let sofi_sent = use_hook(|| std::rc::Rc::new(
@@ -305,14 +305,18 @@ pub mod components {
                     }
                 },
                 slot: slot,
-                if let Some(trigger_slot) = trigger_slot {
-                    {trigger_slot}
-                }
-                if let Some(trigger_slot_markup) = trigger_slot_markup {
+                if let Some(content) = trigger_slot {
                     span {
                         slot: "trigger",
                         style: "display:contents",
-                        {trigger_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = trigger_slot_markup {
+                    span {
+                        slot: "trigger",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }

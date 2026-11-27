@@ -2,7 +2,7 @@
 mod tests {
     use quote::ToTokens;
     use rstest::rstest;
-    use sofi::{Diagnostic, Member, backend::Unsupported, html::Elements};
+    use sofi::{Diagnostic, Member, Unsupported, html::Elements};
 
     /// The names of the public structs and enums in `code`, in order.
     fn public_types(code: &str) -> Vec<String> {
@@ -74,6 +74,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "leptos")]
     fn settable() -> Diagnostic {
         Diagnostic::Unresolved {
             tag: "x-a".parse().unwrap(),
@@ -83,12 +84,14 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "leptos")]
     #[test]
     fn unresolved_lists_the_writable_property_a_client_backend_reads() {
         let generated = sofi::leptos::Elements::new("fixtures/unresolved.json").generate().unwrap();
         assert_eq!(generated.diagnostics().collect::<Vec<_>>(), [&mystery(), &settable()]);
     }
 
+    #[cfg(feature = "leptos")]
     #[test]
     fn one_manifest_in_several_placements_warns_once() {
         let manifest = "fixtures/unresolved.json";

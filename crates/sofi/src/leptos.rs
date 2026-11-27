@@ -68,18 +68,17 @@
 
 use std::{collections::BTreeSet, path::PathBuf};
 
+pub use crate::{Codegen, Errors};
 use crate::{
-    Backend, Interop, Scripts, Setters,
     backend::{
-        Access, AttributeKind, BackendOutput, Bodies, Children, Element, ElementCode, Helper,
-        ModuleCode, Names, PropertyStorage, Unsupported, Written, doc_attributes as docs,
-        field_base, field_ident, indent_lines, invalid_markup_tag, json_value_expression,
-        markup_children, markup_expr, property_type, slot_base,
+        Access, AttributeKind, BackendOutput, Bodies, Children, Element, ElementCode, Generator,
+        Helper, Interop, ModuleCode, Names, PropertyStorage, Scripts, Setters, Unsupported,
+        Written, doc_attributes as docs, field_base, field_ident, indent_lines, invalid_markup_tag,
+        json_value_expression, markup_children, markup_expr, property_type, slot_base,
     },
     codegen::code_text,
 };
-pub use crate::{Codegen, Errors};
-use proc_macro2::TokenStream;
+use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
 /// The crates the generated file needs, for its header.
@@ -105,7 +104,7 @@ pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Leptos;
 
-impl Backend for Leptos {
+impl Generator for Leptos {
     const NAME: &'static str = "leptos";
     const NOTE: &'static str = NOTE;
     const INTEROP: Interop = Interop::ClientReaders;
@@ -278,21 +277,22 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     }
 }
 
-/// Props and `slot` markup texts for the named slots of `element`: a prop
-/// rendered as it is, whose element carries `attr:slot`, and a `_markup` prop
-/// in a `<span>`.
+/// A span keeps the content assigned when a reactive view replaces its root.
 fn named_slots(element: &Element, taken: Names) -> (Names, (Vec<TokenStream>, Vec<String>)) {
+    let render = |field: &Ident, slot: &str| {
+        format!(
+            "{{{field}.map(|content| view! {{\n    \
+             <span slot={slot:?} style=\"display:contents\">{{content.run()}}</span>\n}})}}"
+        )
+    };
     let (taken, slots) = taken.thread(element.named_slots(), |taken, (slot, description)| {
-        let prop = field_ident(&taken.fresh(&slot_base(taken, slot)));
+        let prop = taken.fresh(&slot_base(taken, slot));
         let markup = field_ident(&taken.fresh(&format!("{prop}_markup")));
+        let prop = field_ident(&prop);
         let doc = docs(description);
         let note = format!(
-            " Takes a generated element, rendered with no wrapper: give it `attr:slot=\"{slot}\"`. \
-                 Free content goes through `{markup}`."
-        );
-        let markup_note = format!(
-            " Takes free content, rendered inside `<span slot=\"{slot}\" \
-                 style=\"display:contents\">`. A generated element goes through `{prop}`."
+            " Wraps the content in a `<span slot={:?} style=\"display:contents\">`.",
+            code_text(slot)
         );
         (
             quote! {
@@ -301,14 +301,11 @@ fn named_slots(element: &Element, taken: Names) -> (Names, (Vec<TokenStream>, Ve
                 #[prop(optional, into)]
                 #prop: Option<leptos::prelude::ViewFn>,
                 #doc
-                #[doc = #markup_note]
+                #[doc = #note]
                 #[prop(optional, into)]
                 #markup: Option<leptos::prelude::ViewFn>,
             },
-            format!(
-                "{{{prop}.map(|content| content.run())}}\n{{{markup}.map(|content| view! {{\n    \
-                     <span slot={slot:?} style=\"display:contents\">{{content.run()}}</span>\n}})}}"
-            ),
+            [render(&prop, slot), render(&markup, slot)].join("\n"),
         )
     });
     (taken, slots.into_iter().unzip())

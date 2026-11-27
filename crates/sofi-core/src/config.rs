@@ -195,6 +195,8 @@ struct RawDependency {
     only: Vec<TagGlob>,
     except: Vec<TagGlob>,
     rename: Vec<RenameRule>,
+    #[serde(rename = "strip-prefix")]
+    strip_prefix: Option<String>,
 }
 
 impl RawDependency {
@@ -207,6 +209,7 @@ impl RawDependency {
             ("only", !self.only.is_empty()),
             ("except", !self.except.is_empty()),
             ("rename", !self.rename.is_empty()),
+            ("strip-prefix", self.strip_prefix.is_some()),
         ]
         .into_iter()
         .find_map(|(key, given)| given.then_some(key))
@@ -230,6 +233,7 @@ impl TryFrom<RawDependency> for Dependency {
                     only: raw.only,
                     except: raw.except,
                     rename: raw.rename,
+                    strip_prefix: raw.strip_prefix,
                 },
             })),
             None => match code_key {

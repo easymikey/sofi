@@ -2,9 +2,14 @@
 
 ## Unreleased
 
+Breaking: Leptos and Dioxus named-slot component props now wrap their content in a `<span slot="…" style="display:contents">`, like the existing `_markup` props. Remove the manual slot attribute from children passed through these props. Both `::slotted()` and `assignedElements()` see the span. For a parent that accepts default children, passing a child there with an explicit `attr:slot` (Leptos) or `slot` (Dioxus) keeps its element as a direct child.
+
 Breaking: When constructing `sofi_core::cli::Update`, import `sofi_core::report::Format` and set `format` to `Format::Text` for the default output or `Format::Json` for JSON.
 
+Breaking: For `sofi gen`, pass the values of `--manifest`, `--only`, `--except`, or `--rename` after one occurrence, for example `sofi gen --manifest a.json b.json -o src/generated`. Comma-separated globs still work. Use `--config` only for config-based generation and request editor data only when writing.
+
 ### Fixed
+- `sofi gen --help` describes the Cargo.toml and JSON output of `--print-features`.
 - Leptos bindings delegate the native `change` event when the `delegation` feature is enabled, so `stopPropagation()` on an ancestor prevents the callback.
 - Leptos generation skips unhyphenated attribute names beginning with `on` regardless of case, including `once`. Manifest events still generate typed callbacks.
 - Use `url` 2.5.9 or later to address RUSTSEC-2026-0592.
@@ -30,6 +35,7 @@ Breaking: When constructing `sofi_core::cli::Update`, import `sofi_core::report:
 - The `#[deprecated(note = ..)]` text of a manifest is one line of inert markdown, like the doc text: lines are joined and `<`, `&` and `[` are escaped outside code spans.
 
 ### Added
+- `sofi gen --strip-prefix sl-` generates `Button` for `<sl-button>`. Set `strip-prefix` per dependency in TOML or call `Elements::strip_prefix` in a build script.
 - `sofi update --format json` prints pin changes followed by element changes on stdout and sends progress and diagnostics to stderr.
 - `sofi add --format json` prints one record per pin change on stdout and sends progress and diagnostics to stderr.
 - `sofi remove --format json` prints the same dropped-pin records as `prune` and reports the former generated file as an `unused_output` record.
@@ -40,11 +46,12 @@ Breaking: When constructing `sofi_core::cli::Update`, import `sofi_core::report:
 - `sofi_types::codegen::CodegenOutput` (also `sofi::CodegenOutput`) holds the wanted state of a generation: files, `[features]`, warnings and inputs. `Codegen::output` returns it without reading the target or writing, and `sofi::reconcile` says which files to write, remove and keep on a disk. A module directory is the directory of a wanted `mod.rs`.
 
 ### Changed
+- Breaking: `sofi::Backend` is sealed. Change `use sofi::backend::{Backend, Diagnostic, Html, Unsupported};` to `use sofi::{Backend, Diagnostic, Html, Unsupported};`. Select `sofi::Html` or enable the matching feature and select `sofi::maud::Maud`, `sofi::leptos::Leptos`, or `sofi::dioxus::Dioxus` in place of a custom backend.
 - Breaking: the generated `importmap()`, `importmap_markup()` and `script_markup()` helpers are now `import_map()`, `import_map_markup()` and `script_tags_markup()`.
 - Breaking: generated event-detail type names omit the prefix shared with the element tag. For example, `SlTabGroupSlTabShowDetail` is now `SlTabGroupTabShowDetail`. A shortened name that is already in use falls back to the full event name.
 - Breaking: update references to the generated `<Element>CssVar` enum to `<Element>CssProperty` (for example, `UiBadgeCssProperty`). The generated enum docs identify CSS custom properties and shadow parts.
 - Breaking: `sofi init --commit` is gone, as it was the default and did nothing; `sofi init <spec>` commits the generated file and `--build-rs` is the one flag for the other mode. The `SPEC` of `sofi init` is required by clap (`Usage: sofi init [OPTIONS] <SPEC>`), so `sofi init` with none is clap's missing-argument error. `Init::spec` is a `Spec`, `Init::commit` is gone and `init::Error::NoSpec` is gone.
-- Breaking: `sofi gen` takes its manifests as the repeatable flag `--manifest <PATH>`, as `fetch`, `vendor` and `lint` do, where it took them as positional arguments: `sofi gen a.json -o x.rs` is `sofi gen --manifest a.json -o x.rs`. Only `sofi diff`, which needs two, takes them positionally. The `value_name` of the flag is `PATH` in all four.
+- Breaking: `sofi gen` takes its manifests as the flag `--manifest <PATH>...`, where it took them as positional arguments: `sofi gen a.json -o x.rs` is `sofi gen --manifest a.json -o x.rs`. Only `sofi diff`, which needs two, takes them positionally. The `value_name` of the flag is `PATH` in all four.
 - Breaking: `.style(..)` of the html and maud backends takes a generated `XStyle` directly (`From<XStyle> for String`): `.style(UiCardStyle::new().padding("2rem"))`; a string still works. A repeated custom-property setter of `XStyle` replaces its declaration (`.padding("1rem").padding("2rem")` writes `--padding: 2rem;`, last in call order) where it wrote both.
 - Breaking: `ImportBase` has a private field and is made by `FromStr` (`"/vendor".parse::<ImportBase>()`), which takes a path from the root or an absolute http(s) URL and refuses `""`, `vendor`, `./x`, `/` and a prefix with a space, `?` or `#` with the new `ImportBaseProblem`; trailing slashes are dropped, so `/vendor/` is `/vendor`. `ImportBase` is `Display`.
 - Breaking: `Error::Emit`, `SharedNamesElement`, `DuplicateBody`, `PlaceholderInText` and `UnmatchedPlaceholder` are gone from `Error`: each is a check of sofi's own output, now one `Error::Internal { manifest, source }` (`sofi generated invalid code for a.json; please report it`) whose `source` names the check, and `Errors` prints it on the same line. `Error::Stdout` stays: the build script of the library raises it.

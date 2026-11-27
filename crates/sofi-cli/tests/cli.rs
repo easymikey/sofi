@@ -95,6 +95,60 @@ mod tests {
         String::from_utf8(bin().args(args).output().unwrap().stdout).unwrap()
     }
 
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::next_manifest(&["gen", "--manifest", "first.json", ""], &["second input.json", "./--config", "--output"], &["--config", "--manifest", "first.json"])]
+    #[case::alias_and_prefix(&["-q", "generate", "--manifest", "first.json", "sec"], &["second input.json"], &["--output", "first.json"])]
+    #[case::escaped_space(&["gen", "--manifest", "first.json", "second\\ i"], &["second input.json"], &["first.json"])]
+    #[case::flag_prefix(&["gen", "--manifest", "first.json", "--"], &["--output", "--strip-prefix"], &["--config", "--manifest", "second input.json"])]
+    #[case::first_manifest(&["gen", "--manifest", ""], &["second input.json"], &["--output"])]
+    #[case::after_backend(&["gen", "--manifest", "first.json", "--backend", ""], &["maud"], &["second input.json"])]
+    #[case::config_manifest_prefix(&["gen", "--config", "sofi.toml", "--man"], &[], &["--manifest"])]
+    #[case::config_flags(&["gen", "--config", "sofi.toml", "-"], &["--check", "--print-features", "--vscode-data", "--css-data", "--format"], &["-o", "--output", "--types", "--only", "--except", "--rename", "--strip-prefix", "--layout", "--backend", "--config", "--manifest"])]
+    #[case::config_alias(&["-q", "generate", "--config=sofi.toml", "--"], &["--check"], &["--config", "--manifest", "--output"])]
+    #[case::config_format(&["gen", "--config", "sofi.toml", "--format", ""], &["json", "text"], &["--manifest"])]
+    #[case::another_command(&["fetch", "--"], &["--config", "--manifest"], &["--output"])]
+    fn bash_completes_manifest_paths_and_flags(
+        #[case] words: &[&str],
+        #[case] offered: &[&str],
+        #[case] omitted: &[&str],
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("first.json"), "").unwrap();
+        std::fs::write(dir.path().join("--config"), "").unwrap();
+        std::fs::write(dir.path().join("second input.json"), "").unwrap();
+        std::fs::write(dir.path().join("completion"), help(&["completions", "bash"])).unwrap();
+        let output = Command::new("bash")
+            .current_dir(dir.path())
+            .args([
+                "--noprofile",
+                "--norc",
+                "-c",
+                r#"
+                source ./completion || exit 1
+                callback=$(complete -p sofi | sed -n 's/.* -F \([^ ]*\).*/\1/p')
+                COMP_WORDS=(sofi "$@")
+                COMP_CWORD=$#
+                "$callback" sofi "${COMP_WORDS[COMP_CWORD]}" "${COMP_WORDS[COMP_CWORD-1]}" || exit 1
+                printf '%s\n' "${COMPREPLY[@]}"
+            "#,
+                "bash",
+            ])
+            .args(words)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        let replies = stdout(&output);
+        assert!(
+            offered.iter().all(|word| replies.lines().any(|reply| reply == *word)),
+            "{replies}"
+        );
+        assert!(
+            omitted.iter().all(|word| replies.lines().all(|reply| reply != *word)),
+            "{replies}"
+        );
+    }
+
     /// `sofi gen` of `input` into `out` fails with the two lines `head input` and a cause.
     fn assert_fails_with(out: &Path, input: &Path, head: &str) {
         let output =
@@ -141,18 +195,20 @@ mod tests {
         std::fs::read_to_string(file).unwrap()
     }
 
-    /// `sofi gen` of the shoelace manifest into `out` with `flag value`, and the file it wrote.
-    fn generated_with(out: &Path, flag: &str, value: &str) -> String {
+    /// The shoelace bindings generated with one selection option.
+    fn generated_with(out: &Path, flag: &str, values: &[&str]) -> String {
         let file = out.join(format!("{}.rs", flag.trim_start_matches('-')));
-        let output = sofi(&[
-            "--manifest".as_ref(),
-            fixture("shoelace-2.20.1.json").as_os_str(),
-            "-o".as_ref(),
-            file.as_os_str(),
-            flag.as_ref(),
-            value.as_ref(),
-        ])
-        .unwrap();
+        let output = bin()
+            .args(["gen", "--manifest"])
+            .arg(fixture("shoelace-2.20.1.json"))
+            .arg("-o")
+            .arg(&file)
+            .arg(flag)
+            .args(values)
+            .arg("--cache")
+            .arg(fixture("cache"))
+            .output()
+            .unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
         std::fs::read_to_string(file).unwrap()
     }
@@ -164,7 +220,6 @@ mod tests {
         let output = sofi(&[
             "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
-            "--manifest".as_ref(),
             fixture("named.json").as_os_str(),
             "-o".as_ref(),
             out.as_os_str(),
@@ -182,7 +237,6 @@ mod tests {
         let output = sofi(&[
             "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
-            "--manifest".as_ref(),
             fixture("named.json").as_os_str(),
             "-o".as_ref(),
             out.join("x.rs").as_os_str(),
@@ -804,7 +858,6 @@ mod tests {
             file.as_os_str(),
             "--rename".as_ref(),
             "sl-button=ui-button".as_ref(),
-            "--rename".as_ref(),
             "sl-*=acme-*".as_ref(),
             "-q".as_ref(),
         ])
@@ -813,6 +866,34 @@ mod tests {
         let code = std::fs::read_to_string(file).unwrap();
         assert!(code.contains("ui-button"), "{code}");
         assert!(!code.contains("acme-button"), "{code}");
+    }
+
+    #[test]
+    fn strip_prefix_preserves_tags_and_reports_unavailable_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("kit.rs");
+        let default = generated_with(tmp.path(), "--only", &["sl-button"]);
+        assert!(default.contains("pub struct SlButton {"));
+        let shortened = bin()
+            .args(["gen", "--manifest"])
+            .arg(fixture("shoelace-2.20.1.json"))
+            .args(["--only", "sl-button", "sl-option", "--strip-prefix", "sl-", "-o"])
+            .arg(&file)
+            .arg("--cache")
+            .arg(fixture("cache"))
+            .output()
+            .unwrap();
+        assert!(shortened.status.success(), "{}", stderr(&shortened));
+        assert!(
+            stderr(&shortened)
+                .contains(r#"cannot shorten <sl-option> to "Option", keeping SlOption"#),
+            "{}",
+            stderr(&shortened)
+        );
+        let code = std::fs::read_to_string(file).unwrap();
+        assert!(code.contains("pub struct Button {"));
+        assert!(code.contains("pub struct SlOption {"));
+        assert!(code.contains(r#"f.write_str("<sl-button")"#));
     }
 
     #[test]
@@ -842,7 +923,6 @@ mod tests {
         let output = sofi(&[
             "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
-            "--manifest".as_ref(),
             fixture("named.json").as_os_str(),
             "-o".as_ref(),
             tmp.path().join("x.rs").as_os_str(),
@@ -864,15 +944,18 @@ mod tests {
         library(dir, "shoelace", &fixture("shoelace-2.20.1.json")).unwrap();
         std::fs::write(
             dir.join("sofi.toml"),
-            "[dependencies]\nshoelace = { path = \"shoelace\", output = \"out\", layout = \"modules\", only = [\"sl-*\"], except = [\"sl-icon\"], rename = [\"sl-*=acme-*\"] }\n",
+            "[dependencies]\nshoelace = { path = \"shoelace\", output = \"out\", layout = \"modules\", only = [\"sl-*\"], except = [\"sl-icon\"], rename = [\"sl-*=acme-*\"], strip-prefix = \"sl-\" }\n",
         ).unwrap();
         let output =
             sofi(&["--config".as_ref(), dir.join("sofi.toml").as_os_str(), "-q".as_ref()]).unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(dir.join("out/mod.rs").is_file());
-        let button = std::fs::read_to_string(dir.join("out/sl_button.rs")).unwrap();
-        assert!(button.contains("acme-button"), "{button}");
-        assert!(!dir.join("out/sl_icon.rs").exists());
+        let button = std::fs::read_to_string(dir.join("out/button.rs")).unwrap();
+        assert!(
+            button.contains("pub struct Button {") && button.contains("acme-button"),
+            "{button}"
+        );
+        assert!(!dir.join("out/icon.rs").exists());
         let checked =
             sofi(&["--config".as_ref(), dir.join("sofi.toml").as_os_str(), "--check".as_ref()])
                 .unwrap();
@@ -896,6 +979,20 @@ mod tests {
         let text = stdout(&output);
         assert!(text.starts_with("[features]"), "{text}");
         assert!(text.contains("sl-button"), "{text}");
+    }
+
+    #[test]
+    fn print_features_accepts_a_configured_features_layout() {
+        let tmp = tempfile::tempdir().unwrap();
+        library(tmp.path(), "kit", &fixture("button.json")).unwrap();
+        let output = gen_config(
+            tmp.path(),
+            r#"kit = { path = "kit", output = "out", layout = "features" }"#,
+            &["--print-features".as_ref()],
+        )
+        .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(stdout(&output).contains("sl-button"), "{}", stdout(&output));
     }
 
     #[test]
@@ -1021,17 +1118,125 @@ mod tests {
     }
 
     #[rstest::rstest]
+    #[case::quiet(&["-q", "gen", "--quiet"], "--quiet")]
+    #[case::verbose(&["-v", "gen", "-v"], "--verbose")]
+    #[case::generate_alias(&["--verbose", "generate", "-v"], "--verbose")]
+    #[case::before_help(&["-q", "gen", "-q", "--help"], "--quiet")]
+    #[case::missing_required_name(&["-v", "remove", "-v"], "--verbose")]
+    fn repeated_global_flags_fail_before_io(#[case] args: &[&str], #[case] flag: &str) {
+        use clap::Parser as _;
+
+        let args = args.iter().copied().chain(["--config", "missing.toml"]);
+        let error = sofi_core::Cli::try_parse_from(core::iter::once("sofi").chain(args.clone()))
+            .unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+        let output = bin().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let text = stderr(&output);
+        assert_eq!(text, error.to_string());
+        assert!(text.contains(&format!("'{flag}' cannot be used multiple times")), "{text}");
+    }
+
+    #[rstest::rstest]
+    #[case::quiet_first(&["-q", "remove", "-v"], "'--quiet' cannot be used with '--verbose'")]
+    #[case::verbose_first(&["-v", "remove", "-q"], "'--verbose' cannot be used with '--quiet'")]
+    fn mixed_global_flags_fail_before_required_arguments(
+        #[case] args: &[&str],
+        #[case] text: &str,
+    ) {
+        use clap::Parser as _;
+
+        let error =
+            sofi_core::Cli::try_parse_from(core::iter::once("sofi").chain(args.iter().copied()))
+                .unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+        let output = bin().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stderr(&output), error.to_string());
+        assert!(error.to_string().contains(text));
+    }
+
+    #[rstest::rstest]
+    #[case::before(&["--quiet", "generate"])]
+    #[case::after(&["gen", "-q"])]
+    fn a_global_flag_leaves_option_values_intact(#[case] args: &[&str]) {
+        let tmp = tempfile::tempdir().unwrap();
+        let output = bin()
+            .args(args)
+            .arg("--manifest")
+            .arg(fixture("button.json"))
+            .arg("--output=--quiet")
+            .current_dir(tmp.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(tmp.path().join("--quiet/button.rs").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_global_flag_preserves_non_utf8_arguments() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        use clap::Parser as _;
+
+        let value = OsStr::from_bytes(b"ui-\xff");
+        let path =
+            [OsStr::new("sofi"), "-q".as_ref(), "fetch".as_ref(), "--manifest".as_ref(), value];
+        assert!(sofi_core::Cli::try_parse_from(path).unwrap().quiet);
+        let args = [OsStr::new("-q"), "man".as_ref(), value];
+        let error =
+            sofi_core::Cli::try_parse_from(core::iter::once(OsStr::new("sofi")).chain(args))
+                .unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidUtf8);
+        let output = bin().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stderr(&output), error.to_string());
+    }
+
+    #[test]
+    fn a_global_flag_after_the_delimiter_is_a_positional_value() {
+        let output = bin().args(["-q", "man", "--", "-q"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(stderr(&output).contains("no command `-q`"), "{}", stderr(&output));
+    }
+
+    #[rstest::rstest]
+    #[case::manifests(&["--manifest", "a.json", "--manifest", "b.json"])]
+    #[case::only(&["--only", "x-a", "--only", "x-b"])]
+    #[case::except(&["--except", "x-a", "--except", "x-b"])]
+    #[case::rename(&["--rename", "x-a=y-a", "--rename", "x-b=y-b"])]
+    #[case::strip_prefix(&["--strip-prefix", "sl-", "--strip-prefix", "wa-"])]
+    #[case::output_alias(&["--output", "a.rs", "-o", "b.rs"])]
+    fn a_generation_option_can_be_given_once(#[case] flags: &[&str]) {
+        let output = bin().arg("gen").args(flags).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(stderr(&output).contains("cannot be used multiple times"), "{}", stderr(&output));
+    }
+
+    #[rstest::rstest]
+    #[case::explicit_default_config(&["--config", "sofi.toml", "--manifest", "missing", "-o", "out"])]
+    #[case::config_after_manifest(&["--manifest", "missing", "-o", "out", "--config", "missing.toml"])]
+    #[case::check_html_data(&["--check", "--vscode-data", "editor.json"])]
+    #[case::check_css_data(&["--css-data", "editor.json", "--check"])]
+    fn incompatible_generation_options_fail_before_io(#[case] flags: &[&str]) {
+        let output = bin().arg("gen").args(flags).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(stderr(&output).contains("cannot be used with"), "{}", stderr(&output));
+    }
+
+    #[rstest::rstest]
     #[case::diff_glob(
         &["diff", "a.json", "b.json", "--only", "X-Button"],
         "error: invalid value 'X-Button' for '--only <GLOBS>': the glob has an upper-case letter, did you mean \"x-button\"?\n\nFor more information, try '--help'.\n"
     )]
     #[case::gen_glob(
         &["gen", "--manifest", "missing.json", "--except", "x-*,X Y"],
-        "error: invalid value 'X Y' for '--except <GLOBS>': the glob has 'X', which a custom element name cannot have\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'X Y' for '--except <GLOBS>...': the glob has 'X', which a custom element name cannot have\n\nFor more information, try '--help'.\n"
     )]
     #[case::rename_pattern(
         &["gen", "--manifest", "button.json", "-o", "x.rs", "--rename", "sl-*=a-*-*"],
-        "error: invalid value 'sl-*=a-*-*' for '--rename <FROM=TO>': a pattern has more than one `*`\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'sl-*=a-*-*' for '--rename <FROM=TO>...': a pattern has more than one `*`\n\nFor more information, try '--help'.\n"
     )]
     #[case::lint_rename_without_to(
         &["lint", "--manifest", "button.json", "--rename", "foo", "page.html"],
@@ -1076,7 +1281,7 @@ mod tests {
     )]
     #[case::unknown_key(
         "[dependencies]\nx = { path = \"x\", output = \"x\", colour = 1 }\n",
-        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 33\n        |\n      2 | x = { path = \"x\", output = \"x\", colour = 1 }\n        |                                 ^^^^^^\n      unknown field `colour`, expected one of `path`, `version`, `assets`, `output`, `types`, `backend`, `layout`, `only`, `except`, `rename`\n\n"
+        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 33\n        |\n      2 | x = { path = \"x\", output = \"x\", colour = 1 }\n        |                                 ^^^^^^\n      unknown field `colour`, expected one of `path`, `version`, `assets`, `output`, `types`, `backend`, `layout`, `only`, `except`, `rename`, `strip-prefix`\n\n"
     )]
     #[case::backend_core(
         "[dependencies]\nx = { path = \"x\", output = \"x.rs\", backend = \"core\" }\n",
@@ -1173,17 +1378,19 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::only_name("--only", "sl-button", "sl-button", "sl-dialog")]
-    #[case::only_glob("--only", "sl-button,sl-icon-*", "sl-icon-button", "sl-dialog")]
-    #[case::except("--except", "sl-button", "sl-dialog", "pub struct SlButton ")]
+    #[case::only_name("--only", &["sl-button"], "sl-button", "sl-dialog")]
+    #[case::only_glob("--only", &["sl-button,sl-icon-*"], "sl-icon-button", "sl-dialog")]
+    #[case::only_values("--only", &["sl-button", "sl-icon-*"], "sl-icon-button", "sl-dialog")]
+    #[case::except("--except", &["sl-button"], "sl-dialog", "pub struct SlButton ")]
+    #[case::except_values("--except", &["sl-dialog", "sl-button"], "sl-icon", "pub struct SlButton ")]
     fn tags_filter_elements(
         #[case] flag: &str,
-        #[case] value: &str,
+        #[case] values: &[&str],
         #[case] kept: &str,
         #[case] dropped: &str,
     ) {
         let tmp = tempfile::tempdir().unwrap();
-        let code = generated_with(tmp.path(), flag, value);
+        let code = generated_with(tmp.path(), flag, values);
         assert_eq!((code.contains(kept), code.contains(dropped)), (true, false));
     }
 

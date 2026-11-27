@@ -9,6 +9,7 @@ With `--format json`, each result on stdout and each diagnostic on stderr is one
 | Command | Line |
 | --- | --- |
 | `gen` | `{"kind":"write","path","diff"}`, `{"kind":"remove","path"}`, `{"kind":"keep","path"}`: one per file written, removed and kept, or with `--check` due to be written or removed |
+| `gen --print-features` | `{"kind":"features","features":{"sl-button":[]}}` when the features layout produces Cargo features. Each key names a feature and its array lists its dependencies. |
 | `gen` | `{"kind":"warn","manifest","diagnostic":{..}}` |
 | any | Diagnostic fields include `kind`, `message`, `severity`, `causes`, `labels`, and `related`. The `kind` matches `severity` and is `error`, `warning`, or `advice`. The optional `help` comes from the diagnostic or its nearest cause with help. |
 | `diff` | `{"kind":"change","magnitude":"major"\|"minor","tag","change"}` |

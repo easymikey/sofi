@@ -536,6 +536,16 @@ pub enum Diagnostic {
         /// The pattern of the rule as given.
         from: String,
     },
+    /// Stripping the prefix would give an element an unavailable Rust name.
+    #[error("cannot shorten <{tag}> to {short:?}, keeping {kept}")]
+    PrefixConflict {
+        /// The original manifest tag.
+        tag: TagName,
+        /// The requested short Rust name.
+        short: String,
+        /// The full generated Rust name.
+        kept: String,
+    },
     /// An `only` or `except` glob that matches no tag of the manifest.
     #[error("tag glob {glob:?} matches no tag{}", Suggestion::from(closest.as_ref()))]
     UnusedGlob {
@@ -639,6 +649,7 @@ fn capitalised(name: &str) -> String {
 ///     only: Vec::new(),
 ///     except: Vec::new(),
 ///     rename: Vec::new(),
+///     strip_prefix: None,
 /// };
 /// assert_eq!(settings.backend, Backend::default());
 /// ```
@@ -658,6 +669,8 @@ pub struct CodegenSettings {
     pub except: Vec<TagGlob>,
     /// Rules that rename tags, the first match wins.
     pub rename: Vec<RenameRule>,
+    /// Literal tag prefix to omit from generated Rust names.
+    pub strip_prefix: Option<String>,
 }
 
 pub use crate::error::{Error, Errors, PlacementProblem, Source};

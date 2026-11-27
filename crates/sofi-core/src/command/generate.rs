@@ -20,8 +20,8 @@ use crate::{
 /// Writes the Rust modules of each job, and the editor custom data.
 #[derive(Debug, Clone, clap::Args)]
 pub struct Generate {
-    /// A custom-elements.json; repeatable [default: every `[dependencies]` entry of the config file]
-    #[arg(long = "manifest", value_name = "PATH", requires = "output")]
+    /// One or more custom-elements.json paths [default: every `[dependencies]` entry of the config file]
+    #[arg(long = "manifest", value_name = "PATH", action = clap::ArgAction::Set, num_args = 1.., requires = "output", conflicts_with = "config")]
     pub manifests: Vec<PathBuf>,
     /// Output directory, or a `.rs` file when there is one manifest
     #[arg(short, long, help_heading = "Output")]
@@ -32,26 +32,29 @@ pub struct Generate {
     /// How the code is split: `file` (a file per manifest), `modules` (`-o` is a directory with `mod.rs` and a file per element) or `features` (as `modules`, each element behind the cargo feature named after its tag) [default: file]
     #[arg(long, value_enum, help_heading = "Output")]
     pub layout: Option<Layout>,
-    /// With `--layout features`, print the `[features]` table for Cargo.toml
+    /// With the features layout, print the `[features]` table for Cargo.toml in text mode or a `features` record with `--format json`
     #[arg(long, help_heading = "Output")]
     pub print_features: bool,
     /// Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
     #[arg(long, help_heading = "Output")]
     pub types: Option<PathBuf>,
-    /// Only elements whose tag matches one of these comma-separated globs (`*` any text, `?` one character)
-    #[arg(long, value_delimiter = ',', value_name = "GLOBS", help_heading = "Select elements")]
+    /// Only elements whose tag matches one of these globs (separated by spaces or commas) (`*` any text, `?` one character)
+    #[arg(long, action = clap::ArgAction::Set, num_args = 1.., value_delimiter = ',', value_name = "GLOBS", help_heading = "Select elements")]
     pub only: Vec<TagGlob>,
-    /// Skip elements whose tag matches one of these comma-separated globs (`*` any text, `?` one character)
-    #[arg(long, value_delimiter = ',', value_name = "GLOBS", help_heading = "Select elements")]
+    /// Skip elements whose tag matches one of these globs (separated by spaces or commas) (`*` any text, `?` one character)
+    #[arg(long, action = clap::ArgAction::Set, num_args = 1.., value_delimiter = ',', value_name = "GLOBS", help_heading = "Select elements")]
     pub except: Vec<TagGlob>,
-    /// Rename tags, for example `sl-*=acme-*`; patterns have the same number of `*`, none (one exact tag) or one (the rest of the tag). Repeatable, the first rule that matches renames the tag; Rust names keep the original tag
-    #[arg(long, value_name = "FROM=TO", help_heading = "Select elements")]
+    /// Rename tags, for example `sl-*=acme-*`; patterns have the same number of `*`, none (one exact tag) or one (the rest of the tag). The first rule that matches renames the tag; Rust names keep the original tag
+    #[arg(long, action = clap::ArgAction::Set, num_args = 1.., value_name = "FROM=TO", help_heading = "Select elements")]
     pub rename: Vec<RenameRule>,
-    /// The config file read when no manifests are given. Each `[dependencies]` entry is keyed by its npm package name and takes the keys `path` (the library folder) or `version` (an npm range, for a registry package), `output` (required), `types`, `backend`, `layout` (as the flags), `only` and `except` (lists of globs) and `rename` (a list of `FROM=TO`)
+    /// Omit a literal tag prefix from generated Rust names, for example `sl-` for `sl-button`
+    #[arg(long, value_name = "PREFIX", help_heading = "Select elements")]
+    pub strip_prefix: Option<String>,
+    /// The config file read when no manifests are given. Each `[dependencies]` entry is keyed by its npm package name and takes the keys `path` (the library folder) or `version` (an npm range, for a registry package), `output` (required), `types`, `backend`, `layout`, `strip-prefix` (as the flags), `only` and `except` (lists of globs) and `rename` (a list of `FROM=TO`)
     #[arg(long, value_name = "PATH", default_value = "sofi.toml", help_heading = "Config")]
     pub config: PathBuf,
     /// Write nothing; exit 1 with a diff for each output that differs from the generated code
-    #[arg(long, help_heading = "Report")]
+    #[arg(long, conflicts_with_all = ["vscode_data", "css_data"], help_heading = "Report")]
     pub check: bool,
     /// How diagnostics and drift are printed: `text` on stderr, or `json` for one object per line on stdout
     #[arg(long, value_enum, default_value_t = Format::Text, help_heading = "Report")]
@@ -85,7 +88,7 @@ pub struct Generate {
 pub struct Run {
     /// `--check`: nothing is written, the changes are drift.
     pub check: bool,
-    /// `--print-features`: the `[features]` table goes to stdout.
+    /// Includes the Cargo features in the selected output format.
     pub features: bool,
     /// How the lines are drawn.
     pub format: Format,

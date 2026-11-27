@@ -25,9 +25,8 @@ use content::{
     write_escaped,
 };
 use css::{StyleTypes, style};
-pub(crate) use docs::code_text;
-pub use docs::docs;
 use docs::{allow_deprecated, deprecation, element_docs, prose_text, touches_deprecated};
+pub(crate) use docs::{code_text, docs};
 use element::{
     Built, NamedElement, element, element_codes, event_struct, events, properties, property_struct,
     struct_names,
@@ -35,11 +34,14 @@ use element::{
 use enums::{other_variant, union_enum, variants};
 pub(crate) use files::{Gating, Link, Wiring, features, split_with};
 use global_attributes::{Globals, RESERVED_METHODS, globals, globals_macro, write_globals};
-pub use idents::{Names, field_base, field_ident, slot_base};
+pub(crate) use idents::{Names, field_base, field_ident, slot_base};
 use idents::{TypeNames, pascal};
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 pub(crate) use json::json_written;
 use json::{Alias, Emit, Json, Types, alias, js_number, some, typed, write, write_json_str};
-pub use pretty::{Bodies, indent_lines, markup_children, markup_expr};
+pub(crate) use pretty::Bodies;
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+pub(crate) use pretty::{indent_lines, markup_children, markup_expr};
 
 /// A module printed with its `view!` and `rsx!` bodies still placeholders:
 /// printing flattens a macro body onto one line, so each file of the module
@@ -61,7 +63,8 @@ impl Printed {
 
 /// Whether a JS property type can be sent between threads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PropertyStorage {
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+pub(crate) enum PropertyStorage {
     /// It can: `String`, `f64` and `bool`.
     Send,
     /// It lives in JS only (`!Send`): everything else.
@@ -70,7 +73,8 @@ pub enum PropertyStorage {
 
 /// The Rust type of a read-write JS property of `kind` and where it may live.
 #[must_use]
-pub fn property_type(kind: &AttributeKind) -> (TokenStream, PropertyStorage) {
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+pub(crate) fn property_type(kind: &AttributeKind) -> (TokenStream, PropertyStorage) {
     match kind {
         AttributeKind::String => (quote! { String }, PropertyStorage::Send),
         AttributeKind::Number => (quote! { f64 }, PropertyStorage::Send),
@@ -84,6 +88,7 @@ pub fn property_type(kind: &AttributeKind) -> (TokenStream, PropertyStorage) {
 }
 
 /// The Rust type of a JS-only property typed `text` in TypeScript.
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
 fn js_only_type(text: &str) -> TokenStream {
     let text = text.replace(" | undefined", "").replace(" | null", "");
     match text.trim() {
@@ -124,6 +129,8 @@ pub(crate) struct Origin<'a> {
     pub(crate) source: &'a str,
     /// The import map text the scripts load.
     pub(crate) imports: &'a str,
+    /// The literal manifest tag prefix to omit from Rust element names.
+    pub(crate) strip_prefix: Option<&'a str>,
 }
 
 impl Setters {
@@ -153,8 +160,8 @@ pub(crate) fn file(
     elements: &[Element],
     dependencies: &[&Element],
     backend: &dyn Erased,
-    Origin { source, imports }: Origin<'_>,
-) -> Result<(Printed, Vec<Ident>), Error> {
+    Origin { source, imports, strip_prefix }: Origin<'_>,
+) -> Result<(Printed, Vec<Ident>, Vec<crate::Diagnostic>), Error> {
     let json = &mut Json::new(backend.interop());
     let property = elements
         .iter()
@@ -166,7 +173,7 @@ pub(crate) fn file(
         .then(|| json.taken.fresh("Event"));
     let tag = (backend.scripts() == Scripts::Included).then(|| json.taken.fresh("Tag"));
     let style_types = StyleTypes::new(elements, &mut json.taken);
-    let structs = struct_names(elements, backend, &mut json.taken);
+    let (structs, diagnostics) = struct_names(elements, backend, &mut json.taken, strip_prefix);
     let content = backend.content();
     let html = html_name(elements, &content, &mut json.taken);
     let content = element_content(content, html.as_ref());
@@ -253,6 +260,7 @@ pub(crate) fn file(
             bodies: std::mem::take(&mut json.bodies),
         },
         structs,
+        diagnostics,
     ))
 }
 

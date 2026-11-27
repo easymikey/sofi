@@ -58,6 +58,7 @@ pub(super) fn write_json_str() -> TokenStream {
 
 /// Statements appending the reference `value` of `shape` as JSON to `out`, as
 /// a fresh [`Json`] writes them, and the helpers they call.
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 pub(crate) fn json_written(
     shape: &JsonShape,
     value: &Ident,

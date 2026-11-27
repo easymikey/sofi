@@ -24,6 +24,7 @@ pub use crate::command::{
 };
 use clap::builder::styling::{AnsiColor, Styles};
 
+mod parse;
 mod reference;
 
 pub use self::reference::reference;
@@ -58,7 +59,7 @@ const STYLES: Styles = Styles::styled()
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, clap::Parser)]
+#[derive(Debug, Clone, clap::Args)]
 #[command(
     name = "sofi",
     version,
@@ -102,7 +103,7 @@ pub enum Subcommand {
         after_help = "Examples:
   $ sofi gen
   $ sofi gen --manifest custom-elements.json -o src/elements.rs
-  $ sofi gen --manifest a.json --manifest b.json -o src/generated/ --only 'sl-*' --rename 'sl-*=acme-*' --check
+  $ sofi gen --manifest a.json b.json -o src/generated/ --only 'sl-*' --rename 'sl-*=acme-*' --check
 
 Exit status: 0 clean, 1 drift under --check, 2 error.
 Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/errors.md#json-output"
@@ -531,6 +532,17 @@ mod tests {
             both.err().map(|error| error.kind()),
             Some(clap::error::ErrorKind::ArgumentConflict)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn updating_a_parse_checks_flags_on_both_sides_of_the_command() -> Fallible {
+        let mut cli = Cli::try_parse_from(["sofi", "gen"])?; // mut: clap updates a parsed command in place
+        let result = cli.try_update_from(["sofi", "-v", "generate", "--verbose"]);
+        assert_eq!(result.unwrap_err().kind(), clap::error::ErrorKind::ArgumentConflict);
+        assert!(!cli.verbose);
+        cli.try_update_from(["sofi", "-v", "generate"])?;
+        assert!(cli.verbose);
         Ok(())
     }
 

@@ -20420,10 +20420,10 @@ pub mod components {
         /// Sets the JS property `countdownElement`.
         countdown_element: Option<wasm_bindgen::JsValue>,
         /// An icon to show in the alert. Works best with `<sl-icon>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "icon"`. Free content goes through `icon_markup`.
+        /// Wraps the content in a `<span slot="icon" style="display:contents">`.
         icon: Option<Element>,
         /// An icon to show in the alert. Works best with `<sl-icon>`.
-        /// Takes free content, rendered inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon`.
+        /// Wraps the content in a `<span slot="icon" style="display:contents">`.
         icon_markup: Option<Element>,
         /// Called on `sl-show`.
         on_sl_show: Option<EventHandler<web_sys::CustomEvent>>,
@@ -20469,14 +20469,18 @@ pub mod components {
                 "countdown": countdown.as_ref().map(|value| value.as_str().to_owned()),
                 slot: slot,
                 {children}
-                if let Some(icon) = icon {
-                    {icon}
-                }
-                if let Some(icon_markup) = icon_markup {
+                if let Some(content) = icon {
                     span {
                         slot: "icon",
                         style: "display:contents",
-                        {icon_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = icon_markup {
+                    span {
+                        slot: "icon",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -20497,16 +20501,16 @@ pub mod components {
         /// Sets the JS property `isLoaded`.
         is_loaded: Option<bool>,
         /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "play-icon"`. Free content goes through `play_icon_markup`.
+        /// Wraps the content in a `<span slot="play-icon" style="display:contents">`.
         play_icon: Option<Element>,
         /// Optional play icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Takes free content, rendered inside `<span slot="play-icon" style="display:contents">`. A generated element goes through `play_icon`.
+        /// Wraps the content in a `<span slot="play-icon" style="display:contents">`.
         play_icon_markup: Option<Element>,
         /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "pause-icon"`. Free content goes through `pause_icon_markup`.
+        /// Wraps the content in a `<span slot="pause-icon" style="display:contents">`.
         pause_icon: Option<Element>,
         /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Takes free content, rendered inside `<span slot="pause-icon" style="display:contents">`. A generated element goes through `pause_icon`.
+        /// Wraps the content in a `<span slot="pause-icon" style="display:contents">`.
         pause_icon_markup: Option<Element>,
         /// Called on `sl-load`.
         on_sl_load: Option<EventHandler<web_sys::CustomEvent>>,
@@ -20540,24 +20544,32 @@ pub mod components {
                 "alt": alt,
                 "play": play.filter(|on| *on).map(|_| ""),
                 slot: slot,
-                if let Some(play_icon) = play_icon {
-                    {play_icon}
-                }
-                if let Some(play_icon_markup) = play_icon_markup {
+                if let Some(content) = play_icon {
                     span {
                         slot: "play-icon",
                         style: "display:contents",
-                        {play_icon_markup},
+                        {content},
                     }
                 }
-                if let Some(pause_icon) = pause_icon {
-                    {pause_icon}
+                if let Some(content) = play_icon_markup {
+                    span {
+                        slot: "play-icon",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(pause_icon_markup) = pause_icon_markup {
+                if let Some(content) = pause_icon {
                     span {
                         slot: "pause-icon",
                         style: "display:contents",
-                        {pause_icon_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = pause_icon_markup {
+                    span {
+                        slot: "pause-icon",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -20644,10 +20656,10 @@ pub mod components {
         /// named slot of its parent.
         slot: Option<String>,
         /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "icon"`. Free content goes through `icon_markup`.
+        /// Wraps the content in a `<span slot="icon" style="display:contents">`.
         icon: Option<Element>,
         /// The default icon to use when no image or initials are present. Works best with `<sl-icon>`.
-        /// Takes free content, rendered inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon`.
+        /// Wraps the content in a `<span slot="icon" style="display:contents">`.
         icon_markup: Option<Element>,
         /// Called on `sl-error`.
         on_sl_error: Option<EventHandler<web_sys::CustomEvent>>,
@@ -20666,14 +20678,18 @@ pub mod components {
                 "loading": loading.as_ref().map(|value| value.as_str().to_owned()),
                 "shape": shape.as_ref().map(|value| value.as_str().to_owned()),
                 slot: slot,
-                if let Some(icon) = icon {
-                    {icon}
-                }
-                if let Some(icon_markup) = icon_markup {
+                if let Some(content) = icon {
                     span {
                         slot: "icon",
                         style: "display:contents",
-                        {icon_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = icon_markup {
+                    span {
+                        slot: "icon",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -20710,10 +20726,10 @@ pub mod components {
         /// Sets the JS property `separatorSlot`.
         separator_slot: Option<wasm_bindgen::JsValue>,
         /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "separator"`. Free content goes through `separator_markup`.
+        /// Wraps the content in a `<span slot="separator" style="display:contents">`.
         separator: Option<Element>,
         /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
-        /// Takes free content, rendered inside `<span slot="separator" style="display:contents">`. A generated element goes through `separator`.
+        /// Wraps the content in a `<span slot="separator" style="display:contents">`.
         separator_markup: Option<Element>,
         children: Element,
     ) -> Element {
@@ -20739,14 +20755,18 @@ pub mod components {
                 "label": label,
                 slot: slot,
                 {children}
-                if let Some(separator) = separator {
-                    {separator}
-                }
-                if let Some(separator_markup) = separator_markup {
+                if let Some(content) = separator {
                     span {
                         slot: "separator",
                         style: "display:contents",
-                        {separator_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = separator_markup {
+                    span {
+                        slot: "separator",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -20784,16 +20804,16 @@ pub mod components {
         /// Sets the JS property `invalid`.
         invalid: Option<bool>,
         /// A presentational prefix icon or similar element.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix: Option<Element>,
         /// A presentational prefix icon or similar element.
-        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix_markup: Option<Element>,
         /// A presentational suffix icon or similar element.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "suffix"`. Free content goes through `suffix_markup`.
+        /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix: Option<Element>,
         /// A presentational suffix icon or similar element.
-        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
@@ -20850,24 +20870,32 @@ pub mod components {
                 "formtarget": formtarget.as_ref().map(ToString::to_string),
                 slot: slot,
                 {children}
-                if let Some(prefix) = prefix {
-                    {prefix}
-                }
-                if let Some(prefix_markup) = prefix_markup {
+                if let Some(content) = prefix {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix_markup},
+                        {content},
                     }
                 }
-                if let Some(suffix) = suffix {
-                    {suffix}
+                if let Some(content) = prefix_markup {
+                    span {
+                        slot: "prefix",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(suffix_markup) = suffix_markup {
+                if let Some(content) = suffix {
                     span {
                         slot: "suffix",
                         style: "display:contents",
-                        {suffix_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = suffix_markup {
+                    span {
+                        slot: "suffix",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -20884,22 +20912,22 @@ pub mod components {
         /// Sets the JS property `defaultSlot`.
         default_slot: Option<wasm_bindgen::JsValue>,
         /// An optional prefix, usually an icon or icon button.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix: Option<Element>,
         /// An optional prefix, usually an icon or icon button.
-        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix_markup: Option<Element>,
         /// An optional suffix, usually an icon or icon button.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "suffix"`. Free content goes through `suffix_markup`.
+        /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix: Option<Element>,
         /// An optional suffix, usually an icon or icon button.
-        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix_markup: Option<Element>,
         /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "separator"`. Free content goes through `separator_markup`.
+        /// Wraps the content in a `<span slot="separator" style="display:contents">`.
         separator: Option<Element>,
         /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
-        /// Takes free content, rendered inside `<span slot="separator" style="display:contents">`. A generated element goes through `separator`.
+        /// Wraps the content in a `<span slot="separator" style="display:contents">`.
         separator_markup: Option<Element>,
         children: Element,
     ) -> Element {
@@ -20926,34 +20954,46 @@ pub mod components {
                 "rel": rel,
                 slot: slot,
                 {children}
-                if let Some(prefix) = prefix {
-                    {prefix}
-                }
-                if let Some(prefix_markup) = prefix_markup {
+                if let Some(content) = prefix {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix_markup},
+                        {content},
                     }
                 }
-                if let Some(suffix) = suffix {
-                    {suffix}
+                if let Some(content) = prefix_markup {
+                    span {
+                        slot: "prefix",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(suffix_markup) = suffix_markup {
+                if let Some(content) = suffix {
                     span {
                         slot: "suffix",
                         style: "display:contents",
-                        {suffix_markup},
+                        {content},
                     }
                 }
-                if let Some(separator) = separator {
-                    {separator}
+                if let Some(content) = suffix_markup {
+                    span {
+                        slot: "suffix",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(separator_markup) = separator_markup {
+                if let Some(content) = separator {
                     span {
                         slot: "separator",
                         style: "display:contents",
-                        {separator_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = separator_markup {
+                    span {
+                        slot: "separator",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -21002,22 +21042,22 @@ pub mod components {
         /// named slot of its parent.
         slot: Option<String>,
         /// An optional header for the card.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "header"`. Free content goes through `header_markup`.
+        /// Wraps the content in a `<span slot="header" style="display:contents">`.
         header: Option<Element>,
         /// An optional header for the card.
-        /// Takes free content, rendered inside `<span slot="header" style="display:contents">`. A generated element goes through `header`.
+        /// Wraps the content in a `<span slot="header" style="display:contents">`.
         header_markup: Option<Element>,
         /// An optional footer for the card.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "footer"`. Free content goes through `footer_markup`.
+        /// Wraps the content in a `<span slot="footer" style="display:contents">`.
         footer: Option<Element>,
         /// An optional footer for the card.
-        /// Takes free content, rendered inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer`.
+        /// Wraps the content in a `<span slot="footer" style="display:contents">`.
         footer_markup: Option<Element>,
         /// An optional image to render at the start of the card.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "image"`. Free content goes through `image_markup`.
+        /// Wraps the content in a `<span slot="image" style="display:contents">`.
         image: Option<Element>,
         /// An optional image to render at the start of the card.
-        /// Takes free content, rendered inside `<span slot="image" style="display:contents">`. A generated element goes through `image`.
+        /// Wraps the content in a `<span slot="image" style="display:contents">`.
         image_markup: Option<Element>,
         children: Element,
     ) -> Element {
@@ -21025,34 +21065,46 @@ pub mod components {
             sl-card {
                 slot: slot,
                 {children}
-                if let Some(header) = header {
-                    {header}
-                }
-                if let Some(header_markup) = header_markup {
+                if let Some(content) = header {
                     span {
                         slot: "header",
                         style: "display:contents",
-                        {header_markup},
+                        {content},
                     }
                 }
-                if let Some(footer) = footer {
-                    {footer}
+                if let Some(content) = header_markup {
+                    span {
+                        slot: "header",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(footer_markup) = footer_markup {
+                if let Some(content) = footer {
                     span {
                         slot: "footer",
                         style: "display:contents",
-                        {footer_markup},
+                        {content},
                     }
                 }
-                if let Some(image) = image {
-                    {image}
+                if let Some(content) = footer_markup {
+                    span {
+                        slot: "footer",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(image_markup) = image_markup {
+                if let Some(content) = image {
                     span {
                         slot: "image",
                         style: "display:contents",
-                        {image_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = image_markup {
+                    span {
+                        slot: "image",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -21083,16 +21135,16 @@ pub mod components {
         /// Sets the JS property `dragging`.
         dragging: Option<bool>,
         /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "next-icon"`. Free content goes through `next_icon_markup`.
+        /// Wraps the content in a `<span slot="next-icon" style="display:contents">`.
         next_icon: Option<Element>,
         /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Takes free content, rendered inside `<span slot="next-icon" style="display:contents">`. A generated element goes through `next_icon`.
+        /// Wraps the content in a `<span slot="next-icon" style="display:contents">`.
         next_icon_markup: Option<Element>,
         /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "previous-icon"`. Free content goes through `previous_icon_markup`.
+        /// Wraps the content in a `<span slot="previous-icon" style="display:contents">`.
         previous_icon: Option<Element>,
         /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Takes free content, rendered inside `<span slot="previous-icon" style="display:contents">`. A generated element goes through `previous_icon`.
+        /// Wraps the content in a `<span slot="previous-icon" style="display:contents">`.
         previous_icon_markup: Option<Element>,
         /// Called on `sl-slide-change`.
         on_sl_slide_change: Option<EventHandler<web_sys::CustomEvent>>,
@@ -21139,24 +21191,32 @@ pub mod components {
                 "mouse-dragging": mouse_dragging.filter(|on| *on).map(|_| ""),
                 slot: slot,
                 {children}
-                if let Some(next_icon) = next_icon {
-                    {next_icon}
-                }
-                if let Some(next_icon_markup) = next_icon_markup {
+                if let Some(content) = next_icon {
                     span {
                         slot: "next-icon",
                         style: "display:contents",
-                        {next_icon_markup},
+                        {content},
                     }
                 }
-                if let Some(previous_icon) = previous_icon {
-                    {previous_icon}
+                if let Some(content) = next_icon_markup {
+                    span {
+                        slot: "next-icon",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(previous_icon_markup) = previous_icon_markup {
+                if let Some(content) = previous_icon {
                     span {
                         slot: "previous-icon",
                         style: "display:contents",
-                        {previous_icon_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = previous_icon_markup {
+                    span {
+                        slot: "previous-icon",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -21196,10 +21256,10 @@ pub mod components {
         /// Sets the JS property `defaultChecked`.
         default_checked: Option<bool>,
         /// Text that describes how to use the checkbox. Alternatively, you can use the `help-text` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "help-text"`. Free content goes through `help_text_slot_markup`.
+        /// Wraps the content in a `<span slot="help-text" style="display:contents">`.
         help_text_slot: Option<Element>,
         /// Text that describes how to use the checkbox. Alternatively, you can use the `help-text` attribute.
-        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        /// Wraps the content in a `<span slot="help-text" style="display:contents">`.
         help_text_slot_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
@@ -21250,14 +21310,18 @@ pub mod components {
                 "help-text": help_text,
                 slot: slot,
                 {children}
-                if let Some(help_text_slot) = help_text_slot {
-                    {help_text_slot}
-                }
-                if let Some(help_text_slot_markup) = help_text_slot_markup {
+                if let Some(content) = help_text_slot {
                     span {
                         slot: "help-text",
                         style: "display:contents",
-                        {help_text_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = help_text_slot_markup {
+                    span {
+                        slot: "help-text",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -21295,10 +21359,10 @@ pub mod components {
         /// Sets the JS property `defaultValue`.
         default_value: Option<String>,
         /// The color picker's form label. Alternatively, you can use the `label` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot: Option<Element>,
         /// The color picker's form label. Alternatively, you can use the `label` attribute.
-        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
@@ -21364,14 +21428,18 @@ pub mod components {
                 "form": form,
                 "required": required.filter(|on| *on).map(|_| ""),
                 slot: slot,
-                if let Some(label_slot) = label_slot {
-                    {label_slot}
-                }
-                if let Some(label_slot_markup) = label_slot_markup {
+                if let Some(content) = label_slot {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = label_slot_markup {
+                    span {
+                        slot: "label",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -21404,22 +21472,22 @@ pub mod components {
         /// Sets the JS property `status`.
         status: Option<wasm_bindgen::JsValue>,
         /// The icon to show in the default copy state. Works best with `<sl-icon>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "copy-icon"`. Free content goes through `copy_icon_slot_markup`.
+        /// Wraps the content in a `<span slot="copy-icon" style="display:contents">`.
         copy_icon_slot: Option<Element>,
         /// The icon to show in the default copy state. Works best with `<sl-icon>`.
-        /// Takes free content, rendered inside `<span slot="copy-icon" style="display:contents">`. A generated element goes through `copy_icon_slot`.
+        /// Wraps the content in a `<span slot="copy-icon" style="display:contents">`.
         copy_icon_slot_markup: Option<Element>,
         /// The icon to show when the content is copied. Works best with `<sl-icon>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "success-icon"`. Free content goes through `success_icon_slot_markup`.
+        /// Wraps the content in a `<span slot="success-icon" style="display:contents">`.
         success_icon_slot: Option<Element>,
         /// The icon to show when the content is copied. Works best with `<sl-icon>`.
-        /// Takes free content, rendered inside `<span slot="success-icon" style="display:contents">`. A generated element goes through `success_icon_slot`.
+        /// Wraps the content in a `<span slot="success-icon" style="display:contents">`.
         success_icon_slot_markup: Option<Element>,
         /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "error-icon"`. Free content goes through `error_icon_slot_markup`.
+        /// Wraps the content in a `<span slot="error-icon" style="display:contents">`.
         error_icon_slot: Option<Element>,
         /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
-        /// Takes free content, rendered inside `<span slot="error-icon" style="display:contents">`. A generated element goes through `error_icon_slot`.
+        /// Wraps the content in a `<span slot="error-icon" style="display:contents">`.
         error_icon_slot_markup: Option<Element>,
         /// Called on `sl-copy`.
         on_sl_copy: Option<EventHandler<web_sys::CustomEvent>>,
@@ -21462,34 +21530,46 @@ pub mod components {
                 "tooltip-placement": tooltip_placement.as_ref().map(|value| value.as_str().to_owned()),
                 "hoist": hoist.filter(|on| *on).map(|_| ""),
                 slot: slot,
-                if let Some(copy_icon_slot) = copy_icon_slot {
-                    {copy_icon_slot}
-                }
-                if let Some(copy_icon_slot_markup) = copy_icon_slot_markup {
+                if let Some(content) = copy_icon_slot {
                     span {
                         slot: "copy-icon",
                         style: "display:contents",
-                        {copy_icon_slot_markup},
+                        {content},
                     }
                 }
-                if let Some(success_icon_slot) = success_icon_slot {
-                    {success_icon_slot}
+                if let Some(content) = copy_icon_slot_markup {
+                    span {
+                        slot: "copy-icon",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(success_icon_slot_markup) = success_icon_slot_markup {
+                if let Some(content) = success_icon_slot {
                     span {
                         slot: "success-icon",
                         style: "display:contents",
-                        {success_icon_slot_markup},
+                        {content},
                     }
                 }
-                if let Some(error_icon_slot) = error_icon_slot {
-                    {error_icon_slot}
+                if let Some(content) = success_icon_slot_markup {
+                    span {
+                        slot: "success-icon",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(error_icon_slot_markup) = error_icon_slot_markup {
+                if let Some(content) = error_icon_slot {
                     span {
                         slot: "error-icon",
                         style: "display:contents",
-                        {error_icon_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = error_icon_slot_markup {
+                    span {
+                        slot: "error-icon",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -21514,22 +21594,22 @@ pub mod components {
         /// Sets the JS property `detailsObserver`.
         details_observer: Option<wasm_bindgen::JsValue>,
         /// The details' summary. Alternatively, you can use the `summary` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "summary"`. Free content goes through `summary_slot_markup`.
+        /// Wraps the content in a `<span slot="summary" style="display:contents">`.
         summary_slot: Option<Element>,
         /// The details' summary. Alternatively, you can use the `summary` attribute.
-        /// Takes free content, rendered inside `<span slot="summary" style="display:contents">`. A generated element goes through `summary_slot`.
+        /// Wraps the content in a `<span slot="summary" style="display:contents">`.
         summary_slot_markup: Option<Element>,
         /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "expand-icon"`. Free content goes through `expand_icon_markup`.
+        /// Wraps the content in a `<span slot="expand-icon" style="display:contents">`.
         expand_icon: Option<Element>,
         /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Takes free content, rendered inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon`.
+        /// Wraps the content in a `<span slot="expand-icon" style="display:contents">`.
         expand_icon_markup: Option<Element>,
         /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "collapse-icon"`. Free content goes through `collapse_icon_markup`.
+        /// Wraps the content in a `<span slot="collapse-icon" style="display:contents">`.
         collapse_icon: Option<Element>,
         /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
-        /// Takes free content, rendered inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon`.
+        /// Wraps the content in a `<span slot="collapse-icon" style="display:contents">`.
         collapse_icon_markup: Option<Element>,
         /// Called on `sl-show`.
         on_sl_show: Option<EventHandler<web_sys::CustomEvent>>,
@@ -21579,34 +21659,46 @@ pub mod components {
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
                 slot: slot,
                 {children}
-                if let Some(summary_slot) = summary_slot {
-                    {summary_slot}
-                }
-                if let Some(summary_slot_markup) = summary_slot_markup {
+                if let Some(content) = summary_slot {
                     span {
                         slot: "summary",
                         style: "display:contents",
-                        {summary_slot_markup},
+                        {content},
                     }
                 }
-                if let Some(expand_icon) = expand_icon {
-                    {expand_icon}
+                if let Some(content) = summary_slot_markup {
+                    span {
+                        slot: "summary",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(expand_icon_markup) = expand_icon_markup {
+                if let Some(content) = expand_icon {
                     span {
                         slot: "expand-icon",
                         style: "display:contents",
-                        {expand_icon_markup},
+                        {content},
                     }
                 }
-                if let Some(collapse_icon) = collapse_icon {
-                    {collapse_icon}
+                if let Some(content) = expand_icon_markup {
+                    span {
+                        slot: "expand-icon",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(collapse_icon_markup) = collapse_icon_markup {
+                if let Some(content) = collapse_icon {
                     span {
                         slot: "collapse-icon",
                         style: "display:contents",
-                        {collapse_icon_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = collapse_icon_markup {
+                    span {
+                        slot: "collapse-icon",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -21629,22 +21721,22 @@ pub mod components {
         /// Sets the JS property `overlay`.
         overlay: Option<wasm_bindgen::JsValue>,
         /// The dialog's label. Alternatively, you can use the `label` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot: Option<Element>,
         /// The dialog's label. Alternatively, you can use the `label` attribute.
-        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot_markup: Option<Element>,
         /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "header-actions"`. Free content goes through `header_actions_markup`.
+        /// Wraps the content in a `<span slot="header-actions" style="display:contents">`.
         header_actions: Option<Element>,
         /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-        /// Takes free content, rendered inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions`.
+        /// Wraps the content in a `<span slot="header-actions" style="display:contents">`.
         header_actions_markup: Option<Element>,
         /// The dialog's footer, usually one or more buttons representing various options.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "footer"`. Free content goes through `footer_markup`.
+        /// Wraps the content in a `<span slot="footer" style="display:contents">`.
         footer: Option<Element>,
         /// The dialog's footer, usually one or more buttons representing various options.
-        /// Takes free content, rendered inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer`.
+        /// Wraps the content in a `<span slot="footer" style="display:contents">`.
         footer_markup: Option<Element>,
         /// Called on `sl-show`.
         on_sl_show: Option<EventHandler<web_sys::CustomEvent>>,
@@ -21703,34 +21795,46 @@ pub mod components {
                 "no-header": no_header.filter(|on| *on).map(|_| ""),
                 slot: slot,
                 {children}
-                if let Some(label_slot) = label_slot {
-                    {label_slot}
-                }
-                if let Some(label_slot_markup) = label_slot_markup {
+                if let Some(content) = label_slot {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot_markup},
+                        {content},
                     }
                 }
-                if let Some(header_actions) = header_actions {
-                    {header_actions}
+                if let Some(content) = label_slot_markup {
+                    span {
+                        slot: "label",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(header_actions_markup) = header_actions_markup {
+                if let Some(content) = header_actions {
                     span {
                         slot: "header-actions",
                         style: "display:contents",
-                        {header_actions_markup},
+                        {content},
                     }
                 }
-                if let Some(footer) = footer {
-                    {footer}
+                if let Some(content) = header_actions_markup {
+                    span {
+                        slot: "header-actions",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(footer_markup) = footer_markup {
+                if let Some(content) = footer {
                     span {
                         slot: "footer",
                         style: "display:contents",
-                        {footer_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = footer_markup {
+                    span {
+                        slot: "footer",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -21771,22 +21875,22 @@ pub mod components {
         /// Sets the JS property `overlay`.
         overlay: Option<wasm_bindgen::JsValue>,
         /// The drawer's label. Alternatively, you can use the `label` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot: Option<Element>,
         /// The drawer's label. Alternatively, you can use the `label` attribute.
-        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot_markup: Option<Element>,
         /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "header-actions"`. Free content goes through `header_actions_markup`.
+        /// Wraps the content in a `<span slot="header-actions" style="display:contents">`.
         header_actions: Option<Element>,
         /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
-        /// Takes free content, rendered inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions`.
+        /// Wraps the content in a `<span slot="header-actions" style="display:contents">`.
         header_actions_markup: Option<Element>,
         /// The drawer's footer, usually one or more buttons representing various options.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "footer"`. Free content goes through `footer_markup`.
+        /// Wraps the content in a `<span slot="footer" style="display:contents">`.
         footer: Option<Element>,
         /// The drawer's footer, usually one or more buttons representing various options.
-        /// Takes free content, rendered inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer`.
+        /// Wraps the content in a `<span slot="footer" style="display:contents">`.
         footer_markup: Option<Element>,
         /// Called on `sl-show`.
         on_sl_show: Option<EventHandler<web_sys::CustomEvent>>,
@@ -21847,34 +21951,46 @@ pub mod components {
                 "no-header": no_header.filter(|on| *on).map(|_| ""),
                 slot: slot,
                 {children}
-                if let Some(label_slot) = label_slot {
-                    {label_slot}
-                }
-                if let Some(label_slot_markup) = label_slot_markup {
+                if let Some(content) = label_slot {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot_markup},
+                        {content},
                     }
                 }
-                if let Some(header_actions) = header_actions {
-                    {header_actions}
+                if let Some(content) = label_slot_markup {
+                    span {
+                        slot: "label",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(header_actions_markup) = header_actions_markup {
+                if let Some(content) = header_actions {
                     span {
                         slot: "header-actions",
                         style: "display:contents",
-                        {header_actions_markup},
+                        {content},
                     }
                 }
-                if let Some(footer) = footer {
-                    {footer}
+                if let Some(content) = header_actions_markup {
+                    span {
+                        slot: "header-actions",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(footer_markup) = footer_markup {
+                if let Some(content) = footer {
                     span {
                         slot: "footer",
                         style: "display:contents",
-                        {footer_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = footer_markup {
+                    span {
+                        slot: "footer",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -21902,10 +22018,10 @@ pub mod components {
         /// Sets the JS property `containingElement`.
         containing_element: Option<wasm_bindgen::JsValue>,
         /// The dropdown's trigger, usually a `<sl-button>` element.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "trigger"`. Free content goes through `trigger_slot_markup`.
+        /// Wraps the content in a `<span slot="trigger" style="display:contents">`.
         trigger_slot: Option<Element>,
         /// The dropdown's trigger, usually a `<sl-button>` element.
-        /// Takes free content, rendered inside `<span slot="trigger" style="display:contents">`. A generated element goes through `trigger_slot`.
+        /// Wraps the content in a `<span slot="trigger" style="display:contents">`.
         trigger_slot_markup: Option<Element>,
         /// Called on `sl-show`.
         on_sl_show: Option<EventHandler<web_sys::CustomEvent>>,
@@ -21956,14 +22072,18 @@ pub mod components {
                 "sync": sync.as_ref().map(|value| value.as_str().to_owned()),
                 slot: slot,
                 {children}
-                if let Some(trigger_slot) = trigger_slot {
-                    {trigger_slot}
-                }
-                if let Some(trigger_slot_markup) = trigger_slot_markup {
+                if let Some(content) = trigger_slot {
                     span {
                         slot: "trigger",
                         style: "display:contents",
-                        {trigger_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = trigger_slot_markup {
+                    span {
+                        slot: "trigger",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -22191,22 +22311,22 @@ pub mod components {
         /// Sets the JS property `handle`.
         handle: Option<wasm_bindgen::JsValue>,
         /// The before image, an `<img>` or `<svg>` element.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "before"`. Free content goes through `before_markup`.
+        /// Wraps the content in a `<span slot="before" style="display:contents">`.
         before: Option<Element>,
         /// The before image, an `<img>` or `<svg>` element.
-        /// Takes free content, rendered inside `<span slot="before" style="display:contents">`. A generated element goes through `before`.
+        /// Wraps the content in a `<span slot="before" style="display:contents">`.
         before_markup: Option<Element>,
         /// The after image, an `<img>` or `<svg>` element.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "after"`. Free content goes through `after_markup`.
+        /// Wraps the content in a `<span slot="after" style="display:contents">`.
         after: Option<Element>,
         /// The after image, an `<img>` or `<svg>` element.
-        /// Takes free content, rendered inside `<span slot="after" style="display:contents">`. A generated element goes through `after`.
+        /// Wraps the content in a `<span slot="after" style="display:contents">`.
         after_markup: Option<Element>,
         /// The icon used inside the handle.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "handle"`. Free content goes through `handle_slot_markup`.
+        /// Wraps the content in a `<span slot="handle" style="display:contents">`.
         handle_slot: Option<Element>,
         /// The icon used inside the handle.
-        /// Takes free content, rendered inside `<span slot="handle" style="display:contents">`. A generated element goes through `handle_slot`.
+        /// Wraps the content in a `<span slot="handle" style="display:contents">`.
         handle_slot_markup: Option<Element>,
         /// Called on `sl-change`.
         on_sl_change: Option<EventHandler<web_sys::CustomEvent>>,
@@ -22234,34 +22354,46 @@ pub mod components {
                 },
                 "position": position.map(js_number),
                 slot: slot,
-                if let Some(before) = before {
-                    {before}
-                }
-                if let Some(before_markup) = before_markup {
+                if let Some(content) = before {
                     span {
                         slot: "before",
                         style: "display:contents",
-                        {before_markup},
+                        {content},
                     }
                 }
-                if let Some(after) = after {
-                    {after}
+                if let Some(content) = before_markup {
+                    span {
+                        slot: "before",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(after_markup) = after_markup {
+                if let Some(content) = after {
                     span {
                         slot: "after",
                         style: "display:contents",
-                        {after_markup},
+                        {content},
                     }
                 }
-                if let Some(handle_slot) = handle_slot {
-                    {handle_slot}
+                if let Some(content) = after_markup {
+                    span {
+                        slot: "after",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(handle_slot_markup) = handle_slot_markup {
+                if let Some(content) = handle_slot {
                     span {
                         slot: "handle",
                         style: "display:contents",
-                        {handle_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = handle_slot_markup {
+                    span {
+                        slot: "handle",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -22312,46 +22444,46 @@ pub mod components {
         /// Sets the JS property `valueAsNumber`.
         value_as_number: Option<wasm_bindgen::JsValue>,
         /// The input's label. Alternatively, you can use the `label` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot: Option<Element>,
         /// The input's label. Alternatively, you can use the `label` attribute.
-        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot_markup: Option<Element>,
         /// Used to prepend a presentational icon or similar element to the input.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix: Option<Element>,
         /// Used to prepend a presentational icon or similar element to the input.
-        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix_markup: Option<Element>,
         /// Used to append a presentational icon or similar element to the input.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "suffix"`. Free content goes through `suffix_markup`.
+        /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix: Option<Element>,
         /// Used to append a presentational icon or similar element to the input.
-        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix_markup: Option<Element>,
         /// An icon to use in lieu of the default clear icon.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "clear-icon"`. Free content goes through `clear_icon_markup`.
+        /// Wraps the content in a `<span slot="clear-icon" style="display:contents">`.
         clear_icon: Option<Element>,
         /// An icon to use in lieu of the default clear icon.
-        /// Takes free content, rendered inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon`.
+        /// Wraps the content in a `<span slot="clear-icon" style="display:contents">`.
         clear_icon_markup: Option<Element>,
         /// An icon to use in lieu of the default show password icon.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "show-password-icon"`. Free content goes through `show_password_icon_markup`.
+        /// Wraps the content in a `<span slot="show-password-icon" style="display:contents">`.
         show_password_icon: Option<Element>,
         /// An icon to use in lieu of the default show password icon.
-        /// Takes free content, rendered inside `<span slot="show-password-icon" style="display:contents">`. A generated element goes through `show_password_icon`.
+        /// Wraps the content in a `<span slot="show-password-icon" style="display:contents">`.
         show_password_icon_markup: Option<Element>,
         /// An icon to use in lieu of the default hide password icon.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "hide-password-icon"`. Free content goes through `hide_password_icon_markup`.
+        /// Wraps the content in a `<span slot="hide-password-icon" style="display:contents">`.
         hide_password_icon: Option<Element>,
         /// An icon to use in lieu of the default hide password icon.
-        /// Takes free content, rendered inside `<span slot="hide-password-icon" style="display:contents">`. A generated element goes through `hide_password_icon`.
+        /// Wraps the content in a `<span slot="hide-password-icon" style="display:contents">`.
         hide_password_icon_markup: Option<Element>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "help-text"`. Free content goes through `help_text_slot_markup`.
+        /// Wraps the content in a `<span slot="help-text" style="display:contents">`.
         help_text_slot: Option<Element>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        /// Wraps the content in a `<span slot="help-text" style="display:contents">`.
         help_text_slot_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
@@ -22426,74 +22558,102 @@ pub mod components {
                 "spellcheck": spellcheck.filter(|on| *on).map(|_| ""),
                 "inputmode": inputmode.as_ref().map(|value| value.as_str().to_owned()),
                 slot: slot,
-                if let Some(label_slot) = label_slot {
-                    {label_slot}
-                }
-                if let Some(label_slot_markup) = label_slot_markup {
+                if let Some(content) = label_slot {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot_markup},
+                        {content},
                     }
                 }
-                if let Some(prefix) = prefix {
-                    {prefix}
+                if let Some(content) = label_slot_markup {
+                    span {
+                        slot: "label",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(prefix_markup) = prefix_markup {
+                if let Some(content) = prefix {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix_markup},
+                        {content},
                     }
                 }
-                if let Some(suffix) = suffix {
-                    {suffix}
+                if let Some(content) = prefix_markup {
+                    span {
+                        slot: "prefix",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(suffix_markup) = suffix_markup {
+                if let Some(content) = suffix {
                     span {
                         slot: "suffix",
                         style: "display:contents",
-                        {suffix_markup},
+                        {content},
                     }
                 }
-                if let Some(clear_icon) = clear_icon {
-                    {clear_icon}
+                if let Some(content) = suffix_markup {
+                    span {
+                        slot: "suffix",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(clear_icon_markup) = clear_icon_markup {
+                if let Some(content) = clear_icon {
                     span {
                         slot: "clear-icon",
                         style: "display:contents",
-                        {clear_icon_markup},
+                        {content},
                     }
                 }
-                if let Some(show_password_icon) = show_password_icon {
-                    {show_password_icon}
+                if let Some(content) = clear_icon_markup {
+                    span {
+                        slot: "clear-icon",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(show_password_icon_markup) = show_password_icon_markup {
+                if let Some(content) = show_password_icon {
                     span {
                         slot: "show-password-icon",
                         style: "display:contents",
-                        {show_password_icon_markup},
+                        {content},
                     }
                 }
-                if let Some(hide_password_icon) = hide_password_icon {
-                    {hide_password_icon}
+                if let Some(content) = show_password_icon_markup {
+                    span {
+                        slot: "show-password-icon",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(hide_password_icon_markup) = hide_password_icon_markup {
+                if let Some(content) = hide_password_icon {
                     span {
                         slot: "hide-password-icon",
                         style: "display:contents",
-                        {hide_password_icon_markup},
+                        {content},
                     }
                 }
-                if let Some(help_text_slot) = help_text_slot {
-                    {help_text_slot}
+                if let Some(content) = hide_password_icon_markup {
+                    span {
+                        slot: "hide-password-icon",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(help_text_slot_markup) = help_text_slot_markup {
+                if let Some(content) = help_text_slot {
                     span {
                         slot: "help-text",
                         style: "display:contents",
-                        {help_text_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = help_text_slot_markup {
+                    span {
+                        slot: "help-text",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -22598,22 +22758,22 @@ pub mod components {
         /// Sets the JS property `menuItem`.
         menu_item: Option<wasm_bindgen::JsValue>,
         /// Used to prepend an icon or similar element to the menu item.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix: Option<Element>,
         /// Used to prepend an icon or similar element to the menu item.
-        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix_markup: Option<Element>,
         /// Used to append an icon or similar element to the menu item.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "suffix"`. Free content goes through `suffix_markup`.
+        /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix: Option<Element>,
         /// Used to append an icon or similar element to the menu item.
-        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix_markup: Option<Element>,
         /// Used to denote a nested menu.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "submenu"`. Free content goes through `submenu_markup`.
+        /// Wraps the content in a `<span slot="submenu" style="display:contents">`.
         submenu: Option<Element>,
         /// Used to denote a nested menu.
-        /// Takes free content, rendered inside `<span slot="submenu" style="display:contents">`. A generated element goes through `submenu`.
+        /// Wraps the content in a `<span slot="submenu" style="display:contents">`.
         submenu_markup: Option<Element>,
         children: Element,
     ) -> Element {
@@ -22643,34 +22803,46 @@ pub mod components {
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
                 slot: slot,
                 {children}
-                if let Some(prefix) = prefix {
-                    {prefix}
-                }
-                if let Some(prefix_markup) = prefix_markup {
+                if let Some(content) = prefix {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix_markup},
+                        {content},
                     }
                 }
-                if let Some(suffix) = suffix {
-                    {suffix}
+                if let Some(content) = prefix_markup {
+                    span {
+                        slot: "prefix",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(suffix_markup) = suffix_markup {
+                if let Some(content) = suffix {
                     span {
                         slot: "suffix",
                         style: "display:contents",
-                        {suffix_markup},
+                        {content},
                     }
                 }
-                if let Some(submenu) = submenu {
-                    {submenu}
+                if let Some(content) = suffix_markup {
+                    span {
+                        slot: "suffix",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(submenu_markup) = submenu_markup {
+                if let Some(content) = submenu {
                     span {
                         slot: "submenu",
                         style: "display:contents",
-                        {submenu_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = submenu_markup {
+                    span {
+                        slot: "submenu",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -22692,16 +22864,16 @@ pub mod components {
         /// Sets the JS property `hasHover`.
         has_hover: Option<bool>,
         /// Used to prepend an icon or similar element to the menu item.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix: Option<Element>,
         /// Used to prepend an icon or similar element to the menu item.
-        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix_markup: Option<Element>,
         /// Used to append an icon or similar element to the menu item.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "suffix"`. Free content goes through `suffix_markup`.
+        /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix: Option<Element>,
         /// Used to append an icon or similar element to the menu item.
-        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix_markup: Option<Element>,
         children: Element,
     ) -> Element {
@@ -22730,24 +22902,32 @@ pub mod components {
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
                 slot: slot,
                 {children}
-                if let Some(prefix) = prefix {
-                    {prefix}
-                }
-                if let Some(prefix_markup) = prefix_markup {
+                if let Some(content) = prefix {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix_markup},
+                        {content},
                     }
                 }
-                if let Some(suffix) = suffix {
-                    {suffix}
+                if let Some(content) = prefix_markup {
+                    span {
+                        slot: "prefix",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(suffix_markup) = suffix_markup {
+                if let Some(content) = suffix {
                     span {
                         slot: "suffix",
                         style: "display:contents",
-                        {suffix_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = suffix_markup {
+                    span {
+                        slot: "suffix",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -22783,10 +22963,10 @@ pub mod components {
         /// Sets the JS property `popup`.
         popup: Option<wasm_bindgen::JsValue>,
         /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "anchor"`. Free content goes through `anchor_slot_markup`.
+        /// Wraps the content in a `<span slot="anchor" style="display:contents">`.
         anchor_slot: Option<Element>,
         /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
-        /// Takes free content, rendered inside `<span slot="anchor" style="display:contents">`. A generated element goes through `anchor_slot`.
+        /// Wraps the content in a `<span slot="anchor" style="display:contents">`.
         anchor_slot_markup: Option<Element>,
         /// Called on `sl-reposition`.
         on_sl_reposition: Option<EventHandler<web_sys::CustomEvent>>,
@@ -22836,14 +23016,18 @@ pub mod components {
                 "hover-bridge": hover_bridge.filter(|on| *on).map(|_| ""),
                 slot: slot,
                 {children}
-                if let Some(anchor_slot) = anchor_slot {
-                    {anchor_slot}
-                }
-                if let Some(anchor_slot_markup) = anchor_slot_markup {
+                if let Some(content) = anchor_slot {
                     span {
                         slot: "anchor",
                         style: "display:contents",
-                        {anchor_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = anchor_slot_markup {
+                    span {
+                        slot: "anchor",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -23016,16 +23200,16 @@ pub mod components {
         /// Sets the JS property `hiddenInput`.
         hidden_input: Option<wasm_bindgen::JsValue>,
         /// A presentational prefix icon or similar element.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix: Option<Element>,
         /// A presentational prefix icon or similar element.
-        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix_markup: Option<Element>,
         /// A presentational suffix icon or similar element.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "suffix"`. Free content goes through `suffix_markup`.
+        /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix: Option<Element>,
         /// A presentational suffix icon or similar element.
-        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
@@ -23061,24 +23245,32 @@ pub mod components {
                 "pill": pill.filter(|on| *on).map(|_| ""),
                 slot: slot,
                 {children}
-                if let Some(prefix) = prefix {
-                    {prefix}
-                }
-                if let Some(prefix_markup) = prefix_markup {
+                if let Some(content) = prefix {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix_markup},
+                        {content},
                     }
                 }
-                if let Some(suffix) = suffix {
-                    {suffix}
+                if let Some(content) = prefix_markup {
+                    span {
+                        slot: "prefix",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(suffix_markup) = suffix_markup {
+                if let Some(content) = suffix {
                     span {
                         slot: "suffix",
                         style: "display:contents",
-                        {suffix_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = suffix_markup {
+                    span {
+                        slot: "suffix",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -23103,16 +23295,16 @@ pub mod components {
         /// Sets the JS property `defaultValue`.
         default_value: Option<String>,
         /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot: Option<Element>,
         /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
-        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot_markup: Option<Element>,
         /// Text that describes how to use the radio group. Alternatively, you can use the `help-text` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "help-text"`. Free content goes through `help_text_slot_markup`.
+        /// Wraps the content in a `<span slot="help-text" style="display:contents">`.
         help_text_slot: Option<Element>,
         /// Text that describes how to use the radio group. Alternatively, you can use the `help-text` attribute.
-        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        /// Wraps the content in a `<span slot="help-text" style="display:contents">`.
         help_text_slot_markup: Option<Element>,
         /// Called on `sl-change`.
         on_sl_change: Option<EventHandler<web_sys::CustomEvent>>,
@@ -23158,24 +23350,32 @@ pub mod components {
                 "required": required.filter(|on| *on).map(|_| ""),
                 slot: slot,
                 {children}
-                if let Some(label_slot) = label_slot {
-                    {label_slot}
-                }
-                if let Some(label_slot_markup) = label_slot_markup {
+                if let Some(content) = label_slot {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot_markup},
+                        {content},
                     }
                 }
-                if let Some(help_text_slot) = help_text_slot {
-                    {help_text_slot}
+                if let Some(content) = label_slot_markup {
+                    span {
+                        slot: "label",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(help_text_slot_markup) = help_text_slot_markup {
+                if let Some(content) = help_text_slot {
                     span {
                         slot: "help-text",
                         style: "display:contents",
-                        {help_text_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = help_text_slot_markup {
+                    span {
+                        slot: "help-text",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -23206,16 +23406,16 @@ pub mod components {
         /// Sets the JS property `defaultValue`.
         default_value: Option<f64>,
         /// The range's label. Alternatively, you can use the `label` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot: Option<Element>,
         /// The range's label. Alternatively, you can use the `label` attribute.
-        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot_markup: Option<Element>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "help-text"`. Free content goes through `help_text_slot_markup`.
+        /// Wraps the content in a `<span slot="help-text" style="display:contents">`.
         help_text_slot: Option<Element>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        /// Wraps the content in a `<span slot="help-text" style="display:contents">`.
         help_text_slot_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
@@ -23270,24 +23470,32 @@ pub mod components {
                 "tooltip": tooltip.as_ref().map(|value| value.as_str().to_owned()),
                 "form": form,
                 slot: slot,
-                if let Some(label_slot) = label_slot {
-                    {label_slot}
-                }
-                if let Some(label_slot_markup) = label_slot_markup {
+                if let Some(content) = label_slot {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot_markup},
+                        {content},
                     }
                 }
-                if let Some(help_text_slot) = help_text_slot {
-                    {help_text_slot}
+                if let Some(content) = label_slot_markup {
+                    span {
+                        slot: "label",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(help_text_slot_markup) = help_text_slot_markup {
+                if let Some(content) = help_text_slot {
                     span {
                         slot: "help-text",
                         style: "display:contents",
-                        {help_text_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = help_text_slot_markup {
+                    span {
+                        slot: "help-text",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -23450,40 +23658,40 @@ pub mod components {
         /// Sets the JS property `value`.
         value_2: Option<wasm_bindgen::JsValue>,
         /// The input's label. Alternatively, you can use the `label` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot: Option<Element>,
         /// The input's label. Alternatively, you can use the `label` attribute.
-        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot_markup: Option<Element>,
         /// Used to prepend a presentational icon or similar element to the combobox.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix: Option<Element>,
         /// Used to prepend a presentational icon or similar element to the combobox.
-        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix_markup: Option<Element>,
         /// Used to append a presentational icon or similar element to the combobox.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "suffix"`. Free content goes through `suffix_markup`.
+        /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix: Option<Element>,
         /// Used to append a presentational icon or similar element to the combobox.
-        /// Takes free content, rendered inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix`.
+        /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix_markup: Option<Element>,
         /// An icon to use in lieu of the default clear icon.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "clear-icon"`. Free content goes through `clear_icon_markup`.
+        /// Wraps the content in a `<span slot="clear-icon" style="display:contents">`.
         clear_icon: Option<Element>,
         /// An icon to use in lieu of the default clear icon.
-        /// Takes free content, rendered inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon`.
+        /// Wraps the content in a `<span slot="clear-icon" style="display:contents">`.
         clear_icon_markup: Option<Element>,
         /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "expand-icon"`. Free content goes through `expand_icon_markup`.
+        /// Wraps the content in a `<span slot="expand-icon" style="display:contents">`.
         expand_icon: Option<Element>,
         /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
-        /// Takes free content, rendered inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon`.
+        /// Wraps the content in a `<span slot="expand-icon" style="display:contents">`.
         expand_icon_markup: Option<Element>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "help-text"`. Free content goes through `help_text_slot_markup`.
+        /// Wraps the content in a `<span slot="help-text" style="display:contents">`.
         help_text_slot: Option<Element>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        /// Wraps the content in a `<span slot="help-text" style="display:contents">`.
         help_text_slot_markup: Option<Element>,
         /// Called on `sl-change`.
         on_sl_change: Option<EventHandler<web_sys::CustomEvent>>,
@@ -23576,64 +23784,88 @@ pub mod components {
                 "getTag": get_tag,
                 slot: slot,
                 {children}
-                if let Some(label_slot) = label_slot {
-                    {label_slot}
-                }
-                if let Some(label_slot_markup) = label_slot_markup {
+                if let Some(content) = label_slot {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot_markup},
+                        {content},
                     }
                 }
-                if let Some(prefix) = prefix {
-                    {prefix}
+                if let Some(content) = label_slot_markup {
+                    span {
+                        slot: "label",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(prefix_markup) = prefix_markup {
+                if let Some(content) = prefix {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix_markup},
+                        {content},
                     }
                 }
-                if let Some(suffix) = suffix {
-                    {suffix}
+                if let Some(content) = prefix_markup {
+                    span {
+                        slot: "prefix",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(suffix_markup) = suffix_markup {
+                if let Some(content) = suffix {
                     span {
                         slot: "suffix",
                         style: "display:contents",
-                        {suffix_markup},
+                        {content},
                     }
                 }
-                if let Some(clear_icon) = clear_icon {
-                    {clear_icon}
+                if let Some(content) = suffix_markup {
+                    span {
+                        slot: "suffix",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(clear_icon_markup) = clear_icon_markup {
+                if let Some(content) = clear_icon {
                     span {
                         slot: "clear-icon",
                         style: "display:contents",
-                        {clear_icon_markup},
+                        {content},
                     }
                 }
-                if let Some(expand_icon) = expand_icon {
-                    {expand_icon}
+                if let Some(content) = clear_icon_markup {
+                    span {
+                        slot: "clear-icon",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(expand_icon_markup) = expand_icon_markup {
+                if let Some(content) = expand_icon {
                     span {
                         slot: "expand-icon",
                         style: "display:contents",
-                        {expand_icon_markup},
+                        {content},
                     }
                 }
-                if let Some(help_text_slot) = help_text_slot {
-                    {help_text_slot}
+                if let Some(content) = expand_icon_markup {
+                    span {
+                        slot: "expand-icon",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(help_text_slot_markup) = help_text_slot_markup {
+                if let Some(content) = help_text_slot {
                     span {
                         slot: "help-text",
                         style: "display:contents",
-                        {help_text_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = help_text_slot_markup {
+                    span {
+                        slot: "help-text",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -23672,10 +23904,10 @@ pub mod components {
         /// Sets the JS property `defaultChecked`.
         default_checked: Option<bool>,
         /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "help-text"`. Free content goes through `help_text_slot_markup`.
+        /// Wraps the content in a `<span slot="help-text" style="display:contents">`.
         help_text_slot: Option<Element>,
         /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
-        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        /// Wraps the content in a `<span slot="help-text" style="display:contents">`.
         help_text_slot_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
@@ -23725,14 +23957,18 @@ pub mod components {
                 "help-text": help_text,
                 slot: slot,
                 {children}
-                if let Some(help_text_slot) = help_text_slot {
-                    {help_text_slot}
-                }
-                if let Some(help_text_slot_markup) = help_text_slot_markup {
+                if let Some(content) = help_text_slot {
                     span {
                         slot: "help-text",
                         style: "display:contents",
-                        {help_text_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = help_text_slot_markup {
+                    span {
+                        slot: "help-text",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -23753,22 +23989,22 @@ pub mod components {
         /// Sets the JS property `divider`.
         divider: Option<wasm_bindgen::JsValue>,
         /// Content to place in the start panel.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "start"`. Free content goes through `start_markup`.
+        /// Wraps the content in a `<span slot="start" style="display:contents">`.
         start: Option<Element>,
         /// Content to place in the start panel.
-        /// Takes free content, rendered inside `<span slot="start" style="display:contents">`. A generated element goes through `start`.
+        /// Wraps the content in a `<span slot="start" style="display:contents">`.
         start_markup: Option<Element>,
         /// Content to place in the end panel.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "end"`. Free content goes through `end_markup`.
+        /// Wraps the content in a `<span slot="end" style="display:contents">`.
         end: Option<Element>,
         /// Content to place in the end panel.
-        /// Takes free content, rendered inside `<span slot="end" style="display:contents">`. A generated element goes through `end`.
+        /// Wraps the content in a `<span slot="end" style="display:contents">`.
         end_markup: Option<Element>,
         /// The divider. Useful for slotting in a custom icon that renders as a handle.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "divider"`. Free content goes through `divider_slot_markup`.
+        /// Wraps the content in a `<span slot="divider" style="display:contents">`.
         divider_slot: Option<Element>,
         /// The divider. Useful for slotting in a custom icon that renders as a handle.
-        /// Takes free content, rendered inside `<span slot="divider" style="display:contents">`. A generated element goes through `divider_slot`.
+        /// Wraps the content in a `<span slot="divider" style="display:contents">`.
         divider_slot_markup: Option<Element>,
         /// Called on `sl-reposition`.
         on_sl_reposition: Option<EventHandler<web_sys::CustomEvent>>,
@@ -23801,34 +24037,46 @@ pub mod components {
                 "snap": snap,
                 "snap-threshold": snap_threshold.map(js_number),
                 slot: slot,
-                if let Some(start) = start {
-                    {start}
-                }
-                if let Some(start_markup) = start_markup {
+                if let Some(content) = start {
                     span {
                         slot: "start",
                         style: "display:contents",
-                        {start_markup},
+                        {content},
                     }
                 }
-                if let Some(end) = end {
-                    {end}
+                if let Some(content) = start_markup {
+                    span {
+                        slot: "start",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(end_markup) = end_markup {
+                if let Some(content) = end {
                     span {
                         slot: "end",
                         style: "display:contents",
-                        {end_markup},
+                        {content},
                     }
                 }
-                if let Some(divider_slot) = divider_slot {
-                    {divider_slot}
+                if let Some(content) = end_markup {
+                    span {
+                        slot: "end",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(divider_slot_markup) = divider_slot_markup {
+                if let Some(content) = divider_slot {
                     span {
                         slot: "divider",
                         style: "display:contents",
-                        {divider_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = divider_slot_markup {
+                    span {
+                        slot: "divider",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -23852,10 +24100,10 @@ pub mod components {
         /// Sets the JS property `indicator`.
         indicator: Option<wasm_bindgen::JsValue>,
         /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "nav"`. Free content goes through `nav_slot_markup`.
+        /// Wraps the content in a `<span slot="nav" style="display:contents">`.
         nav_slot: Option<Element>,
         /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
-        /// Takes free content, rendered inside `<span slot="nav" style="display:contents">`. A generated element goes through `nav_slot`.
+        /// Wraps the content in a `<span slot="nav" style="display:contents">`.
         nav_slot_markup: Option<Element>,
         /// Called on `sl-tab-show`.
         on_sl_tab_show: Option<EventHandler<web_sys::CustomEvent>>,
@@ -23893,14 +24141,18 @@ pub mod components {
                 "fixed-scroll-controls": fixed_scroll_controls.filter(|on| *on).map(|_| ""),
                 slot: slot,
                 {children}
-                if let Some(nav_slot) = nav_slot {
-                    {nav_slot}
-                }
-                if let Some(nav_slot_markup) = nav_slot_markup {
+                if let Some(content) = nav_slot {
                     span {
                         slot: "nav",
                         style: "display:contents",
-                        {nav_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = nav_slot_markup {
+                    span {
+                        slot: "nav",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -24001,16 +24253,16 @@ pub mod components {
         /// Sets the JS property `defaultValue`.
         default_value: Option<String>,
         /// The textarea's label. Alternatively, you can use the `label` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "label"`. Free content goes through `label_slot_markup`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot: Option<Element>,
         /// The textarea's label. Alternatively, you can use the `label` attribute.
-        /// Takes free content, rendered inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot`.
+        /// Wraps the content in a `<span slot="label" style="display:contents">`.
         label_slot_markup: Option<Element>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "help-text"`. Free content goes through `help_text_slot_markup`.
+        /// Wraps the content in a `<span slot="help-text" style="display:contents">`.
         help_text_slot: Option<Element>,
         /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
-        /// Takes free content, rendered inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot`.
+        /// Wraps the content in a `<span slot="help-text" style="display:contents">`.
         help_text_slot_markup: Option<Element>,
         /// Called on `sl-blur`.
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
@@ -24073,24 +24325,32 @@ pub mod components {
                 "spellcheck": spellcheck.filter(|on| *on).map(|_| ""),
                 "inputmode": inputmode.as_ref().map(|value| value.as_str().to_owned()),
                 slot: slot,
-                if let Some(label_slot) = label_slot {
-                    {label_slot}
-                }
-                if let Some(label_slot_markup) = label_slot_markup {
+                if let Some(content) = label_slot {
                     span {
                         slot: "label",
                         style: "display:contents",
-                        {label_slot_markup},
+                        {content},
                     }
                 }
-                if let Some(help_text_slot) = help_text_slot {
-                    {help_text_slot}
+                if let Some(content) = label_slot_markup {
+                    span {
+                        slot: "label",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(help_text_slot_markup) = help_text_slot_markup {
+                if let Some(content) = help_text_slot {
                     span {
                         slot: "help-text",
                         style: "display:contents",
-                        {help_text_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = help_text_slot_markup {
+                    span {
+                        slot: "help-text",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -24146,10 +24406,10 @@ pub mod components {
         /// Sets the JS property `popup`.
         popup: Option<wasm_bindgen::JsValue>,
         /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "content"`. Free content goes through `content_slot_markup`.
+        /// Wraps the content in a `<span slot="content" style="display:contents">`.
         content_slot: Option<Element>,
         /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
-        /// Takes free content, rendered inside `<span slot="content" style="display:contents">`. A generated element goes through `content_slot`.
+        /// Wraps the content in a `<span slot="content" style="display:contents">`.
         content_slot_markup: Option<Element>,
         /// Called on `sl-show`.
         on_sl_show: Option<EventHandler<web_sys::CustomEvent>>,
@@ -24196,14 +24456,18 @@ pub mod components {
                 "hoist": hoist.filter(|on| *on).map(|_| ""),
                 slot: slot,
                 {children}
-                if let Some(content_slot) = content_slot {
-                    {content_slot}
-                }
-                if let Some(content_slot_markup) = content_slot_markup {
+                if let Some(content) = content_slot {
                     span {
                         slot: "content",
                         style: "display:contents",
-                        {content_slot_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = content_slot_markup {
+                    span {
+                        slot: "content",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -24222,16 +24486,16 @@ pub mod components {
         /// Sets the JS property `collapsedIconSlot`.
         collapsed_icon_slot: Option<wasm_bindgen::JsValue>,
         /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "expand-icon"`. Free content goes through `expand_icon_markup`.
+        /// Wraps the content in a `<span slot="expand-icon" style="display:contents">`.
         expand_icon: Option<Element>,
         /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
-        /// Takes free content, rendered inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon`.
+        /// Wraps the content in a `<span slot="expand-icon" style="display:contents">`.
         expand_icon_markup: Option<Element>,
         /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "collapse-icon"`. Free content goes through `collapse_icon_markup`.
+        /// Wraps the content in a `<span slot="collapse-icon" style="display:contents">`.
         collapse_icon: Option<Element>,
         /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
-        /// Takes free content, rendered inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon`.
+        /// Wraps the content in a `<span slot="collapse-icon" style="display:contents">`.
         collapse_icon_markup: Option<Element>,
         /// Called on `sl-selection-change`.
         on_sl_selection_change: Option<EventHandler<web_sys::CustomEvent>>,
@@ -24273,24 +24537,32 @@ pub mod components {
                 "selection": selection.as_ref().map(|value| value.as_str().to_owned()),
                 slot: slot,
                 {children}
-                if let Some(expand_icon) = expand_icon {
-                    {expand_icon}
-                }
-                if let Some(expand_icon_markup) = expand_icon_markup {
+                if let Some(content) = expand_icon {
                     span {
                         slot: "expand-icon",
                         style: "display:contents",
-                        {expand_icon_markup},
+                        {content},
                     }
                 }
-                if let Some(collapse_icon) = collapse_icon {
-                    {collapse_icon}
+                if let Some(content) = expand_icon_markup {
+                    span {
+                        slot: "expand-icon",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(collapse_icon_markup) = collapse_icon_markup {
+                if let Some(content) = collapse_icon {
                     span {
                         slot: "collapse-icon",
                         style: "display:contents",
-                        {collapse_icon_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = collapse_icon_markup {
+                    span {
+                        slot: "collapse-icon",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }
@@ -24324,16 +24596,16 @@ pub mod components {
         /// Sets the JS property `expandButtonSlot`.
         expand_button_slot: Option<wasm_bindgen::JsValue>,
         /// The icon to show when the tree item is expanded.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "expand-icon"`. Free content goes through `expand_icon_markup`.
+        /// Wraps the content in a `<span slot="expand-icon" style="display:contents">`.
         expand_icon: Option<Element>,
         /// The icon to show when the tree item is expanded.
-        /// Takes free content, rendered inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon`.
+        /// Wraps the content in a `<span slot="expand-icon" style="display:contents">`.
         expand_icon_markup: Option<Element>,
         /// The icon to show when the tree item is collapsed.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "collapse-icon"`. Free content goes through `collapse_icon_markup`.
+        /// Wraps the content in a `<span slot="collapse-icon" style="display:contents">`.
         collapse_icon: Option<Element>,
         /// The icon to show when the tree item is collapsed.
-        /// Takes free content, rendered inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon`.
+        /// Wraps the content in a `<span slot="collapse-icon" style="display:contents">`.
         collapse_icon_markup: Option<Element>,
         /// Called on `sl-expand`.
         on_sl_expand: Option<EventHandler<web_sys::CustomEvent>>,
@@ -24399,24 +24671,32 @@ pub mod components {
                 "lazy": lazy.filter(|on| *on).map(|_| ""),
                 slot: slot,
                 {children}
-                if let Some(expand_icon) = expand_icon {
-                    {expand_icon}
-                }
-                if let Some(expand_icon_markup) = expand_icon_markup {
+                if let Some(content) = expand_icon {
                     span {
                         slot: "expand-icon",
                         style: "display:contents",
-                        {expand_icon_markup},
+                        {content},
                     }
                 }
-                if let Some(collapse_icon) = collapse_icon {
-                    {collapse_icon}
+                if let Some(content) = expand_icon_markup {
+                    span {
+                        slot: "expand-icon",
+                        style: "display:contents",
+                        {content},
+                    }
                 }
-                if let Some(collapse_icon_markup) = collapse_icon_markup {
+                if let Some(content) = collapse_icon {
                     span {
                         slot: "collapse-icon",
                         style: "display:contents",
-                        {collapse_icon_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = collapse_icon_markup {
+                    span {
+                        slot: "collapse-icon",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }

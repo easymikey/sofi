@@ -1,49 +1,63 @@
-//! The [`Backend`] trait: everything a backend adds to the module core generates,
-//! and what a backend builds on: element views, identifiers, [`BackendOutput`],
-//! JSON value writers, markup text helpers and docs helpers.
+//! The sealed backend marker and the generator hooks for built-in backends.
 
 use std::{collections::BTreeSet, fmt};
 
 use proc_macro2::{Ident, TokenStream};
 
-pub use crate::{
-    Diagnostic, Unsupported,
+use crate::Diagnostic;
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
+use crate::model::JsonShape;
+pub(crate) use crate::{
+    Unsupported,
+    codegen::{Bodies, Names},
+    model::{Attribute, Element},
+};
+#[cfg(feature = "leptos")]
+pub(crate) use crate::{codegen::PropertyStorage, model::AttributeKind};
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+pub(crate) use crate::{
     codegen::{
-        Bodies, Names, PropertyStorage, docs as doc_attributes, field_base, field_ident,
-        indent_lines, markup_children, markup_expr, property_type, slot_base,
+        docs as doc_attributes, field_base, field_ident, indent_lines, markup_children,
+        markup_expr, property_type, slot_base,
     },
-    model::{Access, Attribute, AttributeKind, Element, JsonShape, Slot, UnionMember, Written},
+    model::{Access, Written},
 };
 
-/// What a backend adds to the module core generates: a profile of consts
-/// about the target, and pure methods for what it cannot express and what it
-/// adds. Static dispatch; core erases it internally so the emitter is
-/// compiled once, not per backend.
+/// Selects the output of [`Elements`](crate::Elements).
 ///
-/// Laws:
-/// 1. [`Backend::NAME`] is non-empty `[a-z]+`; a test of the backend checks
-///    it with [`obeys_name_law`].
-/// 2. Purity: every method is a deterministic function of its arguments, so
-///    generating twice gives equal text.
-/// 3. Namespace: items define only names derived from
-///    [`Backend::RESERVED_SUFFIXES`], from a clone of the element's field
-///    names, or inside a module the backend owns.
+/// This trait is sealed. [`Html`] is always available. The `maud`, `leptos`,
+/// and `dioxus` features enable `sofi::maud::Maud`, `sofi::leptos::Leptos`,
+/// and `sofi::dioxus::Dioxus`, respectively.
 ///
 /// # Examples
 ///
 /// ```
+/// let elements = sofi::Elements::<sofi::Html>::new("custom-elements.json");
+/// ```
+///
+/// A downstream type cannot implement this trait.
+///
+/// ```compile_fail,E0277
 /// #[derive(Debug, Default)]
 /// struct Plain;
 ///
-/// impl sofi::Backend for Plain {
-///     const NAME: &'static str = "plain";
-/// }
-///
-/// assert!(sofi::__private::obeys_name_law::<Plain>());
-/// let generated = sofi::Elements::<Plain>::new("missing.json").generate();
-/// assert!(generated.is_err());
+/// impl sofi::Backend for Plain {}
 /// ```
-pub trait Backend: Send + Sync + fmt::Debug {
+///
+/// The generator hooks are private.
+///
+/// ```compile_fail,E0624
+/// fn content<B: sofi::Backend>(backend: B) {
+///     let _ = backend.content();
+/// }
+/// ```
+#[expect(private_bounds, reason = "only built-in generators implement the backend marker")]
+pub trait Backend: Generator + Send + Sync + fmt::Debug {}
+
+impl<B: Generator + Send + Sync + fmt::Debug> Backend for B {}
+
+/// Supplies the built-in backend's code and options to the emitter.
+pub(crate) trait Generator {
     /// Lower-case name for `--backend`, `sofi.toml`, diagnostics and the
     /// header.
     const NAME: &'static str;
@@ -74,7 +88,7 @@ pub trait Backend: Send + Sync + fmt::Debug {
     }
 
     /// What this backend's markup cannot express of `element` (a tag or names
-    /// it rejects). Core adds the tag and [`Backend::NAME`] to make the
+    /// it rejects). Core adds the tag and [`Generator::NAME`] to make the
     /// [`Diagnostic`]s.
     fn unsupported(&self, _element: &Element) -> Vec<Unsupported> {
         Vec::new()
@@ -97,46 +111,37 @@ pub trait Backend: Send + Sync + fmt::Debug {
 /// vtable so the emitter is compiled once and not per backend. Every backend
 /// is one, so `&B` coerces to `&dyn Erased`.
 pub(crate) trait Erased: Sync {
-    /// [`Backend::NAME`].
+    /// [`Generator::NAME`].
     fn name(&self) -> &'static str;
-    /// [`Backend::NOTE`].
+    /// [`Generator::NOTE`].
     fn header_note(&self) -> &'static str;
-    /// [`Backend::content`].
+    /// [`Generator::content`].
     fn content(&self) -> Content;
-    /// [`Backend::INTEROP`].
+    /// [`Generator::INTEROP`].
     fn interop(&self) -> Interop;
-    /// [`Backend::SCRIPTS`].
+    /// [`Generator::SCRIPTS`].
     fn scripts(&self) -> Scripts;
-    /// [`Backend::SETTERS`].
+    /// [`Generator::SETTERS`].
     fn setters(&self) -> Setters;
-    /// `struct_base` followed by each of [`Backend::RESERVED_SUFFIXES`].
+    /// `struct_base` followed by each of [`Generator::RESERVED_SUFFIXES`].
     fn reserved_type_names(&self, struct_base: &str) -> Vec<String>;
-    /// [`Backend::RESERVED_FIELDS`].
+    /// [`Generator::RESERVED_FIELDS`].
     fn reserved_field_names(&self) -> &'static [&'static str];
     /// The [`Diagnostic::Unsupported`] of every element, from
-    /// [`Backend::unsupported`].
+    /// [`Generator::unsupported`].
     fn diagnostics(&self, elements: &[Element]) -> Vec<Diagnostic>;
-    /// [`Backend::element_items`].
+    /// [`Generator::element_items`].
     fn element_items(&self, element: &ElementCode<'_>) -> BackendOutput;
-    /// [`Backend::module_items`].
+    /// [`Generator::module_items`].
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput;
 }
 
-/// Whether `B` keeps law 1 of [`Backend`]: its `NAME` is non-empty
-/// `[a-z]+`. A backend calls it from a test.
+/// Checks that the built-in backend name contains only lowercase ASCII letters.
 ///
 /// # Examples
 ///
 /// ```
-/// #[derive(Debug)]
-/// struct Shouting;
-///
-/// impl sofi::Backend for Shouting {
-///     const NAME: &'static str = "Shouting";
-/// }
-///
 /// assert!(sofi::__private::obeys_name_law::<sofi::Html>());
-/// assert!(!sofi::__private::obeys_name_law::<Shouting>());
 /// ```
 #[must_use]
 pub fn obeys_name_law<B: Backend>() -> bool {
@@ -218,10 +223,14 @@ impl fmt::Debug for dyn Erased + '_ {
 
 /// The type of children and named slots of an element struct.
 #[derive(Debug)]
-pub enum Content {
+pub(crate) enum Content {
     /// The generated `Html { Text, Raw }` enum; it escapes `Text`.
     Html,
     /// A type of the port's framework.
+    #[cfg_attr(
+        not(feature = "maud"),
+        expect(dead_code, reason = "only Maud supplies a foreign content type")
+    )]
     Foreign {
         /// The type, as written in the struct.
         ty: TokenStream,
@@ -234,16 +243,20 @@ pub enum Content {
 
 /// Whether a [`Content::Foreign`] type has `PartialEq`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Equality {
+pub(crate) enum Equality {
     /// It does.
     Comparable,
     /// It does not, so element structs with content do not derive it either.
+    #[cfg_attr(
+        not(feature = "maud"),
+        expect(dead_code, reason = "only Maud supplies non-comparable content")
+    )]
     NotComparable,
 }
 
 /// Whether generated types read themselves from JS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Interop {
+pub(crate) enum Interop {
     /// No readers.
     ServerOnly,
     /// `from_js` on types and `from_event` on event details.
@@ -252,34 +265,48 @@ pub enum Interop {
 
 /// Whether the script helpers are generated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scripts {
+pub(crate) enum Scripts {
     /// `MODULE`, `DEPENDENCIES`, `module_imports` and `script_tags`.
     Included,
     /// None of them.
+    #[cfg_attr(
+        not(any(feature = "leptos", feature = "dioxus")),
+        expect(dead_code, reason = "only client backends omit these helpers")
+    )]
     Omitted,
 }
 
 /// Whether element structs get `new()` and setters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Setters {
+pub(crate) enum Setters {
     /// `new()`, one setter per field and the `__sofi_globals!` macro.
     Included,
     /// None of them; the fields are `pub`.
+    #[cfg_attr(
+        not(any(feature = "leptos", feature = "dioxus")),
+        expect(dead_code, reason = "only client backends omit these helpers")
+    )]
     Omitted,
 }
 
-/// The dependency-free port: `Display` writes HTML.
+/// Generates elements whose `Display` implementation writes HTML.
+///
+/// # Examples
+///
+/// ```
+/// let elements = sofi::Elements::<sofi::Html>::new("custom-elements.json");
+/// ```
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Html;
 
-impl Backend for Html {
+impl Generator for Html {
     const NAME: &'static str = "html";
 }
 
 /// A runtime function core generates once, when some emitted code calls it.
 /// A port that calls one reports it in [`BackendOutput::helpers`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Helper {
+pub(crate) enum Helper {
     /// `write_json_str`, which JSON writers of strings and maps call.
     WriteJsonStr,
     /// `write_texts` and `write_pairs`, which `Display` calls for global
@@ -295,21 +322,22 @@ pub enum Helper {
 /// What a port emits: code, items for the file, the helpers the code calls
 /// and the markup bodies it left as placeholders.
 #[derive(Debug, Default)]
-pub struct BackendOutput {
+pub(crate) struct BackendOutput {
     /// The code itself.
-    pub tokens: TokenStream,
+    pub(crate) tokens: TokenStream,
     /// Items the code needs next to the generated types.
-    pub items: Vec<TokenStream>,
+    pub(crate) items: Vec<TokenStream>,
     /// Helpers `tokens` and `items` call.
-    pub helpers: BTreeSet<Helper>,
+    pub(crate) helpers: BTreeSet<Helper>,
     /// The `view!` and `rsx!` bodies behind the placeholders in `tokens`.
-    pub bodies: Bodies,
+    pub(crate) bodies: Bodies,
 }
 
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
 impl BackendOutput {
     /// What both emitted: the code of `self`, then the code of `other`.
     #[must_use]
-    pub fn merge(self, other: Self) -> Self {
+    pub(crate) fn merge(self, other: Self) -> Self {
         Self {
             tokens: [self.tokens, other.tokens].into_iter().collect(),
             items: self.items.into_iter().chain(other.items).collect(),
@@ -321,7 +349,7 @@ impl BackendOutput {
 
 /// Whether an element has the default slot, which becomes its children.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Children {
+pub(crate) enum Children {
     /// The element renders what is put between its tags.
     Default,
     /// The element has no default slot.
@@ -330,48 +358,58 @@ pub enum Children {
 
 /// An attribute of an element and the field of the element struct it became.
 #[derive(Debug)]
-#[non_exhaustive]
-pub struct FieldCode<'a> {
+#[cfg_attr(
+    not(feature = "dioxus"),
+    expect(dead_code, reason = "only Dioxus reads every field of the shared attribute view")
+)]
+pub(crate) struct FieldCode<'a> {
     /// The field name.
-    pub ident: &'a Ident,
+    pub(crate) ident: &'a Ident,
     /// The field's Rust type, without `Option`.
-    pub ty: &'a TokenStream,
+    pub(crate) ty: &'a TokenStream,
     /// The attribute the field holds.
-    pub attribute: &'a Attribute,
+    pub(crate) attribute: &'a Attribute,
 }
 
 /// An element and the Rust code core generated for it so far.
 #[derive(Debug)]
-#[non_exhaustive]
-pub struct ElementCode<'a> {
+#[cfg_attr(
+    not(feature = "dioxus"),
+    expect(dead_code, reason = "only Dioxus reads every field of the shared element view")
+)]
+pub(crate) struct ElementCode<'a> {
     /// The element in the model.
-    pub element: &'a Element,
+    pub(crate) element: &'a Element,
     /// The name of its struct.
-    pub struct_name: &'a Ident,
+    pub(crate) struct_name: &'a Ident,
     /// Its attribute fields, in attribute order.
-    pub fields: &'a [FieldCode<'a>],
+    pub(crate) fields: &'a [FieldCode<'a>],
     /// Whether it has children.
-    pub children: Children,
+    pub(crate) children: Children,
     /// The field names the struct took before its slots and global
     /// attributes: `children`, the names the backend reserves, then the
     /// attributes. Take a port's own prop names from a clone, so they never
     /// rename a slot or a global.
-    pub field_names: &'a Names,
+    pub(crate) field_names: &'a Names,
 }
 
 /// Every element of the module being generated.
 #[derive(Debug)]
-#[non_exhaustive]
-pub struct ModuleCode<'a> {
+#[cfg_attr(
+    not(any(feature = "leptos", feature = "dioxus")),
+    expect(dead_code, reason = "only client backends read the shared module view")
+)]
+pub(crate) struct ModuleCode<'a> {
     /// The elements, in module order.
-    pub elements: &'a [ElementCode<'a>],
+    pub(crate) elements: &'a [ElementCode<'a>],
 }
 
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
 impl ModuleCode<'_> {
     /// Whether a component of this module names a type or helper of the
     /// parent module: only the kinds other than a flag or text do.
     #[must_use]
-    pub fn uses_parent_types(&self) -> bool {
+    pub(crate) fn uses_parent_types(&self) -> bool {
         self.elements
             .iter()
             .flat_map(|code| &code.element.attributes)
@@ -382,14 +420,16 @@ impl ModuleCode<'_> {
 /// [`Unsupported::Tag`] for an `element` whose tag is not a token sequence, so
 /// markup has to omit it.
 #[must_use]
-pub fn invalid_markup_tag(element: &Element) -> Option<Unsupported> {
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+pub(crate) fn invalid_markup_tag(element: &Element) -> Option<Unsupported> {
     element.tag.as_str().parse::<TokenStream>().is_err().then_some(Unsupported::Tag)
 }
 
 /// Statements appending the reference `value` of `shape` as JSON to the
 /// `out: &mut String` in scope. The helpers they call are in the result.
 #[must_use]
-pub fn json_value_expression(shape: &JsonShape, value: &Ident) -> BackendOutput {
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
+pub(crate) fn json_value_expression(shape: &JsonShape, value: &Ident) -> BackendOutput {
     let (tokens, helpers) = crate::codegen::json_written(shape, value);
     BackendOutput { tokens, helpers, ..BackendOutput::default() }
 }

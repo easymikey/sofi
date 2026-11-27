@@ -1,0 +1,138 @@
+//! Entry points for parsing the command line and updating an existing parse.
+
+use alloc::sync::Arc;
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::ffi::{OsStr, OsString};
+
+use clap::{
+    Arg, Args as _, Command, CommandFactory, Error, FromArgMatches as _, Parser,
+    builder::{BoolValueParser, TypedValueParser},
+    error::{ContextKind, ContextValue, ErrorKind},
+};
+
+use super::Cli;
+
+impl CommandFactory for Cli {
+    fn command() -> Command {
+        Self::augment_args(Command::new("sofi"))
+    }
+
+    fn command_for_update() -> Command {
+        Self::augment_args_for_update(Command::new("sofi"))
+    }
+}
+
+impl Parser for Cli {
+    fn parse() -> Self {
+        Self::try_parse().unwrap_or_else(|error| error.exit())
+    }
+
+    fn try_parse() -> Result<Self, Error> {
+        let command = check_global_flags(Self::command());
+        Self::from_arg_matches_mut(&mut command.try_get_matches()?)
+            .map_err(|error| error.format(&mut Self::command()))
+    }
+
+    fn parse_from<I, T>(itr: I) -> Self
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<OsString> + Clone,
+    {
+        Self::try_parse_from(itr).unwrap_or_else(|error| error.exit())
+    }
+
+    fn try_parse_from<I, T>(itr: I) -> Result<Self, Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<OsString> + Clone,
+    {
+        let command = check_global_flags(Self::command());
+        Self::from_arg_matches_mut(&mut command.try_get_matches_from(itr)?)
+            .map_err(|error| error.format(&mut Self::command()))
+    }
+
+    fn update_from<I, T>(&mut self, itr: I)
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<OsString> + Clone,
+    {
+        self.try_update_from(itr).unwrap_or_else(|error| error.exit());
+    }
+
+    fn try_update_from<I, T>(&mut self, itr: I) -> Result<(), Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<OsString> + Clone,
+    {
+        let command = check_global_flags(Self::command_for_update());
+        self.update_from_arg_matches_mut(&mut command.try_get_matches_from(itr)?)
+            .map_err(|error| error.format(&mut Self::command_for_update()))
+    }
+}
+
+const QUIET: u8 = 1;
+const VERBOSE: u8 = 2;
+
+fn check_global_flags(command: Command) -> Command {
+    let seen = Arc::new(Occurrences::default());
+    [("quiet", QUIET), ("verbose", VERBOSE)].into_iter().fold(command, |command, (id, bit)| {
+        command.mut_arg(id, |arg| arg.value_parser(GlobalFlag { seen: Arc::clone(&seen), bit }))
+    })
+}
+
+// Clap validates the root and subcommand independently before merging their global flags.
+#[derive(Default)]
+struct Occurrences {
+    root: AtomicU8,
+    subcommand: AtomicBool,
+}
+
+#[derive(Clone)]
+struct GlobalFlag {
+    seen: Arc<Occurrences>,
+    bit: u8,
+}
+
+impl TypedValueParser for GlobalFlag {
+    type Value = bool;
+
+    fn parse_ref(&self, cmd: &Command, arg: Option<&Arg>, value: &OsStr) -> Result<bool, Error> {
+        let enabled = BoolValueParser::new().parse_ref(cmd, arg, value)?;
+        check_occurrence(self, cmd, arg, enabled)
+    }
+}
+
+fn check_occurrence(
+    flag: &GlobalFlag,
+    cmd: &Command,
+    arg: Option<&Arg>,
+    enabled: bool,
+) -> Result<bool, Error> {
+    if cmd.get_name() == "sofi" && enabled {
+        flag.seen.root.fetch_or(flag.bit, Ordering::Relaxed);
+    }
+    if cmd.get_name() == "sofi" {
+        return Ok(enabled);
+    }
+    if enabled {
+        flag.seen.subcommand.store(true, Ordering::Relaxed);
+    }
+    let Some(arg) = arg else { return Ok(enabled) };
+    if flag.seen.root.load(Ordering::Relaxed) != flag.bit
+        || !flag.seen.subcommand.load(Ordering::Relaxed)
+    {
+        return Ok(enabled);
+    }
+
+    // Defaults run after help and before required-argument checks, like clap's conflicts.
+    let prior = match (enabled, flag.bit) {
+        (true, _) => arg.to_string(),
+        (false, QUIET) => "--verbose".to_owned(),
+        (false, _) => "--quiet".to_owned(),
+    };
+    let mut error = Error::new(ErrorKind::ArgumentConflict).with_cmd(cmd); // mut: clap adds error context in place
+    error.insert(ContextKind::InvalidArg, ContextValue::String(arg.to_string()));
+    error.insert(ContextKind::PriorArg, ContextValue::String(prior));
+    error.insert(ContextKind::Usage, ContextValue::StyledStr(cmd.clone().render_usage()));
+    Err(error)
+}

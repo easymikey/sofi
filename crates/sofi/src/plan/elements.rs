@@ -55,6 +55,7 @@ pub struct Elements<B> {
     pins: Option<Pins>,
     tags: Tags,
     rename: Rename,
+    strip_prefix: Option<String>,
     backend: B,
 }
 
@@ -93,6 +94,7 @@ impl<B: Backend + Default> Elements<B> {
             pins: None,
             tags: Tags::default(),
             rename: Rename::default(),
+            strip_prefix: None,
             backend: B::default(),
         }
     }
@@ -123,6 +125,25 @@ impl<B: Backend + Default> Elements<B> {
     /// new tag yourself.
     pub fn rename(self, rules: impl IntoIterator<Item = RenameRule>) -> Self {
         Self { rename: self.rename.rules(rules), ..self }
+    }
+
+    /// Removes a literal manifest tag prefix from generated Rust element names.
+    /// HTML tags keep their spelling. When a short name is unavailable, the
+    /// element keeps its full Rust name and generation reports a diagnostic.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), sofi::Errors> {
+    /// let generated = sofi::html::Elements::new("custom-elements.json")
+    ///     .strip_prefix("sl-")
+    ///     .generate()?;
+    /// // The generated Button renders <sl-button>.
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn strip_prefix(self, prefix: impl Into<String>) -> Self {
+        Self { strip_prefix: Some(prefix.into()), ..self }
     }
 
     /// The directory searched for `.d.ts` files; default: the directory of
@@ -177,6 +198,7 @@ impl<B: Backend + Default> Elements<B> {
             backend: &self.backend,
             tags: &self.tags,
             rename: &self.rename,
+            strip_prefix: self.strip_prefix.as_deref(),
         };
         generate_core(inputs, &generation)
     }
@@ -467,13 +489,14 @@ struct Generation<'a> {
     backend: &'a dyn Erased,
     tags: &'a Tags,
     rename: &'a Rename,
+    strip_prefix: Option<&'a str>,
 }
 
 /// The generation [`Elements::generate`] runs on what was read. A bad glob,
 /// an invalid renamed tag and a malformed manifest are all reported
 /// together.
 fn generate_core(inputs: read::Inputs, generation: &Generation<'_>) -> Result<Generated, Errors> {
-    let Generation { source, backend, tags, rename } = *generation;
+    let Generation { source, backend, tags, rename, strip_prefix } = *generation;
     let read::Inputs { manifest, package_json: read_package_json, read_files } = inputs;
     let package_json = read_package_json.as_ref();
     let (all, lowering, missing) = match manifest {
@@ -517,8 +540,8 @@ fn generate_core(inputs: read::Inputs, generation: &Generation<'_>) -> Result<Ge
         .chain(backend.diagnostics(&elements))
         .collect();
     let imports = import_map(package_json, &elements, &dependencies);
-    let origin = codegen::Origin { source, imports: &imports };
-    let (printed, structs) =
+    let origin = codegen::Origin { source, imports: &imports, strip_prefix };
+    let (printed, structs, prefix_diagnostics) =
         codegen::file(&elements, &dependencies.iter().collect::<Vec<_>>(), backend, origin)
             .map_err(|error| crate::error::named(error, Path::new(source)))?;
     let generated = Generated {
@@ -526,7 +549,10 @@ fn generate_core(inputs: read::Inputs, generation: &Generation<'_>) -> Result<Ge
         inputs: read_files.into_iter().collect(),
         parts: Parts::new(printed, elements, &structs),
     };
-    Ok(generated.also(missing).watching(read_package_json.map(|package| package.path)))
+    Ok(generated
+        .also(prefix_diagnostics)
+        .also(missing)
+        .watching(read_package_json.map(|package| package.path)))
 }
 
 /// [`Diagnostic::Unresolved`] for each attribute and each writable property
@@ -727,6 +753,37 @@ mod tests {
 
     fn globs<const N: usize>(texts: [&str; N]) -> [TagGlob; N] {
         texts.map(|text| text.parse().unwrap())
+    }
+
+    fn declaration(tag: &str) -> serde_json::Value {
+        serde_json::json!({"name": tag, "customElement": true, "tagName": tag})
+    }
+
+    #[test]
+    fn strip_prefix_shortens_only_available_element_names() {
+        let tags = ["ui-button", "ui-string", "ui-self", "ui-x-box", "x-box", "ui-a-b", "ui-a.b"];
+        let declarations = tags.map(declaration);
+        let manifest =
+            serde_json::json!({"modules": [{"path": "ui.js", "declarations": declarations}]});
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom-elements.json");
+        std::fs::write(&path, manifest.to_string()).unwrap();
+        let generated = crate::html::Elements::new(&path).strip_prefix("ui-").generate().unwrap();
+        let code = generated.to_string();
+        assert!(code.contains("pub struct Button {"));
+        assert!(code.contains("<ui-button"));
+        assert!(code.contains("pub struct XBox {"));
+        let conflicts: Vec<_> = generated.diagnostics.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            conflicts,
+            [
+                "cannot shorten <ui-string> to \"String\", keeping UiString",
+                "cannot shorten <ui-self> to \"Self\", keeping UiSelf",
+                "cannot shorten <ui-x-box> to \"XBox\", keeping UiXBox",
+                "cannot shorten <ui-a-b> to \"AB\", keeping UiAB",
+                "cannot shorten <ui-a.b> to \"AB\", keeping UiAB2",
+            ]
+        );
     }
 
     #[test]

@@ -56,7 +56,7 @@
 
 use std::path::PathBuf;
 
-use crate::{Backend, Content, Equality, backend};
+use crate::backend::{self, Content, Equality};
 pub use crate::{Codegen, Errors};
 use quote::quote;
 
@@ -77,7 +77,7 @@ pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Maud;
 
-impl Backend for Maud {
+impl backend::Generator for Maud {
     const NAME: &'static str = "maud";
     const NOTE: &'static str = " Needs the `maud` crate.";
 

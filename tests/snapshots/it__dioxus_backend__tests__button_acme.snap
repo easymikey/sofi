@@ -406,10 +406,10 @@ pub mod components {
         /// named slot of its parent.
         slot: Option<String>,
         /// Icon before the label.
-        /// Takes a generated element, rendered with no wrapper: give it `slot: "prefix"`. Free content goes through `prefix_markup`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix: Option<Element>,
         /// Icon before the label.
-        /// Takes free content, rendered inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix`.
+        /// Wraps the content in a `<span slot="prefix" style="display:contents">`.
         prefix_markup: Option<Element>,
         children: Element,
     ) -> Element {
@@ -427,14 +427,18 @@ pub mod components {
                 "step": step.as_ref().map(ToString::to_string),
                 slot: slot,
                 {children}
-                if let Some(prefix) = prefix {
-                    {prefix}
-                }
-                if let Some(prefix_markup) = prefix_markup {
+                if let Some(content) = prefix {
                     span {
                         slot: "prefix",
                         style: "display:contents",
-                        {prefix_markup},
+                        {content},
+                    }
+                }
+                if let Some(content) = prefix_markup {
+                    span {
+                        slot: "prefix",
+                        style: "display:contents",
+                        {content},
                     }
                 }
             }

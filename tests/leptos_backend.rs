@@ -1,6 +1,6 @@
 use rstest::rstest;
 use sofi::leptos::{Codegen, Elements, Leptos};
-use sofi::{Backend, Diagnostic, Generated, backend::Unsupported};
+use sofi::{Diagnostic, Generated};
 
 #[cfg(test)]
 mod tests {
@@ -54,26 +54,6 @@ mod tests {
     /// The code for this crate's fixture `name`, else the error text.
     fn code(name: &str) -> String {
         crate::support::code(&fixture(name))
-    }
-
-    /// The message of an unsupported tag, else why the tag did not parse.
-    fn unsupported_tag_message() -> Result<String, String> {
-        let tag = "x-0b2".parse().map_err(|error| format!("{error:?}"))?;
-        Ok(Diagnostic::Unsupported {
-            backend: <Leptos as Backend>::NAME,
-            tag,
-            what: Unsupported::Tag,
-        }
-        .to_string())
-    }
-
-    #[test]
-    fn names_itself_leptos() {
-        assert_eq!(<Leptos as Backend>::NAME, "leptos");
-        assert_eq!(
-            unsupported_tag_message(),
-            Ok("<x-0b2> is not a valid Leptos tag, no component markup".to_owned())
-        );
     }
 
     #[test]
@@ -222,10 +202,5 @@ mod tests {
             ]
         );
         assert_eq!(button.matches("__sofi_").count(), 0);
-    }
-
-    #[test]
-    fn the_backend_name_obeys_the_law() {
-        assert!(sofi::__private::obeys_name_law::<Leptos>());
     }
 }

@@ -6,17 +6,8 @@ use super::{Deprecated, Element, Named, TokenStream, quote};
 
 /// `#[doc]` attributes for the lines of `description`, none when absent. The
 /// text is manifest input: see `inert_markdown`.
-///
-/// # Examples
-///
-/// ```
-/// use sofi::backend::doc_attributes;
-///
-/// let docs = doc_attributes(Some("Go.\n\n```rust\nrun();\n```"));
-/// assert!(docs.is_some_and(|docs| docs.to_string().contains("```text")));
-/// ```
 #[must_use]
-pub fn docs(description: Option<&str>) -> Option<TokenStream> {
+pub(crate) fn docs(description: Option<&str>) -> Option<TokenStream> {
     let text = inert_markdown(&description?.replace("\r\n", "\n").replace('\r', "\n"));
     let lines =
         text.lines().map(|line| if line.is_empty() { String::new() } else { format!(" {line}") });
@@ -303,4 +294,15 @@ pub(super) fn allow_deprecated(file: syn::File) -> syn::File {
     let marked: BTreeSet<String> = file.items.iter().filter_map(marked_name).collect();
     let items = file.items.into_iter().map(|item| allowed(item, &marked)).collect();
     syn::File { items, ..file }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::docs;
+
+    #[test]
+    fn rust_fences_in_descriptions_become_text() {
+        let attrs = docs(Some("Go.\n\n```rust\nrun();\n```"));
+        assert!(attrs.is_some_and(|attrs| attrs.to_string().contains("```text")));
+    }
 }

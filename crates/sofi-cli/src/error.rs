@@ -21,6 +21,9 @@ pub(crate) enum Error {
     /// An entry lists no manifest.
     #[error("it lists no manifest")]
     NoManifests,
+    /// Explicit manifests require an output path.
+    #[error("manifests on the command line need an output")]
+    MissingOutput,
     /// A `.rs` output takes one manifest.
     #[error("the output {} is one file but {count} manifests are given", output.display())]
     FileForMany {

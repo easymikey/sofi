@@ -39,7 +39,7 @@
 //! is included with `include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-pub mod backend;
+mod backend;
 mod codegen;
 mod custom_data;
 #[cfg(feature = "dioxus")]
@@ -58,7 +58,8 @@ mod plan;
 #[cfg(test)]
 mod test_support;
 
-pub use backend::{Backend, Content, Equality, Html, Interop, Scripts, Setters};
+pub use backend::{Backend, Html};
+use backend::{Interop, Scripts};
 pub use error::{Error, Errors, PlacementProblem};
 pub use packages::{Cache, PackageDir};
 pub use plan::elements::{Elements, html};

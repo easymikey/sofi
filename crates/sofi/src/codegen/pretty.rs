@@ -4,7 +4,10 @@
 
 use std::collections::BTreeSet;
 
-use proc_macro2::{Ident, TokenStream, TokenTree};
+#[cfg(any(test, feature = "dioxus", feature = "leptos"))]
+use proc_macro2::Ident;
+use proc_macro2::{TokenStream, TokenTree};
+#[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 use quote::{format_ident, quote};
 use syn::ext::IdentExt as _;
 
@@ -14,21 +17,23 @@ use crate::{Error, error::Invalid};
 /// belongs to and a role, the macro it goes into: the placeholder of the
 /// `view` body of `SlButton` is `__sofi_body_SlButton_view`.
 #[derive(Debug, Default)]
-pub struct Bodies(Vec<(String, String)>);
+pub(crate) struct Bodies(Vec<(String, String)>);
 
 impl Bodies {
     /// The identifier to put in the macro where the `role` body of `name`
     /// goes. [`Bodies::with`] keys the body by the text of this identifier,
     /// so raw identifiers (`r#type`) find their way back.
+    #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
     #[must_use]
-    pub fn placeholder(name: &Ident, role: &str) -> Ident {
+    pub(crate) fn placeholder(name: &Ident, role: &str) -> Ident {
         format_ident!("{PREFIX}{}_{role}", name.unraw())
     }
 
     /// These bodies and `body` as the `role` body of `name`. A second body
     /// under the same name and role is an error when the file is printed.
+    #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
     #[must_use]
-    pub fn with(self, name: &Ident, role: &str, body: String) -> Self {
+    pub(crate) fn with(self, name: &Ident, role: &str, body: String) -> Self {
         Self(
             self.0
                 .into_iter()
@@ -39,7 +44,7 @@ impl Bodies {
 
     /// The bodies of both.
     #[must_use]
-    pub fn merge(self, other: Self) -> Self {
+    pub(crate) fn merge(self, other: Self) -> Self {
         Self(self.0.into_iter().chain(other.0).collect())
     }
 
@@ -198,48 +203,24 @@ fn whole_word(code: &str, word: &str) -> Option<usize> {
 
 /// `text` with every line after the first indented one level, for a
 /// multi-line value or child nested in a markup body.
-///
-/// # Examples
-///
-/// ```
-/// use sofi::backend::indent_lines;
-///
-/// assert_eq!(indent_lines("a\nb"), "a\n    b");
-/// ```
+#[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 #[must_use]
-pub fn indent_lines(text: &str) -> String {
+pub(crate) fn indent_lines(text: &str) -> String {
     text.replace('\n', "\n    ")
 }
 
 /// One line per child of a markup body, each indented one level.
-///
-/// # Examples
-///
-/// ```
-/// use sofi::backend::markup_children;
-///
-/// assert_eq!(markup_children(&["a".to_owned(), "b\nc".to_owned()]), "\n    a\n    b\n    c");
-/// ```
+#[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 #[must_use]
-pub fn markup_children(children: &[String]) -> String {
+pub(crate) fn markup_children(children: &[String]) -> String {
     children.iter().map(|child| ["\n    ", &indent_lines(child)].concat()).collect()
 }
 
 /// The expression `tokens` as prettyplease prints it, without indentation:
 /// an attribute value in a markup body.
-///
-/// # Examples
-///
-/// ```
-/// use sofi::backend::markup_expr;
-///
-/// # fn main() -> Result<(), proc_macro2::LexError> {
-/// assert_eq!(markup_expr(&"a+b".parse()?), "a + b");
-/// # Ok(())
-/// # }
-/// ```
+#[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 #[must_use]
-pub fn markup_expr(tokens: &TokenStream) -> String {
+pub(crate) fn markup_expr(tokens: &TokenStream) -> String {
     let file = syn::parse2::<syn::File>(quote! { fn f() { #tokens } });
     let Ok(file) = file else {
         return tokens.to_string();
@@ -258,6 +239,21 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[test]
+    fn indents_continuation_lines() {
+        assert_eq!(indent_lines("a\nb"), "a\n    b");
+    }
+
+    #[test]
+    fn indents_each_line_of_each_child() {
+        assert_eq!(markup_children(&["a".to_owned(), "b\nc".to_owned()]), "\n    a\n    b\n    c");
+    }
+
+    #[test]
+    fn formats_attribute_expressions() {
+        assert_eq!(markup_expr(&quote!(a + b)), "a + b");
+    }
 
     fn name(text: &str) -> Ident {
         Ident::new(text, Span::call_site())

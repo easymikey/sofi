@@ -3,8 +3,8 @@ mod tests {
     use rstest::rstest;
 
     use crate::support::parsed;
+    use sofi::Diagnostic;
     use sofi::dioxus::{Codegen, Dioxus, Elements};
-    use sofi::{Backend, Diagnostic, backend::Unsupported};
 
     /// Snapshot name, fixture name.
     #[rstest]
@@ -50,26 +50,6 @@ mod tests {
     /// The code for this crate's fixture `name`, else the error text.
     fn code(name: &str) -> String {
         crate::support::code(&Elements::new(format!("fixtures/{name}.json")))
-    }
-
-    /// The message of an unsupported tag, else why the tag did not parse.
-    fn unsupported_tag_message() -> Result<String, String> {
-        let tag = "x-0b2".parse().map_err(|error| format!("{error:?}"))?;
-        Ok(Diagnostic::Unsupported {
-            backend: <Dioxus as Backend>::NAME,
-            tag,
-            what: Unsupported::Tag,
-        }
-        .to_string())
-    }
-
-    #[test]
-    fn names_itself_dioxus() {
-        assert_eq!(<Dioxus as Backend>::NAME, "dioxus");
-        assert_eq!(
-            unsupported_tag_message(),
-            Ok("<x-0b2> is not a valid Dioxus tag, no component markup".to_owned())
-        );
     }
 
     /// The `pub mod components { .. }` block of `text`, up to its closing brace.
@@ -177,10 +157,5 @@ mod tests {
             ]
         );
         assert_eq!(button.matches("__sofi_").count(), 0);
-    }
-
-    #[test]
-    fn the_backend_name_obeys_the_law() {
-        assert!(sofi::__private::obeys_name_law::<Dioxus>());
     }
 }
